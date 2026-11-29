@@ -10,18 +10,19 @@
 }
 .sidebar .new-conversation {
 	min-height: 34px;
-	border: 1px solid var(--border);
+	border: 1px solid transparent;
 	border-radius: 7px;
-	background: var(--surface-raised);
-	color: var(--on-surface);
+	background: transparent;
+	color: var(--on-surface-sidebar);
 }
 .sidebar .new-conversation:hover:not(:disabled) {
-	border-color: var(--border-strong);
+	border-color: transparent;
 	background: var(--surface-hover);
+	color: var(--on-surface);
 }
 .sidebar .history-search input {
-	border: 1px solid var(--border-subtle);
-	background: var(--surface);
+	border: 1px solid transparent;
+	background: transparent;
 }
 .sidebar .history-search input:focus {
 	border-color: var(--border-strong);
@@ -84,6 +85,9 @@ html body .chat-pane .composer-footer :is(.send-button, .stop-button) {
 	border-color: var(--border);
 	border-radius: 10px;
 }
+.role-assistant .message-actions {
+	opacity: 1;
+}
 .turn-activity > summary,
 .tool-card > summary {
 	border-radius: 6px;
@@ -127,6 +131,12 @@ html body .app-shell:not([data-home-background="true"]) .home-card {
 	backdrop-filter: none;
 	box-shadow: none;
 }
+.chat-pane .home-dashboard {
+	gap: 8px;
+}
+.chat-pane .home-card-empty {
+	min-height: 96px;
+}
 html body .app-shell .settings-dialog .settings-layout .settings-tabs {
 	background: var(--surface-panel);
 }
@@ -150,19 +160,39 @@ html body .app-shell .settings-dialog .settings-tabs [aria-selected="true"] {
 	}
 }
 @media (min-width: 901px) {
-	.app-shell { --sidebar-width: 284px; }
-	.sidebar { padding-top: 9px; }
-	.sidebar-brand { margin-bottom: 10px; }
-	.topbar { height: 50px; padding-inline: 18px; }
-	.sidebar-toggle { top: 9px; left: 18px; }
+	.app-shell { --sidebar-width: 264px; }
+	.sidebar { padding-top: 6px; }
+	.sidebar-brand { margin-bottom: 8px; }
+	.topbar { height: 44px; padding-inline: 18px; }
+	.sidebar-toggle { top: 6px; left: 18px; }
 	html[data-desktop-platform] body .sidebar-toggle {
-		top: calc(9px + var(--desktop-titlebar-height));
+		top: calc(6px + var(--desktop-titlebar-height));
 	}
 	html body .chat-pane .composer .composer-input-row textarea {
-		min-height: 40px;
+		min-height: 24px;
 		line-height: max(22px, 1.5em);
+	}
+	html body .chat-pane.has-home-dashboard {
+		padding-top: clamp(44px, 10dvh, 96px);
 	}
 }
 @media (min-width: 901px) and (max-width: 1100px) {
-	.app-shell { --sidebar-width: 238px; }
+	.app-shell { --sidebar-width: 230px; }
+}
+
+@container chat (min-width: 600px) {
+	html body .chat-pane .composer {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		align-items: end;
+		gap: 4px 8px;
+		padding: 7px 8px 7px 12px;
+	}
+	.composer > :is(.composer-attachments, .browser-annotation-list) {
+		grid-column: 1 / -1;
+	}
+	html body .chat-pane .composer-footer {
+		padding-top: 0;
+		max-width: min(40cqw, 280px);
+	}
 }

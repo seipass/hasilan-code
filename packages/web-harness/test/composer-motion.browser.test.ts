@@ -19,7 +19,33 @@ function Fixture() {
  const input = useRef(null);
  useComposerSize(input, text);
  window.setDraft = value => flushSync(() => setText(value));
- return <div className="composer-area"><form className="composer"><div className="composer-input-row"><textarea ref={input} aria-label="Draft" value={text} onChange={event => setText(event.target.value)} rows={2} /></div><div id="toolbar">Toolbar</div></form></div>;
+ return <div className="chat-column" style={{ width: "800px" }}>
+  <div className="chat-pane">
+   <div className="composer-area">
+    <form className="composer">
+     <ul className="composer-attachments"><li>Attachment</li></ul>
+     <div className="composer-input-row">
+      <textarea ref={input} aria-label="Draft" value={text} onChange={event => setText(event.target.value)} rows={2} />
+     </div>
+     <div id="toolbar" className="composer-footer">
+      <div className="composer-footer-left">
+       <div className="model-control"><button type="button" className="composer-chip model-trigger">
+        <span className="model-trigger-name">A model with a long name to truncate</span>
+       </button></div>
+      </div>
+      <div className="composer-footer-right">
+       <button type="button" className="composer-attach-button">+</button>
+       <div className="composer-usage-slot"><button type="button" className="cw-trigger">%</button></div>
+       <div className="composer-delivery">
+        <button type="button" className="stop-button">Stop</button>
+        <button type="button" className="send-button">Send</button>
+       </div>
+      </div>
+     </div>
+    </form>
+   </div>
+  </div>
+ </div>;
 }
 createRoot(document.getElementById("root")).render(<Fixture />);
 `,
@@ -31,12 +57,21 @@ createRoot(document.getElementById("root")).render(<Fixture />);
 		format: "iife",
 		define: { "process.env.NODE_ENV": '"production"' },
 	});
-	const css = ["styles.css", "CleanAppearance.css", "NoMotion.css"]
+	const css = [
+		"styles.css",
+		"CleanAppearance.css",
+		"GlassSurfaces.css",
+		"WorkbenchAppearance.css",
+		"ComposerLayout.css",
+		"ComposerAttachments.css",
+		"NoMotion.css",
+	]
 		.map((name) => readFileSync(fileURLToPath(new URL(`../src/client/${name}`, import.meta.url)), "utf8"))
 		.join("\n");
 	const browser = await chromium.launch({ headless: true });
 	try {
 		const page = await browser.newPage({ reducedMotion: "no-preference" });
+		await page.setViewportSize({ width: 1440, height: 900 });
 		await page.setContent(
 			`<style>${css} #root { height: 600px; display: flex; flex-direction: column; justify-content: flex-end; }</style><div id="root"></div>`,
 		);
@@ -83,6 +118,22 @@ createRoot(document.getElementById("root")).render(<Fixture />);
 					document.activeElement === element && element.selectionStart === element.value.length,
 			),
 		).toBe(true);
+		const wideInput = await input.boundingBox();
+		const wideToolbar = await page.locator("#toolbar").boundingBox();
+		const wideAttachment = await page.locator(".composer-attachments").boundingBox();
+		const wideComposer = await page.locator(".composer").boundingBox();
+		expect(wideInput!.x + wideInput!.width).toBeLessThanOrEqual(wideToolbar!.x);
+		expect(wideAttachment!.y + wideAttachment!.height).toBeLessThanOrEqual(wideInput!.y);
+		expect(wideToolbar!.x + wideToolbar!.width).toBeLessThanOrEqual(wideComposer!.x + wideComposer!.width);
+		await page.locator(".chat-column").evaluate((element: HTMLElement) => {
+			element.style.width = "500px";
+		});
+		const narrowInput = await input.boundingBox();
+		const narrowToolbar = await page.locator("#toolbar").boundingBox();
+		const narrowAttachment = await page.locator(".composer-attachments").boundingBox();
+		expect(narrowAttachment!.y + narrowAttachment!.height).toBeLessThanOrEqual(narrowInput!.y);
+		expect(narrowInput!.y + narrowInput!.height).toBeLessThanOrEqual(narrowToolbar!.y);
+		expect(await input.evaluate((element) => document.activeElement === element)).toBe(true);
 		await page.emulateMedia({ reducedMotion: "reduce" });
 		await input.fill("One\nTwo\nThree\nFour\nFive\nSix\nSeven\nEight\nNine");
 		expect(await input.evaluate((element) => element.getAnimations().length)).toBe(0);
