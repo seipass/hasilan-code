@@ -49,6 +49,7 @@ import { ArtifactStore } from "./artifacts.ts";
 import { AuthLoginManager, authLoginPromptSchema, authLoginSchema } from "./auth-login.ts";
 import { CLI_HELP, type CliOptions, openBrowser, parseCliArgs, resolveCliWorkspace } from "./cli.ts";
 import { createHarnessSettings, getHarnessAgentDir } from "./config.ts";
+import { CustomProviderError, CustomProviders, customProviderCreateSchema } from "./custom-providers.ts";
 import { EventHub } from "./events.ts";
 import { pickWorkspaceFolder } from "./folder-picker.ts";
 import { createHttpHost, HttpError, readJson, sendJson } from "./http-host.ts";
@@ -253,6 +254,7 @@ async function createHarness(
 	if (hooks.modelRuntime) {
 		for (const provider of plugins.providers) modelRuntime.registerNativeProvider(provider);
 	}
+	const customProviders = await CustomProviders.open(agentDir, modelRuntime);
 	const settings = await SettingsService.open(agentDir, modelRuntime);
 	const uiPreferences = await UiPreferencesStore.open(agentDir);
 	const authLogin = new AuthLoginManager(modelRuntime, { getDeviceId: () => agentSettings.getOrCreateDeviceId() });
@@ -623,6 +625,10 @@ async function createHarness(
 					await settings.refreshModelsIfStale();
 					return reply(settings.getModels());
 				}
+				if (url.pathname === "/api/providers" && method === "POST") {
+					await customProviders.add(await readJson(request, customProviderCreateSchema, 64 * 1024));
+					return reply(settings.getModels(), 201);
+				}
 				if (url.pathname === "/api/auth/login" && method === "POST") {
 					const { provider } = await readJson(request, authLoginSchema, 64 * 1024);
 					return reply(authLogin.start(provider), 202);
@@ -682,6 +688,7 @@ async function createHarness(
 				return await plugins.handleApi(request, response, url, parts);
 			} catch (error) {
 				if (error instanceof HarnessError) throw new HttpError(error.statusCode, error.message);
+				if (error instanceof CustomProviderError) throw new HttpError(400, error.message);
 				throw error;
 			}
 		},

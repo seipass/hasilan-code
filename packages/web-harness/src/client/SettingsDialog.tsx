@@ -4,6 +4,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { SESSION_ARCHIVE_ID, STORAGE_USAGE_ID } from "../shared/plugin-profile.ts";
 import { SessionArchivePanel } from "./SessionArchivePanel.tsx";
 import { AccountUsagePanel } from "./AccountUsagePanel.tsx";
+import { CustomProviderForm } from "./CustomProviderForm.tsx";
 import { api, command, errorMessage } from "./api.ts";
 import { HomeAppearance } from "./HomeAppearance.tsx";
 import { KeybindingSettings } from "./KeybindingSettings.tsx";
@@ -91,6 +92,7 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 	const [closing, setClosing] = useState(false);
 	const [searchKeys, setSearchKeys] = useState<Record<SearchKeyProviderId, string>>({ brave: "", tavily: "", exa: "", firecrawl: "" });
 	const [llmProvider, setLlmProvider] = useState("");
+	const [addingProvider, setAddingProvider] = useState(false);
 	const [providerQuery, setProviderQuery] = useState("");
 	const [llmKeys, setLlmKeys] = useState<Record<string, string>>({});
 	const [activeAppearanceSection, setActiveAppearanceSection] = useState<string>(APPEARANCE_SECTIONS[0][0]);
@@ -225,7 +227,7 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 		<section ref={dialog} className="settings-dialog" inert={closing} role="dialog" aria-modal="true" aria-labelledby={titleId} aria-busy={busy} onTransitionEnd={(event) => { if (closing && event.target === event.currentTarget && event.propertyName === "opacity") finishClose(); }} onTransitionCancel={(event) => { if (closing && event.target === event.currentTarget && event.propertyName === "opacity" && window.matchMedia("(prefers-reduced-motion: reduce)").matches) finishClose(); }} onKeyDown={(event) => {
 			if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); requestClose(); }
 			if (event.key !== "Tab") return;
-			const controls = [...(dialog.current?.querySelectorAll<HTMLElement>("button:not(:disabled):not([tabindex='-1']), input:not(:disabled), select:not(:disabled), summary, a[href]") ?? [])].filter((element) => !element.matches(":disabled") && !element.closest("[inert]") && element.getClientRects().length > 0);
+			const controls = [...(dialog.current?.querySelectorAll<HTMLElement>("button:not(:disabled):not([tabindex='-1']), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), summary, a[href]") ?? [])].filter((element) => !element.matches(":disabled") && !element.closest("[inert]") && element.getClientRects().length > 0);
 			const first = controls[0];
 			const last = controls[controls.length - 1];
 			if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
@@ -317,6 +319,10 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 				<Presence show={tab === "providers"} keepMounted><section className="settings-content" role="tabpanel" id={`${tabsId}-providers-panel`} aria-labelledby={`${tabsId}-providers-tab`}>
 					<h3>プロバイダーの認証</h3>
 					<p className="settings-description">利用するAIサービスを選び、アカウントまたはAPIキーを接続します。</p>
+					{addingProvider ? <CustomProviderForm busy={busy} onCancel={() => setAddingProvider(false)} onAdd={(provider) => { void perform(async () => {
+						const models = await command<ModelCatalog>("/api/providers", provider);
+						setCatalog(models); setLlmProvider(provider.id); setProviderQuery(""); setAddingProvider(false);
+					}, "プロバイダーを追加しました。", "プロバイダーを追加できませんでした。"); }} /> : <p><button type="button" disabled={busy || loginActive} onClick={() => setAddingProvider(true)}>＋ プロバイダーを追加</button></p>}
 					<div className="settings-provider-layout"><div className="settings-section settings-provider-selector">
 						<p className="settings-provider-count">{catalog?.providers.filter((provider) => provider.configured).length ?? 0}件接続済み</p>
 						<label>プロバイダーを検索<input type="search" value={providerQuery} disabled={busy || loginActive} placeholder="名前または ID で検索" onChange={(event) => setProviderQuery(event.target.value)} /></label>

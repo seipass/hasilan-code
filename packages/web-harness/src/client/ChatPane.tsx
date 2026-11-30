@@ -35,7 +35,7 @@ function destinationKey(candidate: ConversationCandidate): string {
 
 const annotationDrafts = new Map<string, BrowserAnnotation[]>();
 
-export function ChatPane({ session, parentSessionTitle, team, loading = false, workspacePath, contextWindow, connected, modelSetup, draftKey, modelControl, goalControl, swarmControl, composerDock, homeDashboard, surface, suppressFloatingActions = false, gitRefreshToken = 0, gitSummary: externalGitSummary, gitSummaryManaged = false, commands = COMPOSER_COMMANDS, draftInsertion, onDraftInserted, onSend, onPendingInputAction, onSurfaceAction, onCreatePr, onFile, onStop, onParent, onModelSelect, onProviderSettings, onLoadOlder, historyLoading, historyError, onRetry }: {
+export function ChatPane({ session, parentSessionTitle, team, loading = false, workspacePath, contextWindow, connected, modelSetup, draftKey, modelControl, goalControl, swarmControl, composerDock, homeDashboard, surface, gitRefreshToken = 0, gitSummary: externalGitSummary, gitSummaryManaged = false, commands = COMPOSER_COMMANDS, draftInsertion, onDraftInserted, onSend, onPendingInputAction, onSurfaceAction, onCreatePr, onFile, onStop, onParent, onModelSelect, onProviderSettings, onLoadOlder, historyLoading, historyError, onRetry }: {
 	session?: SessionDetail;
 	parentSessionTitle?: string;
 	team?: TeamSnapshot;
@@ -51,7 +51,6 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 	composerDock?: ReactNode;
 	homeDashboard?: ReactNode;
 	surface?: boolean;
-	suppressFloatingActions?: boolean;
 	gitRefreshToken?: number;
 	gitSummary?: WorkspaceGitSummary;
 	gitSummaryManaged?: boolean;
@@ -483,10 +482,6 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 			<Presence show={!!(error || attachmentError)} collapse><p className="composer-error" role="alert">{error ?? attachmentError}</p></Presence>
 		</div>
 		{dashboardVisible && homeDashboard}
-		{!suppressFloatingActions && !surface && !empty && !(paneWidth >= 1100 && overviewWidth >= 160) && session?.availability === "ready" && !findOpen && (canFind || gitReviewEnabled) && <div className="chat-floating-actions">
-			{canFind && <button type="button" className="chat-find-trigger" onClick={() => { setFindOpen(true); setFindFocusToken((value) => value + 1); }} title="会話内を検索" aria-label="会話内を検索"><Icon name="search" size="inline" /></button>}
-			{gitReviewEnabled && <button type="button" className={`chat-review-trigger${gitSummary && gitSummary.filesChanged > 0 ? " has-changes" : ""}`} onClick={() => setReviewOpen(true)} title={gitSummary?.filesChanged ? `変更をレビュー（${gitSummary.filesChanged}件）` : "変更をレビュー"} aria-label="変更をレビュー"><Icon name="pencil" size="inline" />{gitSummary && gitSummary.filesChanged > 0 && <span className="chat-review-trigger-count">{gitSummary.filesChanged}</span>}</button>}
-		</div>}
 		{!surface && !empty && paneWidth >= 1100 && overviewWidth >= 160 && session?.availability === "ready" && <SessionOverview width={overviewWidth} session={session} team={team} gitSummary={gitSummary} onFile={onFile} onSession={onParent} onAttach={() => fileInput.current?.click()} attachDisabled={sending || reading} onReview={gitReviewEnabled ? () => setReviewOpen(true) : undefined} onFind={() => { setFindOpen(true); setFindFocusToken((value) => value + 1); }} />}
 		{gitReviewEnabled && reviewOpen && session && <GitReview sessionId={session.sessionId} turn={session.latestRun ? fileChanges(session.toolCalls, session.latestRun.runId) : []} onClose={() => setReviewOpen(false)} onDraft={(value) => { setText((current) => [current.trimEnd(), value].filter(Boolean).join("\n\n")); setReviewOpen(false); requestAnimationFrame(() => input.current?.focus()); }} />}
 	</section>;

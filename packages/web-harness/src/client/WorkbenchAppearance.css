@@ -5,9 +5,7 @@
 .sidebar {
 	border-right-color: var(--border-panel);
 }
-:root[data-theme="light"] .sidebar .brand-symbol {
-	filter: invert(1);
-}
+.sidebar .sidebar-brand { justify-content: flex-start; padding-left: 44px; }
 .sidebar .new-conversation {
 	min-height: 34px;
 	border: 1px solid transparent;
@@ -45,10 +43,13 @@
 }
 
 .app-shell:not([data-home-background="true"]) .topbar {
-	background: var(--surface-panel);
-	border-bottom-color: var(--border-panel);
+	background: transparent;
+	border-bottom-color: transparent;
 }
 .topbar .page-title {
+	background: var(--surface-raised);
+	border-radius: 5px;
+	padding: 4px 8px;
 	color: var(--on-surface);
 	font-weight: 600;
 }
@@ -66,10 +67,10 @@ html body .chat-pane .composer {
 	backdrop-filter: none;
 }
 html body .composer:focus-within {
-	border-color: color-mix(in srgb, var(--on-surface) 35%, var(--border));
+	border-color: color-mix(in srgb, var(--on-surface) 12%, var(--border));
 }
 html body .composer:has(textarea:focus-visible) {
-	box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 16%, transparent);
+	box-shadow: none;
 }
 html body .chat-pane .composer-footer {
 	padding-top: 8px;
@@ -150,6 +151,11 @@ html body .app-shell .settings-dialog .settings-tabs [aria-selected="true"] {
 	background: var(--surface-hover);
 	color: var(--on-surface);
 	border-color: var(--border-strong);
+}
+
+@media (pointer: coarse) {
+	.sidebar .sidebar-brand { padding-left: 54px; }
+	.sidebar .sidebar-find { min-width: 44px; min-height: 44px; }
 }
 
 @media (min-width: 601px) {
