@@ -1,3 +1,9 @@
+:root {
+	--workbench-widget-radius: 8px;
+	--workbench-control-radius: 6px;
+	--workbench-widget-shadow: 0 2px 8px #0003, 0 8px 24px #0002;
+}
+
 /* The navigation, conversation and editor use different surfaces from the active theme. */
 :root:not([data-translucent-sidebar="true"]) .sidebar {
 	background: var(--surface-panel);
@@ -170,7 +176,11 @@ html body .chat-pane .composer .composer-input-row textarea {
 	box-shadow: none;
 }
 .right-panel .detail-tab {
-	border-right-color: var(--border-subtle);
+	border-radius: 0;
+	border-right-color: var(--stroke-tertiary);
+}
+.right-panel .detail-tab:not([data-active="true"]):hover {
+	background: var(--tint-subtle);
 }
 .right-panel .detail-panel-icon[aria-pressed="true"] {
 	background: var(--surface-hover);
@@ -216,7 +226,11 @@ html body .app-shell .settings-dialog.settings-dialog {
 	box-shadow: var(--dialog-shadow);
 }
 html body .app-shell .settings-dialog .settings-section {
-	border-radius: 8px;
+	border-radius: var(--workbench-widget-radius);
+	border-color: var(--stroke-tertiary);
+}
+html body .settings-dialog .settings-content :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), textarea, .select-trigger) {
+	border-radius: var(--workbench-control-radius);
 }
 html body .app-shell .settings-dialog .settings-tabs button {
 	min-height: 28px;
@@ -256,11 +270,23 @@ html body .app-shell .settings-dialog .settings-toggle input[type="checkbox"]:fo
 	outline: 1px solid var(--stroke-primary);
 	outline-offset: 2px;
 }
-html body .app-shell :is(.command-picker, .model-popover, .usage-popover-content, .cw-popover, .cw-flyout, .session-context-menu, .detail-context-menu, .quick-open) {
+/* Portals share the same surface as menus mounted inside the workspace. */
+html body :is(.command-picker, .model-popover, .usage-popover-content, .cw-popover, .cw-flyout, .session-context-menu, .detail-context-menu, .quick-open, .select-menu, .conversation-find-bar, .ui-tooltip) {
 	background: var(--surface-panel);
-	border-radius: 8px;
+	border-color: var(--stroke-secondary);
+	border-radius: var(--workbench-widget-radius);
 	backdrop-filter: none;
-	box-shadow: var(--popup-shadow);
+	box-shadow: var(--workbench-widget-shadow);
+}
+html body .ui-tooltip {
+	border-radius: var(--workbench-control-radius);
+}
+html body :is(.command-picker-option, .model-picker-option, .select-options [role="option"], .conversation-find-btn, .quick-open-results button) {
+	border-radius: var(--workbench-control-radius);
+}
+html body :is(.command-picker-option, .model-picker-option, .quick-open-results button)[aria-selected="true"],
+html body .select-options [data-highlighted="true"]:not(:disabled) {
+	background: var(--tint-hover);
 }
 .git-review .git-review-modes button {
 	border-radius: 6px;
@@ -278,7 +304,6 @@ html body .app-shell :is(.command-picker, .model-popover, .usage-popover-content
 
 @media (min-width: 601px) {
 	html body .git-review[open],
-	html body .quick-open,
 	html body .app-shell .settings-dialog.settings-dialog {
 		border-radius: 10px;
 	}
