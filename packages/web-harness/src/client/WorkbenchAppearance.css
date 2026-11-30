@@ -168,7 +168,7 @@ html body .chat-pane .composer .composer-input-row textarea {
 	line-height: 22px;
 }
 
-/* The default workbench themes use the active surface itself as the bottom border. */
+/* Keep the tab row quiet and distinguish the focused pane with an inset outline. */
 .right-panel .detail-toolbar {
 	background: var(--surface-panel);
 	border-bottom-color: var(--stroke-tertiary);
@@ -176,6 +176,14 @@ html body .chat-pane .composer .composer-input-row textarea {
 .right-panel .detail-tab[data-active="true"] {
 	background: var(--editor-surface);
 	box-shadow: none;
+}
+.right-panel .detail-tab[data-active="true"][data-focused="true"]::before {
+	content: "";
+	position: absolute;
+	inset: 3px;
+	border: 1px solid var(--stroke-secondary);
+	border-radius: 5px;
+	pointer-events: none;
 }
 .right-panel .detail-tab {
 	border-radius: 0;
@@ -190,6 +198,9 @@ html body .chat-pane .composer .composer-input-row textarea {
 .right-panel .detail-tab[data-active="true"][data-focused="true"] > [role="tab"] {
 	color: var(--on-surface);
 }
+.right-panel .detail-tab-dirty {
+	color: var(--on-surface-secondary);
+}
 .right-panel :is(.detail-tab-close, .detail-tab-new) {
 	border-radius: 4px;
 }
@@ -198,7 +209,7 @@ html body .chat-pane .composer .composer-input-row textarea {
 	color: var(--on-surface);
 }
 @media (hover: hover) and (pointer: fine) {
-	.right-panel .detail-tab:not([data-active="true"]):not(:hover, :focus-within) > .detail-tab-close {
+	.right-panel .detail-tab:not([data-active="true"][data-focused="true"]):not(:hover, :focus-within) > .detail-tab-close {
 		opacity: 0;
 	}
 }
