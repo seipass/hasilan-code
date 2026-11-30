@@ -1,4 +1,6 @@
 :root {
+	/* Conversation surface and quick-input dimensions from the 3.32.10 workbench. */
+	--conversation-surface-radius: 12px;
 	--workbench-widget-radius: 8px;
 	--workbench-control-radius: 6px;
 	--workbench-widget-shadow: 0 2px 8px #0003, 0 8px 24px #0002;
@@ -132,7 +134,7 @@ html body .chat-pane .composer .composer-input-row textarea {
 	padding: 8px 10px;
 	background: var(--surface-raised);
 	border-color: var(--stroke-secondary);
-	border-radius: 12px;
+	border-radius: var(--conversation-surface-radius);
 }
 .chat-pane .message {
 	margin-bottom: 16px;
@@ -157,7 +159,7 @@ html body .chat-pane .composer .composer-input-row textarea {
 }
 .chat-pane .tool-card[open] {
 	border-color: var(--stroke-secondary);
-	border-radius: 12px;
+	border-radius: var(--conversation-surface-radius);
 	background: var(--surface-raised);
 	box-shadow: none;
 }
@@ -166,31 +168,26 @@ html body .chat-pane .composer .composer-input-row textarea {
 	line-height: 22px;
 }
 
-/* Keep the active tab connected to the editor, with a small marker for keyboard focus. */
+/* The default workbench themes use the active surface itself as the bottom border. */
 .right-panel .detail-toolbar {
 	background: var(--surface-panel);
-	border-bottom-color: var(--border-panel);
+	border-bottom-color: var(--stroke-tertiary);
 }
 .right-panel .detail-tab[data-active="true"] {
 	background: var(--editor-surface);
 	box-shadow: none;
 }
-.right-panel .detail-tab[data-active="true"][data-focused="true"]::before {
-	content: "";
-	position: absolute;
-	inset: auto 0 0;
-	height: 1px;
-	background: var(--icon-secondary);
-	pointer-events: none;
-}
 .right-panel .detail-tab {
 	border-radius: 0;
-	border-right-color: var(--stroke-tertiary);
+	border-right-color: var(--stroke-secondary);
 }
 .right-panel .detail-tab:not([data-active="true"]):hover {
-	background: var(--tint-subtle);
+	background: var(--tint-hover);
 }
-.right-panel .detail-tab[data-active="true"] > [role="tab"] {
+.right-panel .detail-tab > [role="tab"] {
+	color: var(--text-secondary);
+}
+.right-panel .detail-tab[data-active="true"][data-focused="true"] > [role="tab"] {
 	color: var(--on-surface);
 }
 .right-panel :is(.detail-tab-close, .detail-tab-new) {
@@ -303,6 +300,9 @@ html body :is(.command-picker, .model-popover, .usage-popover-content, .cw-popov
 }
 html body .ui-tooltip {
 	border-radius: var(--workbench-control-radius);
+}
+html body .quick-open {
+	border-width: 0;
 }
 html body :is(.command-picker-option, .model-picker-option, .select-options [role="option"], .conversation-find-btn, .quick-open-results button) {
 	border-radius: var(--workbench-control-radius);

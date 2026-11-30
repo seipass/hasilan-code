@@ -2,7 +2,7 @@
 html body .composer {
 	padding: 10px 12px 8px;
 	border: 1px solid var(--composer-border, var(--border-subtle));
-	border-radius: 14px;
+	border-radius: var(--conversation-surface-radius, 12px);
 	box-shadow: var(--composer-shadow, none);
 	transition: none;
 	animation: none;
