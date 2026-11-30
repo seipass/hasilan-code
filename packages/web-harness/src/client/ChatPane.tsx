@@ -468,9 +468,9 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 				<div className="composer-footer">
 					<div className="composer-footer-left">
 						<Tooltip label="ファイルを添付" placement="top"><button type="button" className="composer-attach-button" aria-label={reading ? "添付を読み込み中" : "ファイルを添付"} disabled={sending || reading} onClick={() => fileInput.current?.click()}><Icon name="plus" size="control" /></button></Tooltip>
+						{modelControl}
 					</div>
 					<div className="composer-footer-right">
-						{modelControl}
 						{!canRouteWorkspace && <Presence show={hasContextLimit} collapse axis="width"><div className="composer-usage-slot"><ContextWindowPopover session={session} contextWindow={contextLimit} /></div></Presence>}
 						<div className="composer-delivery">
 							{busy && <Tooltip label="実行を停止" placement="top"><button className="stop-button" type="button" aria-label="実行を停止" onClick={onStop}><Icon name="stop" size="control" /></button></Tooltip>}

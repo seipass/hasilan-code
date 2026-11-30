@@ -54,7 +54,7 @@ html body .composer-footer-left {
 html body .composer-footer-right {
 	display: flex;
 	align-items: center;
-	gap: 4px;
+	gap: 6px;
 	min-width: 0;
 	margin-inline-start: auto;
 	flex: none;
@@ -90,6 +90,7 @@ html body .composer-footer .model-trigger:disabled {
 	cursor: default;
 }
 html body .composer-footer .model-trigger-name {
+	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
