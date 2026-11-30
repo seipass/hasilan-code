@@ -27,8 +27,13 @@
 .home-backdrop img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center top; animation: motion-label-enter 180ms ease; }
 .home-backdrop::after { content: ""; position: absolute; inset: 0; backdrop-filter: blur(56px); mask-image: linear-gradient(to bottom, transparent 32%, rgb(0 0 0 / 18%) 48%, rgb(0 0 0 / 65%) 68%, #000 87%); }
 
-.app-shell[data-home-background="true"] :is(.topbar-leading, .topbar .quiet-button, .composer-heading > *, .composer-caption .text-link, .composer-error, .home-card) {
+.app-shell[data-home-background="true"] :is(.topbar .quiet-button, .home-card) {
 	background: var(--surface-panel);
+}
+.app-shell[data-home-background="true"] :is(.topbar-leading, .topbar .page-title, .composer-caption .text-link, .composer-error) {
+	background: transparent;
+	backdrop-filter: none;
+	box-shadow: none;
 }
 .app-shell[data-home-background="true"] .composer::before {
 	background: var(--composer-surface);
@@ -38,17 +43,11 @@
 	color: var(--on-surface-muted);
 }
 .app-shell[data-home-background="true"] .composer-heading > * {
-	padding: 4px 8px;
-	border-radius: 7px;
 	color: var(--on-surface);
 	opacity: 1;
 }
 .app-shell[data-home-background="true"] .composer-workspace .select-trigger {
 	color: var(--on-surface);
-}
-.app-shell[data-home-background="true"] :is(.composer-caption .text-link, .composer-error) {
-	padding: 4px 8px;
-	border-radius: 6px;
 }
 .home-appearance > h3 { margin: 0 0 5px; }
 .home-appearance > p { color: var(--on-surface-secondary); }
@@ -64,7 +63,7 @@
 .home-background-preview > .home-backdrop { height: 94%; }
 .home-background-preview > .home-backdrop::after { backdrop-filter: blur(28px); }
 .home-background-preview-composer { position: absolute; width: 70%; left: 15%; top: 48%; }
-.home-background-preview-composer > span { display: table; margin: 0 3px 4px; padding: 2px 4px; border-radius: 4px; font-size: 10px; color: var(--on-surface); background: var(--surface-panel); }
+.home-background-preview-composer > span { display: block; margin: 0 3px 4px; font-size: 10px; color: var(--on-surface); }
 .home-background-preview-composer > i { display: block; height: 30px; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--composer-surface); box-shadow: 0 3px 13px #11111b40; }
 .home-background-name { overflow-wrap: anywhere; font-size: var(--text-xs); color: var(--on-surface-secondary); }
 .home-background-actions { display: flex; flex-wrap: wrap; gap: 8px; }
