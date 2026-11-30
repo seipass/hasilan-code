@@ -78,9 +78,8 @@ export const themePluginSchema = Type.Object(
 );
 export type ThemePlugin = Static<typeof themePluginSchema>;
 
-// Default dark palette adapted from 111-theme (https://github.com/ri0n-dev/111-theme, Copyright (c) 2025 Rion, MIT License).
 export const standardTheme: ThemePlugin = {
 	title: "標準",
-	dark: { background: "#111111", foreground: "#e2e2e2", accent: "#e2e2e2", contrast: 50 },
-	light: { background: "#f5f5f5", foreground: "#1a1a1a", accent: "#1a1a1a", contrast: 50 },
+	dark: { background: "#111111", foreground: "#f5f5f5", accent: "#f5f5f5", contrast: 50 },
+	light: { background: "#fcfcfc", foreground: "#1c1c1c", accent: "#1c1c1c", contrast: 50 },
 };

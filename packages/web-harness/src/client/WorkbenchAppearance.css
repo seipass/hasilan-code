@@ -18,6 +18,10 @@
 	background: var(--surface-hover);
 	color: var(--on-surface);
 }
+.sidebar .new-conversation[aria-current="page"] {
+	background: var(--surface-hover);
+	color: var(--on-surface);
+}
 .sidebar .history-search input {
 	border: 1px solid transparent;
 	background: transparent;
@@ -58,12 +62,22 @@
 }
 
 /* Keep the input distinct from the conversation without obscuring custom backgrounds. */
+.chat-pane .composer-identity {
+	color: var(--on-surface-muted);
+	font-weight: 500;
+}
+.chat-pane .composer-identity img {
+	width: 16px;
+	height: 16px;
+	filter: grayscale(1);
+}
 html body .chat-pane .composer {
-	border-color: var(--border);
-	border-radius: 11px;
+	border-color: var(--composer-border);
+	border-radius: 12px;
+	padding: 10px 10px 8px;
 }
 .app-shell:not([data-home-background="true"]) .composer::before {
-	background: var(--surface-panel);
+	background: var(--composer-surface);
 	backdrop-filter: none;
 }
 html body .composer:focus-within {
@@ -73,13 +87,23 @@ html body .composer:has(textarea:focus-visible) {
 	box-shadow: none;
 }
 html body .chat-pane .composer-footer {
-	padding-top: 8px;
+	padding-top: 6px;
+}
+html body .chat-pane .composer-footer-right {
+	flex: 0 1 auto;
 }
 html body .chat-pane .composer-footer .model-trigger {
 	color: var(--on-surface-secondary);
 }
 html body .chat-pane .composer-footer :is(.send-button, .stop-button) {
-	border-radius: 7px;
+	border-radius: 50%;
+}
+html body .chat-pane .composer-footer .composer-attach-button {
+	background: color-mix(in srgb, var(--on-surface) 10%, transparent);
+}
+html body .chat-pane .composer .composer-input-row textarea {
+	min-height: 48px;
+	line-height: max(22px, 1.5em);
 }
 .role-user .message-content {
 	background: var(--surface-panel);
@@ -103,8 +127,8 @@ html body .chat-pane .composer-footer :is(.send-button, .stop-button) {
 	border-bottom-color: var(--border-panel);
 }
 .right-panel .detail-tab[data-active="true"] {
-	background: var(--surface);
-	box-shadow: inset 0 -2px var(--primary);
+	background: var(--surface-raised);
+	box-shadow: none;
 }
 .right-panel .detail-tab {
 	border-right-color: var(--border-subtle);
@@ -144,6 +168,23 @@ html body .app-shell .settings-dialog .settings-layout .settings-tabs {
 html body .app-shell .settings-dialog .settings-tabs [aria-selected="true"] {
 	background: var(--surface-hover);
 }
+html body .app-shell .dialog-backdrop {
+	backdrop-filter: none;
+}
+html body .app-shell .settings-dialog.settings-dialog {
+	background: var(--surface-panel);
+	backdrop-filter: none;
+	box-shadow: var(--dialog-shadow);
+}
+html body .app-shell .settings-dialog .settings-section {
+	border-radius: 8px;
+}
+html body .app-shell :is(.command-picker, .model-popover, .usage-popover-content, .cw-popover, .cw-flyout, .session-context-menu, .detail-context-menu, .quick-open) {
+	background: var(--surface-panel);
+	border-radius: 8px;
+	backdrop-filter: none;
+	box-shadow: var(--popup-shadow);
+}
 .git-review .git-review-modes button {
 	border-radius: 6px;
 }
@@ -174,31 +215,16 @@ html body .app-shell .settings-dialog .settings-tabs [aria-selected="true"] {
 	html[data-desktop-platform] body .sidebar-toggle {
 		top: calc(6px + var(--desktop-titlebar-height));
 	}
-	html body .chat-pane .composer .composer-input-row textarea {
-		min-height: 24px;
-		line-height: max(22px, 1.5em);
-	}
 	html body .chat-pane.has-home-dashboard {
-		padding-top: clamp(44px, 10dvh, 96px);
+		padding-top: clamp(140px, 38dvh, 400px);
+	}
+	html body .app-shell .chat-pane.has-home-dashboard > .composer-area {
+		width: min(100%, 696px);
+	}
+	html body .app-shell .chat-pane.has-home-dashboard .home-dashboard {
+		margin-top: clamp(160px, 32dvh, 320px);
 	}
 }
 @media (min-width: 901px) and (max-width: 1100px) {
 	.app-shell { --sidebar-width: 230px; }
-}
-
-@container chat (min-width: 600px) {
-	html body .chat-pane .composer {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr) auto;
-		align-items: end;
-		gap: 4px 8px;
-		padding: 7px 8px 7px 12px;
-	}
-	.composer > :is(.composer-attachments, .browser-annotation-list) {
-		grid-column: 1 / -1;
-	}
-	html body .chat-pane .composer-footer {
-		padding-top: 0;
-		max-width: min(40cqw, 280px);
-	}
 }

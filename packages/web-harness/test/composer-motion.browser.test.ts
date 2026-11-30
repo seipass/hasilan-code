@@ -29,12 +29,12 @@ function Fixture() {
      </div>
      <div id="toolbar" className="composer-footer">
       <div className="composer-footer-left">
+       <button type="button" className="composer-attach-button">+</button>
+      </div>
+      <div className="composer-footer-right">
        <div className="model-control"><button type="button" className="composer-chip model-trigger">
         <span className="model-trigger-name">A model with a long name to truncate</span>
        </button></div>
-      </div>
-      <div className="composer-footer-right">
-       <button type="button" className="composer-attach-button">+</button>
        <div className="composer-usage-slot"><button type="button" className="cw-trigger">%</button></div>
        <div className="composer-delivery">
         <button type="button" className="stop-button">Stop</button>
@@ -122,9 +122,12 @@ createRoot(document.getElementById("root")).render(<Fixture />);
 		const wideToolbar = await page.locator("#toolbar").boundingBox();
 		const wideAttachment = await page.locator(".composer-attachments").boundingBox();
 		const wideComposer = await page.locator(".composer").boundingBox();
-		expect(wideInput!.x + wideInput!.width).toBeLessThanOrEqual(wideToolbar!.x);
+		expect(wideInput!.y + wideInput!.height).toBeLessThanOrEqual(wideToolbar!.y);
 		expect(wideAttachment!.y + wideAttachment!.height).toBeLessThanOrEqual(wideInput!.y);
 		expect(wideToolbar!.x + wideToolbar!.width).toBeLessThanOrEqual(wideComposer!.x + wideComposer!.width);
+		const attach = await page.locator(".composer-attach-button").boundingBox();
+		const model = await page.locator(".model-trigger").boundingBox();
+		expect(attach!.x + attach!.width).toBeLessThan(model!.x);
 		await page.locator(".chat-column").evaluate((element: HTMLElement) => {
 			element.style.width = "500px";
 		});
@@ -134,6 +137,15 @@ createRoot(document.getElementById("root")).render(<Fixture />);
 		expect(narrowAttachment!.y + narrowAttachment!.height).toBeLessThanOrEqual(narrowInput!.y);
 		expect(narrowInput!.y + narrowInput!.height).toBeLessThanOrEqual(narrowToolbar!.y);
 		expect(await input.evaluate((element) => document.activeElement === element)).toBe(true);
+		await page.locator(".chat-column").evaluate((element: HTMLElement) => {
+			element.style.width = "320px";
+		});
+		const compactComposer = await page.locator(".composer").boundingBox();
+		const compactAttach = await page.locator(".composer-attach-button").boundingBox();
+		const compactModel = await page.locator(".model-trigger").boundingBox();
+		const compactSend = await page.locator(".send-button").boundingBox();
+		expect(compactAttach!.x + compactAttach!.width).toBeLessThanOrEqual(compactModel!.x);
+		expect(compactSend!.x + compactSend!.width).toBeLessThanOrEqual(compactComposer!.x + compactComposer!.width);
 		await page.emulateMedia({ reducedMotion: "reduce" });
 		await input.fill("One\nTwo\nThree\nFour\nFive\nSix\nSeven\nEight\nNine");
 		expect(await input.evaluate((element) => element.getAnimations().length)).toBe(0);

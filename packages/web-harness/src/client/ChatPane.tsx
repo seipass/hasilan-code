@@ -8,7 +8,7 @@ import { api, errorMessage } from "./api.ts";
 import { Icon } from "./Icon.tsx";
 import { matchesAppKeybinding } from "./app-keybindings.ts";
 import type { BrowserAnnotation, BrowserAnnotationDelivery } from "./BrowserPane.tsx";
-import { CHAT_MAX_WIDTH, CHAT_MIN_WIDTH, clampChatWidth } from "./chat-width.ts";
+import { CHAT_DEFAULT_WIDTH, CHAT_MAX_WIDTH, CHAT_MIN_WIDTH, clampChatWidth } from "./chat-width.ts";
 import { CommandPicker } from "./CommandPicker.tsx";
 import { ComposerAttachments, useComposerAttachments } from "./ComposerAttachments.tsx";
 import { ComposerDock } from "./ComposerDock.tsx";
@@ -72,7 +72,7 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 	onRetry?: () => void;
 }) {
 	const [text, setText] = usePreferenceText(`pi-web-draft:${draftKey}`);
-	const [chatWidth, setChatWidth] = usePreferenceState("pi-web-chat-width", 744);
+	const [chatWidth, setChatWidth] = usePreferenceState("pi-web-chat-width", CHAT_DEFAULT_WIDTH);
 	const widthDrag = useRef<{ id: number; x: number; width: number } | undefined>(undefined);
 	const [sending, setSending] = useState(false);
 	const profile = usePluginProfile();
@@ -317,7 +317,7 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 			if (drag?.id !== event.pointerId) return;
 			// The column is centred, so both edges move: the handle tracks the pointer at 2x the width delta.
 			setChatWidth(clampWidth(drag.width + 2 * (drag.x - event.clientX)));
-		}} onPointerUp={(event) => { if (widthDrag.current?.id === event.pointerId) { widthDrag.current = undefined; event.currentTarget.releasePointerCapture(event.pointerId); } }} onLostPointerCapture={() => { widthDrag.current = undefined; }} onDoubleClick={() => setChatWidth(744)} onKeyDown={(event) => {
+		}} onPointerUp={(event) => { if (widthDrag.current?.id === event.pointerId) { widthDrag.current = undefined; event.currentTarget.releasePointerCapture(event.pointerId); } }} onLostPointerCapture={() => { widthDrag.current = undefined; }} onDoubleClick={() => setChatWidth(CHAT_DEFAULT_WIDTH)} onKeyDown={(event) => {
 			const step = event.shiftKey ? 96 : 32;
 			if (event.key === "Home") { event.preventDefault(); setChatWidth(clampWidth(CHAT_MIN_WIDTH)); return; }
 			if (event.key === "End") { event.preventDefault(); setChatWidth(clampWidth(Number.POSITIVE_INFINITY)); return; }
@@ -466,10 +466,10 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 				</div>
 				<div className="composer-footer">
 					<div className="composer-footer-left">
-						{modelControl}
+						<Tooltip label="ファイルを添付" placement="top"><button type="button" className="composer-attach-button" aria-label={reading ? "添付を読み込み中" : "ファイルを添付"} disabled={sending || reading} onClick={() => fileInput.current?.click()}><Icon name="plus" size="control" /></button></Tooltip>
 					</div>
 					<div className="composer-footer-right">
-						<Tooltip label="ファイルを添付" placement="top"><button type="button" className="composer-attach-button" aria-label={reading ? "添付を読み込み中" : "ファイルを添付"} disabled={sending || reading} onClick={() => fileInput.current?.click()}><Icon name="plus" size="control" /></button></Tooltip>
+						{modelControl}
 						{!canRouteWorkspace && <Presence show={hasContextLimit} collapse axis="width"><div className="composer-usage-slot"><ContextWindowPopover session={session} contextWindow={contextLimit} /></div></Presence>}
 						<div className="composer-delivery">
 							{busy && <Tooltip label="実行を停止" placement="top"><button className="stop-button" type="button" aria-label="実行を停止" onClick={onStop}><Icon name="stop" size="control" /></button></Tooltip>}

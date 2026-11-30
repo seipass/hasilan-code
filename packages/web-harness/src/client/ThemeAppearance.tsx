@@ -10,6 +10,7 @@ import "./ThemeAppearance.css";
 
 const KEY = "pi-web-appearance";
 const DEFAULT: Appearance = {
+	paletteVersion: 2,
 	mode: "dark",
 	dark: standardTheme.dark,
 	light: standardTheme.light,
@@ -26,7 +27,14 @@ function contrastText(hex: string): string {
 	return luminance > 0.62 ? "#111110" : "#ffffff";
 }
 function readAppearance(raw: string | null): Appearance {
-	try { const value: unknown = JSON.parse(raw ?? "null"); return Check(appearanceSchema, value) ? value as Appearance : DEFAULT; }
+	try {
+		const value: unknown = JSON.parse(raw ?? "null");
+		if (!Check(appearanceSchema, value)) return DEFAULT;
+		if (value.paletteVersion === 2) return value;
+		const previousDark = value.dark.background.toLowerCase() === "#111111" && value.dark.foreground.toLowerCase() === "#e2e2e2" && value.dark.accent.toLowerCase() === "#e2e2e2" && value.dark.contrast === 50;
+		const previousLight = value.light.background.toLowerCase() === "#f5f5f5" && value.light.foreground.toLowerCase() === "#1a1a1a" && value.light.accent.toLowerCase() === "#1a1a1a" && value.light.contrast === 50;
+		return { ...value, paletteVersion: 2, dark: previousDark ? standardTheme.dark : value.dark, light: previousLight ? standardTheme.light : value.light };
+	}
 	catch { return DEFAULT; }
 }
 
@@ -56,43 +64,43 @@ export function ApplicationTheme() {
 		const code = settings.codeTheme === "auto" ? variant : settings.codeTheme;
 		const mix = (color: string, percent: number, base = theme.background) => `color-mix(in srgb, ${color} ${percent}%, ${base})`;
 		const amount = 0.65 + theme.contrast / 100;
-		const isDefault111Dark =
+		const isDefaultDark =
 			variant === "dark" &&
 			theme.background.toLowerCase() === "#111111" &&
-			theme.foreground.toLowerCase() === "#e2e2e2" &&
-			theme.accent.toLowerCase() === "#e2e2e2" &&
+			theme.foreground.toLowerCase() === "#f5f5f5" &&
+			theme.accent.toLowerCase() === "#f5f5f5" &&
 			theme.contrast === 50;
-		// Exact dark palette, UI chrome, diff, and syntax tokens from ri0n-dev/111-theme (themes/111-theme.json, Copyright (c) 2025 Rion, MIT License).
+		const isDefaultLight = variant === "light" && theme.background.toLowerCase() === "#fcfcfc" && theme.foreground.toLowerCase() === "#1c1c1c" && theme.accent.toLowerCase() === "#1c1c1c" && theme.contrast === 50;
 		const colors: Record<string, string> = {
 			"--surface": theme.background,
-			"--surface-sunken": isDefault111Dark ? "#111111" : variant === "dark" ? mix("#000000", 35) : mix(theme.foreground, 4 * amount),
-			"--surface-panel": isDefault111Dark ? "#161616" : mix(theme.foreground, 2.5 * amount),
-			"--surface-raised": isDefault111Dark ? "#191919" : variant === "dark" ? mix(theme.foreground, 4 * amount) : mix("#ffffff", 82),
-			"--surface-hover": isDefault111Dark ? "#2a2d2e" : mix(theme.foreground, (variant === "dark" ? 8.5 : 7) * amount),
-			"--menu-hover": isDefault111Dark ? "#252525" : mix(theme.foreground, (variant === "dark" ? 7.5 : 6) * amount),
-			"--list-active-bg": isDefault111Dark ? "#191919" : variant === "dark" ? mix(theme.foreground, 5 * amount) : mix(theme.foreground, 8 * amount),
-			"--list-active-fg": isDefault111Dark ? "#ffffff" : theme.foreground,
-			"--list-inactive-bg": isDefault111Dark ? "#1f1f1f" : variant === "dark" ? mix(theme.foreground, 6 * amount) : mix(theme.foreground, 6 * amount),
-			"--list-inactive-fg": isDefault111Dark ? "#ececec" : theme.foreground,
-			"--list-hover-bg": isDefault111Dark ? "#2a2d2e" : mix(theme.foreground, (variant === "dark" ? 8.5 : 6) * amount),
-			"--list-hover-fg": isDefault111Dark ? "#d5d5d5" : theme.foreground,
-			"--input-surface": isDefault111Dark ? "#282828" : variant === "dark" ? mix(theme.foreground, 8 * amount) : "#ffffff",
-			"--input-filter-surface": isDefault111Dark ? "#262626" : variant === "dark" ? mix(theme.foreground, 7 * amount) : "#ffffff",
-			"--input-fg": isDefault111Dark ? "#dbdbdb" : theme.foreground,
-			"--input-placeholder": isDefault111Dark ? "#5e5e5e" : mix(theme.foreground, 45),
-			"--button-bg": isDefault111Dark ? "#434343" : mix(theme.foreground, 18 * amount),
-			"--button-fg": isDefault111Dark ? "#dbdbdb" : theme.foreground,
-			"--button-hover-bg": isDefault111Dark ? "#323232" : mix(theme.foreground, 13 * amount),
-			"--button-secondary-bg": isDefault111Dark ? "#2c2c2c" : mix(theme.foreground, 10 * amount),
-			"--button-secondary-fg": isDefault111Dark ? "#bcbcbc" : mix(theme.foreground, 82),
-			"--button-secondary-hover-bg": isDefault111Dark ? "#212121" : mix(theme.foreground, 7 * amount),
+			"--surface-sunken": isDefaultDark ? "#111111" : variant === "dark" ? mix("#000000", 35) : mix(theme.foreground, 4 * amount),
+			"--surface-panel": isDefaultDark ? "#141414" : isDefaultLight ? "#fcfcfc" : mix(theme.foreground, 2.5 * amount),
+			"--surface-raised": isDefaultDark ? "#191919" : isDefaultLight ? "#ffffff" : variant === "dark" ? mix(theme.foreground, 4 * amount) : mix("#ffffff", 82),
+			"--surface-hover": isDefaultDark ? "#252525" : mix(theme.foreground, (variant === "dark" ? 8.5 : 7) * amount),
+			"--menu-hover": isDefaultDark ? "#252525" : mix(theme.foreground, (variant === "dark" ? 7.5 : 6) * amount),
+			"--list-active-bg": isDefaultDark ? "#252525" : variant === "dark" ? mix(theme.foreground, 5 * amount) : mix(theme.foreground, 8 * amount),
+			"--list-active-fg": isDefaultDark ? "#ffffff" : theme.foreground,
+			"--list-inactive-bg": isDefaultDark ? "#1f1f1f" : variant === "dark" ? mix(theme.foreground, 6 * amount) : mix(theme.foreground, 6 * amount),
+			"--list-inactive-fg": isDefaultDark ? "#ececec" : theme.foreground,
+			"--list-hover-bg": isDefaultDark ? "#202020" : mix(theme.foreground, (variant === "dark" ? 8.5 : 6) * amount),
+			"--list-hover-fg": isDefaultDark ? "#f5f5f5" : theme.foreground,
+			"--input-surface": isDefaultDark ? "#191919" : variant === "dark" ? mix(theme.foreground, 8 * amount) : "#ffffff",
+			"--input-filter-surface": isDefaultDark ? "#191919" : variant === "dark" ? mix(theme.foreground, 7 * amount) : "#ffffff",
+			"--input-fg": isDefaultDark ? "#f5f5f5" : theme.foreground,
+			"--input-placeholder": isDefaultDark ? "#929292" : mix(theme.foreground, 45),
+			"--button-bg": isDefaultDark ? "#434343" : mix(theme.foreground, 18 * amount),
+			"--button-fg": isDefaultDark ? "#dbdbdb" : theme.foreground,
+			"--button-hover-bg": isDefaultDark ? "#323232" : mix(theme.foreground, 13 * amount),
+			"--button-secondary-bg": isDefaultDark ? "#2c2c2c" : mix(theme.foreground, 10 * amount),
+			"--button-secondary-fg": isDefaultDark ? "#bcbcbc" : mix(theme.foreground, 82),
+			"--button-secondary-hover-bg": isDefaultDark ? "#212121" : mix(theme.foreground, 7 * amount),
 			"--surface-inverse": theme.foreground,
 			"--on-surface": theme.foreground,
-			"--on-surface-strong": isDefault111Dark ? "#f5f5f5" : theme.foreground,
-			"--on-surface-sidebar": isDefault111Dark ? "#bebebe" : mix(theme.foreground, variant === "dark" ? 84 : 80),
-			"--on-surface-secondary": isDefault111Dark ? "#bababa" : mix(theme.foreground, variant === "dark" ? 80 : 76),
-			"--on-surface-muted": isDefault111Dark ? "#a7a7a7" : mix(theme.foreground, variant === "dark" ? 64 : 52),
-			"--on-surface-dim": isDefault111Dark ? "#5e5e5e" : mix(theme.foreground, 42),
+			"--on-surface-strong": isDefaultDark ? "#f5f5f5" : theme.foreground,
+			"--on-surface-sidebar": isDefaultDark ? "#bdbdbd" : mix(theme.foreground, variant === "dark" ? 84 : 80),
+			"--on-surface-secondary": isDefaultDark ? "#bdbdbd" : mix(theme.foreground, variant === "dark" ? 80 : 76),
+			"--on-surface-muted": isDefaultDark ? "#999999" : mix(theme.foreground, variant === "dark" ? 64 : 52),
+			"--on-surface-dim": isDefaultDark ? "#5e5e5e" : mix(theme.foreground, 42),
 			"--on-surface-inverse": theme.background,
 			"--text-primary": theme.foreground,
 			"--text-secondary": `color-mix(in srgb, ${theme.foreground} ${variant === "dark" ? 76 : 74}%, transparent)`,
@@ -108,71 +116,71 @@ export function ApplicationTheme() {
 			"--stroke-quaternary": `color-mix(in srgb, ${theme.foreground} 4%, transparent)`,
 			"--tint-hover": `color-mix(in srgb, ${theme.foreground} 8%, transparent)`,
 			"--tint-subtle": `color-mix(in srgb, ${theme.foreground} 5%, transparent)`,
-			"--titlebar-fg": isDefault111Dark ? "#d9d9d9" : mix(theme.foreground, 84),
-			"--sidebar-header-fg": isDefault111Dark ? "#d7d7d7" : mix(theme.foreground, 76),
-			"--tab-inactive-fg": isDefault111Dark ? "#e2e2e276" : mix(theme.foreground, 52),
-			"--link-fg": isDefault111Dark ? "#e6e6e6" : variant === "dark" ? theme.foreground : "#1a1a1a",
+			"--titlebar-fg": isDefaultDark ? "#d9d9d9" : mix(theme.foreground, 84),
+			"--sidebar-header-fg": isDefaultDark ? "#d7d7d7" : mix(theme.foreground, 76),
+			"--tab-inactive-fg": isDefaultDark ? "#e2e2e276" : mix(theme.foreground, 52),
+			"--link-fg": isDefaultDark ? "#8fbfff" : isDefaultLight ? "#085ab2" : variant === "dark" ? theme.foreground : "#1a1a1a",
 			"--link-hover-fg": variant === "dark" ? "#ffffff" : "#000000",
 			"--primary": theme.accent,
 			"--primary-hover": mix(theme.accent, 82, variant === "dark" ? "#ffffff" : "#000000"),
-			"--primary-container": isDefault111Dark ? "#2c2c2c" : mix(theme.accent, variant === "dark" ? 16 : 12),
+			"--primary-container": isDefaultDark ? "#2c2c2c" : mix(theme.accent, variant === "dark" ? 16 : 12),
 			"--on-primary": contrastText(theme.accent),
 			"--on-primary-container": theme.foreground,
-			"--secondary": variant === "dark" ? "#75beff" : "#2472c8",
+			"--secondary": isDefaultDark ? "#8fbfff" : isDefaultLight ? "#085ab2" : variant === "dark" ? "#75beff" : "#2472c8",
 			"--secondary-hover": variant === "dark" ? "#9ad0ff" : "#1b5ca6",
-			"--secondary-container": isDefault111Dark ? "#263c4f" : mix(variant === "dark" ? "#75beff" : "#2472c8", variant === "dark" ? 16 : 12),
+			"--secondary-container": isDefaultDark ? "#263c4f" : mix(variant === "dark" ? "#75beff" : "#2472c8", variant === "dark" ? 16 : 12),
 			"--on-secondary-container": theme.foreground,
-			"--success": variant === "dark" ? "#73c991" : "#0d8a55",
-			"--warning": variant === "dark" ? "#cca700" : "#9a7700",
-			"--danger": variant === "dark" ? "#f48771" : "#c73a34",
-			"--success-container": isDefault111Dark ? "#27403b" : mix(variant === "dark" ? "#73c991" : "#0d8a55", variant === "dark" ? 15 : 11),
-			"--warning-container": isDefault111Dark ? "#3b3000" : mix(variant === "dark" ? "#cca700" : "#9a7700", variant === "dark" ? 15 : 12),
-			"--danger-container": isDefault111Dark ? "#452721" : mix(variant === "dark" ? "#f48771" : "#c73a34", variant === "dark" ? 15 : 11),
+			"--success": isDefaultDark ? "#73d697" : isDefaultLight ? "#00723e" : variant === "dark" ? "#73c991" : "#0d8a55",
+			"--warning": isDefaultDark ? "#f69f16" : isDefaultLight ? "#aa6300" : variant === "dark" ? "#cca700" : "#9a7700",
+			"--danger": isDefaultDark ? "#ff7f7a" : isDefaultLight ? "#ad1f2a" : variant === "dark" ? "#f48771" : "#c73a34",
+			"--success-container": isDefaultDark ? "#27403b" : mix(variant === "dark" ? "#73c991" : "#0d8a55", variant === "dark" ? 15 : 11),
+			"--warning-container": isDefaultDark ? "#3b3000" : mix(variant === "dark" ? "#cca700" : "#9a7700", variant === "dark" ? 15 : 12),
+			"--danger-container": isDefaultDark ? "#452721" : mix(variant === "dark" ? "#f48771" : "#c73a34", variant === "dark" ? 15 : 11),
 			"--on-success-container": variant === "dark" ? "#73c991" : "#0d8a55",
 			"--on-warning-container": variant === "dark" ? "#cca700" : "#9a7700",
 			"--on-danger-container": variant === "dark" ? "#f48771" : "#c73a34",
-			"--border-sidebar": isDefault111Dark ? "#ffffff00" : mix(theme.foreground, 7 * amount),
-			"--border-topbar": isDefault111Dark ? "#00000000" : mix(theme.foreground, 7 * amount),
-			"--border-panel": isDefault111Dark ? "#2a2a2a" : mix(theme.foreground, 11 * amount),
-			"--border-tab": isDefault111Dark ? "#212121" : mix(theme.foreground, 8 * amount),
-			"--border-tabs-bar": isDefault111Dark ? "#191919" : mix(theme.foreground, 8 * amount),
-			"--border-group": isDefault111Dark ? "#363636" : mix(theme.foreground, 14 * amount),
-			"--border-subtle": isDefault111Dark ? "#212121" : mix(theme.foreground, 7 * amount),
-			"--border": isDefault111Dark ? "#2c2c2c" : mix(theme.foreground, 12 * amount),
-			"--border-strong": isDefault111Dark ? "#3f3f3f" : mix(theme.foreground, 20 * amount),
-			"--menu-separator": isDefault111Dark ? "#bababa14" : mix(theme.foreground, 10 * amount),
-			"--tree-indent-guide": isDefault111Dark ? "#8c8c8c" : mix(theme.foreground, 28),
-			"--badge-bg": isDefault111Dark ? "#a7a7a730" : mix(theme.foreground, 10),
-			"--badge-fg": isDefault111Dark ? "#e0e0e0" : theme.foreground,
-			"--selection-fill": isDefault111Dark ? "#1f1f1f" : `color-mix(in srgb, ${theme.foreground} ${variant === "dark" ? 11 : 8}%, transparent)`,
-			"--text-selection-bg": isDefault111Dark ? "#3a3a3a" : `color-mix(in srgb, ${theme.accent} 22%, transparent)`,
-			"--text-selection-fg": isDefault111Dark ? "#ffffff" : theme.foreground,
-			"--focus-ring": isDefault111Dark ? "#ffffff28" : `color-mix(in srgb, ${theme.foreground} ${variant === "dark" ? 30 : 30}%, transparent)`,
-			"--scroll-thumb": isDefault111Dark ? "#47474766" : mix(theme.foreground, 22),
-			"--scroll-thumb-hover": isDefault111Dark ? "#47474787" : mix(theme.foreground, 32),
-			"--scroll-thumb-active": isDefault111Dark ? "#4747479d" : mix(theme.foreground, 42),
-			"--diff-add-bg": variant === "dark" ? "#9bb95533" : "#dcfce7",
-			"--diff-add-fg": variant === "dark" ? "#98c379" : "#166534",
-			"--diff-remove-bg": variant === "dark" ? "#ff000033" : "#fee2e2",
-			"--diff-remove-fg": variant === "dark" ? "#e06c75" : "#991b1b",
-			"--diff-hunk-fg": variant === "dark" ? "#61afef" : "#1d4ed8",
-			"--diff-border": isDefault111Dark ? "#444444" : mix(theme.foreground, 16 * amount),
-			"--git-added": variant === "dark" ? "#81b88b" : "#15803d",
-			"--git-modified": variant === "dark" ? "#e2c08d" : "#b45309",
-			"--git-deleted": variant === "dark" ? "#c74e39" : "#b91c1c",
-			"--git-ignored": variant === "dark" ? "#8c8c8c" : "#737373",
+			"--border-sidebar": isDefaultDark ? "#ffffff00" : mix(theme.foreground, 7 * amount),
+			"--border-topbar": isDefaultDark ? "#00000000" : mix(theme.foreground, 7 * amount),
+			"--border-panel": isDefaultDark ? "#252525" : mix(theme.foreground, 11 * amount),
+			"--border-tab": isDefaultDark ? "#212121" : mix(theme.foreground, 8 * amount),
+			"--border-tabs-bar": isDefaultDark ? "#191919" : mix(theme.foreground, 8 * amount),
+			"--border-group": isDefaultDark ? "#363636" : mix(theme.foreground, 14 * amount),
+			"--border-subtle": isDefaultDark ? "#212121" : mix(theme.foreground, 7 * amount),
+			"--border": isDefaultDark ? "#2c2c2c" : mix(theme.foreground, 12 * amount),
+			"--border-strong": isDefaultDark ? "#3f3f3f" : mix(theme.foreground, 20 * amount),
+			"--menu-separator": isDefaultDark ? "#bababa14" : mix(theme.foreground, 10 * amount),
+			"--tree-indent-guide": isDefaultDark ? "#8c8c8c" : mix(theme.foreground, 28),
+			"--badge-bg": isDefaultDark ? "#a7a7a730" : mix(theme.foreground, 10),
+			"--badge-fg": isDefaultDark ? "#e0e0e0" : theme.foreground,
+			"--selection-fill": isDefaultDark ? "#1f1f1f" : `color-mix(in srgb, ${theme.foreground} ${variant === "dark" ? 11 : 8}%, transparent)`,
+			"--text-selection-bg": isDefaultDark ? "#3a3a3a" : `color-mix(in srgb, ${theme.accent} 22%, transparent)`,
+			"--text-selection-fg": isDefaultDark ? "#ffffff" : theme.foreground,
+			"--focus-ring": isDefaultDark ? "#ffffff28" : `color-mix(in srgb, ${theme.foreground} ${variant === "dark" ? 30 : 30}%, transparent)`,
+			"--scroll-thumb": isDefaultDark ? "#47474766" : mix(theme.foreground, 22),
+			"--scroll-thumb-hover": isDefaultDark ? "#47474787" : mix(theme.foreground, 32),
+			"--scroll-thumb-active": isDefaultDark ? "#4747479d" : mix(theme.foreground, 42),
+			"--diff-add-bg": isDefaultDark || isDefaultLight ? "#14c16f24" : variant === "dark" ? "#9bb95533" : "#dcfce7",
+			"--diff-add-fg": isDefaultDark ? "#73d697" : isDefaultLight ? "#00723e" : variant === "dark" ? "#98c379" : "#166534",
+			"--diff-remove-bg": isDefaultDark ? "#fe324138" : isDefaultLight ? "#fb2b3e38" : variant === "dark" ? "#ff000033" : "#fee2e2",
+			"--diff-remove-fg": isDefaultDark ? "#ff7f7a" : isDefaultLight ? "#ad1f2a" : variant === "dark" ? "#e06c75" : "#991b1b",
+			"--diff-hunk-fg": isDefaultDark ? "#8fbfff" : isDefaultLight ? "#085ab2" : variant === "dark" ? "#61afef" : "#1d4ed8",
+			"--diff-border": isDefaultDark ? "#444444" : mix(theme.foreground, 16 * amount),
+			"--git-added": isDefaultDark ? "#73d697" : isDefaultLight ? "#00723e" : variant === "dark" ? "#81b88b" : "#15803d",
+			"--git-modified": isDefaultDark ? "#f69f16" : isDefaultLight ? "#aa6300" : variant === "dark" ? "#e2c08d" : "#b45309",
+			"--git-deleted": isDefaultDark ? "#ff7f7a" : isDefaultLight ? "#ad1f2a" : variant === "dark" ? "#c74e39" : "#b91c1c",
+			"--git-ignored": isDefaultDark ? "#999999" : isDefaultLight ? "#777777" : variant === "dark" ? "#8c8c8c" : "#737373",
 			"--glass-surface": variant === "dark" ? "color-mix(in srgb, var(--surface-raised) 86%, transparent)" : "color-mix(in srgb, #ffffff 80%, var(--surface))",
 			"--glass-panel": variant === "dark" ? "color-mix(in srgb, var(--surface-panel) 90%, transparent)" : "color-mix(in srgb, var(--surface-panel) 84%, transparent)",
-			"--glass-popup": isDefault111Dark ? "color-mix(in srgb, #191919 94%, transparent)" : variant === "dark" ? "color-mix(in srgb, var(--surface-raised) 92%, transparent)" : "color-mix(in srgb, #ffffff 90%, var(--surface))",
+			"--glass-popup": isDefaultDark ? "color-mix(in srgb, #191919 94%, transparent)" : variant === "dark" ? "color-mix(in srgb, var(--surface-raised) 92%, transparent)" : "color-mix(in srgb, #ffffff 90%, var(--surface))",
 			"--glass-card": variant === "dark" ? "color-mix(in srgb, var(--surface-panel) 84%, transparent)" : "color-mix(in srgb, #ffffff 84%, var(--surface))",
 			"--glass-pill": variant === "dark" ? "color-mix(in srgb, var(--surface-hover) 72%, transparent)" : "color-mix(in srgb, #ffffff 74%, var(--surface-hover))",
 			"--glass-rim": variant === "dark" ? "rgba(255, 255, 255, 0.06)" : "rgba(255, 255, 255, 0.9)",
 			"--glass-rim-soft": variant === "dark" ? "rgba(255, 255, 255, 0.04)" : "rgba(255, 255, 255, 0.68)",
-			"--glass-shadow": isDefault111Dark ? "0 10px 28px -8px #00000085" : variant === "dark" ? "0 12px 32px -12px rgba(0, 0, 0, 0.7)" : "0 10px 28px -12px rgba(20, 20, 18, 0.14)",
-			"--glass-shadow-sm": isDefault111Dark ? "0 4px 14px -6px #0000005c" : variant === "dark" ? "0 4px 14px -6px rgba(0, 0, 0, 0.52)" : "0 2px 10px -4px rgba(20, 20, 18, 0.09)",
-			"--glass-dialog-shadow": isDefault111Dark ? "0 20px 60px -14px #000000a6" : variant === "dark" ? "0 24px 70px -16px rgba(0, 0, 0, 0.82)" : "0 22px 58px -18px rgba(20, 20, 18, 0.22)",
-			"--composer-surface": isDefault111Dark ? "#161616" : variant === "dark" ? mix(theme.foreground, 2.2 * amount) : mix("#ffffff", 45, theme.background),
-			"--composer-border": isDefault111Dark ? "#2a2a2a" : mix(theme.foreground, 10 * amount),
+			"--glass-shadow": isDefaultDark ? "0 10px 28px -8px #00000085" : variant === "dark" ? "0 12px 32px -12px rgba(0, 0, 0, 0.7)" : "0 10px 28px -12px rgba(20, 20, 18, 0.14)",
+			"--glass-shadow-sm": isDefaultDark ? "0 4px 14px -6px #0000005c" : variant === "dark" ? "0 4px 14px -6px rgba(0, 0, 0, 0.52)" : "0 2px 10px -4px rgba(20, 20, 18, 0.09)",
+			"--glass-dialog-shadow": isDefaultDark ? "0 20px 60px -14px #000000a6" : variant === "dark" ? "0 24px 70px -16px rgba(0, 0, 0, 0.82)" : "0 22px 58px -18px rgba(20, 20, 18, 0.22)",
+			"--composer-surface": isDefaultDark ? "#1f1f1f" : isDefaultLight ? "#ffffff" : variant === "dark" ? mix(theme.foreground, 4 * amount) : mix("#ffffff", 45, theme.background),
+			"--composer-border": isDefaultDark ? "#303030" : mix(theme.foreground, 10 * amount),
 			"--composer-shadow": "none",
 			"--dialog-scrim": variant === "dark" ? "rgba(0, 0, 0, 0.58)" : "rgba(20, 20, 18, 0.34)",
 			"--font-content": formatFontStack(settings.contentFont, "inherit"),
@@ -184,25 +192,29 @@ export function ApplicationTheme() {
 			"--text-lg": `${settings.uiSize + 2}px`, "--text-xl": `${settings.uiSize + 4}px`,
 			"--text-2xl": `${settings.uiSize + 6}px`, "--text-3xl": `${settings.uiSize + 9}px`,
 			"--text-4xl": `${settings.uiSize + 15}px`,
-			"--editor-surface": settings.codeTheme === "auto" ? "var(--surface)" : code === "dark" ? "#111111" : "#f5f5f5",
-			"--editor-gutter": settings.codeTheme === "auto" ? (variant === "dark" ? "var(--surface-raised)" : "var(--surface-panel)") : code === "dark" ? "#191919" : "#ebebeb",
-			"--editor-line-number": code === "dark" ? "#a3a3a3" : "#737373",
-			"--editor-line-number-active": code === "dark" ? "#bdbdbd" : "#1a1a1a",
-			"--editor-line-highlight": code === "dark" ? "#ffffff0a" : "#00000008",
+			"--editor-surface": isDefaultDark || isDefaultLight ? code === "dark" ? "#191919" : "#ffffff" : settings.codeTheme === "auto" ? "var(--surface)" : code === "dark" ? "#111111" : "#f5f5f5",
+			"--editor-gutter": isDefaultDark || isDefaultLight ? code === "dark" ? "#191919" : "#ffffff" : settings.codeTheme === "auto" ? (variant === "dark" ? "var(--surface-raised)" : "var(--surface-panel)") : code === "dark" ? "#191919" : "#ebebeb",
+			"--editor-line-number": isDefaultDark || isDefaultLight ? code === "dark" ? "#777777" : "#818181" : code === "dark" ? "#a3a3a3" : "#737373",
+			"--editor-line-number-active": isDefaultDark || isDefaultLight ? code === "dark" ? "#bdbdbd" : "#626262" : code === "dark" ? "#bdbdbd" : "#1a1a1a",
+			"--editor-line-highlight": isDefaultDark || isDefaultLight ? code === "dark" ? "#2a2a2a" : "#ededed" : code === "dark" ? "#ffffff0a" : "#00000008",
 			"--editor-line-highlight-border": code === "dark" ? "#282828" : "#e5e5e5",
-			"--editor-cursor": code === "dark" ? "#8e8e8e" : "#1a1a1a",
+			"--editor-cursor": isDefaultDark || isDefaultLight ? code === "dark" ? "#f5f5f5" : "#1c1c1c" : code === "dark" ? "#8e8e8e" : "#1a1a1a",
 			"--editor-suggest-bg": code === "dark" ? "#252526" : "#ffffff",
 			"--editor-suggest-border": code === "dark" ? "#454545" : "#d4d4d4",
 			"--editor-suggest-fg": code === "dark" ? "#d4d4d4" : "#1a1a1a",
 			"--editor-suggest-selected": code === "dark" ? "#062f4a" : "#e5e5e5",
-			"--terminal-fg": code === "dark" ? "#cccccc" : "#1a1a1a",
+			"--terminal-fg": isDefaultDark || isDefaultLight ? code === "dark" ? "#f5f5f5" : "#1c1c1c" : code === "dark" ? "#cccccc" : "#1a1a1a",
 			"--terminal-cursor": code === "dark" ? "#e6e6e6" : "#1a1a1a",
 			"--code-surface": settings.codeTheme === "auto" ? "var(--surface-panel)" : code === "dark" ? "#161616" : "#efefef",
 			"--code-text": settings.codeTheme === "auto" ? "var(--on-surface-secondary)" : code === "dark" ? "#bababa" : "#242424",
 		};
-		const syntax = code === "dark"
-			? ["#686868", "#c678dd", "#98c379", "#d19a66", "#61afef", "#e5c07b", "#56b6c2", "#e06c75", "#bababa", "#f44747"]
-			: ["#7a7a7a", "#a626a4", "#50a14f", "#986801", "#4078f2", "#c18401", "#0184bc", "#e45649", "#383a42", "#c73a34"];
+		const syntax = isDefaultDark || isDefaultLight
+			? code === "dark"
+				? ["#999999", "#ff9690", "#ad90ff", "#ffaccb", "#ff8750", "#accfff", "#accfff", "#73d697", "#bdbdbd", "#ff9690"]
+				: ["#777777", "#8e1921", "#7547d0", "#9f3265", "#c14c00", "#054991", "#054991", "#00723e", "#626262", "#8e1921"]
+			: code === "dark"
+				? ["#686868", "#c678dd", "#98c379", "#d19a66", "#61afef", "#e5c07b", "#56b6c2", "#e06c75", "#bababa", "#f44747"]
+				: ["#7a7a7a", "#a626a4", "#50a14f", "#986801", "#4078f2", "#c18401", "#0184bc", "#e45649", "#383a42", "#c73a34"];
 		["comment", "keyword", "string", "number", "function", "type", "property", "meta", "punctuation", "invalid"].forEach((name, i) => { colors[`--syntax-${name}`] = syntax[i]; });
 		for (const [name, value] of Object.entries(colors)) root.style.setProperty(name, value);
 		root.style.colorScheme = variant;

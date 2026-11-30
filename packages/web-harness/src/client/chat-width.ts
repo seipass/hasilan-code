@@ -1,5 +1,6 @@
 export const CHAT_MIN_WIDTH = 320;
 export const CHAT_MAX_WIDTH = 3000;
+export const CHAT_DEFAULT_WIDTH = 640;
 /** Horizontal room kept around the column so its drag handle never sits under the window edge. */
 export const CHAT_GUTTER = 56;
 
