@@ -82,12 +82,12 @@ export function ApplicationTheme() {
 			"--list-active-fg": isDefaultDark ? "#ffffff" : theme.foreground,
 			"--list-inactive-bg": isDefaultDark ? "#1f1f1f" : variant === "dark" ? mix(theme.foreground, 6 * amount) : mix(theme.foreground, 6 * amount),
 			"--list-inactive-fg": isDefaultDark ? "#ececec" : theme.foreground,
-			"--list-hover-bg": isDefaultDark ? "#202020" : mix(theme.foreground, (variant === "dark" ? 8.5 : 6) * amount),
+			"--list-hover-bg": isDefaultDark ? "#252525" : mix(theme.foreground, (variant === "dark" ? 8.5 : 6) * amount),
 			"--list-hover-fg": isDefaultDark ? "#f5f5f5" : theme.foreground,
 			"--input-surface": isDefaultDark ? "#191919" : variant === "dark" ? mix(theme.foreground, 8 * amount) : "#ffffff",
 			"--input-filter-surface": isDefaultDark ? "#191919" : variant === "dark" ? mix(theme.foreground, 7 * amount) : "#ffffff",
 			"--input-fg": isDefaultDark ? "#f5f5f5" : theme.foreground,
-			"--input-placeholder": isDefaultDark ? "#929292" : mix(theme.foreground, 45),
+			"--input-placeholder": `color-mix(in srgb, ${theme.foreground} 36%, transparent)`,
 			"--button-bg": isDefaultDark ? "#434343" : mix(theme.foreground, 18 * amount),
 			"--button-fg": isDefaultDark ? "#dbdbdb" : theme.foreground,
 			"--button-hover-bg": isDefaultDark ? "#323232" : mix(theme.foreground, 13 * amount),
@@ -125,6 +125,8 @@ export function ApplicationTheme() {
 			"--primary-hover": mix(theme.accent, 82, variant === "dark" ? "#ffffff" : "#000000"),
 			"--primary-container": isDefaultDark ? "#2c2c2c" : mix(theme.accent, variant === "dark" ? 16 : 12),
 			"--on-primary": contrastText(theme.accent),
+			"--checkbox-accent": isDefaultDark ? "#1372da" : isDefaultLight ? "#1680f3" : theme.accent,
+			"--on-checkbox-accent": isDefaultDark || isDefaultLight ? "#ffffff" : contrastText(theme.accent),
 			"--on-primary-container": theme.foreground,
 			"--secondary": isDefaultDark ? "#8fbfff" : isDefaultLight ? "#085ab2" : variant === "dark" ? "#75beff" : "#2472c8",
 			"--secondary-hover": variant === "dark" ? "#9ad0ff" : "#1b5ca6",
@@ -152,7 +154,7 @@ export function ApplicationTheme() {
 			"--tree-indent-guide": isDefaultDark ? "#8c8c8c" : mix(theme.foreground, 28),
 			"--badge-bg": isDefaultDark ? "#a7a7a730" : mix(theme.foreground, 10),
 			"--badge-fg": isDefaultDark ? "#e0e0e0" : theme.foreground,
-			"--selection-fill": isDefaultDark ? "#1f1f1f" : `color-mix(in srgb, ${theme.foreground} ${variant === "dark" ? 11 : 8}%, transparent)`,
+			"--selection-fill": isDefaultDark ? "#252525" : `color-mix(in srgb, ${theme.foreground} ${variant === "dark" ? 11 : 8}%, transparent)`,
 			"--text-selection-bg": isDefaultDark ? "#3a3a3a" : `color-mix(in srgb, ${theme.accent} 22%, transparent)`,
 			"--text-selection-fg": isDefaultDark ? "#ffffff" : theme.foreground,
 			"--focus-ring": isDefaultDark ? "#ffffff28" : `color-mix(in srgb, ${theme.foreground} ${variant === "dark" ? 30 : 30}%, transparent)`,
@@ -179,8 +181,8 @@ export function ApplicationTheme() {
 			"--glass-shadow": isDefaultDark ? "0 10px 28px -8px #00000085" : variant === "dark" ? "0 12px 32px -12px rgba(0, 0, 0, 0.7)" : "0 10px 28px -12px rgba(20, 20, 18, 0.14)",
 			"--glass-shadow-sm": isDefaultDark ? "0 4px 14px -6px #0000005c" : variant === "dark" ? "0 4px 14px -6px rgba(0, 0, 0, 0.52)" : "0 2px 10px -4px rgba(20, 20, 18, 0.09)",
 			"--glass-dialog-shadow": isDefaultDark ? "0 20px 60px -14px #000000a6" : variant === "dark" ? "0 24px 70px -16px rgba(0, 0, 0, 0.82)" : "0 22px 58px -18px rgba(20, 20, 18, 0.22)",
-			"--composer-surface": isDefaultDark ? "#1f1f1f" : isDefaultLight ? "#ffffff" : variant === "dark" ? mix(theme.foreground, 4 * amount) : mix("#ffffff", 45, theme.background),
-			"--composer-border": isDefaultDark ? "#303030" : mix(theme.foreground, 10 * amount),
+			"--composer-surface": isDefaultDark ? "#191919" : isDefaultLight ? "#ffffff" : variant === "dark" ? mix(theme.foreground, 4 * amount) : mix("#ffffff", 45, theme.background),
+			"--composer-border": `color-mix(in srgb, ${theme.foreground} 12%, transparent)`,
 			"--composer-shadow": "none",
 			"--dialog-scrim": variant === "dark" ? "rgba(0, 0, 0, 0.58)" : "rgba(20, 20, 18, 0.34)",
 			"--font-content": formatFontStack(settings.contentFont, "inherit"),
@@ -194,7 +196,7 @@ export function ApplicationTheme() {
 			"--text-4xl": `${settings.uiSize + 15}px`,
 			"--editor-surface": isDefaultDark || isDefaultLight ? code === "dark" ? "#191919" : "#ffffff" : settings.codeTheme === "auto" ? "var(--surface)" : code === "dark" ? "#111111" : "#f5f5f5",
 			"--editor-gutter": isDefaultDark || isDefaultLight ? code === "dark" ? "#191919" : "#ffffff" : settings.codeTheme === "auto" ? (variant === "dark" ? "var(--surface-raised)" : "var(--surface-panel)") : code === "dark" ? "#191919" : "#ebebeb",
-			"--editor-line-number": isDefaultDark || isDefaultLight ? code === "dark" ? "#777777" : "#818181" : code === "dark" ? "#a3a3a3" : "#737373",
+			"--editor-line-number": isDefaultDark || isDefaultLight ? code === "dark" ? "#f5f5f55c" : "#1c1c1c5c" : code === "dark" ? "#a3a3a3" : "#737373",
 			"--editor-line-number-active": isDefaultDark || isDefaultLight ? code === "dark" ? "#bdbdbd" : "#626262" : code === "dark" ? "#bdbdbd" : "#1a1a1a",
 			"--editor-line-highlight": isDefaultDark || isDefaultLight ? code === "dark" ? "#2a2a2a" : "#ededed" : code === "dark" ? "#ffffff0a" : "#00000008",
 			"--editor-line-highlight-border": code === "dark" ? "#282828" : "#e5e5e5",
@@ -211,7 +213,7 @@ export function ApplicationTheme() {
 		const syntax = isDefaultDark || isDefaultLight
 			? code === "dark"
 				? ["#999999", "#ff9690", "#ad90ff", "#ffaccb", "#ff8750", "#accfff", "#accfff", "#73d697", "#bdbdbd", "#ff9690"]
-				: ["#777777", "#8e1921", "#7547d0", "#9f3265", "#c14c00", "#054991", "#054991", "#00723e", "#626262", "#8e1921"]
+				: ["#777777", "#8e1921", "#7547d0", "#881551", "#c14c00", "#054991", "#054991", "#00723e", "#626262", "#8e1921"]
 			: code === "dark"
 				? ["#686868", "#c678dd", "#98c379", "#d19a66", "#61afef", "#e5c07b", "#56b6c2", "#e06c75", "#bababa", "#f44747"]
 				: ["#7a7a7a", "#a626a4", "#50a14f", "#986801", "#4078f2", "#c18401", "#0184bc", "#e45649", "#383a42", "#c73a34"];

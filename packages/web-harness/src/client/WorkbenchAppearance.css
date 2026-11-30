@@ -32,6 +32,9 @@
 }
 .sidebar .history-heading {
 	color: var(--on-surface-muted);
+	font-size: var(--text-2xs);
+	font-weight: 400;
+	line-height: 14px;
 }
 .sidebar .workspace-accordion > summary {
 	border-radius: 6px;
@@ -71,10 +74,27 @@
 	height: 16px;
 	filter: grayscale(1);
 }
+.chat-pane .composer-workspace .select-trigger {
+	width: auto;
+	min-height: 26px;
+	padding: 4px 6px;
+	gap: 4px;
+	border-color: transparent;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--on-surface-muted);
+	font-size: var(--text-xs);
+	line-height: 16px;
+}
+.chat-pane .composer-workspace .select-trigger:hover,
+.chat-pane .composer-workspace .select-trigger[aria-expanded="true"] {
+	background: var(--surface-hover);
+	color: var(--on-surface);
+}
 html body .chat-pane .composer {
 	border-color: var(--composer-border);
 	border-radius: 12px;
-	padding: 10px 10px 8px;
+	padding: 8px 10px 6px;
 }
 .app-shell:not([data-home-background="true"]) .composer::before {
 	background: var(--composer-surface);
@@ -99,16 +119,29 @@ html body .chat-pane .composer-footer :is(.send-button, .stop-button) {
 	border-radius: 50%;
 }
 html body .chat-pane .composer-footer .composer-attach-button {
-	background: color-mix(in srgb, var(--on-surface) 10%, transparent);
+	background: transparent;
 }
 html body .chat-pane .composer .composer-input-row textarea {
 	min-height: 48px;
 	line-height: max(22px, 1.5em);
 }
 .role-user .message-content {
-	background: var(--surface-panel);
-	border-color: var(--border);
-	border-radius: 10px;
+	max-width: 100%;
+	padding: 8px 10px;
+	background: var(--surface-raised);
+	border-color: var(--stroke-secondary);
+	border-radius: 12px;
+}
+.chat-pane .message {
+	margin-bottom: 16px;
+}
+.chat-pane .message-content {
+	line-height: 1.571429;
+	letter-spacing: normal;
+}
+.chat-pane .message :is(h1, h2) {
+	font-size: 1.214em;
+	line-height: 1.4;
 }
 .role-assistant .message-actions {
 	opacity: 1;
@@ -119,6 +152,16 @@ html body .chat-pane .composer .composer-input-row textarea {
 }
 .turn-activity > summary:hover {
 	background: var(--tint-subtle);
+}
+.chat-pane .tool-card[open] {
+	border-color: var(--stroke-secondary);
+	border-radius: 12px;
+	background: var(--surface-raised);
+	box-shadow: none;
+}
+.chat-pane .tool-card > summary {
+	padding: 8px 10px;
+	line-height: 22px;
 }
 
 /* Use a continuous toolbar and an active edge to locate the current work tab. */
@@ -179,6 +222,44 @@ html body .app-shell .settings-dialog.settings-dialog {
 html body .app-shell .settings-dialog .settings-section {
 	border-radius: 8px;
 }
+html body .app-shell .settings-dialog .settings-tabs button {
+	min-height: 28px;
+	padding: 6px 8px;
+	font-size: var(--text-xs);
+	line-height: 16px;
+}
+html body .app-shell .settings-dialog .settings-toggle input[type="checkbox"] {
+	width: 16px;
+	height: 16px;
+	min-width: 16px;
+	border: 1px solid var(--stroke-secondary);
+	border-radius: 3px;
+	background: var(--surface-raised);
+}
+html body .app-shell .settings-dialog .settings-toggle input[type="checkbox"]::after {
+	top: 2px;
+	left: 5px;
+	width: 4px;
+	height: 7px;
+	border: solid var(--on-checkbox-accent);
+	border-width: 0 1.5px 1.5px 0;
+	border-radius: 0;
+	background: transparent;
+	opacity: 0;
+	transform: rotate(45deg);
+}
+html body .app-shell .settings-dialog .settings-toggle input[type="checkbox"]:checked {
+	border-color: var(--checkbox-accent);
+	background: var(--checkbox-accent);
+}
+html body .app-shell .settings-dialog .settings-toggle input[type="checkbox"]:checked::after {
+	opacity: 1;
+	transform: rotate(45deg);
+}
+html body .app-shell .settings-dialog .settings-toggle input[type="checkbox"]:focus-visible {
+	outline: 1px solid var(--stroke-primary);
+	outline-offset: 2px;
+}
 html body .app-shell :is(.command-picker, .model-popover, .usage-popover-content, .cw-popover, .cw-flyout, .session-context-menu, .detail-context-menu, .quick-open) {
 	background: var(--surface-panel);
 	border-radius: 8px;
@@ -210,6 +291,16 @@ html body .app-shell :is(.command-picker, .model-popover, .usage-popover-content
 	.app-shell { --sidebar-width: 264px; }
 	.sidebar { padding-top: 6px; }
 	.sidebar-brand { margin-bottom: 8px; }
+	.sidebar .new-conversation,
+	.sidebar .sidebar-plugin-panels > button,
+	.sidebar .workspace-accordion > summary,
+	.sidebar .history-session-row > .session-button {
+		min-height: 28px;
+		padding-block: 6px;
+		font-size: var(--text-xs);
+		line-height: 16px;
+	}
+	.sidebar .session-button.selected .session-title { font-weight: 400; }
 	.topbar { height: 44px; padding-inline: 18px; }
 	.sidebar-toggle { top: 6px; left: 18px; }
 	html[data-desktop-platform] body .sidebar-toggle {
