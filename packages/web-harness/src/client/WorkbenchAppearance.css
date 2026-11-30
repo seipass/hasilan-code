@@ -93,7 +93,6 @@
 }
 html body .chat-pane .composer {
 	border-color: var(--composer-border);
-	border-radius: 12px;
 	padding: 8px 10px 6px;
 }
 .app-shell:not([data-home-background="true"]) .composer::before {
@@ -114,9 +113,6 @@ html body .chat-pane .composer-footer-right {
 }
 html body .chat-pane .composer-footer .model-trigger {
 	color: var(--on-surface-secondary);
-}
-html body .chat-pane .composer-footer :is(.send-button, .stop-button) {
-	border-radius: 50%;
 }
 html body .chat-pane .composer .composer-input-row textarea {
 	min-height: 24px;
