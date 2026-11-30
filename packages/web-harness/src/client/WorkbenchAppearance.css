@@ -166,14 +166,22 @@ html body .chat-pane .composer .composer-input-row textarea {
 	line-height: 22px;
 }
 
-/* Use a continuous toolbar and an active edge to locate the current work tab. */
+/* Keep the active tab connected to the editor, with a small marker for keyboard focus. */
 .right-panel .detail-toolbar {
 	background: var(--surface-panel);
 	border-bottom-color: var(--border-panel);
 }
 .right-panel .detail-tab[data-active="true"] {
-	background: var(--surface-raised);
+	background: var(--editor-surface);
 	box-shadow: none;
+}
+.right-panel .detail-tab[data-active="true"][data-focused="true"]::before {
+	content: "";
+	position: absolute;
+	inset: auto 0 0;
+	height: 1px;
+	background: var(--icon-secondary);
+	pointer-events: none;
 }
 .right-panel .detail-tab {
 	border-radius: 0;
@@ -181,6 +189,21 @@ html body .chat-pane .composer .composer-input-row textarea {
 }
 .right-panel .detail-tab:not([data-active="true"]):hover {
 	background: var(--tint-subtle);
+}
+.right-panel .detail-tab[data-active="true"] > [role="tab"] {
+	color: var(--on-surface);
+}
+.right-panel :is(.detail-tab-close, .detail-tab-new) {
+	border-radius: 4px;
+}
+.right-panel :is(.detail-tab-close, .detail-tab-new):hover:not(:disabled) {
+	background: var(--tint-hover);
+	color: var(--on-surface);
+}
+@media (hover: hover) and (pointer: fine) {
+	.right-panel .detail-tab:not([data-active="true"]):not(:hover, :focus-within) > .detail-tab-close {
+		opacity: 0;
+	}
 }
 .right-panel .detail-panel-icon[aria-pressed="true"] {
 	background: var(--surface-hover);
