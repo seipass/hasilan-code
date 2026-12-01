@@ -254,8 +254,8 @@
 .team-graph-node.is-selected,
 .team-graph-node.is-selected:hover:not(:disabled) {
 	background: var(--surface-raised);
-	border-color: var(--primary);
-	box-shadow: 0 0 0 1px var(--primary);
+	border-color: var(--stroke-primary, var(--border-strong));
+	box-shadow: 0 0 0 1px color-mix(in srgb, var(--on-surface) 28%, transparent);
 }
 .team-graph-node:focus-visible {
 	outline: 1px solid var(--focus-ring);
@@ -493,7 +493,8 @@
 	display: flex;
 	flex-direction: column;
 	gap: 2px;
-	padding: 7px 9px;
+	padding: 6px 7px;
+	min-width: 0;
 }
 .team-summary-metrics > div + div {
 	border-left: 1px solid var(--stroke-tertiary, var(--border-subtle));
@@ -502,6 +503,9 @@
 	color: var(--on-surface-muted);
 	font-size: 10px;
 	line-height: 14px;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 .team-summary-metrics dd {
 	margin: 0;
@@ -684,6 +688,34 @@
 	border-top: 1px solid var(--stroke-tertiary, var(--border-subtle));
 }
 .team-focus-actions:empty { display: none; }
+.team-dependency,
+.team-run-error {
+	margin-top: 10px;
+	padding: 8px 10px;
+	border-radius: 6px;
+	font-size: 11px;
+	line-height: 1.5;
+}
+.team-dependency {
+	background: color-mix(in srgb, var(--warning) 10%, transparent);
+	border: 1px solid color-mix(in srgb, var(--warning) 28%, transparent);
+	color: var(--warning);
+}
+.team-run-error {
+	background: color-mix(in srgb, var(--danger) 10%, transparent);
+	border: 1px solid color-mix(in srgb, var(--danger) 28%, transparent);
+	color: var(--danger);
+}
+.team-dependency strong,
+.team-run-error strong {
+	font-size: 11px;
+	font-weight: 600;
+}
+.team-dependency p,
+.team-run-error p {
+	margin: 4px 0 0;
+	color: var(--on-surface-secondary);
+}
 .team-dependency ul { position: relative; }
 
 /* Responsive */

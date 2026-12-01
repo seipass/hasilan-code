@@ -1,33 +1,32 @@
-/* Shared corner sizes for controls and floating surfaces. */
-button { border-radius: 10px; }
-input, textarea, select { border-radius: 9px; }
-pre { border-radius: 10px; }
-fieldset { border-radius: 12px; }
+/* Cursor 3.32.10 corner scale: 6px controls, 8px widgets/cards, 10px dialogs/composer. */
+button { border-radius: 6px; }
+input, textarea, select { border-radius: 6px; }
+pre { border-radius: 8px; }
+fieldset { border-radius: 8px; }
 
-:is(.workspace-accordion > summary, .usage-popover-trigger) { border-radius: 6px; }
+:is(.workspace-accordion > summary, .usage-popover-trigger) { border-radius: 5px; }
 :is(.new-conversation, .session-import-trigger, .composer-attachment, .session-context-menu,
-	.settings-provider-section, .settings-key-entry, .oauth-login, .canvas-properties > div, .team-graph-node) { border-radius: 12px; }
+	.settings-provider-section, .settings-key-entry, .oauth-login, .canvas-properties > div, .team-graph-node) { border-radius: 8px; }
 :is(.tool-card, .context-entry, .composer-notice, .command-picker-option, .settings-next-action, .settings-notice,
-	.model-picker-empty, .usage-panel-body, .canvas-message) { border-radius: 10px; }
+	.model-picker-empty, .usage-panel-body, .canvas-message) { border-radius: 6px; }
 :is(.command-picker, .usage-popover-content, .goal-panel, .team-overview, .team-focus, .team-empty,
-	.computer-activity, .home-background-preview, .account-usage-loading, .files-audio-artwork, .canvas-node) { border-radius: 14px; }
-:is(.composer-popover, .session-action-dialog, .team-graph-node.is-root) { border-radius: 16px; }
-.session-import-dialog { border-radius: 16px; }
-.role-user .message-content { border-radius: 17px; }
-:is(.composer, .settings-dialog) { border-radius: 20px; }
-.send-button, .stop-button { border-radius: 13px; }
+	.computer-activity, .home-background-preview, .account-usage-loading, .files-audio-artwork, .canvas-node) { border-radius: 8px; }
+:is(.composer-popover, .session-action-dialog, .session-import-dialog, .settings-dialog) { border-radius: 10px; }
+.role-user .message-content { border-radius: 10px; }
+.composer { border-radius: 10px; }
+.send-button, .stop-button { border-radius: 999px; }
 .sidebar { border-radius: 0; }
 .right-panel { --detail-corner: 0; }
-.canvas-drawing { border-radius: 12px; }
-.canvas-view-controls { border-radius: 12px 12px 0 0; }
-.canvas-viewport { border-radius: 0 0 12px 12px; }
-.mobile-sheet { border-radius: 20px 20px 0 0; }
-.mobile-sheet.is-right { border-radius: 18px 0 0 18px; }
+.canvas-drawing { border-radius: 8px; }
+.canvas-view-controls { border-radius: 8px 8px 0 0; }
+.canvas-viewport { border-radius: 0 0 8px 8px; }
+.mobile-sheet { border-radius: 12px 12px 0 0; }
+.mobile-sheet.is-right { border-radius: 12px 0 0 12px; }
 
 @media (max-width: 600px) {
 	.session-import-dialog { border-radius: 0; }
 }
 
 @media (max-width: 520px) {
-	.composer, .settings-dialog { border-radius: 17px; }
+	.composer, .settings-dialog { border-radius: 10px; }
 }

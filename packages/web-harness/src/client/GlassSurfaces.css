@@ -1,44 +1,29 @@
 :root {
 	--glass-surface: var(--surface-raised);
 	--glass-panel: var(--surface-panel);
-	--glass-popup: var(--surface-raised);
-	--glass-card: var(--surface-raised);
+	--glass-popup: var(--surface-panel);
+	--glass-card: var(--surface-panel);
 	--glass-pill: var(--surface-hover);
-	--glass-rim: rgba(255, 255, 255, 0.08);
-	--glass-rim-soft: rgba(255, 255, 255, 0.05);
-	--glass-shadow: 0 12px 32px -12px rgba(0, 0, 0, 0.72);
-	--glass-shadow-sm: 0 4px 14px -6px rgba(0, 0, 0, 0.54);
-	--glass-dialog-shadow: 0 24px 70px -16px rgba(0, 0, 0, 0.84);
-	--composer-surface: var(--surface-panel);
-	--composer-border: var(--border-subtle);
+	--glass-rim: transparent;
+	--glass-rim-soft: transparent;
+	--glass-shadow: 0 0 0 1px var(--stroke-tertiary), 0 0 4px 0 rgba(0, 0, 0, 0.22), 0 8px 24px 0 rgba(0, 0, 0, 0.3);
+	--glass-shadow-sm: 0 0 0 1px var(--stroke-tertiary), 0 2px 8px 0 rgba(0, 0, 0, 0.24);
+	--glass-dialog-shadow: 0 0 0 1px var(--stroke-tertiary), 0 0 4px 0 rgba(0, 0, 0, 0.22), 0 16px 36px 0 rgba(0, 0, 0, 0.36);
+	--composer-surface: var(--input-surface, var(--surface-raised));
+	--composer-border: var(--stroke-secondary, var(--border));
 	--composer-shadow: none;
 	--glass-filter: none;
-	--dialog-scrim: rgba(0, 0, 0, 0.62);
+	--dialog-scrim: rgba(0, 0, 0, 0.56);
 	--dialog-scrim-clear: #0000;
-	--dialog-scrim-filter: blur(8px);
+	--dialog-scrim-filter: none;
 }
 
-@supports (backdrop-filter: blur(1px)) {
-	:root {
-		--glass-surface: color-mix(in srgb, var(--surface-raised) 76%, transparent);
-		--glass-panel: color-mix(in srgb, var(--surface-panel) 84%, transparent);
-		--glass-popup: color-mix(in srgb, var(--surface-raised) 88%, transparent);
-		--glass-card: color-mix(in srgb, var(--surface-raised) 74%, transparent);
-		--glass-pill: color-mix(in srgb, var(--surface-hover) 62%, transparent);
-		--glass-filter: blur(20px) saturate(145%);
-	}
-}
-
-/* Liquid Glass x Flat Design midpoint:
-   Reading canvas stays flat and calm; interactive floating chrome, modals, cards,
-   pills, and popovers gain subtle translucency, 1px hairline borders, and a soft top rim. */
-
+/* Composer backdrop: solid in normal mode; frosted only over custom home artwork. */
 .composer {
 	background: transparent;
 	isolation: isolate;
 	box-shadow: var(--composer-shadow);
 }
-/* Keep the popup outside the composer's backdrop root so it can blur behind cleanly. */
 .composer::before {
 	content: "";
 	position: absolute;
@@ -46,10 +31,14 @@
 	z-index: -1;
 	border-radius: inherit;
 	pointer-events: none;
+	background: var(--composer-surface);
+}
+.app-shell[data-home-background="true"] .composer::before {
 	background: color-mix(in srgb, var(--composer-surface) 88%, transparent);
-	backdrop-filter: blur(16px);
+	backdrop-filter: blur(14px);
 }
 
+/* Inline cards stay flat with crisp 1px hairline borders. */
 html body .composer-dock-tray,
 html body .ap-card,
 html body .pr-card,
@@ -57,15 +46,15 @@ html body .sp-card,
 html body .sp-notice,
 html body .home-card,
 html body .token-usage-card {
-	background: var(--glass-card);
-	backdrop-filter: blur(14px) saturate(135%);
-	box-shadow: inset 0 1px 0 var(--glass-rim-soft), var(--glass-shadow-sm);
+	background: var(--surface-panel);
+	backdrop-filter: none;
+	box-shadow: none;
 }
 
 html body .pr-dock-diffstat-pill {
-	background: var(--glass-pill);
-	backdrop-filter: blur(12px) saturate(135%);
-	box-shadow: inset 0 1px 0 var(--glass-rim-soft), var(--glass-shadow-sm);
+	background: var(--cursor-bg-tertiary, var(--surface-hover));
+	backdrop-filter: none;
+	box-shadow: none;
 }
 
 /* Unified Floating Popovers & Context Menus */
@@ -79,10 +68,10 @@ html body .pr-check-tooltip,
 html body .ap-popover,
 html body .session-context-menu,
 html body .detail-context-menu {
-	border-color: var(--border);
-	background: var(--glass-popup);
-	backdrop-filter: var(--glass-filter);
-	box-shadow: inset 0 1px 0 var(--glass-rim), var(--glass-shadow);
+	border-color: var(--stroke-secondary, var(--border));
+	background: var(--surface-panel);
+	backdrop-filter: none;
+	box-shadow: var(--glass-shadow);
 }
 .usage-popover-content { z-index: 18; }
 
@@ -92,41 +81,39 @@ html body .work-overview,
 html body .git-review,
 html body .session-action-dialog,
 html body .quick-open {
-	border: 1px solid var(--border);
-	border-radius: 16px;
-	background: var(--glass-popup);
+	border: 1px solid var(--stroke-secondary, var(--border));
+	border-radius: 10px;
+	background: var(--surface-panel);
 	color: var(--on-surface);
-	backdrop-filter: var(--glass-filter);
-	box-shadow: inset 0 1px 0 var(--glass-rim), var(--glass-dialog-shadow);
+	backdrop-filter: none;
+	box-shadow: var(--glass-dialog-shadow);
 }
 html body :is(.session-import-dialog, .work-overview, .git-review, .session-action-dialog, .quick-open)::backdrop {
 	background: var(--dialog-scrim);
-	backdrop-filter: var(--dialog-scrim-filter);
+	backdrop-filter: none;
 }
 html body .mobile-sheet {
-	border-color: var(--border);
-	background: var(--glass-popup);
-	backdrop-filter: var(--glass-filter);
-	box-shadow: inset 0 1px 0 var(--glass-rim), var(--glass-dialog-shadow);
+	border-color: var(--stroke-secondary, var(--border));
+	background: var(--surface-panel);
+	backdrop-filter: none;
+	box-shadow: var(--glass-dialog-shadow);
 }
 html body .mobile-sheet::backdrop {
 	background: var(--dialog-scrim);
-	backdrop-filter: blur(6px);
+	backdrop-filter: none;
 }
 
-/* Tactile glass sheen on primary inverse CTAs without breaking flat hierarchy. */
+/* Flat high-contrast primary CTAs matching Cursor 3.32.10. */
 html body .ap-approve-button:not(:disabled),
 html body .pr-cta-btn.is-primary:not(:disabled),
 html body .pr-dock-action-btn.is-primary:not(:disabled),
 html body .sp-btn.is-primary:not(:disabled),
 html body .session-import-actions > button:not(:disabled),
 html body .session-action-buttons button[type="submit"]:not(.danger):not(:disabled) {
-	background: linear-gradient(180deg, color-mix(in srgb, #ffffff 14%, var(--primary)), var(--primary));
+	background: var(--primary);
 	border-color: transparent;
 	color: var(--on-primary);
-	box-shadow:
-		inset 0 1px 0 rgba(255, 255, 255, 0.32),
-		0 2px 10px -2px rgba(0, 0, 0, 0.45);
+	box-shadow: none;
 }
 html body .ap-approve-button:hover:not(:disabled),
 html body .pr-cta-btn.is-primary:hover:not(:disabled),
@@ -134,48 +121,35 @@ html body .pr-dock-action-btn.is-primary:hover:not(:disabled),
 html body .sp-btn.is-primary:hover:not(:disabled),
 html body .session-import-actions > button:hover:not(:disabled),
 html body .session-action-buttons button[type="submit"]:not(.danger):hover:not(:disabled) {
-	background: linear-gradient(180deg, color-mix(in srgb, #ffffff 18%, var(--primary-hover)), var(--primary-hover));
+	background: var(--primary-hover);
 	color: var(--on-primary);
 }
 
 .topbar {
-	background: var(--surface);
+	background: var(--surface-panel);
 	border-bottom: 1px solid var(--border-topbar);
 }
 .app-shell[data-home-background="true"] .topbar {
-	background: transparent;
-	border-bottom-color: transparent;
+	background: color-mix(in srgb, var(--surface-panel) 78%, transparent);
+	border-bottom-color: var(--stroke-tertiary);
 }
 
-/* Settings contents cross-fade directly so the dialog keeps blurring the live page. */
 .settings-dialog { view-transition-name: none; }
-/* Team details use the same live transition with and without View Transition support. */
 .inspector-open:not(:has(.settings-dialog)) .right-panel-body { view-transition-name: none; }
 .inspector-open:not(:has(.settings-dialog)) .team-focus { view-transition-name: none; }
-/* Fade the dimmer color; animating parent opacity would isolate the modal's blur. */
-.dialog-backdrop { background: var(--dialog-scrim); backdrop-filter: var(--dialog-scrim-filter); animation-name: glass-backdrop-enter; }
+.dialog-backdrop { background: var(--dialog-scrim); backdrop-filter: none; animation-name: glass-backdrop-enter; }
 .dialog-backdrop[data-closing="true"] { animation-name: glass-backdrop-exit; }
 @keyframes glass-backdrop-enter { from { background-color: var(--dialog-scrim-clear); } to { background-color: var(--dialog-scrim); } }
 @keyframes glass-backdrop-exit { from { background-color: var(--dialog-scrim); } to { background-color: var(--dialog-scrim-clear); } }
 
-.app-shell[data-home-background="true"] :is(.topbar-leading, .topbar .quiet-button) {
-	background: var(--glass-surface);
-	backdrop-filter: var(--glass-filter);
-	border-radius: 10px;
-	color: var(--on-surface);
-	box-shadow: inset 0 1px 0 var(--glass-rim-soft);
-}
-.app-shell[data-home-background="true"] .topbar-leading { min-height: 36px; padding: 7px 12px; }
-.app-shell.sidebar-closed[data-home-background="true"] .topbar-leading { padding-left: 46px; }
 .app-shell[data-home-background="true"] :is(.page-title, .sidebar-toggle) { color: var(--on-surface); }
-.app-shell[data-home-background="true"] .topbar .quiet-button:hover { background: color-mix(in srgb, var(--surface-hover) 85%, transparent); }
+.app-shell[data-home-background="true"] .topbar .quiet-button:hover { background: var(--cursor-bg-secondary, var(--surface-hover)); }
 
-/* 111-theme docked panel: #111111 surface with #2a2a2a panel.border left edge. */
+/* Docked right panel: flush hairline border. */
 .right-panel { --detail-corner: 0; border-left: 1px solid var(--border-panel); border-radius: 0; background: var(--surface); box-shadow: none; }
 .right-panel-body.detail-panel-body { border-radius: 0; }
 .right-panel :is(.files-pane, .detail-toolbar, .detail-new-tab, .detail-file-empty, .files-tree, .files-view-mode, .files-viewer, .detail-auxiliary, .team-pane, .team-graph, .team-graph-viewport) { background-color: var(--surface); }
 .right-panel .files-splitter { background-color: transparent; }
-/* The containing detail view already handles entrance and exit. */
 .right-panel .team-pane { animation: none; }
 .right-panel .files-line-number { background: var(--editor-gutter, var(--surface-raised)); }
 .right-panel .files-selected-line .files-line-number { background: var(--secondary-container); }

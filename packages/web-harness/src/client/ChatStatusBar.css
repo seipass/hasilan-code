@@ -1,4 +1,4 @@
-/* VS Code-inspired single-line full-width bottom status bar for chat mode. */
+/* Cursor-style single-line full-width bottom status bar for chat mode. */
 .chat-status-bar {
 	position: relative;
 	z-index: 6;
@@ -8,10 +8,10 @@
 	gap: 8px;
 	flex: none;
 	width: 100%;
-	height: 24px;
+	height: 22px;
 	padding-inline: 6px;
-	border-top: 1px solid var(--border-subtle);
-	background: var(--surface);
+	border-top: 1px solid var(--stroke-tertiary, var(--border-subtle));
+	background: var(--surface-panel);
 	color: var(--on-surface-muted);
 	font-size: 11px;
 	line-height: 1;
@@ -21,8 +21,8 @@
 }
 
 .app-shell[data-home-background="true"] .chat-status-bar {
-	background: var(--glass-panel);
-	backdrop-filter: var(--glass-filter);
+	background: var(--surface-panel);
+	backdrop-filter: none;
 }
 
 .chat-status-group {
@@ -180,11 +180,11 @@ a.chat-status-item:focus-visible,
 	display: flex;
 	flex-direction: column;
 	overflow: hidden;
-	border: 1px solid var(--border);
-	border-radius: var(--popup-radius, 10px);
-	background: var(--glass-popup, var(--surface-raised));
-	backdrop-filter: var(--glass-filter);
-	box-shadow: var(--popup-shadow, 0 12px 36px #0006);
+	border: 1px solid var(--stroke-secondary, var(--border));
+	border-radius: var(--workbench-widget-radius, 8px);
+	background: var(--surface-panel);
+	backdrop-filter: none;
+	box-shadow: var(--cursor-box-shadow-base, 0 8px 24px rgba(0, 0, 0, 0.3));
 	color: var(--on-surface);
 	font-size: var(--text-xs);
 }

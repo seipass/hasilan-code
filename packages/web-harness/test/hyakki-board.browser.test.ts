@@ -145,6 +145,8 @@ it("renders HyakkiPanel progress and opens the interactive SwarmBoard inside Tea
 		await page.getByRole("button", { name: "チーム・ボードを開く" }).click();
 		await page.locator(".team-board-layout").waitFor();
 		expect(await page.locator(".team-board-layout").isVisible()).toBe(true);
+		const filterBox = await page.locator(".swarm-filter-bar").boundingBox();
+		expect(filterBox?.height ?? 0).toBeGreaterThanOrEqual(28);
 		const boardText = await page.locator(".team-board-layout").textContent();
 		expect(boardText).toContain("Session API contract");
 		expect(boardText).toContain("境界値チェック良好");

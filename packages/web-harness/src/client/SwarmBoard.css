@@ -13,6 +13,7 @@
 
 /* Mission Hero Card */
 .swarm-hero {
+	flex: none;
 	display: flex;
 	flex-direction: column;
 	gap: 10px;
@@ -173,6 +174,7 @@
 
 /* Filter Bar */
 .swarm-filter-bar {
+	flex: none;
 	display: flex;
 	align-items: center;
 	gap: 3px;
@@ -261,6 +263,7 @@
 
 /* Sections & Cards */
 .swarm-section {
+	flex: none;
 	display: flex;
 	flex-direction: column;
 	gap: 8px;
