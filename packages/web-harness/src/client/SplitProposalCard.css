@@ -3,9 +3,9 @@
 	justify-self: end;
 	max-width: 82%;
 	padding: 8px 12px;
-	border-radius: 14px;
+	border-radius: 10px;
 	background: var(--surface-panel);
-	border: 1px solid var(--border-subtle);
+	border: 1px solid var(--stroke-tertiary, var(--border-subtle));
 	color: var(--on-surface);
 	font-size: var(--text-base);
 	line-height: var(--leading-snug);

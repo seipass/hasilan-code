@@ -22,10 +22,10 @@
 	z-index: 30;
 	width: min(352px, calc(100vw - 24px));
 	overflow: visible;
-	border: 1px solid var(--border);
-	border-radius: 14px;
-	background: var(--surface-raised);
-	box-shadow: 0 12px 36px #0006;
+	border: 1px solid var(--stroke-secondary, var(--border));
+	border-radius: 8px;
+	background: var(--surface-panel);
+	box-shadow: var(--cursor-box-shadow-base, 0 8px 24px rgba(0, 0, 0, 0.3));
 	font-size: var(--text-xs);
 	color: var(--on-surface);
 	font-variant-numeric: tabular-nums;

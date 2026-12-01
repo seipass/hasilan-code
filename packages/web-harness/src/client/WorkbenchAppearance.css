@@ -191,10 +191,10 @@ html body .chat-pane .composer .composer-input-row textarea {
 }
 .role-user .message-content {
 	max-width: 100%;
-	padding: 8px 10px;
-	background: var(--surface-raised);
-	border-color: var(--stroke-secondary);
-	border-radius: var(--conversation-surface-radius);
+	padding: 8px 11px;
+	background: var(--surface-panel);
+	border: 1px solid var(--stroke-tertiary);
+	border-radius: 10px;
 }
 .chat-pane .message {
 	margin-bottom: 16px;
@@ -218,9 +218,9 @@ html body .chat-pane .composer .composer-input-row textarea {
 	background: var(--tint-subtle);
 }
 .chat-pane .tool-card[open] {
-	border-color: var(--stroke-secondary);
-	border-radius: var(--conversation-surface-radius);
-	background: var(--surface-raised);
+	border-color: var(--stroke-tertiary);
+	border-radius: var(--workbench-widget-radius);
+	background: var(--surface-panel);
 	box-shadow: none;
 }
 .chat-pane .tool-card > summary {
@@ -304,15 +304,19 @@ html body .app-shell:not([data-home-background="true"]) .home-card {
 }
 html body .app-shell .settings-dialog .settings-layout .settings-tabs {
 	background: var(--surface-panel);
+	border-right: 1px solid var(--stroke-tertiary);
+}
+html body .app-shell .settings-dialog .settings-main {
+	background: var(--surface);
 }
 html body .app-shell .settings-dialog .settings-tabs [aria-selected="true"] {
-	background: var(--surface-hover);
+	background: var(--cursor-bg-secondary);
 }
 html body .app-shell .dialog-backdrop {
 	backdrop-filter: none;
 }
 html body .app-shell .settings-dialog.settings-dialog {
-	background: var(--surface-panel);
+	background: var(--surface);
 	border: 1px solid var(--stroke-secondary);
 	border-radius: 10px;
 	backdrop-filter: none;
@@ -320,6 +324,7 @@ html body .app-shell .settings-dialog.settings-dialog {
 }
 html body .app-shell .settings-dialog > .panel-heading {
 	padding: 12px 18px;
+	background: var(--surface-panel);
 	border-bottom: 1px solid var(--stroke-tertiary);
 }
 html body .app-shell .settings-dialog .panel-heading h2 {
@@ -528,15 +533,30 @@ html body .badge {
 }
 
 /* Canvas floating toolbars & nodes: Cursor crisp widget geometry. */
-html body :is(.canvas-toolbar, .canvas-view-controls, .canvas-properties > div) {
+html body :is(.canvas-toolbar, .canvas-view-controls, .canvas-properties > div, .canvas-import-bar, .canvas-style-panel, .browser-comment) {
 	background: var(--surface-panel);
 	border-color: var(--stroke-secondary);
 	border-radius: var(--workbench-widget-radius);
-	box-shadow: var(--cursor-box-shadow-sm);
+	backdrop-filter: none;
+	box-shadow: var(--cursor-box-shadow-base);
 }
 html body .canvas-node {
 	border-radius: var(--workbench-widget-radius);
 	border-color: var(--stroke-secondary);
+}
+html body :is(.chat-find-trigger, .chat-review-trigger) {
+	background: var(--surface-panel);
+	border-color: var(--stroke-secondary);
+	border-radius: 5px;
+	backdrop-filter: none;
+}
+html body .git-review {
+	background: var(--surface);
+}
+html body .git-review header,
+html body .git-review footer {
+	background: var(--surface-panel);
+	border-color: var(--stroke-tertiary);
 }
 
 /* Browser pane, file editor & markdown TOC: flush Cursor toolbars. */

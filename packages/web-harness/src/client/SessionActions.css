@@ -36,11 +36,11 @@
 	width: min(440px, calc(100% - 32px));
 	max-height: calc(100dvh - 32px);
 	overflow: auto;
-	padding: 20px 22px;
-	border: 1px solid var(--border);
-	border-radius: 16px;
+	padding: 18px 20px;
+	border: 1px solid var(--stroke-secondary, var(--border));
+	border-radius: 10px;
 	color: var(--on-surface);
-	background: var(--surface-raised);
+	background: var(--surface-panel);
 }
 .session-action-dialog::backdrop { background: var(--dialog-scrim); }
 .session-action-dialog form { display: grid; gap: 16px; }
