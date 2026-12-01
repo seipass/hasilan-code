@@ -80,6 +80,6 @@ export type ThemePlugin = Static<typeof themePluginSchema>;
 
 export const standardTheme: ThemePlugin = {
 	title: "標準",
-	dark: { background: "#111111", foreground: "#f5f5f5", accent: "#f5f5f5", contrast: 50 },
-	light: { background: "#fcfcfc", foreground: "#1c1c1c", accent: "#1c1c1c", contrast: 50 },
+	dark: { background: "#191919", foreground: "#f5f5f5", accent: "#1372da", contrast: 50 },
+	light: { background: "#ffffff", foreground: "#1c1c1c", accent: "#1680f3", contrast: 50 },
 };

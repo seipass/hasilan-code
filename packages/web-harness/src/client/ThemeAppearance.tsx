@@ -10,7 +10,7 @@ import "./ThemeAppearance.css";
 
 const KEY = "pi-web-appearance";
 const DEFAULT: Appearance = {
-	paletteVersion: 2,
+	paletteVersion: 3,
 	mode: "dark",
 	dark: standardTheme.dark,
 	light: standardTheme.light,
@@ -30,10 +30,19 @@ function readAppearance(raw: string | null): Appearance {
 	try {
 		const value: unknown = JSON.parse(raw ?? "null");
 		if (!Check(appearanceSchema, value)) return DEFAULT;
-		if (value.paletteVersion === 2) return value;
-		const previousDark = value.dark.background.toLowerCase() === "#111111" && value.dark.foreground.toLowerCase() === "#e2e2e2" && value.dark.accent.toLowerCase() === "#e2e2e2" && value.dark.contrast === 50;
-		const previousLight = value.light.background.toLowerCase() === "#f5f5f5" && value.light.foreground.toLowerCase() === "#1a1a1a" && value.light.accent.toLowerCase() === "#1a1a1a" && value.light.contrast === 50;
-		return { ...value, paletteVersion: 2, dark: previousDark ? standardTheme.dark : value.dark, light: previousLight ? standardTheme.light : value.light };
+		if (value.paletteVersion === 3) return value;
+		const isV1Dark = value.dark.background.toLowerCase() === "#111111" && value.dark.foreground.toLowerCase() === "#e2e2e2" && value.dark.accent.toLowerCase() === "#e2e2e2" && value.dark.contrast === 50;
+		const isV1Light = value.light.background.toLowerCase() === "#f5f5f5" && value.light.foreground.toLowerCase() === "#1a1a1a" && value.light.accent.toLowerCase() === "#1a1a1a" && value.light.contrast === 50;
+		const isV2Dark = value.dark.background.toLowerCase() === "#111111" && value.dark.foreground.toLowerCase() === "#f5f5f5" && value.dark.accent.toLowerCase() === "#f5f5f5" && value.dark.contrast === 50;
+		const isV2Light = value.light.background.toLowerCase() === "#fcfcfc" && value.light.foreground.toLowerCase() === "#1c1c1c" && value.light.accent.toLowerCase() === "#1c1c1c" && value.light.contrast === 50;
+		const migrateDark = value.paletteVersion === 2 ? isV2Dark : isV1Dark || isV2Dark;
+		const migrateLight = value.paletteVersion === 2 ? isV2Light : isV1Light || isV2Light;
+		return {
+			...value,
+			paletteVersion: 3,
+			dark: migrateDark ? standardTheme.dark : value.dark,
+			light: migrateLight ? standardTheme.light : value.light,
+		};
 	}
 	catch { return DEFAULT; }
 }
@@ -66,15 +75,20 @@ export function ApplicationTheme() {
 		const amount = 0.65 + theme.contrast / 100;
 		const isDefaultDark =
 			variant === "dark" &&
-			theme.background.toLowerCase() === "#111111" &&
+			theme.background.toLowerCase() === "#191919" &&
 			theme.foreground.toLowerCase() === "#f5f5f5" &&
-			theme.accent.toLowerCase() === "#f5f5f5" &&
+			theme.accent.toLowerCase() === "#1372da" &&
 			theme.contrast === 50;
-		const isDefaultLight = variant === "light" && theme.background.toLowerCase() === "#fcfcfc" && theme.foreground.toLowerCase() === "#1c1c1c" && theme.accent.toLowerCase() === "#1c1c1c" && theme.contrast === 50;
+		const isDefaultLight =
+			variant === "light" &&
+			theme.background.toLowerCase() === "#ffffff" &&
+			theme.foreground.toLowerCase() === "#1c1c1c" &&
+			theme.accent.toLowerCase() === "#1680f3" &&
+			theme.contrast === 50;
 		const colors: Record<string, string> = {
 			"--surface": theme.background,
-			"--surface-sunken": isDefaultDark ? "#111111" : variant === "dark" ? mix("#000000", 35) : mix(theme.foreground, 4 * amount),
-			"--surface-panel": isDefaultDark ? "#141414" : isDefaultLight ? "#fcfcfc" : mix(theme.foreground, 2.5 * amount),
+			"--surface-sunken": isDefaultDark ? "#141414" : isDefaultLight ? "#f7f7f7" : variant === "dark" ? mix("#000000", 24) : mix(theme.foreground, 4 * amount),
+			"--surface-panel": isDefaultDark ? "#141414" : isDefaultLight ? "#fcfcfc" : variant === "dark" ? mix("#000000", 22) : mix(theme.foreground, 2.5 * amount),
 			"--surface-raised": isDefaultDark ? "#191919" : isDefaultLight ? "#ffffff" : variant === "dark" ? mix(theme.foreground, 4 * amount) : mix("#ffffff", 82),
 			"--surface-hover": isDefaultDark ? "rgba(245, 245, 245, 0.08)" : isDefaultLight ? "rgba(28, 28, 28, 0.08)" : mix(theme.foreground, (variant === "dark" ? 8.5 : 7) * amount),
 			"--menu-hover": isDefaultDark ? "rgba(245, 245, 245, 0.08)" : isDefaultLight ? "rgba(28, 28, 28, 0.08)" : mix(theme.foreground, (variant === "dark" ? 7.5 : 6) * amount),
@@ -84,63 +98,63 @@ export function ApplicationTheme() {
 			"--list-inactive-fg": isDefaultDark ? "#ececec" : theme.foreground,
 			"--list-hover-bg": isDefaultDark ? "rgba(245, 245, 245, 0.08)" : isDefaultLight ? "rgba(28, 28, 28, 0.08)" : mix(theme.foreground, (variant === "dark" ? 8.5 : 6) * amount),
 			"--list-hover-fg": isDefaultDark ? "#f5f5f5" : theme.foreground,
-			"--input-surface": isDefaultDark ? "#191919" : variant === "dark" ? mix(theme.foreground, 8 * amount) : "#ffffff",
-			"--input-filter-surface": isDefaultDark ? "#191919" : variant === "dark" ? mix(theme.foreground, 7 * amount) : "#ffffff",
+			"--input-surface": isDefaultDark ? "#191919" : isDefaultLight ? "#ffffff" : variant === "dark" ? mix(theme.foreground, 6 * amount) : "#ffffff",
+			"--input-filter-surface": isDefaultDark ? "#191919" : isDefaultLight ? "#ffffff" : variant === "dark" ? mix(theme.foreground, 5 * amount) : "#ffffff",
 			"--input-fg": isDefaultDark ? "#f5f5f5" : theme.foreground,
 			"--input-placeholder": `color-mix(in srgb, ${theme.foreground} 36%, transparent)`,
-			"--button-bg": isDefaultDark ? "#2c2c2c" : mix(theme.foreground, 14 * amount),
-			"--button-fg": isDefaultDark ? "#f5f5f5" : theme.foreground,
-			"--button-hover-bg": isDefaultDark ? "#383838" : mix(theme.foreground, 18 * amount),
-			"--button-secondary-bg": isDefaultDark ? "rgba(245, 245, 245, 0.09)" : isDefaultLight ? "rgba(28, 28, 28, 0.08)" : mix(theme.foreground, 10 * amount),
-			"--button-secondary-fg": isDefaultDark ? "#d8d8d8" : mix(theme.foreground, 82),
-			"--button-secondary-hover-bg": isDefaultDark ? "rgba(245, 245, 245, 0.14)" : isDefaultLight ? "rgba(28, 28, 28, 0.13)" : mix(theme.foreground, 14 * amount),
+			"--button-bg": isDefaultDark ? "#1372da" : isDefaultLight ? "#1680f3" : theme.accent,
+			"--button-fg": isDefaultDark ? "#f5f5f5" : isDefaultLight ? "#ffffff" : contrastText(theme.accent),
+			"--button-hover-bg": isDefaultDark ? "#288afc" : isDefaultLight ? "#126fd4" : mix(theme.accent, 84, variant === "dark" ? "#ffffff" : "#000000"),
+			"--button-secondary-bg": isDefaultDark ? "rgba(245, 245, 245, 0.14)" : isDefaultLight ? "rgba(28, 28, 28, 0.14)" : mix(theme.foreground, 10 * amount),
+			"--button-secondary-fg": isDefaultDark ? "#f5f5f5" : isDefaultLight ? "#1c1c1c" : mix(theme.foreground, 82),
+			"--button-secondary-hover-bg": isDefaultDark ? "rgba(245, 245, 245, 0.20)" : isDefaultLight ? "rgba(28, 28, 28, 0.20)" : mix(theme.foreground, 14 * amount),
 			"--surface-inverse": theme.foreground,
 			"--on-surface": theme.foreground,
 			"--on-surface-strong": isDefaultDark ? "#f5f5f5" : theme.foreground,
 			"--on-surface-sidebar": isDefaultDark ? "rgba(245, 245, 245, 0.74)" : isDefaultLight ? "rgba(28, 28, 28, 0.74)" : mix(theme.foreground, variant === "dark" ? 84 : 80),
-			"--on-surface-secondary": isDefaultDark ? "rgba(245, 245, 245, 0.76)" : isDefaultLight ? "rgba(28, 28, 28, 0.74)" : mix(theme.foreground, variant === "dark" ? 80 : 76),
+			"--on-surface-secondary": isDefaultDark ? "rgba(245, 245, 245, 0.74)" : isDefaultLight ? "rgba(28, 28, 28, 0.74)" : mix(theme.foreground, variant === "dark" ? 80 : 76),
 			"--on-surface-muted": isDefaultDark ? "rgba(245, 245, 245, 0.60)" : isDefaultLight ? "rgba(28, 28, 28, 0.60)" : mix(theme.foreground, variant === "dark" ? 64 : 52),
 			"--on-surface-dim": isDefaultDark ? "rgba(245, 245, 245, 0.36)" : isDefaultLight ? "rgba(28, 28, 28, 0.36)" : mix(theme.foreground, 42),
 			"--on-surface-inverse": theme.background,
 			"--text-primary": theme.foreground,
-			"--text-secondary": `color-mix(in srgb, ${theme.foreground} ${variant === "dark" ? 76 : 74}%, transparent)`,
-			"--text-tertiary": `color-mix(in srgb, ${theme.foreground} ${variant === "dark" ? 58 : 54}%, transparent)`,
+			"--text-secondary": `color-mix(in srgb, ${theme.foreground} 74%, transparent)`,
+			"--text-tertiary": `color-mix(in srgb, ${theme.foreground} 60%, transparent)`,
 			"--text-quaternary": `color-mix(in srgb, ${theme.foreground} 36%, transparent)`,
 			"--icon-primary": theme.foreground,
-			"--icon-secondary": `color-mix(in srgb, ${theme.foreground} 66%, transparent)`,
-			"--icon-tertiary": `color-mix(in srgb, ${theme.foreground} 48%, transparent)`,
-			"--icon-quaternary": `color-mix(in srgb, ${theme.foreground} 28%, transparent)`,
+			"--icon-secondary": `color-mix(in srgb, ${theme.foreground} 50%, transparent)`,
+			"--icon-tertiary": `color-mix(in srgb, ${theme.foreground} 40%, transparent)`,
+			"--icon-quaternary": `color-mix(in srgb, ${theme.foreground} 24%, transparent)`,
 			"--stroke-primary": `color-mix(in srgb, ${theme.foreground} 20%, transparent)`,
 			"--stroke-secondary": `color-mix(in srgb, ${theme.foreground} 12%, transparent)`,
 			"--stroke-tertiary": `color-mix(in srgb, ${theme.foreground} 8%, transparent)`,
 			"--stroke-quaternary": `color-mix(in srgb, ${theme.foreground} 4%, transparent)`,
 			"--tint-hover": `color-mix(in srgb, ${theme.foreground} 8%, transparent)`,
 			"--tint-subtle": `color-mix(in srgb, ${theme.foreground} 5%, transparent)`,
-			"--titlebar-fg": isDefaultDark ? "#d9d9d9" : mix(theme.foreground, 84),
-			"--sidebar-header-fg": isDefaultDark ? "#d7d7d7" : mix(theme.foreground, 76),
-			"--tab-inactive-fg": isDefaultDark ? "#e2e2e276" : mix(theme.foreground, 52),
+			"--titlebar-fg": isDefaultDark ? "rgba(245, 245, 245, 0.66)" : isDefaultLight ? "rgba(28, 28, 28, 0.66)" : mix(theme.foreground, 84),
+			"--sidebar-header-fg": isDefaultDark ? "rgba(245, 245, 245, 0.74)" : isDefaultLight ? "rgba(28, 28, 28, 0.74)" : mix(theme.foreground, 76),
+			"--tab-inactive-fg": isDefaultDark ? "rgba(245, 245, 245, 0.74)" : isDefaultLight ? "rgba(28, 28, 28, 0.74)" : mix(theme.foreground, 52),
 			"--link-fg": isDefaultDark ? "#8fbfff" : isDefaultLight ? "#085ab2" : variant === "dark" ? theme.foreground : "#1a1a1a",
 			"--link-hover-fg": variant === "dark" ? "#ffffff" : "#000000",
 			"--primary": theme.accent,
-			"--primary-hover": mix(theme.accent, 82, variant === "dark" ? "#ffffff" : "#000000"),
-			"--primary-container": isDefaultDark ? "#2c2c2c" : mix(theme.accent, variant === "dark" ? 16 : 12),
-			"--on-primary": contrastText(theme.accent),
+			"--primary-hover": isDefaultDark ? "#288afc" : isDefaultLight ? "#126fd4" : mix(theme.accent, 82, variant === "dark" ? "#ffffff" : "#000000"),
+			"--primary-container": isDefaultDark ? "rgba(19, 114, 218, 0.18)" : isDefaultLight ? "rgba(22, 128, 243, 0.12)" : mix(theme.accent, variant === "dark" ? 16 : 12),
+			"--on-primary": isDefaultDark ? "#f5f5f5" : isDefaultLight ? "#ffffff" : contrastText(theme.accent),
 			"--checkbox-accent": isDefaultDark ? "#1372da" : isDefaultLight ? "#1680f3" : theme.accent,
 			"--on-checkbox-accent": isDefaultDark || isDefaultLight ? "#ffffff" : contrastText(theme.accent),
 			"--on-primary-container": theme.foreground,
-			"--secondary": isDefaultDark ? "#8fbfff" : isDefaultLight ? "#085ab2" : variant === "dark" ? "#75beff" : "#2472c8",
-			"--secondary-hover": variant === "dark" ? "#9ad0ff" : "#1b5ca6",
-			"--secondary-container": isDefaultDark ? "#263c4f" : mix(variant === "dark" ? "#75beff" : "#2472c8", variant === "dark" ? 16 : 12),
+			"--secondary": isDefaultDark ? "#71aeff" : isDefaultLight ? "#085ab2" : variant === "dark" ? "#75beff" : "#2472c8",
+			"--secondary-hover": isDefaultDark ? "#8fbfff" : variant === "dark" ? "#9ad0ff" : "#1b5ca6",
+			"--secondary-container": isDefaultDark ? "#18302d" : isDefaultLight ? "#def5f2" : mix(variant === "dark" ? "#75beff" : "#2472c8", variant === "dark" ? 16 : 12),
 			"--on-secondary-container": theme.foreground,
-			"--success": isDefaultDark ? "#73d697" : isDefaultLight ? "#00723e" : variant === "dark" ? "#73c991" : "#0d8a55",
+			"--success": isDefaultDark ? "#41cb7e" : isDefaultLight ? "#00723e" : variant === "dark" ? "#73c991" : "#0d8a55",
 			"--warning": isDefaultDark ? "#f69f16" : isDefaultLight ? "#aa6300" : variant === "dark" ? "#cca700" : "#9a7700",
-			"--danger": isDefaultDark ? "#ff7f7a" : isDefaultLight ? "#ad1f2a" : variant === "dark" ? "#f48771" : "#c73a34",
-			"--success-container": isDefaultDark ? "#27403b" : mix(variant === "dark" ? "#73c991" : "#0d8a55", variant === "dark" ? 15 : 11),
-			"--warning-container": isDefaultDark ? "#3b3000" : mix(variant === "dark" ? "#cca700" : "#9a7700", variant === "dark" ? 15 : 12),
-			"--danger-container": isDefaultDark ? "#452721" : mix(variant === "dark" ? "#f48771" : "#c73a34", variant === "dark" ? 15 : 11),
-			"--on-success-container": variant === "dark" ? "#73c991" : "#0d8a55",
-			"--on-warning-container": variant === "dark" ? "#cca700" : "#9a7700",
-			"--on-danger-container": variant === "dark" ? "#f48771" : "#c73a34",
+			"--danger": isDefaultDark ? "#ff6161" : isDefaultLight ? "#cd2834" : variant === "dark" ? "#f48771" : "#c73a34",
+			"--success-container": isDefaultDark ? "#18302d" : isDefaultLight ? "#def5f2" : mix(variant === "dark" ? "#73c991" : "#0d8a55", variant === "dark" ? 15 : 11),
+			"--warning-container": isDefaultDark ? "#382a18" : isDefaultLight ? "#fef0de" : mix(variant === "dark" ? "#cca700" : "#9a7700", variant === "dark" ? 15 : 12),
+			"--danger-container": isDefaultDark ? "#391d1f" : isDefaultLight ? "#fee1e4" : mix(variant === "dark" ? "#f48771" : "#c73a34", variant === "dark" ? 15 : 11),
+			"--on-success-container": isDefaultDark ? "#80d1c1" : isDefaultLight ? "#007062" : variant === "dark" ? "#73c991" : "#0d8a55",
+			"--on-warning-container": isDefaultDark ? "#f9b25a" : isDefaultLight ? "#905300" : variant === "dark" ? "#cca700" : "#9a7700",
+			"--on-danger-container": isDefaultDark ? "#ff7f7a" : isDefaultLight ? "#ad1f2a" : variant === "dark" ? "#f48771" : "#c73a34",
 			"--border-sidebar": isDefaultDark ? "rgba(245, 245, 245, 0.08)" : isDefaultLight ? "rgba(28, 28, 28, 0.08)" : mix(theme.foreground, 7 * amount),
 			"--border-topbar": isDefaultDark ? "rgba(245, 245, 245, 0.08)" : isDefaultLight ? "rgba(28, 28, 28, 0.08)" : mix(theme.foreground, 7 * amount),
 			"--border-panel": isDefaultDark ? "rgba(245, 245, 245, 0.08)" : isDefaultLight ? "rgba(28, 28, 28, 0.08)" : mix(theme.foreground, 11 * amount),
@@ -181,7 +195,7 @@ export function ApplicationTheme() {
 			"--glass-shadow": isDefaultDark ? "0 10px 28px -8px #00000085" : variant === "dark" ? "0 12px 32px -12px rgba(0, 0, 0, 0.7)" : "0 10px 28px -12px rgba(20, 20, 18, 0.14)",
 			"--glass-shadow-sm": isDefaultDark ? "0 4px 14px -6px #0000005c" : variant === "dark" ? "0 4px 14px -6px rgba(0, 0, 0, 0.52)" : "0 2px 10px -4px rgba(20, 20, 18, 0.09)",
 			"--glass-dialog-shadow": isDefaultDark ? "0 20px 60px -14px #000000a6" : variant === "dark" ? "0 24px 70px -16px rgba(0, 0, 0, 0.82)" : "0 22px 58px -18px rgba(20, 20, 18, 0.22)",
-			"--composer-surface": isDefaultDark ? "#191919" : isDefaultLight ? "#ffffff" : variant === "dark" ? mix(theme.foreground, 4 * amount) : mix("#ffffff", 45, theme.background),
+			"--composer-surface": isDefaultDark ? "#141414" : isDefaultLight ? "#fcfcfc" : variant === "dark" ? mix("#000000", 22) : mix(theme.foreground, 2.5 * amount),
 			"--composer-border": `color-mix(in srgb, ${theme.foreground} 12%, transparent)`,
 			"--composer-shadow": "none",
 			"--dialog-scrim": variant === "dark" ? "rgba(0, 0, 0, 0.58)" : "rgba(20, 20, 18, 0.34)",
@@ -230,16 +244,16 @@ export function ApplicationTheme() {
 }
 
 const DARK_PRESETS = [
-	{ name: "#111（標準）", colors: standardTheme.dark },
-	{ name: "漆黒 OLED", colors: { background: "#000000", foreground: "#e2e2e2", accent: "#e2e2e2", contrast: 55 } },
-	{ name: "スレート", colors: { background: "#111318", foreground: "#e8ecf2", accent: "#e8ecf2", contrast: 50 } },
-	{ name: "ミッドナイト", colors: { background: "#0d1117", foreground: "#e6edf3", accent: "#75beff", contrast: 50 } },
+	{ name: "Cursor Dark（標準）", colors: standardTheme.dark },
+	{ name: "Cursor Midnight", colors: { background: "#14171f", foreground: "#f5f5f5", accent: "#1372da", contrast: 50 } },
+	{ name: "#111 モノクロ", colors: { background: "#111111", foreground: "#f5f5f5", accent: "#f5f5f5", contrast: 50 } },
+	{ name: "漆黒 OLED", colors: { background: "#000000", foreground: "#f5f5f5", accent: "#1372da", contrast: 55 } },
 ] as const;
 
 const LIGHT_PRESETS = [
-	{ name: "ライト標準", colors: standardTheme.light },
-	{ name: "ピュアホワイト", colors: { background: "#ffffff", foreground: "#18181b", accent: "#18181b", contrast: 50 } },
-	{ name: "ウォームペーパー", colors: { background: "#f5f2eb", foreground: "#1f1d1a", accent: "#1f1d1a", contrast: 52 } },
+	{ name: "Cursor Light（標準）", colors: standardTheme.light },
+	{ name: "モノクロライト", colors: { background: "#fcfcfc", foreground: "#1c1c1c", accent: "#1c1c1c", contrast: 50 } },
+	{ name: "ウォームペーパー", colors: { background: "#f5f2eb", foreground: "#1f1d1a", accent: "#1680f3", contrast: 52 } },
 ] as const;
 
 export function ThemeAppearance() {

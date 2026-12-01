@@ -51,10 +51,14 @@ createRoot(document.getElementById("root")).render(<ApplicationTheme />);`,
 			page.evaluate((variable) => document.documentElement.style.getPropertyValue(variable), name);
 		await setAppearance(appearance);
 		await expect.poll(() => color("--on-surface")).toBe("#f5f5f5");
+		expect(await color("--surface")).toBe("#191919");
 		expect(await color("--surface-panel")).toBe("#141414");
+		expect(await color("--primary")).toBe("#1372da");
 		expect(await color("--editor-surface")).toBe("#191919");
 		await setAppearance({ ...appearance, mode: "light" });
-		await expect.poll(() => color("--surface")).toBe("#fcfcfc");
+		await expect.poll(() => color("--surface")).toBe("#ffffff");
+		expect(await color("--surface-panel")).toBe("#fcfcfc");
+		expect(await color("--primary")).toBe("#1680f3");
 		expect(await color("--editor-surface")).toBe("#ffffff");
 		await setAppearance({
 			...appearance,

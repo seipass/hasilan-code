@@ -87,6 +87,7 @@ const keybindingsSchema = Type.Object(
 		"composer.send": Type.Optional(Type.Array(Type.String({ maxLength: 100 }), { maxItems: 20 })),
 		"composer.followUp": Type.Optional(Type.Array(Type.String({ maxLength: 100 }), { maxItems: 20 })),
 		"composer.routeWorkspace": Type.Optional(Type.Array(Type.String({ maxLength: 100 }), { maxItems: 20 })),
+		"layout.switcher": Type.Optional(Type.Array(Type.String({ maxLength: 100 }), { maxItems: 20 })),
 	},
 	{ additionalProperties: false },
 );
@@ -101,7 +102,7 @@ export const themeVariantSchema = Type.Object(
 );
 export const appearanceSchema = Type.Object(
 	{
-		paletteVersion: Type.Optional(Type.Literal(2)),
+		paletteVersion: Type.Optional(Type.Union([Type.Literal(2), Type.Literal(3)])),
 		mode: Type.Union([Type.Literal("system"), Type.Literal("dark"), Type.Literal("light")]),
 		dark: themeVariantSchema,
 		light: themeVariantSchema,
