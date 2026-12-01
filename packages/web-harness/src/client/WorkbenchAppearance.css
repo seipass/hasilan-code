@@ -405,12 +405,10 @@ html body :is(
 	.usage-panel-body,
 	.account-usage-card,
 	.session-overview-card,
-	.swarm-board-header,
-	.swarm-board-card,
-	.team-overview,
-	.team-focus,
-	.team-empty,
-	.team-graph-controls,
+	.swarm-hero,
+	.swarm-task-card,
+	.swarm-check-card,
+	.swarm-note-card,
 	.appearance-card
 ) {
 	background: var(--surface-panel);
@@ -419,7 +417,7 @@ html body :is(
 	backdrop-filter: none;
 	box-shadow: none;
 }
-html body :is(.ap-card, .pr-card, .sp-card, .swarm-board-card, .session-overview-card, .home-card):hover {
+html body :is(.ap-card, .pr-card, .sp-card, .swarm-task-card, .swarm-check-card, .swarm-note-card, .session-overview-card, .home-card):hover {
 	border-color: var(--stroke-secondary);
 }
 html body .pr-dock-diffstat-pill {
@@ -459,34 +457,28 @@ html body .chat-status-bar button:hover:not(:disabled) {
 	color: var(--on-surface);
 }
 
-/* Team, Swarm Board, and Graph controls: Cursor dense segmented controls & badges. */
+/* Team, Swarm Board, and Graph controls: flush header bar & crisp badges. */
 html body .team-view-switch {
-	background: var(--surface-sunken);
-	border: 1px solid var(--stroke-tertiary);
-	border-radius: var(--workbench-control-radius);
-	padding: 2px;
+	background: var(--surface-panel);
+	border: 0;
+	border-bottom: 1px solid var(--stroke-tertiary);
+	border-radius: 0;
+	padding: 6px 12px;
 }
 html body .team-view-switch button {
-	border-radius: 4px;
-	font-size: var(--text-xs);
+	border-radius: 5px;
+	font-size: 11px;
 }
 html body .team-view-switch button[aria-pressed="true"] {
 	background: var(--cursor-bg-secondary);
 	color: var(--on-surface);
 	border-color: transparent;
 }
-html body .team-graph-node {
-	border: 1px solid var(--stroke-secondary);
-	border-radius: var(--workbench-widget-radius);
-	background: var(--surface-panel);
-	box-shadow: none;
-}
 html body .team-graph-node.is-selected {
-	border-color: var(--stroke-primary);
-	box-shadow: 0 0 0 1px var(--stroke-primary);
+	border-color: var(--primary);
+	box-shadow: 0 0 0 1px var(--primary);
 }
-html body .swarm-board-pill,
-html body .team-map-state,
+html body .swarm-badge,
 html body .badge {
 	border-radius: 4px;
 	font-variant-numeric: tabular-nums;

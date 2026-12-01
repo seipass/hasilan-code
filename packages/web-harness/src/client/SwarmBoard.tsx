@@ -6,6 +6,8 @@ import type {
 	SwarmTaskStatus,
 } from "../shared/swarm.ts";
 import { api, errorMessage } from "./api.ts";
+import { FileIcon } from "./files/FileIcon.tsx";
+import { Icon } from "./Icon.tsx";
 import type { TurnTimingsSummary } from "./turn-timings.ts";
 import { TurnTimingsBar } from "./TurnTimingsBar.tsx";
 import type { TeamAgent } from "./types.ts";
@@ -47,6 +49,8 @@ const WORKTREE_LABELS: Record<"active" | "adopted" | "discarded", string> = {
 	discarded: "破棄済み",
 };
 
+type BoardFilter = "all" | "tasks" | "checks" | "notes" | "events";
+
 function formatClock(iso: string): string {
 	const parsed = Date.parse(iso);
 	if (!Number.isFinite(parsed)) return "";
@@ -57,13 +61,18 @@ function taskTone(status: SwarmTaskStatus): string {
 	if (status === "done") return "is-ok";
 	if (status === "in_progress") return "is-active";
 	if (status === "in_review" || status === "blocked") return "is-warn";
-	return "";
+	return "is-muted";
 }
 
 function checkTone(status: SwarmCheckStatus): string {
 	if (status === "passed") return "is-ok";
 	if (status === "failed") return "is-fail";
-	return "";
+	return "is-muted";
+}
+
+function pathBasename(path: string): string {
+	const normalized = path.replace(/\\/g, "/").replace(/\/+$/, "");
+	return normalized.split("/").at(-1) ?? path;
 }
 
 export function SwarmBoard({
@@ -87,15 +96,19 @@ export function SwarmBoard({
 }) {
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState<string>();
+	const [filter, setFilter] = useState<BoardFilter>("all");
 	const tasks = swarm.tasks ?? [];
 	const checks = swarm.checks ?? [];
 	const notes = swarm.notes ?? [];
 	const events = swarm.events ?? [];
 	const activeTasks = tasks.filter((task) => task.status !== "cancelled");
 	const doneTasks = activeTasks.filter((task) => task.status === "done").length;
+	const inProgressTasks = activeTasks.filter((task) => task.status === "in_progress").length;
 	const passedChecks = checks.filter((check) => check.status === "passed").length;
 	const failedChecks = checks.filter((check) => check.status === "failed").length;
+	const taskPercent = activeTasks.length > 0 ? Math.round((doneTasks / activeTasks.length) * 100) : 0;
 	const agentIds = new Set(agents.map((agent) => agent.agentId));
+	const swarmTone = swarm.status === "active" ? "is-active" : swarm.status === "complete" ? "is-ok" : "is-warn";
 
 	async function trigger(action?: () => Promise<void>) {
 		if (!action || pending) return;
@@ -110,219 +123,345 @@ export function SwarmBoard({
 		}
 	}
 
+	const showTasks = filter === "all" || filter === "tasks";
+	const showChecks = filter === "all" || filter === "checks";
+	const showNotes = filter === "all" || filter === "notes";
+	const showEvents = (filter === "all" || filter === "events") && events.length > 0;
+
 	return (
 		<div className="team-board-layout" aria-label="Hyakki-Yako 共有ボード">
-			<header className="swarm-board-header">
-				<div className="swarm-board-header-top">
-					<h2 className="swarm-board-title">Hyakki-Yako ミッションボード</h2>
-					<span
-						className={`swarm-board-pill ${
-							swarm.status === "active"
-								? "is-active"
-								: swarm.status === "complete"
-									? "is-ok"
-									: "is-warn"
-						}`}
-					>
-						{SWARM_STATUS_LABELS[swarm.status]}
-					</span>
-				</div>
-				<p className="swarm-board-objective">{swarm.objective}</p>
-				{swarm.reason && <p className="swarm-board-reason">{swarm.reason}</p>}
-				<div className="swarm-board-stats">
-					<span className={`swarm-board-pill${activeTasks.length > 0 && doneTasks === activeTasks.length ? " is-ok" : ""}`}>
-						タスク {doneTasks}/{activeTasks.length}
-					</span>
-					<span
-						className={`swarm-board-pill${
-							failedChecks > 0 ? " is-fail" : checks.length > 0 && passedChecks === checks.length ? " is-ok" : ""
-						}`}
-					>
-						検証 {passedChecks}/{checks.length}
-					</span>
-					<span className="swarm-board-pill">共有ノート {notes.length}件</span>
-				</div>
-				{timings && <TurnTimingsBar summary={timings} />}
-				{(onPauseSwarm || onContinueSwarm) && (swarm.status === "active" || swarm.status === "paused" || swarm.status === "blocked") && (
-					<div className="swarm-board-controls">
-						{swarm.status === "active" && onPauseSwarm && (
-							<button type="button" disabled={pending} onClick={() => { void trigger(onPauseSwarm); }}>
-								スウォームを一時停止
-							</button>
+			<header className={`swarm-hero ${swarmTone}`}>
+				<div className="swarm-hero-top">
+					<div className="swarm-hero-identity">
+						<span className={`swarm-status-dot ${swarmTone}`} aria-hidden="true" />
+						<h2 className="swarm-hero-title">Hyakki-Yako</h2>
+						<span className={`swarm-badge ${swarmTone}`}>{SWARM_STATUS_LABELS[swarm.status]}</span>
+					</div>
+					{(onPauseSwarm || onContinueSwarm) &&
+						(swarm.status === "active" || swarm.status === "paused" || swarm.status === "blocked") && (
+							<div className="swarm-hero-actions">
+								{swarm.status === "active" && onPauseSwarm && (
+									<button
+										type="button"
+										className="swarm-action-btn"
+										disabled={pending}
+										onClick={() => {
+											void trigger(onPauseSwarm);
+										}}
+									>
+										一時停止
+									</button>
+								)}
+								{(swarm.status === "paused" || swarm.status === "blocked") && onContinueSwarm && (
+									<button
+										type="button"
+										className="swarm-action-btn is-primary"
+										disabled={pending || busy}
+										onClick={() => {
+											void trigger(onContinueSwarm);
+										}}
+									>
+										再開
+									</button>
+								)}
+							</div>
 						)}
-						{(swarm.status === "paused" || swarm.status === "blocked") && onContinueSwarm && (
-							<button type="button" disabled={pending || busy} onClick={() => { void trigger(onContinueSwarm); }}>
-								スウォームを再開
-							</button>
-						)}
+				</div>
+
+				<p className="swarm-hero-objective">{swarm.objective}</p>
+				{swarm.reason && <p className="swarm-hero-reason">{swarm.reason}</p>}
+
+				<div className="swarm-kpi-grid">
+					<div className="swarm-kpi">
+						<span className="swarm-kpi-label">タスク進捗</span>
+						<span className="swarm-kpi-value">
+							<strong>{doneTasks}</strong>
+							<span>/ {activeTasks.length}</span>
+							{inProgressTasks > 0 && <em className="swarm-kpi-sub">実行中 {inProgressTasks}</em>}
+						</span>
+					</div>
+					<div className="swarm-kpi">
+						<span className="swarm-kpi-label">検証ゲート</span>
+						<span className={`swarm-kpi-value${failedChecks > 0 ? " is-fail" : checks.length > 0 && passedChecks === checks.length ? " is-ok" : ""}`}>
+							<strong>{passedChecks}</strong>
+							<span>/ {checks.length}</span>
+						</span>
+					</div>
+					<div className="swarm-kpi">
+						<span className="swarm-kpi-label">共有ノート</span>
+						<span className="swarm-kpi-value">
+							<strong>{notes.length}</strong>
+							<span>件</span>
+						</span>
+					</div>
+				</div>
+
+				{activeTasks.length > 0 && (
+					<div className="swarm-progress" aria-label={`タスク進捗 ${taskPercent}%`}>
+						<div className="swarm-progress-track">
+							<span className={`swarm-progress-fill ${swarmTone}`} style={{ width: `${taskPercent}%` }} />
+						</div>
+						<span className="swarm-progress-pct">{taskPercent}%</span>
 					</div>
 				)}
-				{error && <p className="error" role="alert">{error}</p>}
+
+				{timings && <TurnTimingsBar summary={timings} />}
+				{error && (
+					<p className="error" role="alert">
+						{error}
+					</p>
+				)}
 			</header>
 
-			<section className="swarm-board-section" aria-label="タスクボード">
-				<h3>タスクボード ({tasks.length})</h3>
-				{tasks.length === 0 ? (
-					<p className="swarm-board-empty">まだ構造化タスクが登録されていません。マネージャーが board plan で作成するとここに表示されます。</p>
-				) : (
-					<ul className="swarm-board-list">
-						{tasks.map((task) => (
-							<li key={task.id} className="swarm-board-card">
-								<div className="swarm-board-card-head">
-									<span className="swarm-board-card-id">{task.id}</span>
-									<span className="swarm-board-card-title">{task.title}</span>
-									<span className={`swarm-board-pill ${taskTone(task.status)}`}>
-										{TASK_STATUS_LABELS[task.status]}
-									</span>
-								</div>
-								{task.description && <p className="swarm-board-card-desc">{task.description}</p>}
-								<div className="swarm-board-meta-row">
-									{task.ownerName && (
-										<span>
-											担当:{" "}
-											{task.ownerAgentId && agentIds.has(task.ownerAgentId) ? (
-												<button
-													type="button"
-													className="text-link"
-													onClick={() => onFocusAgent(task.ownerAgentId!)}
-												>
-													{task.ownerName}
-												</button>
-											) : (
-												task.ownerName
-											)}
-										</span>
-									)}
-									{!!task.dependsOn?.length && <span>依存: {task.dependsOn.join(", ")}</span>}
-									{task.needsReview && <span>独立レビュー必須</span>}
-								</div>
-								{!!task.ownedPaths?.length && (
-									<div className="swarm-board-meta-row">
-										{task.ownedPaths.map((path) => (
-											<button
-												key={path}
-												type="button"
-												className="swarm-board-path"
-												onClick={() => onFile(path)}
-											>
-												{path}
-											</button>
-										))}
-									</div>
-								)}
-								{!!task.acceptanceCriteria?.length && (
-									<ul className="swarm-board-criteria">
-										{task.acceptanceCriteria.map((criterion, index) => (
-											<li key={index}>{criterion}</li>
-										))}
-									</ul>
-								)}
-								{task.resultSummary && <p className="swarm-board-card-desc">結果: {task.resultSummary}</p>}
-								{!!task.reviews?.length && (
-									<div className="swarm-board-reviews">
-										{task.reviews.map((review) => (
-											<div key={review.id} className="swarm-board-review">
-												<span
-													className={`swarm-board-pill ${review.verdict === "approved" ? "is-ok" : "is-fail"}`}
-												>
-													{review.verdict === "approved" ? "承認" : "修正依頼"}
-												</span>
-												<span>{review.reviewerName}:</span>
-												<span>{review.summary}</span>
+			<nav className="swarm-filter-bar" aria-label="ボード表示切替">
+				{(
+					[
+						["all", "すべて", undefined],
+						["tasks", "タスク", tasks.length],
+						["checks", "検証", checks.length],
+						["notes", "ノート", notes.length],
+						...(events.length > 0 ? ([["events", "履歴", events.length]] as const) : []),
+					] as const
+				).map(([id, label, count]) => (
+					<button
+						key={id}
+						type="button"
+						className="swarm-filter-tab"
+						aria-pressed={filter === id}
+						onClick={() => setFilter(id)}
+					>
+						<span>{label}</span>
+						{count !== undefined && <span className="swarm-filter-count">{count}</span>}
+					</button>
+				))}
+			</nav>
+
+			{showTasks && (
+				<section className="swarm-section" aria-label="タスクボード">
+					<div className="swarm-section-head">
+						<h3>タスクボード</h3>
+						<span className="swarm-section-count">{doneTasks}/{activeTasks.length}</span>
+					</div>
+					{tasks.length === 0 ? (
+						<p className="swarm-empty">
+							構造化タスクは未登録です。マネージャーが計画を作成するとここに表示されます。
+						</p>
+					) : (
+						<ul className="swarm-card-list">
+							{tasks.map((task) => {
+								const tone = taskTone(task.status);
+								return (
+									<li key={task.id} className={`swarm-task-card ${tone}`}>
+										<div className="swarm-card-head">
+											<span className={`swarm-status-dot ${tone}`} aria-hidden="true" />
+											<span className="swarm-card-id">{task.id}</span>
+											<span className="swarm-card-title">{task.title}</span>
+											<span className={`swarm-badge ${tone}`}>{TASK_STATUS_LABELS[task.status]}</span>
+										</div>
+
+										{task.description && <p className="swarm-card-desc">{task.description}</p>}
+
+										{(task.ownerName || !!task.dependsOn?.length || task.needsReview) && (
+											<div className="swarm-meta-strip">
+												{task.ownerName && (
+													<span className="swarm-meta-item">
+														<span className="swarm-meta-key">担当</span>
+														{task.ownerAgentId && agentIds.has(task.ownerAgentId) ? (
+															<button
+																type="button"
+																className="swarm-owner-btn"
+																onClick={() => onFocusAgent(task.ownerAgentId!)}
+															>
+																{task.ownerName}
+															</button>
+														) : (
+															<span className="swarm-meta-val">{task.ownerName}</span>
+														)}
+													</span>
+												)}
+												{!!task.dependsOn?.length && (
+													<span className="swarm-meta-item">
+														<span className="swarm-meta-key">依存</span>
+														<code className="swarm-meta-code">{task.dependsOn.join(", ")}</code>
+													</span>
+												)}
+												{task.needsReview && <span className="swarm-tag">独立レビュー</span>}
 											</div>
-										))}
-									</div>
-								)}
-							</li>
-						))}
-					</ul>
-				)}
-			</section>
+										)}
 
-			<section className="swarm-board-section" aria-label="検証ゲート">
-				<h3>検証ゲート ({checks.length})</h3>
-				{checks.length === 0 ? (
-					<p className="swarm-board-empty">検証コマンドは未登録です。</p>
-				) : (
-					<ul className="swarm-board-list">
-						{checks.map((check) => (
-							<li key={check.id} className="swarm-board-card">
-								<div className="swarm-board-card-head">
-									<span className="swarm-board-card-id">{check.id}</span>
-									<span className="swarm-board-card-title">{check.name}</span>
-									<span className={`swarm-board-pill ${checkTone(check.status)}`}>
-										{CHECK_STATUS_LABELS[check.status]}
-										{check.exitCode !== undefined ? ` (${check.exitCode})` : ""}
+										{!!task.ownedPaths?.length && (
+											<div className="swarm-path-list">
+												{task.ownedPaths.map((path) => (
+													<button
+														key={path}
+														type="button"
+														className="swarm-path-chip"
+														title={path}
+														onClick={() => onFile(path)}
+													>
+														<FileIcon name={pathBasename(path)} />
+														<span>{path}</span>
+													</button>
+												))}
+											</div>
+										)}
+
+										{!!task.acceptanceCriteria?.length && (
+											<ul className="swarm-criteria-list">
+												{task.acceptanceCriteria.map((criterion, index) => (
+													<li key={index} className={task.status === "done" ? "is-done" : undefined}>
+														<span className="swarm-criteria-mark" aria-hidden="true">
+															{task.status === "done" ? <Icon name="check" size="inline" /> : "○"}
+														</span>
+														<span>{criterion}</span>
+													</li>
+												))}
+											</ul>
+										)}
+
+										{task.resultSummary && <p className="swarm-result-note">{task.resultSummary}</p>}
+
+										{!!task.reviews?.length && (
+											<div className="swarm-reviews">
+												{task.reviews.map((review) => (
+													<div
+														key={review.id}
+														className={`swarm-review-row ${review.verdict === "approved" ? "is-ok" : "is-fail"}`}
+													>
+														<span className={`swarm-badge ${review.verdict === "approved" ? "is-ok" : "is-fail"}`}>
+															{review.verdict === "approved" ? "承認" : "修正依頼"}
+														</span>
+														<strong className="swarm-review-author">{review.reviewerName}</strong>
+														<span className="swarm-review-summary">{review.summary}</span>
+													</div>
+												))}
+											</div>
+										)}
+									</li>
+								);
+							})}
+						</ul>
+					)}
+				</section>
+			)}
+
+			{showChecks && (
+				<section className="swarm-section" aria-label="検証ゲート">
+					<div className="swarm-section-head">
+						<h3>検証ゲート</h3>
+						<span className="swarm-section-count">{passedChecks}/{checks.length}</span>
+					</div>
+					{checks.length === 0 ? (
+						<p className="swarm-empty">検証コマンドは未登録です。</p>
+					) : (
+						<ul className="swarm-card-list">
+							{checks.map((check) => {
+								const tone = checkTone(check.status);
+								return (
+									<li key={check.id} className={`swarm-check-card ${tone}`}>
+										<div className="swarm-card-head">
+											<span className={`swarm-status-dot ${tone}`} aria-hidden="true" />
+											<span className="swarm-card-id">{check.id}</span>
+											<span className="swarm-card-title">{check.name}</span>
+											<span className={`swarm-badge ${tone}`}>
+												{CHECK_STATUS_LABELS[check.status]}
+												{check.exitCode !== undefined ? ` (${check.exitCode})` : ""}
+											</span>
+										</div>
+										<code className="swarm-cmd-block">{check.command}</code>
+										{check.runByName && (
+											<div className="swarm-meta-strip">
+												<span className="swarm-meta-item">
+													<span className="swarm-meta-key">実行</span>
+													<span className="swarm-meta-val">{check.runByName}</span>
+												</span>
+												<span className="swarm-meta-time">{formatClock(check.updatedAt)}</span>
+											</div>
+										)}
+										{check.summary && (
+											<details className="swarm-check-details">
+												<summary>実行出力を表示</summary>
+												<pre className="swarm-check-output">{check.summary}</pre>
+											</details>
+										)}
+									</li>
+								);
+							})}
+						</ul>
+					)}
+				</section>
+			)}
+
+			{showNotes && (
+				<section className="swarm-section" aria-label="共有ノート">
+					<div className="swarm-section-head">
+						<h3>共有ノート</h3>
+						<span className="swarm-section-count">{notes.length}</span>
+					</div>
+					{notes.length === 0 ? (
+						<p className="swarm-empty">チーム間で共有された決定・契約・発見はまだありません。</p>
+					) : (
+						<ul className="swarm-card-list">
+							{[...notes].reverse().map((note) => {
+								const noteTone =
+									note.kind === "blocker"
+										? "is-fail"
+										: note.kind === "decision" || note.kind === "contract"
+											? "is-active"
+											: "is-muted";
+								return (
+									<li key={note.id} className={`swarm-note-card ${noteTone}`}>
+										<div className="swarm-card-head">
+											<span className={`swarm-badge ${noteTone}`}>{NOTE_KIND_LABELS[note.kind]}</span>
+											<span className="swarm-card-title">{note.title}</span>
+											<span className="swarm-card-id">{note.authorName}</span>
+										</div>
+										<p className="swarm-card-desc">{note.body}</p>
+										{!!note.paths?.length && (
+											<div className="swarm-path-list">
+												{note.paths.map((path) => (
+													<button
+														key={path}
+														type="button"
+														className="swarm-path-chip"
+														title={path}
+														onClick={() => onFile(path)}
+													>
+														<FileIcon name={pathBasename(path)} />
+														<span>{path}</span>
+													</button>
+												))}
+											</div>
+										)}
+									</li>
+								);
+							})}
+						</ul>
+					)}
+				</section>
+			)}
+
+			{showEvents && (
+				<section className="swarm-section" aria-label="アクティビティ">
+					<div className="swarm-section-head">
+						<h3>アクティビティ</h3>
+						<span className="swarm-section-count">{events.length}</span>
+					</div>
+					<ul className="swarm-timeline">
+						{[...events]
+							.reverse()
+							.slice(0, 40)
+							.map((event) => (
+								<li key={event.id} className="swarm-event-row">
+									<span className="swarm-event-dot" aria-hidden="true" />
+									<span className="swarm-event-time">{formatClock(event.createdAt)}</span>
+									<span className="swarm-event-summary">
+										{event.actorName ? <strong>{event.actorName}</strong> : null}
+										{event.actorName ? " " : ""}
+										{event.summary}
 									</span>
-								</div>
-								<code className="swarm-board-check-cmd">{check.command}</code>
-								{check.runByName && (
-									<div className="swarm-board-meta-row">
-										<span>実行者: {check.runByName}</span>
-										<span>{formatClock(check.updatedAt)}</span>
-									</div>
-								)}
-								{check.summary && (
-									<details>
-										<summary>実行出力を表示</summary>
-										<pre className="swarm-board-check-output">{check.summary}</pre>
-									</details>
-								)}
-							</li>
-						))}
-					</ul>
-				)}
-			</section>
-
-			<section className="swarm-board-section" aria-label="共有ノート">
-				<h3>共有ノート ({notes.length})</h3>
-				{notes.length === 0 ? (
-					<p className="swarm-board-empty">チーム間で共有された決定・契約・発見はまだありません。</p>
-				) : (
-					<ul className="swarm-board-list">
-						{[...notes].reverse().map((note) => (
-							<li key={note.id} className="swarm-board-card">
-								<div className="swarm-board-card-head">
-									<span className={`swarm-board-pill${note.kind === "blocker" ? " is-fail" : note.kind === "decision" || note.kind === "contract" ? " is-active" : ""}`}>
-										{NOTE_KIND_LABELS[note.kind]}
-									</span>
-									<span className="swarm-board-card-title">{note.title}</span>
-									<span className="swarm-board-card-id">{note.authorName}</span>
-								</div>
-								<p className="swarm-board-card-desc">{note.body}</p>
-								{!!note.paths?.length && (
-									<div className="swarm-board-meta-row">
-										{note.paths.map((path) => (
-											<button
-												key={path}
-												type="button"
-												className="swarm-board-path"
-												onClick={() => onFile(path)}
-											>
-												{path}
-											</button>
-										))}
-									</div>
-								)}
-							</li>
-						))}
-					</ul>
-				)}
-			</section>
-
-			{events.length > 0 && (
-				<section className="swarm-board-section" aria-label="アクティビティ">
-					<h3>アクティビティ ({events.length})</h3>
-					<ul className="swarm-board-timeline">
-						{[...events].reverse().slice(0, 40).map((event) => (
-							<li key={event.id} className="swarm-board-event">
-								<span className="swarm-board-event-time">{formatClock(event.createdAt)}</span>
-								<span className="swarm-board-event-summary">
-									{event.actorName ? <strong>{event.actorName}: </strong> : null}
-									{event.summary}
-								</span>
-							</li>
-						))}
+								</li>
+							))}
 					</ul>
 				</section>
 			)}
@@ -372,14 +511,24 @@ export function AgentWorktreeInspector({
 		}
 	}, [open, busy, diffResult, loading, loadDiff]);
 
+	const tone = worktree === "adopted" ? "is-ok" : worktree === "discarded" ? "is-warn" : "is-active";
+
 	return (
 		<section className="team-worktree-section" aria-label="分離ワークツリー">
 			<div className="team-worktree-head">
-				<span className={`swarm-board-pill ${worktree === "adopted" ? "is-ok" : worktree === "discarded" ? "is-warn" : "is-active"}`}>
-					作業ツリー: {WORKTREE_LABELS[worktree]}
+				<span className={`swarm-badge ${tone}`}>
+					<Icon name="gitBranch" size="inline" />
+					<span>作業ツリー: {WORKTREE_LABELS[worktree]}</span>
 				</span>
 				{open && !busy && (
-					<button type="button" className="text-link" disabled={loading} onClick={() => { void loadDiff(); }}>
+					<button
+						type="button"
+						className="swarm-action-btn"
+						disabled={loading}
+						onClick={() => {
+							void loadDiff();
+						}}
+					>
 						{loading ? "読み込み中…" : "更新"}
 					</button>
 				)}
@@ -393,13 +542,34 @@ export function AgentWorktreeInspector({
 				{busy ? (
 					<p className="team-inline-note">エージェントの作業完了後に差分を確認できます。</p>
 				) : error ? (
-					<p className="error" role="alert">{error}</p>
+					<p className="error" role="alert">
+						{error}
+					</p>
 				) : loading ? (
-					<p className="team-inline-note">差分を読み込んでいます…</p>
+					<div className="shimmer-stack" aria-label="差分を読み込んでいます">
+						<span className="shimmer-line" style={{ width: "68%" }} />
+						<span className="shimmer-line" style={{ width: "92%" }} />
+					</div>
 				) : diffResult ? (
 					diffResult.changed ? (
 						<>
-							<pre className="team-worktree-diff-pre">{diffResult.diff}</pre>
+							<div className="team-worktree-diff-pre" role="region" aria-label="ワークツリー差分">
+								{diffResult.diff.split("\n").map((line, index) => {
+									const kind =
+										line.startsWith("+") && !line.startsWith("+++")
+											? "add"
+											: line.startsWith("-") && !line.startsWith("---")
+												? "remove"
+												: line.startsWith("@@")
+													? "hunk"
+													: undefined;
+									return (
+										<div key={index} className="team-worktree-diff-line" data-kind={kind}>
+											{line || " "}
+										</div>
+									);
+								})}
+							</div>
 							{diffResult.truncated && <p className="team-inline-note">差分が大きいため先頭のみ表示しています。</p>}
 						</>
 					) : (

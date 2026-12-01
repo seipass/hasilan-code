@@ -366,8 +366,8 @@ export function TeamPane({ snapshot, sessions, selectedSessionId, visible = true
 			</section>;
 	const inspector = !mobile && <><Presence show={!!details && desktopDetailsOpen}>{details}</Presence>{!!focused && !desktopDetailsOpen && <button type="button" className="team-focus-reopen" onClick={() => setDesktopDetailsOpen(true)}>{label(focused)}の詳細</button>}</>;
 	return <section className="team-pane" aria-label="チームの進行状況">
-		<Presence show={!snapshot}><div className="team-empty"><h2>チームの状態を読み込んでいます…</h2></div></Presence>
-		<Presence show={!!snapshot && agents.length === 0}><div className="team-empty"><h2>この会話のチームはまだありません</h2></div></Presence>
+		<Presence show={!snapshot}><div className="team-empty"><Icon name="graph" size="chrome" /><h2>チームの状態を読み込んでいます…</h2><div className="shimmer-stack team-empty-skeleton" aria-hidden="true"><span className="shimmer-line" style={{ width: "60%" }} /><span className="shimmer-line" style={{ width: "42%" }} /></div></div></Presence>
+		<Presence show={!!snapshot && agents.length === 0}><div className="team-empty"><Icon name="graph" size="chrome" /><h2>この会話のチームはまだありません</h2><p>チャット欄から <code>/hyakki 目的</code> を実行すると、複数エージェントの進行状況・ボード・関係図をここに表示します。</p></div></Presence>
 			<Presence show={!!snapshot && agents.length > 0}><div className="motion-contents">
 				<div className="team-view-switch" role="group" aria-label="チームの表示方法">
 					<button type="button" aria-pressed={graphView === "graph"} onClick={() => setGraphView("graph")}>関係図</button>
