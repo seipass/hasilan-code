@@ -30,7 +30,9 @@
  * because neither face ships an italic and losing emphasis entirely is worse.
  */
 :root {
-	font-family: "Gen Interface JP", system-ui, sans-serif;
+	font-family: -apple-system, BlinkMacSystemFont, "Segoe WPC", "Segoe UI", system-ui, Ubuntu, "Droid Sans", sans-serif;
+	-webkit-font-smoothing: subpixel-antialiased;
+	-moz-osx-font-smoothing: auto;
 	font-synthesis: style; color-scheme: dark; font-size: 14px; line-height: var(--leading-normal);
 	--text-2xs: 10px;
 	--text-xs: 11px;
@@ -139,7 +141,8 @@
 	--scroll-thumb: #47474766;
 	/* Code surfaces share one family, size, rhythm and tab width. JetBrains covers
 	   Latin in 92 KB; UDEV takes over only for the Japanese glyphs it alone has. */
-	--font-code: "JetBrains Mono", "UDEV Gothic", ui-monospace, SFMono-Regular, Menlo, monospace;
+	--font-code: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, "Ubuntu Mono", "Liberation Mono", "DejaVu Sans Mono", "Courier New", monospace;
+	--font-mono: var(--font-code);
 	--text-code: 13px;
 	--leading-code: 1.7;
 	--leading-diff: 1.7;

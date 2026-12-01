@@ -2,7 +2,7 @@ import { type CSSProperties, useEffect, useState } from "react";
 import { Check } from "typebox/value";
 import { DEFAULT_THEME_ID, standardTheme } from "../shared/plugin-profile.ts";
 import { appearanceSchema, type Appearance } from "../shared/ui-preferences.ts";
-import { formatFontStack } from "./FontAppearance.tsx";
+import { CURSOR_CODE_FONT_STACK, formatFontStack } from "./FontAppearance.tsx";
 import { usePluginProfile } from "./plugins/profile.tsx";
 import { usePreferenceState } from "./preferences.ts";
 import { Select } from "./Select.tsx";
@@ -186,7 +186,8 @@ export function ApplicationTheme() {
 			"--composer-shadow": "none",
 			"--dialog-scrim": variant === "dark" ? "rgba(0, 0, 0, 0.58)" : "rgba(20, 20, 18, 0.34)",
 			"--font-content": formatFontStack(settings.contentFont, "inherit"),
-			"--font-code": formatFontStack(settings.codeFont, '"JetBrains Mono", "UDEV Gothic", monospace'),
+			"--font-code": formatFontStack(settings.codeFont, CURSOR_CODE_FONT_STACK),
+			"--font-mono": "var(--font-code)",
 			"--text-code": `${settings.codeSize}px`, "--text-reading": `${settings.uiSize + 1}px`,
 			"--text-control": `${settings.uiSize}px`, "--text-2xs": `${settings.uiSize - 2}px`,
 			"--text-xs": `${settings.uiSize - 1}px`, "--text-sm": `${settings.uiSize}px`,

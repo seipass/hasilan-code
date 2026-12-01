@@ -8,6 +8,10 @@ import "./FontAppearance.css";
 const FONT_KEY = "pi-web-ui-font";
 const APPEARANCE_KEY = "pi-web-appearance";
 const DEFAULT_FONT = "system-ui";
+export const CURSOR_UI_FONT_STACK =
+	'-apple-system, BlinkMacSystemFont, "Segoe WPC", "Segoe UI", system-ui, Ubuntu, "Droid Sans", sans-serif';
+export const CURSOR_CODE_FONT_STACK =
+	'ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, "Ubuntu Mono", "Liberation Mono", "DejaVu Sans Mono", "Courier New", monospace';
 const DEFAULT_APPEARANCE: Appearance = {
 	mode: "dark",
 	dark: standardTheme.dark,
@@ -38,7 +42,7 @@ const GENERIC_FAMILIES = new Set([
 ]);
 
 const UI_PRESETS = [
-	{ value: DEFAULT_FONT, label: "システム標準" },
+	{ value: DEFAULT_FONT, label: "Cursor 標準" },
 	{ value: "Yu Gothic UI", label: "Yu Gothic UI" },
 	{ value: "Inter", label: "Inter" },
 	{ value: "Noto Sans JP", label: "Noto Sans JP" },
@@ -58,7 +62,8 @@ const CONTENT_PRESETS = [
 ];
 
 const CODE_PRESETS = [
-	{ value: "", label: "標準" },
+	{ value: "", label: "Cursor 標準" },
+	{ value: "SF Mono", label: "SF Mono" },
 	{ value: "JetBrains Mono", label: "JetBrains Mono" },
 	{ value: "UDEV Gothic", label: "UDEV Gothic" },
 	{ value: "Cascadia Code", label: "Cascadia Code" },
@@ -102,7 +107,11 @@ declare global {
 export function ApplicationFont() {
 	const [font] = usePreferenceState(FONT_KEY, DEFAULT_FONT);
 	useEffect(() => {
-		document.documentElement.style.fontFamily = formatFontStack(font || DEFAULT_FONT, '"Segoe UI", sans-serif');
+		const trimmed = font.trim();
+		document.documentElement.style.fontFamily =
+			!trimmed || trimmed === DEFAULT_FONT
+				? CURSOR_UI_FONT_STACK
+				: formatFontStack(trimmed, CURSOR_UI_FONT_STACK);
 		return () => {
 			document.documentElement.style.removeProperty("font-family");
 		};

@@ -1,6 +1,6 @@
 /* Neutral application chrome. Semantic status and code colors keep their meaning. */
 :root {
-	font-family: "Yu Gothic UI", "Yu Gothic", YuGothic, "Hiragino Sans", Meiryo, sans-serif;
+	font-family: -apple-system, BlinkMacSystemFont, "Segoe WPC", "Segoe UI", system-ui, Ubuntu, "Droid Sans", sans-serif;
 	font-size: 13px;
 	--text-2xs: 11px;
 	--text-xs: 12px;
