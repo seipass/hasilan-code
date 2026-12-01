@@ -6,6 +6,8 @@ import type {
 	SwarmTaskStatus,
 } from "../shared/swarm.ts";
 import { api, errorMessage } from "./api.ts";
+import type { TurnTimingsSummary } from "./turn-timings.ts";
+import { TurnTimingsBar } from "./TurnTimingsBar.tsx";
 import type { TeamAgent } from "./types.ts";
 import "./SwarmBoard.css";
 
@@ -67,6 +69,7 @@ function checkTone(status: SwarmCheckStatus): string {
 export function SwarmBoard({
 	swarm,
 	agents,
+	timings,
 	busy,
 	onFocusAgent,
 	onFile,
@@ -75,6 +78,7 @@ export function SwarmBoard({
 }: {
 	swarm: Swarm;
 	agents: TeamAgent[];
+	timings?: TurnTimingsSummary;
 	busy: boolean;
 	onFocusAgent: (agentId: string) => void;
 	onFile: (path: string, line?: number) => void;
@@ -138,6 +142,7 @@ export function SwarmBoard({
 					</span>
 					<span className="swarm-board-pill">共有ノート {notes.length}件</span>
 				</div>
+				{timings && <TurnTimingsBar summary={timings} />}
 				{(onPauseSwarm || onContinueSwarm) && (swarm.status === "active" || swarm.status === "paused" || swarm.status === "blocked") && (
 					<div className="swarm-board-controls">
 						{swarm.status === "active" && onPauseSwarm && (

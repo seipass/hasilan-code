@@ -8,6 +8,8 @@ import { MotionItems, Presence } from "./Motion.tsx";
 import { MotionLabel, MotionSize, MotionSwap } from "./MotionSwap.tsx";
 import { layoutTeamGraph, selectedTeamAgents, teamEdgePath, TEAM_NODE_HEIGHT, TEAM_NODE_WIDTH, TEAM_READABLE_ZOOM } from "./team-graph.ts";
 import { AgentWorktreeInspector, SwarmBoard } from "./SwarmBoard.tsx";
+import { computeRunTimings } from "./turn-timings.ts";
+import { TurnTimingsBar } from "./TurnTimingsBar.tsx";
 import type { Run, RunStatus, SessionSummary, TeamAgent, TeamSnapshot } from "./types.ts";
 import { UsagePanel } from "./UsagePanel.tsx";
 import "./TeamPane.css";
@@ -342,6 +344,9 @@ export function TeamPane({ snapshot, sessions, selectedSessionId, visible = true
 		else setDesktopDetailsOpen(true);
 	}
 	const sessionUsage = new Map(sessions.map((session) => [session.sessionId, session.usage]));
+	const agentIds = new Set(agents.map((agent) => agent.agentId));
+	const teamRuns = snapshot?.runs.filter((entry) => agentIds.has(entry.agentId)) ?? [];
+	const runTimings = useMemo(() => computeRunTimings(teamRuns, agents, now), [teamRuns, agents, now]);
 	const summary = [`${managed ? "担当者" : "子の担当"} ${managed ? specialists.length : workers.length}人`, ...(managed && helpers > 0 ? [`補助 ${helpers}人`] : []), `作業中 ${counts.running}`, `結果待ち ${counts.waiting}`, `開始待ち ${counts.queued}`, managed ? `指示待ち ${counts.ready}` : `完了 ${counts.completed}`, ...(counts.cancelled > 0 ? [`中止 ${counts.cancelled}`] : []), ...(counts.stopping > 0 ? [`停止中 ${counts.stopping}`] : [])].join(" · ");
 	const swarmControls = swarm && rootSessionId && (onPauseSwarm || onContinueSwarm) && (swarm.status === "active" || swarm.status === "paused" || swarm.status === "blocked") ? (
 		<div className="team-swarm-controls">
@@ -349,7 +354,7 @@ export function TeamPane({ snapshot, sessions, selectedSessionId, visible = true
 			{(swarm.status === "paused" || swarm.status === "blocked") && onContinueSwarm && <button type="button" disabled={anyRunning} onClick={() => { void onContinueSwarm(rootSessionId); }}>再開</button>}
 		</div>
 	) : null;
-	const overview = <header className="team-overview" data-state={rootState}><MotionSize><MotionSwap identity={situation}><h2 role="status">{situation}</h2></MotionSwap><MotionSwap identity={summary}><p className="sr-only">{summary}</p></MotionSwap><dl className="team-summary-metrics"><div><dt>エージェント</dt><dd>{agents.length}</dd></div><div><dt>作業中</dt><dd>{agents.filter((agent) => status(agent, swarm, managed ? roots[0]?.agentId : undefined) === "running").length}</dd></div><div><dt>完了</dt><dd>{agents.filter((agent) => status(agent, swarm, managed ? roots[0]?.agentId : undefined) === "completed").length}</dd></div></dl><Presence show={problems > 0}><strong className="team-attention"><MotionLabel value={`確認が必要な作業 ${problems}件`} /></strong></Presence>{swarmControls}<UsagePanel title="チームの使用量" groups={agents.map((agent) => ({ id: agent.agentId, label: label(agent), usage: sessionUsage.get(agent.sessionId) }))} /></MotionSize></header>;
+	const overview = <header className="team-overview" data-state={rootState}><MotionSize><MotionSwap identity={situation}><h2 role="status">{situation}</h2></MotionSwap><MotionSwap identity={summary}><p className="sr-only">{summary}</p></MotionSwap><dl className="team-summary-metrics"><div><dt>エージェント</dt><dd>{agents.length}</dd></div><div><dt>作業中</dt><dd>{agents.filter((agent) => status(agent, swarm, managed ? roots[0]?.agentId : undefined) === "running").length}</dd></div><div><dt>完了</dt><dd>{agents.filter((agent) => status(agent, swarm, managed ? roots[0]?.agentId : undefined) === "completed").length}</dd></div></dl><TurnTimingsBar summary={runTimings} /><Presence show={problems > 0}><strong className="team-attention"><MotionLabel value={`確認が必要な作業 ${problems}件`} /></strong></Presence>{swarmControls}<UsagePanel title="チームの使用量" groups={agents.map((agent) => ({ id: agent.agentId, label: label(agent), usage: sessionUsage.get(agent.sessionId) }))} /></MotionSize></header>;
 	const details = focused && snapshot && <section className="team-focus" aria-label={`${label(focused)}の詳細`}>
 				<header className="team-agent-heading"><div><span className="team-section-label">選択した担当</span><h3>{label(focused)}</h3></div>{!mobile && <button type="button" className="team-focus-close" aria-label="担当の詳細を閉じる" onClick={() => setDesktopDetailsOpen(false)}><Icon name="close" size="inline" /></button>}</header>
 				<MotionSize><MotionSwap identity={detailId} enabled={visible}><div key={detailId} className="team-focus-content">
@@ -370,7 +375,7 @@ export function TeamPane({ snapshot, sessions, selectedSessionId, visible = true
 					{swarm && <button type="button" aria-pressed={graphView === "board"} onClick={() => setGraphView("board")}>ボード{swarm.tasks?.length ? ` (${swarm.tasks.filter((task) => task.status === "done").length}/${swarm.tasks.filter((task) => task.status !== "cancelled").length})` : ""}</button>}
 				</div>
 				{graphView === "board" && swarm
-					? <SwarmBoard swarm={swarm} agents={agents} busy={anyRunning} onFocusAgent={focusAgent} onFile={onFile} onPauseSwarm={rootSessionId && onPauseSwarm ? () => onPauseSwarm(rootSessionId) : undefined} onContinueSwarm={rootSessionId && onContinueSwarm ? () => onContinueSwarm(rootSessionId) : undefined} />
+					? <SwarmBoard swarm={swarm} agents={agents} timings={runTimings} busy={anyRunning} onFocusAgent={focusAgent} onFile={onFile} onPauseSwarm={rootSessionId && onPauseSwarm ? () => onPauseSwarm(rootSessionId) : undefined} onContinueSwarm={rootSessionId && onContinueSwarm ? () => onContinueSwarm(rootSessionId) : undefined} />
 					: graphView === "graph"
 					? <MotionSwap identity={roots[0]?.teamId ?? "none"} className="team-graph-swap" enabled={visible}>{snapshot && <TeamGraph key={roots[0]?.teamId} agents={agents} snapshot={snapshot} focusedId={focused?.agentId ?? ""} focus={focusAgent} overview={overview} inspector={inspector} swarm={swarm} visible={visible} />}</MotionSwap>
 					: <div className="team-list-layout"><div className="team-list">{mobile && overview}{agents.map((agent) => {

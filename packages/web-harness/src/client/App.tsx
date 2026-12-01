@@ -7,8 +7,10 @@ import type { WorkspaceGitSummary } from "../shared/pr-lifecycle.ts";
 import type { SurfaceAction } from "../shared/surfaces.ts";
 import type { ComposerDestination, ComposerSendResult } from "../shared/workspace-routing.ts";
 import { api, command, errorMessage } from "./api.ts";
+import { matchesAppKeybinding } from "./app-keybindings.ts";
 import { useAttention } from "./attention.ts";
 import { Icon } from "./Icon.tsx";
+import { LayoutSwitcherOverlay, type WorkbenchLayoutPreset } from "./LayoutSwitcherOverlay.tsx";
 import { userText } from "./MessageActions.tsx";
 import { ChatPane } from "./ChatPane.tsx";
 import { ChatStatusBar } from "./ChatStatusBar.tsx";
@@ -112,6 +114,7 @@ export function App() {
 	const [settingsOpen, setSettingsOpen] = useState(false);
 	const [workOpen, setWorkOpen] = useState(false);
 	const [importOpen, setImportOpen] = useState(false);
+	const [layoutSwitcherOpen, setLayoutSwitcherOpen] = useState(false);
 	const [sessionAction, setSessionAction] = useState<SessionActionTarget>();
 	const closeSessionAction = useCallback(() => setSessionAction(undefined), []);
 	const [modelOpen, setModelOpen] = useState(false);
@@ -336,16 +339,18 @@ export function App() {
 	}, [initialSessions, projections]);
 	useEffect(() => {
 		const keydown = (event: KeyboardEvent) => {
+			if (matchesAppKeybinding(event, "layout.switcher")) { event.preventDefault(); setLayoutSwitcherOpen((value) => !value); return; }
 			if (searchEnabled && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") { event.preventDefault(); setSidebarOpen(true); requestAnimationFrame(() => searchInput.current?.focus()); }
 			if (filesEnabled && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "p") { event.preventDefault(); setRightTab("tabs"); setRightOpen(true); window.dispatchEvent(new Event("hasilan:quick-open")); }
 			if (event.key !== "Escape") return;
-			if (modelOpen) setModelOpen(false);
+			if (layoutSwitcherOpen) setLayoutSwitcherOpen(false);
+			else if (modelOpen) setModelOpen(false);
 			// Overlays cover the page below 900px, so Escape is the only pointer-free way out.
 			else if (rightOpen && window.innerWidth < 900) setRightOpen(false);
 			else if (sidebarOpen && window.innerWidth < 900) setSidebarOpen(false);
 		};
 		window.addEventListener("keydown", keydown); return () => window.removeEventListener("keydown", keydown);
-	}, [modelOpen, rightOpen, sidebarOpen, searchEnabled, filesEnabled]);
+	}, [layoutSwitcherOpen, modelOpen, rightOpen, sidebarOpen, searchEnabled, filesEnabled]);
 	// Android's back button must close one overlay instead of leaving the app. While any
 	// overlay is open we hold one extra history entry with the same URL; popping it closes
 	// the top overlay (settings, a dialog, the model sheet, then the panel and the drawer).
@@ -735,6 +740,38 @@ export function App() {
 	const composerDock = traySessions.length >= 2
 		? <MultiSessionTray sessions={traySessions} activeSessionId={sessionId} onSelect={selectSession} />
 		: undefined;
+	function applyLayoutPreset(preset: WorkbenchLayoutPreset): void {
+		if (preset === "canvas") {
+			if (canvasEnabled && workspaceId) openPanel(canvasPanel.id);
+			return;
+		}
+		setMode("chat");
+		if (preset === "focus") {
+			setSidebarOpen(false);
+			setRightOpen(false);
+		} else if (preset === "standard") {
+			setSidebarOpen(true);
+			setRightOpen(false);
+		} else if (preset === "editor") {
+			setSidebarOpen(false);
+			setRightTab("tabs");
+			setRightOpen(true);
+		} else if (preset === "team") {
+			setSidebarOpen(false);
+			setRightTab("team");
+			setRightOpen(true);
+		}
+	}
+	const currentLayoutPreset: WorkbenchLayoutPreset =
+		mode === canvasPanel.id
+			? "canvas"
+			: rightOpen
+				? rightTab === "team"
+					? "team"
+					: "editor"
+				: sidebarOpen
+					? "standard"
+					: "focus";
 	const activeConversationReady = mode === "chat" && !!session && session.availability === "ready" && (session.messages.length > 0 || (session.latestRun !== undefined && session.latestRun.inputKind !== "context"));
 	const showStatusBar = mode === "chat";
 	return <div className={`app-shell ${sidebarOpen ? "sidebar-open" : "sidebar-closed"} ${rightOpen ? "inspector-open" : ""}${showStatusBar ? " has-status-bar" : ""}`} data-home-background={homeBackgroundVisible || undefined}>
@@ -779,7 +816,7 @@ export function App() {
 			</nav>
 			<div className="sidebar-bottom"><button onClick={() => { if (narrowViewport) setSidebarOpen(false); setSettingsOpen(true); }}><Icon name="settings" size="control" />設定</button></div>
 		</aside>
-		<div className="workspace-surface"><header className="topbar"><div className="topbar-leading"><span className="page-title">{activePanel ? activePanel.title : selectedAgent && workspaceTeam?.teamId === selectedAgent.teamId ? selectedAgent.parentAgentId ? selectedAgent.name : "マネージャー" : session?.parentSessionId ? "エージェントの会話" : session?.title?.replace(/\s+/g, " ").slice(0, 70) ?? "新しい会話"}</span></div><div className="topbar-actions">{hideComposer && <button type="button" className="quiet-button" onClick={() => setMode("chat")}><Icon name="chevronLeft" size="inline" />会話に戻る</button>}{!sidebarOpen && activeConversationReady && <button type="button" className="quiet-button detail-toggle" aria-label="会話内を検索" onClick={() => window.dispatchEvent(new Event("hasilan:conversation-find"))}><Icon name="search" size="control" /></button>}{narrowViewport && activeConversationReady && !rightOpen && gitReviewEnabled && <button type="button" className="quiet-button detail-toggle" aria-label="変更をレビュー" onClick={() => window.dispatchEvent(new Event("hasilan:git-review"))}><Icon name="pencil" size="control" /></button>}{!canvasMode && <Tooltip label="作業一覧"><button type="button" className="quiet-button detail-toggle" aria-label="作業一覧" onClick={() => setWorkOpen(true)}><Icon name="list" size="control" /></button></Tooltip>}<Tooltip label={rightOpen ? "詳細パネルを閉じる" : "詳細パネルを開く"}><button ref={rightPanelToggle} className="quiet-button detail-toggle" aria-label="詳細" aria-controls="detail-sidebar" aria-expanded={rightOpen} onClick={() => setRightOpen((value) => !value)}><Icon name="panel" size="control" /></button></Tooltip></div></header>
+		<div className="workspace-surface"><header className="topbar"><div className="topbar-leading"><span className="page-title">{activePanel ? activePanel.title : selectedAgent && workspaceTeam?.teamId === selectedAgent.teamId ? selectedAgent.parentAgentId ? selectedAgent.name : "マネージャー" : session?.parentSessionId ? "エージェントの会話" : session?.title?.replace(/\s+/g, " ").slice(0, 70) ?? "新しい会話"}</span></div><div className="topbar-actions">{hideComposer && <button type="button" className="quiet-button" onClick={() => setMode("chat")}><Icon name="chevronLeft" size="inline" />会話に戻る</button>}{!sidebarOpen && activeConversationReady && <button type="button" className="quiet-button detail-toggle" aria-label="会話内を検索" onClick={() => window.dispatchEvent(new Event("hasilan:conversation-find"))}><Icon name="search" size="control" /></button>}{narrowViewport && activeConversationReady && !rightOpen && gitReviewEnabled && <button type="button" className="quiet-button detail-toggle" aria-label="変更をレビュー" onClick={() => window.dispatchEvent(new Event("hasilan:git-review"))}><Icon name="pencil" size="control" /></button>}{!canvasMode && <Tooltip label="作業一覧"><button type="button" className="quiet-button detail-toggle" aria-label="作業一覧" onClick={() => setWorkOpen(true)}><Icon name="list" size="control" /></button></Tooltip>}<Tooltip label="レイアウトを切り替え"><button type="button" className="quiet-button detail-toggle" aria-label="レイアウトを切り替え" aria-expanded={layoutSwitcherOpen} onClick={() => setLayoutSwitcherOpen((value) => !value)}><Icon name="dock" size="control" /></button></Tooltip><Tooltip label={rightOpen ? "詳細パネルを閉じる" : "詳細パネルを開く"}><button ref={rightPanelToggle} className="quiet-button detail-toggle" aria-label="詳細" aria-controls="detail-sidebar" aria-expanded={rightOpen} onClick={() => setRightOpen((value) => !value)}><Icon name="panel" size="control" /></button></Tooltip></div></header>
 			<div className="home-backdrop-anchor"><HomeBackdrop background={homeBackgroundVisible ? background : undefined} /></div>
 			<PreferenceStatus />
 			<Presence show={!!(error || workspaceChannel.error || sessionChannel.error)} collapse><div className="global-error" role="alert"><span>{error ?? workspaceChannel.error ?? sessionChannel.error}</span><button onClick={() => { setError(undefined); workspaceChannel.dismissError(); sessionChannel.dismissError(); }}>閉じる</button></div></Presence>
@@ -787,7 +824,7 @@ export function App() {
 				{activePanels?.map(({ id, View }) => <Presence key={id} show={mode === id} keepMounted><div className="mode-page" inert={mode !== id}>
 					<View workspaceId={workspaceId} opened={openedPanels.includes(id)} onDraft={insertPanelDraft} onDirtyChange={(dirty) => setDirtyPanels((previous) => dirty === previous.includes(id) ? previous : dirty ? [...previous, id] : previous.filter((entry) => entry !== id))} />
 				</div></Presence>)}
-				<MotionSwap identity={`${workspaceId}:${sessionId ?? "new"}:${mode}`} ready={!sessionId || !!session} hidden={hideComposer} className={`chat-page-transition${activePanel ? " is-surface" : ""}`}><ChatPane commands={commands} loading={!!sessionId && !session} key={sessionId ?? `new:${workspaceId ?? "loading"}`} draftKey={sessionId ?? `new:${workspaceId ?? "loading"}`} workspacePath={workspace?.path} workspaceControl={workspaceControl} session={session} parentSessionTitle={session?.parentSessionId ? summaries.find((entry) => entry.sessionId === session.parentSessionId)?.title : undefined} team={team} surface={mode !== "chat"} gitRefreshToken={filesVersion} gitSummary={gitSummary} gitSummaryManaged draftInsertion={draftInsertion} onDraftInserted={clearDraftInsertion} contextWindow={catalog?.models.find((entry) => entry.provider === model?.provider && entry.id === model.id)?.contextWindow} connected={sessionId ? sessionChannel.connection === "connected" : workspaceChannel.connection === "connected"} modelSetup={modelSetup} modelControl={modelControl} composerDock={composerDock} homeDashboard={homeDashboardEnabled && !sessionId && mode === "chat" ? <HomeDashboard sessions={summaries} workspaces={workspaces} onSession={selectSession} /> : undefined} goalControl={goalEnabled && session?.goal && !session.parentSessionId && <GoalControl session={session} connected={sessionChannel.connection === "connected"} onAction={async (action) => { await goalAction(action); }} />} swarmControl={swarmEnabled && session?.swarm && !session.parentSessionId && <HyakkiControl session={session} team={team} connected={sessionChannel.connection === "connected"} onPause={() => pauseSwarm(session.sessionId)} onContinue={() => continueSwarm(session.sessionId)} onOpenBoard={() => { setRightTab("team"); setRightOpen(true); setTeamBoardRequest((value) => value + 1); }} />} onSend={send} onPendingInputAction={mutatePendingInput} onSurfaceAction={actOnSurface} onCreatePr={createPr} onFile={openFile} onStop={() => { if (sessionId) void stop(sessionId); }} onParent={selectSession} onModelSelect={() => setModelOpen(true)} onProviderSettings={() => setSettingsOpen(true)} onLoadOlder={sessionChannel.loadOlder} historyLoading={sessionChannel.historyLoading} historyError={sessionChannel.historyError} onRetry={() => { void retryLast().catch((reason: unknown) => setError(errorMessage(reason))); }} /></MotionSwap>
+				<MotionSwap identity={`${workspaceId}:${sessionId ?? "new"}:${mode}`} ready={!sessionId || !!session} hidden={hideComposer} className={`chat-page-transition${activePanel ? " is-surface" : ""}`}><ChatPane commands={commands} loading={!!sessionId && !session} key={sessionId ?? `new:${workspaceId ?? "loading"}`} draftKey={sessionId ?? `new:${workspaceId ?? "loading"}`} workspaceId={workspaceId} workspacePath={workspace?.path} workspaceControl={workspaceControl} session={session} parentSessionTitle={session?.parentSessionId ? summaries.find((entry) => entry.sessionId === session.parentSessionId)?.title : undefined} team={team} surface={mode !== "chat"} gitRefreshToken={filesVersion} gitSummary={gitSummary} gitSummaryManaged draftInsertion={draftInsertion} onDraftInserted={clearDraftInsertion} contextWindow={catalog?.models.find((entry) => entry.provider === model?.provider && entry.id === model.id)?.contextWindow} connected={sessionId ? sessionChannel.connection === "connected" : workspaceChannel.connection === "connected"} modelSetup={modelSetup} modelControl={modelControl} composerDock={composerDock} homeDashboard={homeDashboardEnabled && !sessionId && mode === "chat" ? <HomeDashboard sessions={summaries} workspaces={workspaces} onSession={selectSession} /> : undefined} goalControl={goalEnabled && session?.goal && !session.parentSessionId && <GoalControl session={session} connected={sessionChannel.connection === "connected"} onAction={async (action) => { await goalAction(action); }} />} swarmControl={swarmEnabled && session?.swarm && !session.parentSessionId && <HyakkiControl session={session} team={team} connected={sessionChannel.connection === "connected"} onPause={() => pauseSwarm(session.sessionId)} onContinue={() => continueSwarm(session.sessionId)} onOpenBoard={() => { setRightTab("team"); setRightOpen(true); setTeamBoardRequest((value) => value + 1); }} />} onSend={send} onPendingInputAction={mutatePendingInput} onSurfaceAction={actOnSurface} onCreatePr={createPr} onFile={openFile} onStop={() => { if (sessionId) void stop(sessionId); }} onParent={selectSession} onModelSelect={() => setModelOpen(true)} onProviderSettings={() => setSettingsOpen(true)} onLoadOlder={sessionChannel.loadOlder} historyLoading={sessionChannel.historyLoading} historyError={sessionChannel.historyError} onRetry={() => { void retryLast().catch((reason: unknown) => setError(errorMessage(reason))); }} /></MotionSwap>
 				<Presence show={!hideComposer && modelOpen}><div className="motion-contents"><ModelMenu catalog={catalog} value={model} thinkingLevel={session?.thinkingLevel ?? draftThinking} onChange={changeModel} onThinkingChange={changeThinking} onSettings={() => { setModelOpen(false); setSettingsOpen(true); }} onClose={() => setModelOpen(false)} disabled={!!session?.currentRun} /></div></Presence>
 			</main><div className="detail-resize-slot" aria-hidden={!rightOpen} inert={!rightOpen}><PanelResize value={actualRightWidth} minimum={480} maximum={rightMaximum} label="詳細パネルの幅" onChange={setRightWidth} onResizingChange={setRightResizing} /></div>
 				<aside ref={rightPanelRef} id="detail-sidebar" className="right-panel" aria-hidden={!rightOpen} inert={!rightOpen} data-resizing={rightResizing || undefined} data-settled-closed={(!rightOpen && rightSettledClosed) || undefined} style={{ width: viewport.width > 900 ? panelWidth : undefined, marginRight: viewport.width > 900 ? rightOpen ? 0 : `calc(-1 * ${panelWidth})` : undefined }}>
@@ -818,6 +855,7 @@ export function App() {
 			setInitialSessions(sessions);
 		}} />}
 		{workOpen && <WorkOverview onClose={() => setWorkOpen(false)} onSession={(id, folder) => { if (selectSession(id, folder)) setWorkOpen(false); }} />}
+		<LayoutSwitcherOverlay open={layoutSwitcherOpen} current={currentLayoutPreset} canvasEnabled={canvasEnabled && !!workspaceId} onSelect={applyLayoutPreset} onClose={() => setLayoutSwitcherOpen(false)} />
 		<Presence show={!!sessionAction}><div className="motion-contents">{sessionAction && <SessionActions key={sessionAction.session.sessionId} target={sessionAction} onClose={closeSessionAction} onRename={renameSession} onDelete={deleteSession} canMoveUp={actionIndex > 0} canMoveDown={actionIndex >= 0 && actionIndex < actionOrder.length - 1} onMove={(direction) => {
 			const destination = actionIndex + direction;
 			if (!actionSession || actionIndex < 0 || destination < 0 || destination >= actionOrder.length) return;

@@ -1,0 +1,156 @@
+.composer-questionnaire-toolbar {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	margin: 0 0 8px;
+	padding: 8px 10px;
+	border: 1px solid var(--stroke-secondary, var(--border));
+	border-radius: var(--workbench-widget-radius, 8px);
+	background: var(--surface-panel);
+}
+.composer-questionnaire-toolbar.is-collapsed {
+	gap: 0;
+}
+.composer-questionnaire-header {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+}
+.composer-questionnaire-toggle {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex: 1 1 auto;
+	min-width: 0;
+	padding: 2px 4px;
+	border: 0;
+	border-radius: 5px;
+	background: transparent;
+	color: var(--on-surface);
+	font-size: var(--text-xs);
+	font-weight: 600;
+	text-align: left;
+}
+.composer-questionnaire-toggle:hover {
+	background: var(--cursor-bg-tertiary, var(--surface-hover));
+}
+.composer-questionnaire-prompt {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.composer-questionnaire-count {
+	flex: none;
+	color: var(--on-surface-muted);
+	font-size: var(--text-2xs);
+	font-weight: 400;
+	font-variant-numeric: tabular-nums;
+}
+.composer-questionnaire-dismiss {
+	display: grid;
+	place-items: center;
+	flex: none;
+	width: 22px;
+	height: 22px;
+	padding: 0;
+	border: 0;
+	border-radius: 5px;
+	background: transparent;
+	color: var(--icon-secondary);
+}
+.composer-questionnaire-dismiss:hover {
+	background: var(--cursor-bg-tertiary, var(--surface-hover));
+	color: var(--icon-primary);
+}
+.composer-questionnaire-body {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+.composer-questionnaire-options {
+	display: grid;
+	gap: 4px;
+}
+.composer-questionnaire-option {
+	display: flex;
+	align-items: flex-start;
+	gap: 8px;
+	width: 100%;
+	padding: 6px 8px;
+	border: 1px solid var(--stroke-tertiary, var(--border-subtle));
+	border-radius: var(--workbench-control-radius, 6px);
+	background: var(--surface-raised);
+	color: var(--on-surface);
+	text-align: left;
+	font-size: var(--text-xs);
+	line-height: 18px;
+	transition: background-color 100ms ease, border-color 100ms ease;
+}
+.composer-questionnaire-option:hover:not(:disabled) {
+	background: var(--cursor-bg-secondary, var(--surface-hover));
+	border-color: var(--stroke-primary, var(--border-strong));
+}
+.composer-questionnaire-key {
+	display: inline-grid;
+	place-items: center;
+	flex: none;
+	min-width: 20px;
+	height: 20px;
+	padding: 0 5px;
+	border: 1px solid var(--stroke-secondary, var(--border));
+	border-radius: 4px;
+	background: var(--surface-panel);
+	color: var(--on-surface-secondary);
+	font-family: var(--font-code);
+	font-size: var(--text-2xs);
+	line-height: 1;
+}
+.composer-questionnaire-copy {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	min-width: 0;
+}
+.composer-questionnaire-copy strong {
+	font-weight: 600;
+	color: var(--on-surface);
+	overflow-wrap: anywhere;
+}
+.composer-questionnaire-copy small {
+	font-size: var(--text-2xs);
+	color: var(--on-surface-muted);
+	overflow-wrap: anywhere;
+}
+.composer-questionnaire-custom {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+.composer-questionnaire-custom input {
+	flex: 1 1 auto;
+	min-height: 28px;
+	padding: 4px 8px;
+	border: 1px solid var(--stroke-tertiary, var(--border-subtle));
+	border-radius: var(--workbench-control-radius, 6px);
+	background: var(--surface-sunken);
+	font-size: var(--text-xs);
+}
+.composer-questionnaire-custom button {
+	flex: none;
+	min-height: 28px;
+	padding: 4px 10px;
+	border: 0;
+	border-radius: var(--workbench-control-radius, 6px);
+	background: var(--primary);
+	color: var(--on-primary);
+	font-size: var(--text-xs);
+	font-weight: 600;
+}
+.composer-questionnaire-custom button:disabled {
+	background: var(--cursor-bg-tertiary, var(--surface-hover));
+	color: var(--on-surface-muted);
+	opacity: 1;
+}

@@ -92,24 +92,73 @@
 	gap: 8px;
 }
 .git-review-files > p { margin: 12px 0; color: var(--on-surface-muted); font-size: var(--text-sm); }
-.git-review-files details {
-	border: 1px solid var(--border-subtle);
-	border-radius: 10px;
-	background: color-mix(in srgb, var(--surface-panel) 72%, transparent);
-	overflow: hidden;
+.git-review-skeleton { padding: 8px 2px; }
+.git-review-files details.git-review-file {
+	border: 1px solid var(--stroke-tertiary, var(--border-subtle));
+	border-radius: 8px;
+	background: var(--surface-panel);
+	overflow: visible;
 }
-.git-review-files summary {
-	padding: 9px 12px;
-	overflow-wrap: anywhere;
+.git-review-file-header {
+	position: sticky;
+	top: 0;
+	z-index: 4;
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	padding: 6px 10px;
+	border-radius: 7px;
+	background: var(--surface-panel);
 	cursor: pointer;
-	font-family: var(--font-code);
+	list-style: none;
 	font-size: var(--text-xs);
 	color: var(--on-surface);
+	transition: background-color 100ms ease;
 }
-.git-review-files details[open] summary { border-bottom: 1px solid var(--border-subtle); }
+.git-review-file-header::-webkit-details-marker { display: none; }
+.git-review-file-header:hover { background: var(--cursor-bg-tertiary, var(--surface-hover)); }
+.git-review-files details[open] > .git-review-file-header {
+	border-bottom: 1px solid var(--stroke-tertiary, var(--border-subtle));
+	border-bottom-left-radius: 0;
+	border-bottom-right-radius: 0;
+}
+.git-review-file-icon {
+	display: inline-flex;
+	align-items: center;
+	flex: none;
+}
+.git-review-file-name {
+	flex: none;
+	font-weight: 600;
+	color: var(--on-surface);
+}
+.git-review-file-dir {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--on-surface-muted);
+	font-family: var(--font-code);
+	font-size: var(--text-2xs);
+}
+.git-review-file-stats {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	flex: none;
+	margin-left: auto;
+	font-family: var(--font-code);
+	font-size: var(--text-2xs);
+	font-variant-numeric: tabular-nums;
+}
+.git-review-stat-add { color: var(--diff-add-fg); }
+.git-review-stat-del { color: var(--diff-remove-fg); }
 .git-review-lines {
 	overflow: auto;
 	max-height: 360px;
+	border-bottom-left-radius: 7px;
+	border-bottom-right-radius: 7px;
 	background: var(--surface-sunken);
 	font-family: var(--font-code);
 	font-size: var(--text-xs);

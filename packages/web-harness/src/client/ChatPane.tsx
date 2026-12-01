@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ATTACHMENT_LIMITS, type AttachmentUpload } from "../shared/attachments.ts";
 import { GIT_REVIEW_ID, WORKSPACE_ROUTER_ID } from "../shared/plugin-profile.ts";
 import type { PrLifecycleSurface, WorkspaceGitSummary } from "../shared/pr-lifecycle.ts";
@@ -16,10 +16,14 @@ import { ContextWindowPopover } from "./ContextWindowPopover.tsx";
 import { Conversation } from "./Conversation.tsx";
 import { GitReview } from "./GitReview.tsx";
 import { fileChanges } from "./file-changes.ts";
+import { applyMention, findActiveMention, type MentionFileEntry } from "./mention.ts";
+import { MentionPicker } from "./MentionPicker.tsx";
 import { MotionItems, Presence, useLayoutMotion } from "./Motion.tsx";
 import { PrDockTray } from "./PrDockTray.tsx";
 import { usePluginProfile } from "./plugins/profile.tsx";
 import { usePreferenceState, usePreferenceText } from "./preferences.ts";
+import { extractQuestionnaire } from "./questionnaire.ts";
+import { QuestionnaireToolbar } from "./QuestionnaireToolbar.tsx";
 import { SessionOverview } from "./SessionOverview.tsx";
 import { COMPOSER_COMMANDS } from "./slash-command.ts";
 import { Tooltip } from "./Tooltip.tsx";
@@ -35,11 +39,12 @@ function destinationKey(candidate: ConversationCandidate): string {
 
 const annotationDrafts = new Map<string, BrowserAnnotation[]>();
 
-export function ChatPane({ session, parentSessionTitle, team, loading = false, workspacePath, workspaceControl, contextWindow, connected, modelSetup, draftKey, modelControl, goalControl, swarmControl, composerDock, homeDashboard, surface, gitRefreshToken = 0, gitSummary: externalGitSummary, gitSummaryManaged = false, commands = COMPOSER_COMMANDS, draftInsertion, onDraftInserted, onSend, onPendingInputAction, onSurfaceAction, onCreatePr, onFile, onStop, onParent, onModelSelect, onProviderSettings, onLoadOlder, historyLoading, historyError, onRetry }: {
+export function ChatPane({ session, parentSessionTitle, team, loading = false, workspaceId, workspacePath, workspaceControl, contextWindow, connected, modelSetup, draftKey, modelControl, goalControl, swarmControl, composerDock, homeDashboard, surface, gitRefreshToken = 0, gitSummary: externalGitSummary, gitSummaryManaged = false, commands = COMPOSER_COMMANDS, draftInsertion, onDraftInserted, onSend, onPendingInputAction, onSurfaceAction, onCreatePr, onFile, onStop, onParent, onModelSelect, onProviderSettings, onLoadOlder, historyLoading, historyError, onRetry }: {
 	session?: SessionDetail;
 	parentSessionTitle?: string;
 	team?: TeamSnapshot;
 	loading?: boolean;
+	workspaceId?: string;
 	workspacePath?: string;
 	workspaceControl?: ReactNode;
 	contextWindow?: number;
@@ -93,7 +98,14 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 	const [commandIndex, setCommandIndex] = useState(0);
 	const [pickerDismissed, setPickerDismissed] = useState(false);
 	const pickerId = useId();
+	const mentionPickerId = useId();
 	const workspacePickerId = useId();
+	const [caret, setCaret] = useState(0);
+	const [mentionDismissed, setMentionDismissed] = useState(false);
+	const [mentionIndex, setMentionIndex] = useState(0);
+	const [mentionEntries, setMentionEntries] = useState<MentionFileEntry[]>([]);
+	const [mentionLoading, setMentionLoading] = useState(false);
+	const [dismissedQuestionnaireId, setDismissedQuestionnaireId] = useState<string>();
 	const [workspaceCandidates, setWorkspaceCandidates] = useState<ConversationCandidate[]>();
 	const [workspaceIndex, setWorkspaceIndex] = useState(0);
 	const [editingInput, setEditingInput] = useState<{ inputId: string; text: string }>();
@@ -111,6 +123,53 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 	const canRouteWorkspace = !session && !loading && !surface;
 	const workspacePickerOpen = canRouteWorkspace && !!workspaceCandidates?.length;
 	const activeWorkspace = Math.min(workspaceIndex, Math.max(0, (workspaceCandidates?.length ?? 0) - 1));
+	const activeMention = !pickerOpen && !workspacePickerOpen && workspaceId ? findActiveMention(text, caret) : undefined;
+	const mentionOpen = !!activeMention && !mentionDismissed;
+	const activeMentionIndex = Math.min(mentionIndex, Math.max(0, mentionEntries.length - 1));
+	useEffect(() => {
+		if (!mentionOpen || !workspaceId || !activeMention) {
+			setMentionEntries([]);
+			setMentionLoading(false);
+			return;
+		}
+		const controller = new AbortController();
+		const query = activeMention.query.trim();
+		const endpoint = query
+			? `/api/workspaces/${encodeURIComponent(workspaceId)}/file-search?q=${encodeURIComponent(query)}`
+			: `/api/workspaces/${encodeURIComponent(workspaceId)}/files?path=`;
+		const timer = window.setTimeout(() => {
+			setMentionLoading(true);
+			void api<MentionFileEntry[]>(endpoint, { signal: controller.signal })
+				.then((entries) => {
+					if (controller.signal.aborted) return;
+					setMentionEntries(entries.slice(0, 14));
+					setMentionIndex(0);
+				})
+				.catch(() => {
+					if (!controller.signal.aborted) setMentionEntries([]);
+				})
+				.finally(() => {
+					if (!controller.signal.aborted) setMentionLoading(false);
+				});
+		}, query ? 120 : 0);
+		return () => {
+			window.clearTimeout(timer);
+			controller.abort();
+		};
+	}, [mentionOpen, workspaceId, activeMention?.query]);
+	function chooseMention(entry: MentionFileEntry) {
+		if (!activeMention) return;
+		const applied = applyMention(text, activeMention, entry.path);
+		setText(applied.text);
+		setCaret(applied.caret);
+		setMentionDismissed(true);
+		requestAnimationFrame(() => {
+			const el = input.current;
+			if (!el) return;
+			el.focus();
+			el.setSelectionRange(applied.caret, applied.caret);
+		});
+	}
 	useEffect(() => { if (workspacePickerOpen && !sending) input.current?.focus(); }, [workspacePickerOpen, sending]);
 	useEffect(() => {
 		const receive = (event: Event) => {
@@ -305,6 +364,28 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 	const siblingAgents = currentAgent ? team?.agents.filter((agent) => agent.teamId === currentAgent.teamId && agent.parentAgentId) ?? [] : [];
 	const parentCrumbLabel = (parentSessionTitle?.replace(/\s+/g, " ").trim() || "親の会話").slice(0, 40);
 	const pendingInputs = session?.pendingInput.filter((input) => !input.fromAgentId && !input.completionRunId) ?? [];
+	const questionnaire = useMemo(() => {
+		if (surface || busy || empty || !session || session.availability !== "ready") return undefined;
+		const detected = extractQuestionnaire(session.messages);
+		if (!detected || detected.messageId === dismissedQuestionnaireId) return undefined;
+		return detected;
+	}, [surface, busy, empty, session, dismissedQuestionnaireId]);
+	async function submitQuickReply(reply: string) {
+		if (!connected || sending || submitting.current || session?.availability === "missing") return;
+		submitting.current = true;
+		setSending(true);
+		setError(undefined);
+		try {
+			await onSend(reply, "prompt", []);
+			if (questionnaire) setDismissedQuestionnaireId(questionnaire.messageId);
+			setFollowRequest((value) => value + 1);
+		} catch (reason) {
+			setError(errorMessage(reason));
+		} finally {
+			submitting.current = false;
+			setSending(false);
+		}
+	}
 	useLayoutMotion(pendingList, pendingInputs, true, true);
 	return <section ref={pane} className={`chat-pane ${surface ? "has-surface" : empty ? "is-empty" : "has-messages"}${dashboardVisible ? " has-home-dashboard" : ""}`} aria-label="会話" style={{ "--chat-content-width": `${shownWidth}px` } as CSSProperties}>
 {!surface && !empty && <div className="chat-width-handle" role="separator" tabIndex={0} aria-label="チャットの幅" aria-orientation="vertical" aria-valuemin={CHAT_MIN_WIDTH} aria-valuemax={clampWidth(CHAT_MAX_WIDTH)} aria-valuenow={shownWidth} title="ドラッグしてチャットの幅を変更" onPointerDown={(event) => {
@@ -326,7 +407,16 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 			event.preventDefault();
 			setChatWidth((width) => clampWidth(width + (event.key === "ArrowLeft" ? step : -step)));
 		}} />}
-		{loading && <div className="conversation conversation-loading" role="status">会話を読み込んでいます…</div>}
+		{loading && (
+			<div className="conversation conversation-loading" role="status" aria-label="会話を読み込んでいます">
+				<div className="conversation-content shimmer-stack">
+					<span className="shimmer-line" style={{ width: "38%", height: "14px" }} />
+					<span className="shimmer-line" style={{ width: "86%" }} />
+					<span className="shimmer-line" style={{ width: "72%" }} />
+					<span className="shimmer-line" style={{ width: "54%" }} />
+				</div>
+			</div>
+		)}
 		<Presence show={!!session?.parentSessionId} collapse><nav className="subagent-breadcrumb" aria-label="エージェント階層">
 			<div className="subagent-breadcrumb-trail">
 				<button type="button" className="subagent-breadcrumb-parent" title="親の会話に戻る" aria-label="親の会話に戻る" onClick={() => { if (session?.parentSessionId) onParent(session.parentSessionId); }}>
@@ -419,6 +509,7 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 			<Presence show={!surface && empty} collapse><div className="composer-heading"><span className="composer-identity"><img src="/icon.svg" alt="" />Hasilan Code</span>{workspaceControl ?? (workspacePath && <code className="composer-workspace" title={workspacePath} aria-label={workspacePath}>{workspaceLabel(workspacePath, [])}</code>)}</div></Presence>
 			<Presence show={!!goalControl}><div className="motion-contents">{goalControl}</div></Presence>
 			<Presence show={!!swarmControl}><div className="motion-contents">{swarmControl}</div></Presence>
+			<Presence show={!!questionnaire} collapse>{questionnaire && <QuestionnaireToolbar questionnaire={questionnaire} disabled={sending || !connected} onSubmit={(reply) => { void submitQuickReply(reply); }} onDismiss={() => setDismissedQuestionnaireId(questionnaire.messageId)} />}</Presence>
 			<form className={`composer command-picker-anchor${canRouteWorkspace ? " composer-home" : ""}${shownWidth <= 440 ? " is-compact" : ""}${dragging ? " is-dragging" : ""}`} aria-busy={sending || reading} onSubmit={(event) => { event.preventDefault(); void submit(); }} onDragOver={(event) => {
 				if (!event.dataTransfer.types.includes("Files")) return;
 				event.preventDefault(); event.dataTransfer.dropEffect = sending || reading ? "none" : "copy"; setDragging(!sending && !reading);
@@ -427,13 +518,14 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 				event.preventDefault(); setDragging(false); void attach(Array.from(event.dataTransfer.files));
 			}}>
 				<Presence show={pickerOpen}><div className="motion-contents"><CommandPicker id={pickerId} commands={suggestions} activeIndex={activeCommand} onActive={setCommandIndex} onChoose={chooseCommand} below={dashboardVisible} /></div></Presence>
+				<Presence show={mentionOpen}><div className="motion-contents"><MentionPicker id={mentionPickerId} entries={mentionEntries} activeIndex={activeMentionIndex} loading={mentionLoading} query={activeMention?.query ?? ""} below={dashboardVisible} onActive={setMentionIndex} onChoose={chooseMention} /></div></Presence>
 				<Presence show={workspacePickerOpen}><div className="motion-contents"><CommandPicker id={workspacePickerId} label="送信先の会話" below commands={(workspaceCandidates ?? []).map((candidate) => ({ command: destinationKey(candidate), label: candidate.kind === "session" ? candidate.title : "＋ 新しい会話で開始", description: candidate.kind === "session" ? `${candidate.name}${candidate.updatedAt ? ` · ${new Date(candidate.updatedAt).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}` : ""} · ${candidate.path}` : `${candidate.name} · ${candidate.path}` }))} activeIndex={activeWorkspace} onActive={setWorkspaceIndex} disabled={sending || reading} onChoose={(key) => { const candidate = workspaceCandidates?.find((entry) => destinationKey(entry) === key); if (workspacePickerOpen && candidate) void submit(candidate); }} /></div></Presence>
 				<Presence show={attachments.length > 0} collapse><ComposerAttachments attachments={attachments} disabled={sending} onRemove={(id) => { setWorkspaceCandidates(undefined); remove([id]); }} /></Presence>
 				{browserAnnotations.length > 0 && <ul className="browser-annotation-list" aria-label="ブラウザ注釈">{browserAnnotations.map((annotation, index) => <li key={`${annotation.selection.url}:${index}`}><img src={annotation.image} alt="選択箇所のスクリーンショット" /><span><strong>{annotation.selection.title || annotation.selection.url}</strong><small>{annotation.note}</small></span><button type="button" aria-label={`注釈 ${index + 1} を削除`} disabled={sending} onClick={() => setBrowserAnnotations((current) => { const next = current.filter((_, itemIndex) => itemIndex !== index); if (next.length) annotationDrafts.set(draftKey, next); else annotationDrafts.delete(draftKey); return next; })}><Icon name="close" size="inline" /></button></li>)}</ul>}
 				<input ref={fileInput} type="file" multiple hidden aria-label="添付ファイルを選択" disabled={sending || reading} onChange={(event) => { const files = Array.from(event.currentTarget.files ?? []); event.currentTarget.value = ""; void attach(files); }} />
 				<label className="sr-only" htmlFor="message">メッセージ</label>
 				<div className={`composer-input-row${canRouteWorkspace ? " is-home" : ""}`}>
-					<textarea ref={input} id="message" role="combobox" aria-label="メッセージ" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded={pickerOpen || workspacePickerOpen} aria-controls={workspacePickerOpen ? workspacePickerId : pickerOpen ? pickerId : undefined} aria-activedescendant={workspacePickerOpen ? `${workspacePickerId}-${activeWorkspace}` : pickerOpen && suggestions.length ? `${pickerId}-${activeCommand}` : undefined} value={text} onChange={(event) => { setText(event.target.value); setWorkspaceCandidates(undefined); setCommandIndex(0); setPickerDismissed(false); }} placeholder="メッセージ、または / でコマンドを入力…" rows={1} disabled={sending} onKeyDown={(event) => {
+					<textarea ref={input} id="message" role="combobox" aria-label="メッセージ" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded={pickerOpen || mentionOpen || workspacePickerOpen} aria-controls={workspacePickerOpen ? workspacePickerId : pickerOpen ? pickerId : mentionOpen ? mentionPickerId : undefined} aria-activedescendant={workspacePickerOpen ? `${workspacePickerId}-${activeWorkspace}` : pickerOpen && suggestions.length ? `${pickerId}-${activeCommand}` : mentionOpen && mentionEntries.length ? `${mentionPickerId}-${activeMentionIndex}` : undefined} value={text} onChange={(event) => { setText(event.target.value); setCaret(event.target.selectionStart ?? event.target.value.length); setWorkspaceCandidates(undefined); setCommandIndex(0); setPickerDismissed(false); setMentionDismissed(false); }} onSelect={(event) => { setCaret(event.currentTarget.selectionStart ?? event.currentTarget.value.length); }} placeholder="メッセージ、@ でファイル参照、/ でコマンドを入力…" rows={1} disabled={sending} onKeyDown={(event) => {
 						if (event.nativeEvent.isComposing) return;
 						if (matchesAppKeybinding(event, "composer.routeWorkspace")) { event.preventDefault(); if (canRouteWorkspace && workspaceRouterEnabled && !event.repeat) void submit({ kind: "auto" }); return; }
 						if (matchesAppKeybinding(event, "composer.followUp")) { event.preventDefault(); if (busy && !event.repeat) void submit(undefined, "followUp"); return; }
@@ -454,6 +546,15 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 								return;
 							}
 							if ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab") { event.preventDefault(); chooseCommand(suggestions[activeCommand].command); return; }
+						}
+						if (mentionOpen && event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setMentionDismissed(true); return; }
+						if (mentionOpen && mentionEntries.length && !event.ctrlKey && !event.metaKey && !event.altKey) {
+							if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+								event.preventDefault();
+								setMentionIndex((activeMentionIndex + (event.key === "ArrowDown" ? 1 : -1) + mentionEntries.length) % mentionEntries.length);
+								return;
+							}
+							if ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab") { event.preventDefault(); chooseMention(mentionEntries[activeMentionIndex]); return; }
 						}
 						if (matchesAppKeybinding(event, "composer.send")) { event.preventDefault(); if (!event.repeat) void submit(); return; }
 					}} onPaste={(event) => {

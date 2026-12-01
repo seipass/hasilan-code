@@ -1,0 +1,103 @@
+.mention-picker {
+	position: absolute;
+	left: 0;
+	bottom: calc(100% + 6px);
+	z-index: 12;
+	width: min(360px, 100%);
+	max-height: min(280px, 44dvh);
+	display: flex;
+	flex-direction: column;
+	padding: 4px;
+	border: 1px solid var(--stroke-secondary);
+	border-radius: var(--workbench-widget-radius, 8px);
+	background: var(--surface-panel);
+	box-shadow: var(--cursor-box-shadow-base, 0 8px 24px rgba(0, 0, 0, 0.3));
+}
+.mention-picker.is-below {
+	bottom: auto;
+	top: calc(100% + 6px);
+}
+.mention-picker-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 4px 8px 5px;
+	border-bottom: 1px solid var(--stroke-tertiary);
+	margin-bottom: 3px;
+	font-size: var(--text-2xs);
+	color: var(--on-surface-muted);
+}
+.mention-picker-header code {
+	font-size: var(--text-2xs);
+	color: var(--on-surface-secondary);
+	max-width: 60%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.mention-picker-options {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	min-height: 0;
+}
+.mention-picker-option {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	width: 100%;
+	min-height: 28px;
+	padding: 4px 8px;
+	border: 0;
+	border-radius: var(--workbench-control-radius, 6px);
+	background: transparent;
+	color: var(--on-surface-secondary);
+	text-align: left;
+	font-size: var(--text-xs);
+	line-height: 18px;
+}
+.mention-picker-option:hover,
+.mention-picker-option[aria-selected="true"] {
+	background: var(--cursor-bg-secondary, var(--surface-hover));
+	color: var(--on-surface);
+}
+.mention-picker-icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	width: 16px;
+	height: 16px;
+	color: var(--icon-secondary);
+}
+.mention-picker-name {
+	flex: none;
+	max-width: 55%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-weight: 600;
+	color: var(--on-surface);
+}
+.mention-picker-dir {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--on-surface-muted);
+	font-size: var(--text-2xs);
+	text-align: right;
+}
+.mention-picker-empty {
+	margin: 0;
+	padding: 10px 8px;
+	font-size: var(--text-xs);
+	color: var(--on-surface-muted);
+}
+.mention-picker-skeleton {
+	padding: 8px;
+}

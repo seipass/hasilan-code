@@ -4,6 +4,7 @@ export const DEFAULT_APP_KEYBINDINGS = {
 	"composer.send": ["enter"],
 	"composer.followUp": ["ctrl+enter", "meta+enter"],
 	"composer.routeWorkspace": ["ctrl+shift+enter", "meta+shift+enter"],
+	"layout.switcher": ["ctrl+alt+l", "meta+alt+l"],
 } as const;
 export type AppKeybinding = keyof typeof DEFAULT_APP_KEYBINDINGS;
 type KeyEvent = Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey">;

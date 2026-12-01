@@ -9,6 +9,7 @@ const ACTIONS = [
 	{ id: "composer.send", label: "送信", description: "通常の送信。実行中は実行中の指示になります。" },
 	{ id: "composer.followUp", label: "完了後に指示", description: "実行中の応答が終わってから届く指示を送ります。" },
 	{ id: "composer.routeWorkspace", label: "送信先を選ぶ", description: "判断モデルにワークスペースと会話を選ばせます。" },
+	{ id: "layout.switcher", label: "レイアウト切替", description: "集中・標準・エディタ・チームなどの表示構成を切り替えます。" },
 ] as const;
 
 function normalize(value: string): string | undefined {

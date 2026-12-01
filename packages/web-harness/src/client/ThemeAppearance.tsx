@@ -404,25 +404,64 @@ export function ThemeAppearance() {
 						</div>
 					)}
 
-					<div className="theme-presets" role="group" aria-label="配色プリセット">
+					<div className="theme-presets appearance-preview-grid" role="group" aria-label="配色プリセット">
 						{presets.map((preset) => {
 							const active =
 								variant.background.toLowerCase() === preset.colors.background.toLowerCase() &&
 								variant.foreground.toLowerCase() === preset.colors.foreground.toLowerCase() &&
 								variant.accent.toLowerCase() === preset.colors.accent.toLowerCase();
+							const panelBg = `color-mix(in srgb, ${preset.colors.foreground} 4%, ${preset.colors.background})`;
+							const raisedBg = `color-mix(in srgb, ${preset.colors.foreground} 8%, ${preset.colors.background})`;
+							const lineColor = `color-mix(in srgb, ${preset.colors.foreground} 24%, transparent)`;
+							const subtleLine = `color-mix(in srgb, ${preset.colors.foreground} 14%, transparent)`;
 							return (
 								<button
 									type="button"
 									key={preset.name}
-									className="theme-preset-chip"
+									className={`appearance-card-container theme-preset-card${active ? " is-selected" : ""}`}
 									aria-pressed={active}
 									onClick={() => updateVariant(preset.colors)}
 								>
-									<span className="theme-preset-dots" aria-hidden="true">
-										<i style={{ background: preset.colors.background }} />
-										<i style={{ background: preset.colors.accent }} />
+									<span
+										className={`appearance-card-preview-wrapper${active ? " selected" : ""}`}
+										style={{ background: preset.colors.background }}
+										aria-hidden="true"
+									>
+										<span className={`appearance-preview-container${active ? "" : " not-selected"}`}>
+											<span className="appearance-preview-sidebar" style={{ background: panelBg, borderColor: subtleLine }}>
+												<i style={{ background: lineColor, width: "68%" }} />
+												<i style={{ background: preset.colors.accent, width: "84%", opacity: 0.75 }} />
+												<i style={{ background: subtleLine, width: "60%" }} />
+												<i style={{ background: subtleLine, width: "74%" }} />
+											</span>
+											<span className="appearance-preview-chat">
+												<span className="appearance-preview-bubble" style={{ background: raisedBg, borderColor: subtleLine }}>
+													<i style={{ background: lineColor, width: "78%" }} />
+												</span>
+												<span className="appearance-preview-prose">
+													<i style={{ background: lineColor, width: "92%" }} />
+													<i style={{ background: subtleLine, width: "66%" }} />
+												</span>
+												<span className="appearance-preview-composer" style={{ background: panelBg, borderColor: subtleLine }}>
+													<i style={{ background: subtleLine, width: "48%" }} />
+													<i className="appearance-preview-send" style={{ background: preset.colors.accent }} />
+												</span>
+											</span>
+											<span className="appearance-preview-editor" style={{ background: panelBg, borderColor: subtleLine }}>
+												<i style={{ background: preset.colors.accent, width: "58%", opacity: 0.8 }} />
+												<i style={{ background: lineColor, width: "86%" }} />
+												<i style={{ background: subtleLine, width: "70%" }} />
+												<i style={{ background: lineColor, width: "52%" }} />
+											</span>
+										</span>
 									</span>
-									<span>{preset.name}</span>
+									<span className="appearance-card-label">
+										<span className="theme-preset-dots" aria-hidden="true">
+											<i style={{ background: preset.colors.background }} />
+											<i style={{ background: preset.colors.accent }} />
+										</span>
+										<span>{preset.name}</span>
+									</span>
 								</button>
 							);
 						})}

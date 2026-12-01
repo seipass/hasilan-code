@@ -1,6 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api, errorMessage } from "./api.ts";
+import { countDiffStats } from "./diff-utils.ts";
 import type { FileChangeSummary } from "./file-changes.ts";
+import { FileIcon } from "./files/FileIcon.tsx";
+import { splitRelativePath } from "./mention.ts";
 import "./GitReview.css";
 
 type Mode = "worktree" | "staged" | "branch" | "turn";
@@ -73,7 +76,14 @@ export function GitReview({ sessionId, turn, onDraft, onClose }: {
 		</form>}
 		<div className="git-review-files">
 			{mode !== "turn" && error && <p role="alert">{error}</p>}
-			{mode !== "turn" && loading ? <p role="status">差分を読み込み中…</p> : !visible.length && (mode === "turn" || !error) ? <p>表示できる変更はありません。</p> : visible.map((file, index) => <ReviewFile key={`${mode}:${request.revision}:${file.path}:${index}`} file={file} onLine={(line) => {
+			{mode !== "turn" && loading ? (
+				<div className="git-review-skeleton shimmer-stack" role="status" aria-label="差分を読み込み中">
+					<span className="shimmer-line" style={{ width: "42%" }} />
+					<span className="shimmer-line" style={{ width: "100%", height: "54px" }} />
+					<span className="shimmer-line" style={{ width: "36%" }} />
+					<span className="shimmer-line" style={{ width: "100%", height: "54px" }} />
+				</div>
+			) : !visible.length && (mode === "turn" || !error) ? <p>表示できる変更はありません。</p> : visible.map((file, index) => <ReviewFile key={`${mode}:${request.revision}:${file.path}:${index}`} file={file} onLine={(line) => {
 				setTarget({ location: `${file.path}:${line.next ?? line.old}（${label[mode]}${line.next === undefined ? "・変更前" : ""}）`, excerpt: line.text.slice(0, 500) });
 				setNote("");
 			}} />)}
@@ -93,8 +103,27 @@ export function GitReview({ sessionId, turn, onDraft, onClose }: {
 
 function ReviewFile({ file, onLine }: { file: { path: string; patches: string[] }; onLine: (line: Line) => void }) {
 	const [open, setOpen] = useState(false);
-	return <details onToggle={(event) => setOpen(event.currentTarget.open)}>
-		<summary>{file.path}</summary>
+	const { name, dir } = splitRelativePath(file.path);
+	const stats = useMemo(() => {
+		let additions = 0;
+		let deletions = 0;
+		for (const patch of file.patches) {
+			const counts = countDiffStats(patch);
+			additions += counts.additions;
+			deletions += counts.deletions;
+		}
+		return { additions, deletions };
+	}, [file.patches]);
+	return <details className="git-review-file" onToggle={(event) => setOpen(event.currentTarget.open)}>
+		<summary className="git-review-file-header" title={file.path}>
+			<span className="git-review-file-icon" aria-hidden="true"><FileIcon name={name} /></span>
+			<span className="git-review-file-name">{name}</span>
+			{dir && <span className="git-review-file-dir">{dir}</span>}
+			<span className="git-review-file-stats" aria-label={`+${stats.additions} -${stats.deletions}`}>
+				{stats.additions > 0 && <span className="git-review-stat-add">+{stats.additions}</span>}
+				{stats.deletions > 0 && <span className="git-review-stat-del">-{stats.deletions}</span>}
+			</span>
+		</summary>
 		{open && <div className="git-review-lines">{file.patches.map((patch, index) => <div key={index}>{diffLines(patch).map((line, row) => <div key={row} data-kind={line.text[0] === "+" && line.next !== undefined ? "add" : line.text[0] === "-" && line.old !== undefined ? "remove" : undefined}>
 			{line.next !== undefined || line.old !== undefined ? <button type="button" onClick={() => onLine(line)} aria-label={`${line.next ?? line.old}行にコメント`}>{line.old ?? ""}{" "}{line.next ?? ""}</button> : <span />}
 			<code>{line.text}</code>

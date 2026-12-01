@@ -1,0 +1,44 @@
+.turn-timings {
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+	margin-top: 8px;
+}
+.turn-timings-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	font-size: var(--text-2xs);
+	color: var(--on-surface-muted);
+}
+.turn-timings-total {
+	font-family: var(--font-code);
+	font-variant-numeric: tabular-nums;
+	color: var(--on-surface-secondary);
+}
+.turn-timings-bar {
+	position: relative;
+	height: 8px;
+	border-radius: 999px;
+	background: var(--cursor-bg-secondary, var(--surface-sunken));
+	overflow: hidden;
+}
+.turn-timings-segment {
+	position: absolute;
+	inset-block: 0;
+	box-sizing: border-box;
+	background: var(--on-surface-muted);
+	transition: opacity 120ms ease;
+}
+.turn-timings-segment.has-sep {
+	border-left: 1px solid var(--surface-panel);
+}
+.turn-timings-segment:hover {
+	opacity: 0.82;
+}
+.turn-timings-segment.is-running { background: var(--secondary); }
+.turn-timings-segment.is-completed { background: var(--success); }
+.turn-timings-segment.is-waiting { background: var(--warning); }
+.turn-timings-segment.is-failed { background: var(--danger); }
+.turn-timings-segment.is-neutral { background: var(--on-surface-muted); }

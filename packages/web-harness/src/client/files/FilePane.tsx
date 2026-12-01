@@ -43,7 +43,7 @@ function Directory({ workspaceId, path, refreshKey, activePath, visible, onOpen,
 	const shown = (entries ?? []).filter(matches);
 	return <ul className="files-tree-list">
 		<Presence show={!!error}><li className="files-tree-message error">{error}</li></Presence>
-		<Presence show={!entries && !error}><li className="files-tree-message muted">読み込み中…</li></Presence>
+		<Presence show={!entries && !error}><li className="files-tree-message" aria-label="読み込み中"><div className="shimmer-stack"><span className="shimmer-line" style={{ width: "74%" }} /><span className="shimmer-line" style={{ width: "58%" }} /><span className="shimmer-line" style={{ width: "84%" }} /></div></li></Presence>
 		<Presence show={entries?.length === 0}><li className="files-tree-message muted">空のディレクトリ</li></Presence>
 		<Presence show={(entries?.length ?? 0) > 0 && shown.length === 0}><li className="files-tree-message muted">一致する項目がありません</li></Presence>
 		<MotionItems items={shown} itemKey={(entry) => entry.path}>{(entry) => <li key={entry.path}>

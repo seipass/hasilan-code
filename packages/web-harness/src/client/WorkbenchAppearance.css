@@ -1,9 +1,50 @@
 :root {
-	/* Conversation surface and quick-input dimensions from the 3.32.10 workbench. */
+	/* Cursor 3.32.10 design tokens: radii, alpha fills, and 1px-ring elevation shadows. */
 	--conversation-surface-radius: 12px;
 	--workbench-widget-radius: 8px;
 	--workbench-control-radius: 6px;
-	--workbench-widget-shadow: 0 2px 8px #0003, 0 8px 24px #0002;
+	--cursor-bg-secondary: color-mix(in srgb, var(--on-surface) 8%, transparent);
+	--cursor-bg-secondary-hover: color-mix(in srgb, var(--on-surface) 14%, transparent);
+	--cursor-bg-tertiary: color-mix(in srgb, var(--on-surface) 6%, transparent);
+	--cursor-bg-quaternary: color-mix(in srgb, var(--on-surface) 4%, transparent);
+	--cursor-box-shadow-sm: 0 0 0 1px var(--stroke-tertiary), 0 2px 8px 0 rgba(0, 0, 0, 0.24);
+	--cursor-box-shadow-base: 0 0 0 1px var(--stroke-tertiary), 0 0 4px 0 rgba(0, 0, 0, 0.22), 0 8px 24px 0 rgba(0, 0, 0, 0.3);
+	--cursor-box-shadow-lg: 0 0 0 1px var(--stroke-tertiary), 0 0 4px 0 rgba(0, 0, 0, 0.22), 0 16px 36px 0 rgba(0, 0, 0, 0.36);
+	--workbench-widget-shadow: var(--cursor-box-shadow-base);
+}
+
+/* Shimmer loading placeholders (Cursor 3.32.10 text-shimmer). */
+@keyframes text-shimmer {
+	0% { background-position: 200% 0; }
+	100% { background-position: -200% 0; }
+}
+.shimmer,
+.shimmer-line {
+	background: linear-gradient(
+		90deg,
+		var(--cursor-bg-quaternary) 20%,
+		var(--cursor-bg-secondary) 50%,
+		var(--cursor-bg-quaternary) 80%
+	);
+	background-size: 200% 100%;
+	animation: text-shimmer 1.6s linear infinite;
+	border-radius: 4px;
+}
+.shimmer-line {
+	display: block;
+	height: 12px;
+}
+.shimmer-stack {
+	display: grid;
+	gap: 8px;
+	padding: 8px 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+	.shimmer,
+	.shimmer-line {
+		animation: none;
+		background: var(--cursor-bg-tertiary);
+	}
 }
 
 /* The navigation, conversation and editor use different surfaces from the active theme. */
@@ -302,33 +343,230 @@ html body .app-shell .settings-dialog .settings-toggle input[type="checkbox"]:fo
 	outline-offset: 2px;
 }
 /* Portals share the same surface as menus mounted inside the workspace. */
-html body :is(.command-picker, .model-popover, .usage-popover-content, .cw-popover, .cw-flyout, .session-context-menu, .detail-context-menu, .quick-open, .select-menu, .conversation-find-bar, .ui-tooltip) {
+html body :is(.command-picker, .model-popover, .usage-popover-content, .cw-popover, .cw-flyout, .session-context-menu, .detail-context-menu, .quick-open, .select-menu, .conversation-find-bar, .ui-tooltip, .mention-picker, .pr-conflict-popover, .pr-check-tooltip, .ap-popover) {
 	background: var(--surface-panel);
 	border-color: var(--stroke-secondary);
 	border-radius: var(--workbench-widget-radius);
 	backdrop-filter: none;
-	box-shadow: var(--workbench-widget-shadow);
+	box-shadow: var(--cursor-box-shadow-base);
 }
 html body .ui-tooltip {
 	border-radius: var(--workbench-control-radius);
+	box-shadow: var(--cursor-box-shadow-sm);
 }
 html body .quick-open {
 	border-width: 0;
+	box-shadow: var(--cursor-box-shadow-lg);
 }
-html body :is(.command-picker-option, .model-picker-option, .select-options [role="option"], .conversation-find-btn, .quick-open-results button) {
+html body :is(.command-picker-option, .model-picker-option, .select-options [role="option"], .conversation-find-btn, .quick-open-results button, .mention-picker-option) {
 	border-radius: var(--workbench-control-radius);
 }
-html body :is(.command-picker-option, .model-picker-option, .quick-open-results button)[aria-selected="true"],
+html body :is(.command-picker-option, .model-picker-option, .quick-open-results button, .mention-picker-option)[aria-selected="true"],
 html body .select-options [data-highlighted="true"]:not(:disabled) {
-	background: var(--tint-hover);
+	background: var(--cursor-bg-secondary);
 }
+
+/* Cursor 3.32.10 flat solid primary buttons (remove glossy gradient sheen). */
+html body .ap-approve-button:not(:disabled),
+html body .pr-cta-btn.is-primary:not(:disabled),
+html body .pr-dock-action-btn.is-primary:not(:disabled),
+html body .sp-btn.is-primary:not(:disabled),
+html body .session-import-actions > button:not(:disabled),
+html body .session-action-buttons button[type="submit"]:not(.danger):not(:disabled) {
+	background: var(--primary);
+	border-color: transparent;
+	color: var(--on-primary);
+	border-radius: var(--workbench-control-radius);
+	box-shadow: none;
+}
+html body .ap-approve-button:hover:not(:disabled),
+html body .pr-cta-btn.is-primary:hover:not(:disabled),
+html body .pr-dock-action-btn.is-primary:hover:not(:disabled),
+html body .sp-btn.is-primary:hover:not(:disabled),
+html body .session-import-actions > button:hover:not(:disabled),
+html body .session-action-buttons button[type="submit"]:not(.danger):hover:not(:disabled) {
+	background: var(--primary-hover);
+	color: var(--on-primary);
+}
+
+/* Cursor 3.32.10 inline cards, trays, and panels: hairline borders, flat surfaces, 8-10px radii. */
+html body :is(
+	.composer-dock-tray,
+	.ap-card,
+	.pr-card,
+	.sp-card,
+	.sp-notice,
+	.token-usage-card,
+	.goal-panel,
+	.hyakki-panel,
+	.computer-activity,
+	.file-changes-card,
+	.thinking-timeline,
+	.usage-panel-body,
+	.account-usage-card,
+	.session-overview-card,
+	.swarm-board-header,
+	.swarm-board-card,
+	.team-overview,
+	.team-focus,
+	.team-empty,
+	.team-graph-controls,
+	.appearance-card
+) {
+	background: var(--surface-panel);
+	border: 1px solid var(--stroke-tertiary);
+	border-radius: var(--workbench-widget-radius);
+	backdrop-filter: none;
+	box-shadow: none;
+}
+html body :is(.ap-card, .pr-card, .sp-card, .swarm-board-card, .session-overview-card, .home-card):hover {
+	border-color: var(--stroke-secondary);
+}
+html body .pr-dock-diffstat-pill {
+	background: var(--cursor-bg-tertiary);
+	border: 1px solid var(--stroke-tertiary);
+	border-radius: var(--workbench-control-radius);
+	backdrop-filter: none;
+	box-shadow: none;
+	font-variant-numeric: tabular-nums;
+}
+
+/* Modal dialogs: crisp 10px radius, solid panel surface, Cursor lg elevation shadow. */
+html body :is(.session-import-dialog.session-import-dialog, .work-overview, .git-review, .session-action-dialog) {
+	background: var(--surface-panel);
+	border: 1px solid var(--stroke-secondary);
+	border-radius: 10px;
+	backdrop-filter: none;
+	box-shadow: var(--cursor-box-shadow-lg);
+}
+html body :is(.session-import-dialog, .work-overview, .git-review, .session-action-dialog, .quick-open)::backdrop {
+	background: rgba(0, 0, 0, 0.56);
+	backdrop-filter: none;
+}
+
+/* Bottom status bar: Cursor 26px hairline bar with quiet hover pills. */
+html body .chat-status-bar {
+	background: var(--surface-panel);
+	border-top: 1px solid var(--stroke-tertiary);
+	font-size: var(--text-2xs);
+	font-variant-numeric: tabular-nums;
+}
+html body .chat-status-bar button {
+	border-radius: 4px;
+}
+html body .chat-status-bar button:hover:not(:disabled) {
+	background: var(--cursor-bg-tertiary);
+	color: var(--on-surface);
+}
+
+/* Team, Swarm Board, and Graph controls: Cursor dense segmented controls & badges. */
+html body .team-view-switch {
+	background: var(--surface-sunken);
+	border: 1px solid var(--stroke-tertiary);
+	border-radius: var(--workbench-control-radius);
+	padding: 2px;
+}
+html body .team-view-switch button {
+	border-radius: 4px;
+	font-size: var(--text-xs);
+}
+html body .team-view-switch button[aria-pressed="true"] {
+	background: var(--cursor-bg-secondary);
+	color: var(--on-surface);
+	border-color: transparent;
+}
+html body .team-graph-node {
+	border: 1px solid var(--stroke-secondary);
+	border-radius: var(--workbench-widget-radius);
+	background: var(--surface-panel);
+	box-shadow: none;
+}
+html body .team-graph-node.is-selected {
+	border-color: var(--stroke-primary);
+	box-shadow: 0 0 0 1px var(--stroke-primary);
+}
+html body .swarm-board-pill,
+html body .team-map-state,
+html body .badge {
+	border-radius: 4px;
+	font-variant-numeric: tabular-nums;
+}
+
+/* Canvas floating toolbars & nodes: Cursor crisp widget geometry. */
+html body :is(.canvas-toolbar, .canvas-view-controls, .canvas-properties > div) {
+	background: var(--surface-panel);
+	border-color: var(--stroke-secondary);
+	border-radius: var(--workbench-widget-radius);
+	box-shadow: var(--cursor-box-shadow-sm);
+}
+html body .canvas-node {
+	border-radius: var(--workbench-widget-radius);
+	border-color: var(--stroke-secondary);
+}
+
+/* Browser pane, file editor & markdown TOC: flush Cursor toolbars. */
+html body :is(.browser-toolbar, .file-editor-toolbar, .files-preview-header, .markdown-toc) {
+	background: var(--surface-panel);
+	border-color: var(--stroke-tertiary);
+}
+html body .browser-toolbar input,
+html body .file-editor-toolbar button,
+html body .files-tree-filter {
+	border-radius: var(--workbench-control-radius);
+}
+
+/* Appearance settings jump nav: flat Cursor surface without heavy blur. */
+html body .appearance-jump-nav {
+	background: var(--surface-panel);
+	backdrop-filter: none;
+	border-bottom: 1px solid var(--stroke-tertiary);
+	padding: 4px 0 10px;
+}
+html body .appearance-stack .appearance-jump-nav button {
+	border-radius: var(--workbench-control-radius);
+	border-color: var(--stroke-tertiary);
+	background: transparent;
+}
+html body .appearance-stack .appearance-jump-nav button:hover {
+	background: var(--cursor-bg-tertiary);
+	border-color: var(--stroke-secondary);
+}
+html body .appearance-card .theme-modes,
+html body .appearance-card .theme-variants {
+	border-radius: var(--workbench-control-radius);
+	border-color: var(--stroke-tertiary);
+}
+html body .appearance-card .theme-modes button,
+html body .appearance-card .theme-variants button,
+html body .appearance-card .appearance-ghost-btn,
+html body .appearance-card .appearance-primary-btn {
+	border-radius: 5px;
+}
+
+/* Composer attachments & user bubble hover: Cursor 3.32.10 subtle border lift. */
+html body .composer-attachment {
+	border-radius: var(--workbench-control-radius);
+	border-color: var(--stroke-tertiary);
+	background: var(--surface-raised);
+}
+html body .role-user .message-content:hover {
+	border-color: var(--stroke-primary);
+}
+html body .composer-footer button {
+	border-radius: var(--workbench-control-radius);
+}
+html body .composer-footer .send-button,
+html body .composer-footer .stop-button {
+	border-radius: 999px;
+}
+
 .git-review .git-review-modes button {
 	border-radius: 6px;
 }
 .git-review .git-review-modes button[aria-pressed="true"] {
-	background: var(--surface-hover);
+	background: var(--cursor-bg-secondary);
 	color: var(--on-surface);
-	border-color: var(--border-strong);
+	border-color: var(--stroke-primary);
 }
 
 @media (pointer: coarse) {
