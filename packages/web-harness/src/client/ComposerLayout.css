@@ -70,12 +70,12 @@ html body .composer-footer .model-trigger {
 	align-items: center;
 	height: 24px;
 	min-height: 24px;
-	padding: 0 6px;
+	padding: 0 7px;
 	gap: 4px;
 	border: 0;
 	border-radius: 5px;
-	background: transparent;
-	color: var(--on-surface-muted);
+	background: var(--cursor-bg-quaternary, transparent);
+	color: var(--on-surface-secondary);
 	font-size: 12px;
 	line-height: 1;
 	max-width: 100%;
@@ -169,18 +169,19 @@ html body .composer-footer .composer-delivery {
 }
 html body .composer-footer .send-button,
 html body .composer-footer .stop-button {
-	width: 26px;
-	height: 26px;
+	width: 24px;
+	height: 24px;
 	border-radius: 999px;
 	box-shadow: none;
 }
 html body .composer-footer .send-button:not(:disabled) {
-	background: var(--primary);
-	color: var(--on-primary);
+	background: var(--on-surface);
+	color: var(--surface);
 }
 html body .composer-footer .send-button:hover:not(:disabled) {
-	background: var(--primary-hover);
-	color: var(--on-primary);
+	background: var(--on-surface-strong, var(--on-surface));
+	color: var(--surface);
+	opacity: 0.9;
 }
 html body .composer-footer .send-button:disabled {
 	background: var(--cursor-bg-secondary, var(--surface-hover));

@@ -30,6 +30,11 @@
 	border-color: var(--stroke-secondary);
 	color: var(--on-surface);
 }
+:root .settings-dialog .appearance-stack .appearance-jump-nav button[aria-current="true"] {
+	background: var(--cursor-bg-secondary, var(--surface-hover));
+	color: var(--on-surface);
+	border-color: var(--stroke-secondary);
+}
 
 .appearance-card {
 	display: grid;
@@ -206,9 +211,9 @@
 	color: var(--on-surface);
 }
 .appearance-card .theme-modes button[aria-pressed="true"] {
-	background: var(--primary);
-	border-color: transparent;
-	color: var(--on-primary);
+	background: var(--cursor-bg-secondary, var(--surface-hover));
+	color: var(--on-surface);
+	border: 1px solid var(--stroke-secondary);
 	font-weight: 600;
 }
 .theme-variants {
