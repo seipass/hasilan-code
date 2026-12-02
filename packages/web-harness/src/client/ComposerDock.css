@@ -14,10 +14,10 @@
 	gap: 6px;
 }
 .composer-dock-tray {
-	border: 1px solid var(--border);
-	border-radius: 12px;
-	background: var(--surface-raised);
-	box-shadow: 0 8px 24px #0004;
+	border: 1px solid var(--stroke-tertiary);
+	border-radius: 8px;
+	background: var(--surface-panel);
+	box-shadow: none;
 	overflow: hidden;
 }
 .composer-dock-tray-header {
@@ -35,9 +35,9 @@
 	text-align: left;
 	font-variant-numeric: tabular-nums;
 }
-.composer-dock-tray-header:hover { background: var(--surface-hover); }
+.composer-dock-tray-header:hover { background: var(--cursor-bg-secondary, var(--surface-hover)); }
 .composer-dock-tray-body {
-	border-top: 1px solid var(--border-subtle);
+	border-top: 1px solid var(--stroke-tertiary);
 	max-height: min(44vh, 320px);
 	overflow-y: auto;
 }

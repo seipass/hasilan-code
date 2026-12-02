@@ -4,9 +4,9 @@
 	min-height: 140px;
 	margin-top: 12px;
 	padding: 20px;
-	border: 1px dashed var(--border);
-	border-radius: 12px;
-	background: color-mix(in srgb, var(--surface-panel) 50%, transparent);
+	border: 1px solid var(--stroke-tertiary);
+	border-radius: 8px;
+	background: var(--surface-panel);
 	color: var(--on-surface-muted);
 	font-size: var(--text-xs);
 }
@@ -24,6 +24,10 @@
 	min-width: 0;
 	margin: 0;
 	overflow-wrap: anywhere;
+	border-radius: 8px;
+	border: 1px solid var(--stroke-tertiary);
+	background: var(--surface-panel);
+	padding: 10px 12px;
 }
 .session-archive-item-head {
 	display: flex;

@@ -19,7 +19,7 @@
 	gap: 14px;
 	flex-wrap: wrap;
 	padding-bottom: 14px;
-	border-bottom: 1px solid var(--border-subtle);
+	border-bottom: 1px solid var(--stroke-tertiary);
 }
 .pm-header-copy {
 	display: grid;
@@ -49,9 +49,11 @@
 }
 .pm-summary > span {
 	padding: 3px 9px;
-	border: 1px solid var(--border-subtle);
-	border-radius: 999px;
-	background: var(--surface-raised);
+	border: 1px solid var(--stroke-tertiary);
+	border-radius: 4px;
+	background: var(--surface-panel);
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
 }
 .pm-summary-pending {
 	border-color: color-mix(in srgb, var(--warning) 40%, transparent) !important;
@@ -107,9 +109,9 @@
 	width: 100%;
 	height: 32px;
 	padding: 5px 30px 5px 32px;
-	border: 1px solid var(--border);
-	border-radius: 7px;
-	background: var(--surface-raised);
+	border: 1px solid var(--stroke-tertiary);
+	border-radius: 6px;
+	background: var(--surface);
 	color: var(--on-surface);
 	font-size: var(--text-xs);
 }
@@ -126,12 +128,12 @@
 	height: 24px;
 	padding: 0;
 	border: 0;
-	border-radius: 5px;
+	border-radius: 6px;
 	background: transparent;
 	color: var(--on-surface-muted);
 }
 .pm-search-clear:hover {
-	background: var(--surface-hover);
+	background: var(--cursor-bg-secondary, var(--surface-hover));
 	color: var(--on-surface);
 }
 
@@ -147,14 +149,14 @@
 	gap: 5px;
 	height: 30px;
 	padding: 0 10px;
-	border: 1px solid var(--border-subtle);
+	border: 1px solid var(--stroke-tertiary);
 	border-radius: 6px;
 	background: transparent;
 	color: var(--on-surface-secondary);
 	font-size: var(--text-xs);
 }
 .pm-filters button:hover {
-	background: var(--surface-hover);
+	background: var(--cursor-bg-secondary, var(--surface-hover));
 	color: var(--on-surface);
 }
 .pm-filters button[aria-pressed="true"] {
@@ -200,10 +202,10 @@
 	display: grid;
 	margin: 0;
 	padding: 0;
-	border: 1px solid var(--border-subtle);
+	border: 1px solid var(--stroke-tertiary);
 	border-radius: 8px;
 	overflow: hidden;
-	background: var(--surface);
+	background: var(--surface-panel);
 }
 .plugin-manager-list li {
 	display: flex;
@@ -211,14 +213,14 @@
 	justify-content: space-between;
 	gap: 16px;
 	padding: 11px 14px;
-	border-bottom: 1px solid var(--border-subtle);
-	background: var(--surface);
+	border-bottom: 1px solid var(--stroke-tertiary);
+	background: var(--surface-panel);
 }
 .plugin-manager-list li:last-child {
 	border-bottom: 0;
 }
 .plugin-manager-list li:hover {
-	background: color-mix(in srgb, var(--surface-raised) 70%, var(--surface));
+	background: var(--cursor-bg-secondary, var(--surface-hover));
 }
 .plugin-manager-list li[data-enabled="false"] .pm-item-body {
 	opacity: 0.72;
@@ -267,9 +269,9 @@
 }
 .pm-item-id {
 	padding: 1px 6px;
-	border: 1px solid var(--border-subtle);
+	border: 1px solid var(--stroke-tertiary);
 	border-radius: 4px;
-	background: var(--surface-raised);
+	background: var(--surface-panel);
 	color: var(--on-surface-muted);
 	font-family: var(--font-code);
 	font-size: 11px;
@@ -283,6 +285,7 @@
 	font-size: 11px;
 	font-weight: 600;
 	line-height: 1.4;
+	font-variant-numeric: tabular-nums;
 }
 .pm-item-desc {
 	margin: 0;
@@ -322,7 +325,7 @@
 .pm-remove-btn {
 	height: 28px;
 	padding: 0 10px;
-	border: 1px solid var(--border);
+	border: 1px solid var(--stroke-tertiary);
 	border-radius: 6px;
 	background: transparent;
 	color: var(--on-surface-secondary);
@@ -341,19 +344,19 @@
 	min-width: 76px;
 	height: 28px;
 	padding: 0 8px 0 6px;
-	border: 1px solid var(--border-subtle);
-	border-radius: 999px;
+	border: 1px solid var(--stroke-tertiary);
+	border-radius: 6px;
 	background: var(--surface-raised);
 	color: var(--on-surface-muted);
 	font-size: var(--text-xs);
 }
 .pm-switch:hover:not(:disabled) {
-	border-color: var(--border);
-	background: var(--surface-hover);
+	border-color: var(--stroke-secondary);
+	background: var(--cursor-bg-secondary, var(--surface-hover));
 	color: var(--on-surface);
 }
 .pm-switch[data-checked="true"] {
-	border-color: var(--border);
+	border-color: var(--stroke-tertiary);
 	color: var(--on-surface);
 }
 .pm-switch-track {
@@ -399,9 +402,9 @@
 	gap: 14px;
 	margin: 4px 0 0;
 	padding: 16px 18px;
-	border: 1px solid var(--border-subtle);
+	border: 1px solid var(--stroke-tertiary);
 	border-radius: 8px;
-	background: var(--surface-raised);
+	background: var(--surface-panel);
 }
 .pm-form-header {
 	display: grid;
@@ -432,7 +435,7 @@
 .plugin-manager-form input {
 	height: 32px;
 	padding: 5px 10px;
-	border: 1px solid var(--border);
+	border: 1px solid var(--stroke-tertiary);
 	border-radius: 6px;
 	background: var(--surface);
 	color: var(--on-surface);

@@ -15,7 +15,7 @@
 	min-height: 36px;
 	flex-shrink: 0;
 	padding: 3px 8px;
-	border-bottom: 1px solid var(--border);
+	border-bottom: 1px solid var(--stroke-tertiary);
 	background: var(--surface-panel);
 }
 .terminal-header.split-tab-header { min-width: 0; flex-wrap: wrap; overflow: hidden; align-content: start; }
@@ -76,17 +76,22 @@
 	display: flex;
 	align-items: center;
 	gap: 8px;
-	margin-left: auto;
+	justify-content: flex-end;
 	flex-shrink: 0;
+	padding: 3px 8px;
+	border-bottom: 1px solid var(--stroke-tertiary);
+	background: var(--surface-panel);
 	white-space: nowrap;
 }
-.terminal-status { font-size: var(--text-xs); color: var(--on-surface-muted); transition: color var(--motion-base) ease; }
+.terminal-status-controls .terminal-status { font-size: 11px; font-variant-numeric: tabular-nums; color: var(--on-surface-muted); transition: color var(--motion-base) ease; }
 .terminal-status[data-connection="disconnected"] { color: var(--danger); }
-.terminal-pane .terminal-status-controls button {
-	min-height: 26px;
+.terminal-status-controls button {
+	min-height: 24px;
 	padding: 2px 7px;
-	font-size: var(--text-xs);
+	border-radius: 5px;
+	font-size: 11px;
 }
+.terminal-status-controls button:hover:not(:disabled) { background: var(--cursor-bg-secondary, var(--surface-hover)); }
 .terminal-view { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
 .terminal-emulator {
 	flex: 1;

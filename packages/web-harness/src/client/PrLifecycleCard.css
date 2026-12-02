@@ -1,22 +1,22 @@
 .pr-card {
 	position: relative;
-	border: 1px solid var(--border);
-	border-radius: 12px;
-	background: var(--surface-raised);
+	border: 1px solid var(--stroke-tertiary);
+	border-radius: 8px;
+	background: var(--surface-panel);
 	margin: 10px 0;
 	overflow: visible;
 	font-size: var(--text-xs);
 }
-.pr-card.is-merged { border-color: color-mix(in srgb, var(--primary) 55%, var(--border)); }
-.pr-card.is-warning { border-color: color-mix(in srgb, var(--warning) 55%, var(--border)); }
-.pr-card.is-danger { border-color: color-mix(in srgb, var(--danger) 55%, var(--border)); }
+.pr-card.is-merged { border-color: color-mix(in srgb, var(--primary) 55%, var(--stroke-tertiary)); }
+.pr-card.is-warning { border-color: color-mix(in srgb, var(--warning) 55%, var(--stroke-tertiary)); }
+.pr-card.is-danger { border-color: color-mix(in srgb, var(--danger) 55%, var(--stroke-tertiary)); }
 
 .pr-card-header {
 	display: flex;
 	align-items: center;
 	gap: 10px;
 	padding: 10px 12px;
-	border-bottom: 1px solid var(--border-subtle);
+	border-bottom: 1px solid var(--stroke-tertiary);
 }
 .pr-status-icon {
 	display: grid;
@@ -31,7 +31,7 @@
 .pr-status-icon.is-warning { background: var(--warning-container); color: var(--warning); }
 .pr-status-icon.is-danger { background: var(--danger-container); color: var(--danger); }
 .pr-status-icon.is-busy {
-	border: 2px solid var(--border-subtle);
+	border: 2px solid var(--stroke-tertiary);
 	border-top-color: var(--secondary);
 	animation: ap-spin 0.8s linear infinite;
 }
@@ -65,7 +65,7 @@
 	padding: 1px 6px;
 	border-radius: 6px;
 	background: var(--surface-panel);
-	border: 1px solid var(--border-subtle);
+	border: 1px solid var(--stroke-tertiary);
 	color: var(--on-surface-secondary);
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -81,25 +81,25 @@
 	width: 26px;
 	height: 26px;
 	padding: 0;
-	border: 1px solid var(--border-subtle);
-	border-radius: 7px;
+	border: 1px solid var(--stroke-tertiary);
+	border-radius: 6px;
 	background: var(--surface-panel);
 	color: var(--on-surface-muted);
 }
-.pr-icon-btn:hover:not(:disabled) { color: var(--on-surface); background: var(--surface-hover); }
+.pr-icon-btn:hover:not(:disabled) { color: var(--on-surface); background: var(--cursor-bg-secondary, var(--surface-hover)); }
 .pr-ext-link {
 	display: inline-flex;
 	align-items: center;
 	gap: 4px;
 	padding: 3px 8px;
-	border: 1px solid var(--border-subtle);
-	border-radius: 7px;
+	border: 1px solid var(--stroke-tertiary);
+	border-radius: 6px;
 	background: var(--surface-panel);
 	color: var(--on-surface-secondary);
 	text-decoration: none;
 	font-size: var(--text-xs);
 }
-.pr-ext-link:hover { background: var(--surface-hover); color: var(--on-surface); }
+.pr-ext-link:hover { background: var(--cursor-bg-secondary, var(--surface-hover)); color: var(--on-surface); }
 
 .pr-status-banner {
 	display: flex;
@@ -107,14 +107,14 @@
 	gap: 8px;
 	padding: 6px 12px;
 	background: var(--surface-panel);
-	border-bottom: 1px solid var(--border-subtle);
+	border-bottom: 1px solid var(--stroke-tertiary);
 	color: var(--on-surface-secondary);
 }
 .pr-inline-spinner {
 	width: 12px;
 	height: 12px;
 	border-radius: 999px;
-	border: 1.6px solid var(--border-subtle);
+	border: 1.6px solid var(--stroke-tertiary);
 	border-top-color: var(--secondary);
 	animation: ap-spin 0.8s linear infinite;
 	flex: none;
@@ -124,7 +124,7 @@
 	padding: 7px 12px;
 	background: var(--danger-container);
 	color: var(--danger);
-	border-bottom: 1px solid var(--border-subtle);
+	border-bottom: 1px solid var(--stroke-tertiary);
 }
 
 .pr-graph {
@@ -132,7 +132,7 @@
 	grid-template-columns: 54px minmax(0, 1fr);
 	align-items: stretch;
 	padding: 6px 12px 6px 6px;
-	border-bottom: 1px solid var(--border-subtle);
+	border-bottom: 1px solid var(--stroke-tertiary);
 }
 .pr-graph-svg { display: block; flex: none; }
 .pr-commit-list { list-style: none; margin: 0; padding: 0; }
@@ -150,15 +150,16 @@
 .pr-commit-main { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }
 .pr-ref-pill {
 	padding: 1px 6px;
-	border-radius: 999px;
-	font-size: var(--text-2xs);
+	border-radius: 4px;
+	font-size: 11px;
 	background: var(--surface-panel);
-	border: 1px solid var(--border-subtle);
+	border: 1px solid var(--stroke-tertiary);
 	color: var(--on-surface-secondary);
 	flex: none;
+	font-variant-numeric: tabular-nums;
 }
-.pr-ref-pill.lane-1 { border-color: color-mix(in srgb, var(--primary) 45%, var(--border-subtle)); color: var(--primary); }
-.pr-ref-pill.lane-2 { border-color: color-mix(in srgb, var(--secondary) 45%, var(--border-subtle)); color: var(--secondary); }
+.pr-ref-pill.lane-1 { border-color: color-mix(in srgb, var(--primary) 45%, var(--stroke-tertiary)); color: var(--primary); }
+.pr-ref-pill.lane-2 { border-color: color-mix(in srgb, var(--secondary) 45%, var(--stroke-tertiary)); color: var(--secondary); }
 .pr-commit-subject {
 	color: var(--on-surface);
 	overflow: hidden;
@@ -168,21 +169,23 @@
 .pr-commit-row.is-projected .pr-commit-subject { color: var(--on-surface-secondary); font-weight: 600; }
 .pr-commit-conflict-badge {
 	padding: 1px 6px;
-	border-radius: 999px;
+	border-radius: 4px;
 	background: var(--warning-container);
 	color: var(--warning);
-	font-size: var(--text-2xs);
+	font-size: 11px;
 	font-weight: 600;
 	flex: none;
+	font-variant-numeric: tabular-nums;
 }
 .pr-commit-resolved-badge {
 	padding: 1px 6px;
-	border-radius: 999px;
+	border-radius: 4px;
 	background: var(--success-container);
 	color: var(--success);
-	font-size: var(--text-2xs);
+	font-size: 11px;
 	font-weight: 600;
 	flex: none;
+	font-variant-numeric: tabular-nums;
 }
 .pr-commit-meta {
 	display: flex;
@@ -198,7 +201,7 @@
 
 .pr-conflicts {
 	padding: 9px 12px;
-	border-bottom: 1px solid var(--border-subtle);
+	border-bottom: 1px solid var(--stroke-tertiary);
 	background: color-mix(in srgb, var(--warning-container) 32%, transparent);
 	display: grid;
 	gap: 8px;
@@ -221,14 +224,14 @@
 	align-items: center;
 	gap: 6px;
 	padding: 3px 8px;
-	border-radius: 8px;
-	border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--border));
+	border-radius: 6px;
+	border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--stroke-tertiary));
 	background: var(--surface-panel);
 	color: var(--on-surface);
 	font-size: var(--text-xs);
 }
 .pr-conflict-chip.is-resolved {
-	border-color: color-mix(in srgb, var(--success) 45%, var(--border));
+	border-color: color-mix(in srgb, var(--success) 45%, var(--stroke-tertiary));
 	color: var(--on-surface-muted);
 	text-decoration: line-through;
 }
@@ -242,10 +245,10 @@
 	z-index: 30;
 	width: min(440px, 84vw);
 	padding: 10px;
-	border-radius: 10px;
-	border: 1px solid var(--border);
-	background: var(--surface-raised);
-	box-shadow: 0 12px 32px #0006;
+	border-radius: 8px;
+	border: 1px solid var(--stroke-tertiary);
+	background: var(--surface-panel);
+	box-shadow: none;
 	display: grid;
 	gap: 8px;
 }
@@ -261,18 +264,19 @@
 .pr-conflict-file-link:hover { text-decoration: underline; background: transparent; }
 .pr-conflict-resolved-tag {
 	padding: 1px 6px;
-	border-radius: 999px;
+	border-radius: 4px;
 	background: var(--success-container);
 	color: var(--success);
-	font-size: var(--text-2xs);
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
 }
 .pr-conflict-party {
 	border-radius: 8px;
-	border: 1px solid var(--border-subtle);
+	border: 1px solid var(--stroke-tertiary);
 	overflow: hidden;
 }
-.pr-conflict-party.is-theirs { border-color: color-mix(in srgb, var(--warning) 45%, var(--border-subtle)); }
-.pr-conflict-party.is-ours { border-color: color-mix(in srgb, var(--secondary) 45%, var(--border-subtle)); }
+.pr-conflict-party.is-theirs { border-color: color-mix(in srgb, var(--warning) 45%, var(--stroke-tertiary)); }
+.pr-conflict-party.is-ours { border-color: color-mix(in srgb, var(--secondary) 45%, var(--stroke-tertiary)); }
 .pr-conflict-party-label {
 	display: flex;
 	align-items: center;
@@ -303,7 +307,7 @@
 	justify-content: space-between;
 	gap: 8px;
 	padding: 8px 12px;
-	border-bottom: 1px solid var(--border-subtle);
+	border-bottom: 1px solid var(--stroke-tertiary);
 	flex-wrap: wrap;
 }
 .pr-checks-pills { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; min-width: 0; }
@@ -313,15 +317,15 @@
 	align-items: center;
 	gap: 5px;
 	padding: 3px 8px;
-	border-radius: 999px;
-	border: 1px solid var(--border-subtle);
+	border-radius: 6px;
+	border: 1px solid var(--stroke-tertiary);
 	background: var(--surface-panel);
 	color: var(--on-surface-secondary);
 	font-size: var(--text-xs);
 	font-variant-numeric: tabular-nums;
 }
-.pr-check-pill.is-failed { border-color: color-mix(in srgb, var(--danger) 55%, var(--border-subtle)); color: var(--danger); }
-.pr-check-pill.is-passed { border-color: color-mix(in srgb, var(--success) 40%, var(--border-subtle)); }
+.pr-check-pill.is-failed { border-color: color-mix(in srgb, var(--danger) 55%, var(--stroke-tertiary)); color: var(--danger); }
+.pr-check-pill.is-passed { border-color: color-mix(in srgb, var(--success) 40%, var(--stroke-tertiary)); }
 .pr-check-glyph {
 	display: grid;
 	place-items: center;
@@ -333,7 +337,7 @@
 .pr-check-glyph.is-passed { background: var(--success-container); color: var(--success); }
 .pr-check-glyph.is-failed { background: var(--danger-container); color: var(--danger); }
 .pr-check-glyph.is-running {
-	border: 1.5px solid var(--border-subtle);
+	border: 1.5px solid var(--stroke-tertiary);
 	border-top-color: var(--secondary);
 	animation: ap-spin 0.8s linear infinite;
 }
@@ -348,10 +352,10 @@
 	z-index: 30;
 	width: min(340px, 80vw);
 	padding: 8px 10px;
-	border-radius: 10px;
-	border: 1px solid var(--border);
-	background: var(--surface-raised);
-	box-shadow: 0 10px 26px #0006;
+	border-radius: 8px;
+	border: 1px solid var(--stroke-tertiary);
+	background: var(--surface-panel);
+	box-shadow: none;
 	display: grid;
 	gap: 6px;
 }
@@ -365,8 +369,8 @@
 .pr-inline-fix-btn {
 	justify-self: start;
 	padding: 3px 9px;
-	border-radius: 7px;
-	border: 1px solid color-mix(in srgb, var(--danger) 50%, var(--border));
+	border-radius: 6px;
+	border: 1px solid color-mix(in srgb, var(--danger) 50%, var(--stroke-tertiary));
 	background: var(--danger-container);
 	color: var(--danger);
 	font-size: var(--text-xs);
@@ -375,8 +379,8 @@
 
 .pr-waterfall-btn {
 	padding: 3px 8px;
-	border-radius: 7px;
-	border: 1px solid var(--border-subtle);
+	border-radius: 6px;
+	border: 1px solid var(--stroke-tertiary);
 	background: var(--surface-panel);
 	color: var(--on-surface-secondary);
 	font-size: var(--text-xs);
@@ -402,7 +406,7 @@
 	align-items: center;
 	gap: 5px;
 	padding: 4px 11px;
-	border-radius: 8px;
+	border-radius: 6px;
 	font-size: var(--text-xs);
 	font-weight: 600;
 }
@@ -414,12 +418,12 @@
 .pr-cta-btn.is-primary:hover:not(:disabled) { background: var(--primary-hover); border-color: var(--primary-hover); }
 .pr-cta-btn.is-warning {
 	background: var(--warning-container);
-	border-color: color-mix(in srgb, var(--warning) 55%, var(--border));
+	border-color: color-mix(in srgb, var(--warning) 55%, var(--stroke-tertiary));
 	color: var(--warning);
 }
 .pr-cta-btn.is-danger {
 	background: var(--danger-container);
-	border-color: color-mix(in srgb, var(--danger) 55%, var(--border));
+	border-color: color-mix(in srgb, var(--danger) 55%, var(--stroke-tertiary));
 	color: var(--danger);
 }
 .pr-merged-pill {
@@ -427,10 +431,12 @@
 	align-items: center;
 	gap: 5px;
 	padding: 3px 10px;
-	border-radius: 999px;
+	border-radius: 4px;
 	background: var(--primary-container);
 	color: var(--primary);
 	font-weight: 600;
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
 }
 
 @media (max-width: 600px) {
@@ -440,7 +446,7 @@
 	.pr-check-tooltip { left: 8px; right: 8px; width: auto; }
 }
 @media (pointer: coarse) {
-	.pr-icon-btn { width: 38px; height: 38px; min-width: 38px; min-height: 38px; }
+	.pr-icon-btn { width: 38px; height: 38px; min-width: 38px; min-height: 38px; border-radius: 6px; }
 	.pr-ext-link,
 	.pr-conflict-chip,
 	.pr-check-pill,

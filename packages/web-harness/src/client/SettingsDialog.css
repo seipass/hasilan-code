@@ -3,14 +3,8 @@
 	--settings-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
 	--settings-card-bg: var(--surface-panel);
 	--settings-card-shadow: none;
-	--settings-input-bg: var(--input-surface);
-	--settings-rail-bg: var(--surface);
-}
-:root[data-theme="light"] .settings-dialog {
-	--settings-card-bg: #ffffff;
-	--settings-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.035);
-	--settings-input-bg: #fafafa;
-	--settings-rail-bg: color-mix(in srgb, #000000 3.5%, var(--surface));
+	--settings-input-bg: var(--surface);
+	--settings-rail-bg: var(--surface-panel);
 }
 
 /* Modal shell & header */
@@ -18,11 +12,10 @@ html body .settings-dialog.settings-dialog {
 	width: min(940px, calc(100vw - 48px));
 	height: min(720px, calc(100dvh - 48px));
 	padding: 0;
-	border: 1px solid var(--border);
-	border-radius: 16px;
-	background: color-mix(in srgb, var(--surface) 94%, transparent);
-	backdrop-filter: blur(24px) saturate(130%);
-	box-shadow: inset 0 1px 0 var(--glass-rim), var(--glass-dialog-shadow);
+	border: 1px solid var(--stroke-secondary);
+	border-radius: 10px;
+	background: var(--surface);
+	box-shadow: var(--cursor-box-shadow-lg);
 	color: var(--on-surface);
 }
 html body .settings-dialog > .panel-heading {
@@ -32,7 +25,8 @@ html body .settings-dialog > .panel-heading {
 	gap: 12px;
 	min-height: 54px;
 	padding: 0 16px 0 22px;
-	border-bottom: 1px solid var(--border-subtle);
+	border-bottom: 1px solid var(--stroke-tertiary);
+	background: var(--surface-panel);
 }
 .settings-header-title {
 	display: flex;
@@ -63,7 +57,7 @@ html body .settings-dialog > .panel-heading h2 {
 }
 .settings-esc-hint {
 	padding: 2px 6px;
-	border: 1px solid var(--border-subtle);
+	border: 1px solid var(--stroke-tertiary);
 	border-radius: 5px;
 	background: var(--settings-input-bg);
 	box-shadow: inset 0 -1px 0 var(--border);
@@ -81,16 +75,16 @@ html body .settings-dialog > .panel-heading .settings-close-btn {
 	height: 28px;
 	min-height: 28px;
 	padding: 0 9px;
-	border: 1px solid var(--border-subtle);
-	border-radius: 8px;
+	border: 1px solid var(--stroke-tertiary);
+	border-radius: 6px;
 	background: transparent;
 	color: var(--on-surface-secondary);
 	font-size: var(--text-xs);
 	transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 html body .settings-dialog > .panel-heading .settings-close-btn:hover:not(:disabled) {
-	background: var(--surface-hover);
-	border-color: var(--border);
+	background: var(--cursor-bg-secondary, var(--surface-hover));
+	border-color: var(--stroke-secondary);
 	color: var(--on-surface);
 }
 
@@ -109,7 +103,7 @@ html body .settings-dialog .settings-layout .settings-tabs {
 	flex-direction: column;
 	gap: 2px;
 	padding: 12px 10px;
-	border-right: 1px solid var(--border-subtle);
+	border-right: 1px solid var(--stroke-tertiary);
 	border-bottom: 0;
 	background: var(--settings-rail-bg);
 	overflow-y: auto;
@@ -125,7 +119,7 @@ html body .settings-dialog .settings-tabs button {
 	min-height: 32px;
 	padding: 6px 10px;
 	border: 1px solid transparent;
-	border-radius: 8px;
+	border-radius: 6px;
 	background: transparent;
 	color: var(--on-surface-muted);
 	font-size: var(--text-sm);
@@ -150,8 +144,8 @@ html body .settings-dialog .settings-tabs button:hover svg {
 	opacity: 1;
 }
 html body .settings-dialog .settings-tabs [aria-selected="true"] {
-	background: var(--selection-fill);
-	border-color: color-mix(in srgb, var(--on-surface) 11%, transparent);
+	background: var(--cursor-bg-secondary, var(--surface-hover));
+	border-color: var(--stroke-secondary);
 	color: var(--on-surface);
 	font-weight: 600;
 }
@@ -231,11 +225,11 @@ html body .settings-content .settings-state {
 	gap: 6px;
 	margin: 0 0 14px;
 	padding: 4px 10px;
-	border: 1px solid var(--border-subtle);
-	border-radius: 999px;
+	border: 1px solid var(--stroke-tertiary);
+	border-radius: 4px;
 	background: var(--settings-card-bg);
 	color: var(--on-surface-secondary);
-	font-size: var(--text-xs);
+	font-size: 11px;
 	font-variant-numeric: tabular-nums;
 }
 
@@ -248,8 +242,8 @@ html body .settings-dialog .appearance-card {
 	min-width: 0;
 	margin: 0 0 14px;
 	padding: 16px 18px;
-	border: 1px solid var(--border-subtle);
-	border-radius: 12px;
+	border: 1px solid var(--stroke-tertiary);
+	border-radius: 8px;
 	background: var(--settings-card-bg);
 	box-shadow: var(--settings-card-shadow);
 }
@@ -261,7 +255,7 @@ html body .settings-dialog fieldset.settings-section > legend {
 	width: 100%;
 	padding: 0 0 10px;
 	margin: 0;
-	border-bottom: 1px solid var(--border-subtle);
+	border-bottom: 1px solid var(--stroke-tertiary);
 	font-size: var(--text-sm);
 	font-weight: 600;
 	line-height: 1.35;
@@ -298,7 +292,7 @@ html body .settings-dialog .settings-section > p.fine-print {
 	gap: 12px;
 	flex-wrap: wrap;
 	padding-top: 10px;
-	border-top: 1px solid var(--border-subtle);
+	border-top: 1px solid var(--stroke-tertiary);
 }
 .settings-form-footer > .settings-inline-status { margin: 0; }
 .settings-form-footer > .settings-actions { margin-inline-start: auto; }
@@ -316,13 +310,14 @@ html body .settings-dialog :where(input:not([type="checkbox"]):not([type="radio"
 	min-width: 0;
 	min-height: 34px;
 	padding: 6px 11px;
-	border: 1px solid var(--border);
-	border-radius: 8px;
+	border: 1px solid var(--stroke-tertiary);
+	border-radius: 6px;
 	background: var(--settings-input-bg);
 	color: var(--on-surface);
 	font-size: var(--text-sm);
 	line-height: 1.4;
 	transition: border-color 120ms ease, background-color 120ms ease;
+	border-color: var(--stroke-secondary);
 }
 html body .settings-dialog :where(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), textarea):hover:not(:disabled) {
 	border-color: var(--border-strong);
@@ -337,14 +332,16 @@ html body .settings-dialog :is(input, textarea)::placeholder {
 }
 html body .settings-dialog .select-control .select-trigger {
 	background: var(--settings-input-bg);
+	border-radius: 6px;
+	border-color: var(--stroke-secondary);
 }
 
 /* Base button styling uses :where() so specialized controls (segmented tabs, chips, provider list) override cleanly. */
 html body .settings-content :where(button:not([role="option"]):not(.select-trigger)) {
 	min-height: 30px;
 	padding: 5px 12px;
-	border: 1px solid var(--border);
-	border-radius: 8px;
+	border: 1px solid var(--stroke-tertiary);
+	border-radius: 6px;
 	background: transparent;
 	color: var(--on-surface-secondary);
 	font-size: var(--text-xs);
@@ -352,7 +349,7 @@ html body .settings-content :where(button:not([role="option"]):not(.select-trigg
 	transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 html body .settings-content :where(button:not([role="option"]):not(.select-trigger)):hover:not(:disabled) {
-	background: var(--surface-hover);
+	background: var(--cursor-bg-secondary, var(--surface-hover));
 	border-color: var(--border-strong);
 	color: var(--on-surface);
 }
@@ -368,7 +365,7 @@ html body .settings-content .appearance-primary-btn {
 	min-height: 32px;
 	padding: 5px 14px;
 	border: 1px solid transparent;
-	border-radius: 8px;
+	border-radius: 6px;
 	background: var(--primary);
 	color: var(--on-primary);
 	font-weight: 600;
@@ -392,7 +389,7 @@ html body .settings-content .appearance-primary-btn:disabled {
 
 /* Danger actions: quiet at rest, semantic red only on hover */
 html body .settings-content button.danger {
-	border-color: var(--border);
+	border-color: var(--stroke-tertiary);
 	background: transparent;
 	color: var(--on-surface-secondary);
 }
@@ -413,7 +410,7 @@ html body .settings-dialog .settings-toggle input[type="checkbox"] {
 	margin: 0;
 	flex: none;
 	border-radius: 999px;
-	border: 1px solid var(--border);
+	border: 1px solid var(--stroke-tertiary);
 	background: var(--settings-input-bg);
 	cursor: pointer;
 	transition: background-color 140ms ease, border-color 140ms ease;
@@ -446,12 +443,13 @@ html body .settings-content .credential-status {
 	width: fit-content;
 	margin: 0;
 	padding: 3px 9px;
-	border: 1px solid var(--border-subtle);
-	border-radius: 999px;
+	border: 1px solid var(--stroke-tertiary);
+	border-radius: 4px;
 	background: var(--settings-input-bg);
 	color: var(--on-surface-muted);
-	font-size: var(--text-xs);
+	font-size: 11px;
 	line-height: 1.3;
+	font-variant-numeric: tabular-nums;
 }
 html body .settings-content .credential-status::before {
 	content: "";
@@ -488,7 +486,7 @@ html body .settings-content .settings-next-action {
 }
 html body .settings-content :where(code:not(.oauth-device-code)) {
 	padding: 1px 6px;
-	border: 1px solid var(--border-subtle);
+	border: 1px solid var(--stroke-tertiary);
 	border-radius: 5px;
 	background: var(--settings-input-bg);
 	font-family: var(--font-code);
@@ -498,7 +496,7 @@ html body .settings-content :where(code:not(.oauth-device-code)) {
 html body .settings-content .settings-cmd-block {
 	display: block;
 	padding: 9px 12px;
-	border: 1px solid var(--border-subtle);
+	border: 1px solid var(--stroke-tertiary);
 	border-radius: 8px;
 	background: var(--settings-input-bg);
 	font-family: var(--font-code);
@@ -530,11 +528,11 @@ html body .settings-dialog .settings-provider-selector {
 	width: fit-content;
 	margin: 0;
 	padding: 3px 9px;
-	border: 1px solid var(--border-subtle);
-	border-radius: 999px;
+	border: 1px solid var(--stroke-tertiary);
+	border-radius: 4px;
 	background: var(--settings-card-bg);
 	color: var(--on-surface-secondary);
-	font-size: var(--text-xs);
+	font-size: 11px;
 	font-variant-numeric: tabular-nums;
 }
 .settings-provider-count::before {
@@ -561,7 +559,7 @@ html body .settings-content .settings-provider-options button {
 	min-height: 32px;
 	padding: 5px 9px;
 	border: 1px solid transparent;
-	border-radius: 8px;
+	border-radius: 6px;
 	background: transparent;
 	color: var(--on-surface-secondary);
 	text-align: left;
@@ -597,7 +595,7 @@ html body .settings-content .settings-provider-options button[aria-pressed="true
 	gap: 12px;
 	flex-wrap: wrap;
 	padding-bottom: 12px;
-	border-bottom: 1px solid var(--border-subtle);
+	border-bottom: 1px solid var(--stroke-tertiary);
 }
 .settings-provider-header h4 {
 	margin: 0;
@@ -605,11 +603,11 @@ html body .settings-content .settings-provider-options button[aria-pressed="true
 	font-weight: 600;
 	color: var(--on-surface);
 }
-html body .settings-dialog .settings-provider-layout .settings-provider-section {
+html body .app-shell .settings-dialog .settings-provider-layout .settings-provider-section {
 	margin: 0;
 	padding: 18px 20px;
-	border: 1px solid var(--border-subtle);
-	border-radius: 12px;
+	border: 1px solid var(--stroke-tertiary);
+	border-radius: 8px;
 	background: var(--settings-card-bg);
 	box-shadow: var(--settings-card-shadow);
 	gap: 12px;
@@ -617,14 +615,14 @@ html body .settings-dialog .settings-provider-layout .settings-provider-section 
 html body .settings-dialog .settings-key-entry,
 html body .settings-dialog .oauth-login {
 	padding: 14px;
-	border: 1px solid var(--border-subtle);
+	border: 1px solid var(--stroke-tertiary);
 	border-radius: 10px;
 	background: var(--settings-input-bg);
 }
 html body .settings-dialog .settings-reconnect {
 	margin-top: 0;
 	padding-top: 10px;
-	border-top: 1px solid var(--border-subtle);
+	border-top: 1px solid var(--stroke-tertiary);
 }
 html body .settings-dialog .settings-provider-header + .settings-reconnect {
 	border-top: 0;
@@ -637,7 +635,7 @@ html body .settings-dialog .settings-reconnect > summary {
 	gap: 8px;
 	padding: 7px 9px;
 	margin: 0 -9px;
-	border-radius: 8px;
+	border-radius: 6px;
 	list-style: none;
 	cursor: pointer;
 	font-size: var(--text-xs);
@@ -650,7 +648,7 @@ html body .settings-dialog .settings-reconnect[open] > summary {
 }
 html body .settings-dialog .settings-reconnect > summary::-webkit-details-marker { display: none; }
 html body .settings-dialog .settings-reconnect > summary:hover {
-	background: var(--surface-hover);
+	background: var(--cursor-bg-secondary, var(--surface-hover));
 	color: var(--on-surface);
 }
 html body .settings-dialog .settings-reconnect > summary::after {
@@ -688,7 +686,7 @@ html body .settings-content .credential-row {
 	gap: 8px;
 	flex-wrap: wrap;
 	padding-top: 12px;
-	border-top: 1px solid var(--border-subtle);
+	border-top: 1px solid var(--stroke-tertiary);
 }
 html body .settings-content .credential-row:first-of-type {
 	padding-top: 0;
@@ -710,7 +708,7 @@ html body .settings-content .credential-row button {
 	gap: 12px;
 	flex-wrap: wrap;
 	padding-bottom: 10px;
-	border-bottom: 1px solid var(--border-subtle);
+	border-bottom: 1px solid var(--stroke-tertiary);
 }
 .settings-env-header h4 { margin: 0; font-size: var(--text-sm); font-weight: 600; }
 html body .settings-content .storage-heading {
@@ -728,7 +726,7 @@ html body .settings-content .storage-table {
 	display: grid;
 	gap: 1px;
 	margin: 2px 0;
-	border: 1px solid var(--border-subtle);
+	border: 1px solid var(--stroke-tertiary);
 	border-radius: 9px;
 	overflow: hidden;
 	background: var(--border-subtle);
@@ -774,23 +772,22 @@ html body .settings-dialog .appearance-stack .appearance-jump-nav {
 	flex-wrap: wrap;
 	margin: 0 -28px 4px;
 	padding: 12px 28px;
-	border-bottom: 1px solid var(--border-subtle);
-	background: color-mix(in srgb, var(--surface) 90%, transparent);
-	backdrop-filter: blur(16px);
+	border-bottom: 1px solid var(--stroke-tertiary);
+	background: var(--surface-panel);
 }
 html body .settings-dialog .appearance-stack .appearance-jump-nav button {
 	min-height: 27px;
 	padding: 3px 11px;
-	border: 1px solid var(--border-subtle);
-	border-radius: 999px;
+	border: 1px solid var(--stroke-tertiary);
+	border-radius: 6px;
 	background: transparent;
 	color: var(--on-surface-muted);
 	font-size: var(--text-xs);
 	white-space: nowrap;
 }
 html body .settings-dialog .appearance-stack .appearance-jump-nav button:hover {
-	background: var(--surface-hover);
-	border-color: var(--border);
+	background: var(--cursor-bg-secondary, var(--surface-hover));
+	border-color: var(--stroke-secondary);
 	color: var(--on-surface);
 }
 html body .settings-dialog .appearance-stack .appearance-jump-nav button[aria-current="true"] {
@@ -826,13 +823,13 @@ html body .settings-content .keybinding-list {
 }
 html body .settings-content .keybinding-row {
 	padding: 11px 13px;
-	border: 1px solid var(--border-subtle);
+	border: 1px solid var(--stroke-tertiary);
 	border-radius: 10px;
 	background: var(--settings-input-bg);
 }
 html body .settings-content .keybinding-controls kbd {
 	padding: 3px 8px;
-	border: 1px solid var(--border);
+	border: 1px solid var(--stroke-tertiary);
 	border-radius: 6px;
 	background: var(--settings-card-bg);
 	box-shadow: inset 0 -1px 0 var(--border-strong);
@@ -861,7 +858,7 @@ html body .settings-content .keybinding-controls kbd {
 		gap: 4px;
 		padding: 8px 12px;
 		border-right: 0;
-		border-bottom: 1px solid var(--border-subtle);
+		border-bottom: 1px solid var(--stroke-tertiary);
 		overflow-x: auto;
 		overflow-y: hidden;
 		scrollbar-width: none;
@@ -875,7 +872,7 @@ html body .settings-content .keybinding-controls kbd {
 }
 @media (max-width: 520px) {
 	html body .dialog-backdrop { padding: 0; }
-	html body .settings-dialog.settings-dialog {
+	html body .app-shell .settings-dialog.settings-dialog.settings-dialog {
 		display: flex;
 		flex-direction: column;
 		width: 100%;

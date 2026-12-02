@@ -9,10 +9,11 @@
 	gap: 6px;
 	width: min(380px, calc(100% - 32px));
 	padding: 4px 6px 4px 10px;
-	border: 1px solid var(--stroke-secondary, var(--border));
-	border-radius: 9px;
-	background: var(--surface-raised);
-	box-shadow: var(--glass-shadow-sm);
+	border: 1px solid var(--stroke-secondary);
+	border-radius: 8px;
+	background: var(--surface-panel);
+	backdrop-filter: none;
+	box-shadow: var(--cursor-box-shadow-base);
 	color: var(--on-surface);
 	font-size: var(--text-xs);
 }
@@ -65,7 +66,7 @@
 	color: var(--icon-secondary, var(--on-surface-muted));
 }
 .conversation-find-btn:hover:not(:disabled) {
-	background: var(--list-hover-bg, var(--surface-hover));
+	background: var(--cursor-bg-secondary, var(--surface-hover));
 	color: var(--icon-primary, var(--on-surface));
 }
 .conversation-find-btn:disabled { opacity: .35; cursor: default; }

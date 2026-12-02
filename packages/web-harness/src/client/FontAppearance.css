@@ -7,12 +7,12 @@
 	min-height: 26px;
 	padding: 2px 10px;
 	font-size: var(--text-xs);
-	border: 1px solid var(--border-subtle);
-	border-radius: 999px;
+	border: 1px solid var(--stroke-tertiary);
+	border-radius: 6px;
 	background: transparent;
 	color: var(--on-surface-secondary);
 }
-.appearance-card .font-presets button:hover { background: var(--surface-hover); color: var(--on-surface); }
+.appearance-card .font-presets button:hover { background: var(--cursor-bg-secondary, var(--surface-hover)); color: var(--on-surface); }
 .appearance-card .font-presets button[aria-pressed="true"] {
 	background: var(--primary);
 	border-color: transparent;
@@ -24,9 +24,9 @@
 	display: grid;
 	gap: 6px;
 	padding: 10px 12px;
-	border: 1px solid var(--border-subtle);
-	border-radius: 10px;
-	background: var(--settings-input-bg, color-mix(in srgb, var(--surface-sunken) 60%, transparent));
+	border: 1px solid var(--stroke-tertiary);
+	border-radius: 8px;
+	background: var(--surface-panel);
 }
 .font-size-label {
 	display: flex;
@@ -82,11 +82,11 @@ html body .settings-dialog .appearance-card .font-size-row input[type="number"] 
 	display: grid;
 	gap: 8px;
 	padding: 12px 14px;
-	border: 1px solid var(--border-subtle);
-	border-radius: 10px;
-	background: var(--settings-input-bg, var(--surface-sunken));
+	border: 1px solid var(--stroke-tertiary);
+	border-radius: 8px;
+	background: var(--surface-panel);
 }
 .font-preview-ui { font-size: var(--text-control); color: var(--on-surface); }
 .font-preview-content { font-family: var(--font-content, inherit); font-size: var(--text-reading); line-height: 1.5; color: var(--on-surface-secondary); }
-.font-preview-code { margin: 0; padding: 8px 10px; border-radius: 7px; border: 1px solid var(--border-subtle); background: var(--code-surface, var(--surface-sunken)); color: var(--code-text, var(--on-surface)); font-family: var(--font-code); font-size: var(--text-code); overflow-x: auto; }
+.font-preview-code { margin: 0; padding: 8px 10px; border-radius: 7px; border: 1px solid var(--stroke-tertiary); background: var(--code-surface, var(--surface-sunken)); color: var(--code-text, var(--on-surface)); font-family: var(--font-code); font-size: var(--text-code); overflow-x: auto; }
 @media (max-width: 560px) { .font-size-grid { grid-template-columns: 1fr; } }

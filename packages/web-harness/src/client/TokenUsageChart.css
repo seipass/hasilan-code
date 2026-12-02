@@ -9,7 +9,7 @@
 .token-usage-swatch.is-cached { background: var(--secondary); }
 .token-usage-plot { position: relative; width: 100%; height: 128px; cursor: crosshair; touch-action: pan-y; border-radius: 6px; }
 .token-usage-svg { display: block; width: 100%; height: 100%; overflow: visible; }
-.token-usage-baseline { stroke: var(--border-subtle); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.token-usage-baseline { stroke: var(--stroke-tertiary); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .token-usage-line { fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 .token-usage-line.is-total { stroke: var(--on-surface-secondary); }
 .token-usage-line.is-cached { stroke: var(--secondary); }
@@ -26,10 +26,10 @@
 	z-index: 4;
 	min-width: 124px;
 	padding: 6px 8px;
-	border: 1px solid var(--border);
+	border: 1px solid var(--stroke-tertiary);
 	border-radius: 8px;
-	background: var(--surface-raised);
-	box-shadow: 0 6px 18px #0004;
+	background: var(--surface-panel);
+	box-shadow: var(--cursor-box-shadow-base);
 	font-size: var(--text-xs);
 	pointer-events: none;
 	display: grid;
@@ -38,7 +38,7 @@
 .token-usage-tooltip strong { color: var(--on-surface); font-weight: 600; }
 .token-usage-tooltip > div { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-variant-numeric: tabular-nums; color: var(--on-surface-secondary); }
 .token-usage-tooltip > div > span:first-child { display: inline-flex; align-items: center; gap: 5px; color: var(--on-surface-muted); }
-.token-usage-kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 4px 0 0; padding-top: 8px; border-top: 1px solid var(--border-subtle); }
+.token-usage-kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 4px 0 0; padding-top: 8px; border-top: 1px solid var(--stroke-tertiary); }
 .token-usage-kpis dt { color: var(--on-surface-muted); font-size: var(--text-xs); line-height: var(--leading-tight); }
 .token-usage-kpis dd { margin: 3px 0 0; color: var(--on-surface); font-size: var(--text-md); font-weight: 600; font-variant-numeric: tabular-nums; }
 .token-usage-kpis dd small { display: block; font-size: var(--text-2xs); font-weight: 400; color: var(--on-surface-muted); }

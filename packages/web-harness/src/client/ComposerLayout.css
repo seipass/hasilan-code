@@ -1,12 +1,13 @@
 /* Quiet low-contrast composer: near-canvas surface, subtle hairline frame, borderless model selector. */
 html body .composer {
 	padding: 10px 12px 8px;
-	border: 1px solid var(--composer-border, var(--border-subtle));
-	border-radius: var(--conversation-surface-radius, 12px);
+	border: 1px solid var(--stroke-secondary);
+	border-radius: 10px;
 	box-shadow: var(--composer-shadow, none);
 	transition: none;
 	animation: none;
 }
+html body .composer:focus-within { border-color: var(--stroke-primary); }
 html body .composer-home {
 	padding: 10px 12px 8px;
 }
@@ -67,22 +68,22 @@ html body .composer-footer .model-control {
 html body .composer-footer .model-trigger {
 	display: inline-flex;
 	align-items: center;
-	height: 26px;
-	min-height: 26px;
+	height: 24px;
+	min-height: 24px;
 	padding: 0 6px;
 	gap: 4px;
 	border: 0;
-	border-radius: 6px;
+	border-radius: 5px;
 	background: transparent;
 	color: var(--on-surface-muted);
-	font-size: var(--text-xs);
+	font-size: 12px;
 	line-height: 1;
 	max-width: 100%;
 	transition: background-color 120ms ease, color 120ms ease;
 }
 html body .composer-footer .model-trigger:hover:not(:disabled),
 html body .composer-footer .model-trigger[aria-expanded="true"] {
-	background: color-mix(in srgb, var(--on-surface) 6%, transparent);
+	background: var(--cursor-bg-secondary, var(--surface-hover));
 	color: var(--on-surface-secondary);
 }
 html body .composer-footer .model-trigger:disabled {
@@ -127,10 +128,10 @@ html body .composer-footer .model-trigger[aria-expanded="true"] .model-trigger-c
 html body .composer-footer .composer-attach-button {
 	display: grid;
 	place-items: center;
-	width: 26px;
-	height: 26px;
+	width: 24px;
+	height: 24px;
 	padding: 0;
-	border-radius: 6px;
+	border-radius: 5px;
 	border: 0;
 	background: transparent;
 	box-shadow: none;
@@ -143,7 +144,7 @@ html body .composer-footer .composer-attach-button svg {
 	height: 15px;
 }
 html body .composer-footer .composer-attach-button:hover:not(:disabled) {
-	background: color-mix(in srgb, var(--on-surface) 7%, transparent);
+	background: var(--cursor-bg-secondary, var(--surface-hover));
 	color: var(--on-surface);
 }
 
@@ -182,8 +183,8 @@ html body .composer-footer .send-button:hover:not(:disabled) {
 	color: var(--on-primary);
 }
 html body .composer-footer .send-button:disabled {
-	background: color-mix(in srgb, var(--on-surface) 8%, transparent);
-	color: var(--on-surface-muted);
+	background: var(--cursor-bg-secondary, var(--surface-hover));
+	color: var(--icon-quaternary, var(--on-surface-muted));
 }
 
 /* Compact widths keep the model name and chevron visible with tighter truncation. */

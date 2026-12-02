@@ -1,6 +1,6 @@
 .file-editor { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; background: var(--editor-surface, var(--surface)); }
-.file-editor-toolbar { display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 4px 10px; border-bottom: 1px solid var(--border-tabs-bar); background: var(--surface); color: var(--on-surface-muted); font-size: var(--text-xs); }
-.file-editor-toolbar button { padding: 4px 10px; font-size: var(--text-xs); }
+.file-editor .file-editor-toolbar { display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 4px 10px; border-bottom: 1px solid var(--stroke-tertiary); background: var(--surface-panel); color: var(--on-surface-muted); font-size: 12px; }
+.file-editor .file-editor-toolbar button { padding: 4px 10px; border-radius: 5px; font-size: 12px; }
 .file-editor-body { flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
 .file-editor-body .cm-editor { height: 100%; color: var(--on-surface-secondary); background: var(--editor-surface, var(--surface)); font-family: var(--font-code); font-size: var(--text-code); line-height: var(--leading-code); font-variant-ligatures: none; tab-size: var(--tab-code); }
 .file-editor-body .cm-editor.cm-focused { outline: none; }

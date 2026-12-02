@@ -1,8 +1,9 @@
 .file-changes {
 	margin: 10px 0 4px;
-	border: 1px solid var(--stroke-tertiary, var(--border-subtle));
+	border: 1px solid var(--stroke-tertiary);
 	border-radius: 8px;
 	background: var(--surface-panel);
+	box-shadow: none;
 	font-size: var(--text-xs);
 	overflow: hidden;
 }
@@ -18,12 +19,12 @@
 	user-select: none;
 }
 .file-changes > summary:hover,
-.file-changes-file > summary:hover { background: var(--tint-subtle, var(--surface-hover)); }
+.file-changes-file > summary:hover { background: var(--cursor-bg-tertiary, var(--tint-subtle)); }
 .file-changes > summary::-webkit-details-marker,
 .file-changes-file > summary::-webkit-details-marker { display: none; }
 
 .file-changes-icon { flex: none; color: var(--icon-secondary, var(--on-surface-muted)); }
-.file-changes-heading { flex: none; color: var(--on-surface-secondary); font-weight: 600; white-space: nowrap; }
+.file-changes-heading { flex: none; color: var(--on-surface-secondary); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .file-changes-preview {
 	flex: 1;
 	min-width: 0;
@@ -42,7 +43,7 @@
 .file-changes[open] > summary > .file-changes-chevron,
 .file-changes-file[open] > summary > .file-changes-chevron { transform: rotate(90deg); }
 
-.file-changes-list { border-top: 1px solid var(--stroke-tertiary, var(--border-subtle)); }
+.file-changes-list { border-top: 1px solid var(--stroke-tertiary); }
 .file-changes-file + .file-changes-file { border-top: 1px solid var(--stroke-quaternary, var(--border-subtle)); }
 .file-changes-file > summary { padding: 5px 10px; gap: 6px; }
 .file-changes-file-copy {
@@ -103,7 +104,7 @@
 .file-changes-patches {
 	max-height: 360px;
 	overflow: auto;
-	border-top: 1px solid var(--stroke-tertiary, var(--border-subtle));
+	border-top: 1px solid var(--stroke-tertiary);
 	background: var(--surface-sunken);
 }
 .file-changes-patches pre {

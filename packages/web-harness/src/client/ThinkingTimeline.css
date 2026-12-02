@@ -1,4 +1,12 @@
-.tt-container { padding: 4px 0 6px; display: grid; gap: 6px; }
+.tt-container {
+	display: grid;
+	gap: 6px;
+	padding: 4px 8px 6px;
+	border: 1px solid var(--stroke-tertiary);
+	border-radius: 8px;
+	background: var(--surface-panel);
+	box-shadow: none;
+}
 .tt-list { position: relative; display: grid; gap: 6px; padding-left: 34px; }
 .tt-rail-svg {
 	position: absolute;
@@ -37,7 +45,7 @@
 	width: 16px;
 	height: 16px;
 	border-radius: 999px;
-	background: var(--surface);
+	background: var(--surface-panel);
 }
 .tt-glyph.is-step::after {
 	content: "";
@@ -53,7 +61,7 @@
 	height: 8px;
 	border-radius: 999px;
 	border: 1.6px solid var(--border-strong);
-	background: var(--surface);
+	background: var(--surface-panel);
 }
 .tt-glyph.is-merge.is-active::after { border-color: var(--on-surface); }
 .tt-glyph.is-active::before {
@@ -117,9 +125,9 @@
 	align-items: center;
 	gap: 4px;
 	padding: 2px 7px;
-	border: 1px solid var(--border-subtle);
-	border-radius: 999px;
-	background: var(--surface-raised);
+	border: 1px solid var(--stroke-tertiary);
+	border-radius: 4px;
+	background: transparent;
 	color: var(--on-surface-secondary);
 	font-size: var(--text-xs);
 	text-decoration: none;

@@ -15,6 +15,13 @@
 .cw-trigger:hover, .cw-trigger.is-open { background: var(--surface-hover); }
 .cw-trigger:hover .context-usage-tooltip,
 .cw-trigger:focus-visible .context-usage-tooltip { display: block; }
+.cw-trigger .context-usage-tooltip {
+	border: 1px solid var(--stroke-secondary);
+	border-radius: 6px;
+	background: var(--surface-panel);
+	backdrop-filter: none;
+	box-shadow: var(--cursor-box-shadow-sm);
+}
 .cw-trigger .context-usage-ring circle:last-child { stroke: var(--secondary); transition: stroke-dasharray 220ms ease; }
 
 .cw-popover {
@@ -22,10 +29,11 @@
 	z-index: 30;
 	width: min(352px, calc(100vw - 24px));
 	overflow: visible;
-	border: 1px solid var(--stroke-secondary, var(--border));
+	border: 1px solid var(--stroke-secondary);
 	border-radius: 8px;
 	background: var(--surface-panel);
-	box-shadow: var(--cursor-box-shadow-base, 0 8px 24px rgba(0, 0, 0, 0.3));
+	backdrop-filter: none;
+	box-shadow: var(--cursor-box-shadow-base);
 	font-size: var(--text-xs);
 	color: var(--on-surface);
 	font-variant-numeric: tabular-nums;
@@ -108,7 +116,7 @@
 	text-align: left;
 	transition: opacity 140ms ease, background-color 140ms ease;
 }
-.cw-legend-item:hover, .cw-legend-item:focus-visible { background: var(--surface-hover); }
+.cw-legend-item:hover, .cw-legend-item:focus-visible { background: var(--cursor-bg-secondary, var(--surface-hover)); }
 .cw-legend-item.is-dimmed { opacity: 0.38; }
 .cw-legend-item > span:first-child { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .cw-legend-item > span:last-child { color: var(--on-surface); }
@@ -119,16 +127,17 @@
 	top: 10px;
 	width: 216px;
 	padding: 10px 12px;
-	border: 1px solid var(--border);
-	border-radius: 10px;
-	background: var(--surface-raised);
-	box-shadow: 0 8px 24px #0005;
+	border: 1px solid var(--stroke-secondary);
+	border-radius: 8px;
+	background: var(--surface-panel);
+	backdrop-filter: none;
+	box-shadow: var(--cursor-box-shadow-base);
 	pointer-events: none;
 	z-index: 5;
 }
 .cw-flyout.is-right { left: calc(100% + 10px); }
 .cw-flyout.is-left { right: calc(100% + 10px); }
-.cw-flyout.is-inline {
+html body .cw-flyout.is-inline {
 	position: static;
 	width: auto;
 	margin-top: 10px;

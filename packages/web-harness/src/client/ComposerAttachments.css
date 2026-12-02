@@ -31,9 +31,9 @@
 	min-width: 0;
 	max-width: 100%;
 	padding: 5px;
-	border: 1px solid var(--border-subtle);
-	border-radius: 10px;
-	background: color-mix(in srgb, var(--surface-panel) 45%, transparent);
+	border: 1px solid var(--stroke-tertiary);
+	border-radius: 6px;
+	background: var(--surface-panel);
 }
 .composer-attachment > img, .composer-attachment-icon { width: 40px; height: 40px; border-radius: 6px; flex: none; }
 .composer-attachment > img { object-fit: cover; }

@@ -14,6 +14,9 @@
 .account-usage-card {
 	min-width: 0;
 	animation: account-usage-enter 160ms ease;
+	border-radius: 8px;
+	border: 1px solid var(--stroke-tertiary);
+	background: var(--surface-panel);
 }
 .account-usage-card > header {
 	display: flex;
@@ -21,17 +24,18 @@
 	justify-content: space-between;
 	gap: 12px;
 	padding-bottom: 10px;
-	border-bottom: 1px solid var(--border-subtle);
+	border-bottom: 1px solid var(--stroke-tertiary);
 }
 .account-usage-card h4 { margin: 0; font-size: var(--text-sm); font-weight: 600; }
 .account-usage-plan {
 	padding: 2px 9px;
-	border: 1px solid var(--border-subtle);
-	border-radius: 999px;
+	border: 1px solid var(--stroke-tertiary);
+	border-radius: 4px;
 	background: var(--surface-sunken);
 	color: var(--on-surface-secondary);
-	font-size: var(--text-xs);
+	font-size: 11px;
 	overflow-wrap: anywhere;
+	font-variant-numeric: tabular-nums;
 }
 .account-usage-account {
 	margin: 0;
@@ -42,9 +46,9 @@
 .account-usage-loading {
 	min-height: 180px;
 	padding: 18px;
-	border: 1px solid var(--border-subtle);
-	border-radius: 12px;
-	background: color-mix(in srgb, var(--surface-panel) 85%, transparent);
+	border: 1px solid var(--stroke-tertiary);
+	border-radius: 8px;
+	background: var(--surface-panel);
 	color: var(--on-surface-muted);
 	font-size: var(--text-xs);
 }
@@ -66,7 +70,7 @@
 	grid-template-columns: minmax(110px, 1fr) minmax(0, 2.8fr);
 	gap: 14px;
 	padding: 12px 0;
-	border-top: 1px solid var(--border-subtle);
+	border-top: 1px solid var(--stroke-tertiary);
 }
 .account-usage-metric:first-of-type { border-top: 0; padding-top: 2px; }
 .account-usage-metric:last-of-type { padding-bottom: 2px; }

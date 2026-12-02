@@ -1,7 +1,10 @@
 .composer-popover.model-popover {
 	padding: 6px;
+	border: 1px solid var(--stroke-secondary);
 	border-radius: 8px;
-	box-shadow: var(--cursor-box-shadow-base, var(--glass-shadow));
+	background: var(--surface-panel);
+	backdrop-filter: none;
+	box-shadow: var(--cursor-box-shadow-base);
 	overflow: hidden;
 	transform-origin: bottom center;
 }
@@ -21,6 +24,7 @@
 	background: transparent;
 	line-height: 16px;
 }
+.model-menu-current:hover:not(:disabled) { background: var(--cursor-bg-secondary, var(--surface-hover)); }
 .model-menu-current .model-menu-effort-label {
 	grid-column: 1 / -1;
 	color: var(--on-surface-muted);

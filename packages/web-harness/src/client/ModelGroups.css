@@ -1,2 +1,7 @@
-.model-picker-compact .model-group-heading { display: block; width: 100%; padding: 8px 10px 5px; border: 0; background: transparent; text-align: left; cursor: pointer; }
-.model-picker-compact .model-group-heading:hover { background: var(--surface-hover); }
+.model-picker-compact .model-group-heading { display: block; width: 100%; padding: 8px 10px 5px; border: 0; border-radius: 6px; background: transparent; text-align: left; cursor: pointer; }
+.model-picker-compact .model-group-heading:hover:not(:disabled) { background: var(--cursor-bg-secondary, var(--surface-hover)); }
+
+html body .model-picker-option { border-radius: 6px; }
+html body .model-picker-option:is(:hover:not(:disabled), [data-highlighted="true"], [aria-selected="true"]) {
+	background: var(--cursor-bg-secondary, var(--surface-hover));
+}

@@ -1,4 +1,4 @@
-.session-import-dialog { flex-direction: column; width: min(100% - 32px, 980px); height: min(88dvh, 800px); max-height: 100dvh; padding: 0; border: 1px solid var(--border-subtle); border-radius: 14px; background: var(--surface-panel); color: var(--on-surface); }
+.session-import-dialog { flex-direction: column; width: min(100% - 32px, 980px); height: min(88dvh, 800px); max-height: 100dvh; padding: 0; border: 1px solid var(--stroke-secondary); border-radius: 10px; background: var(--surface); color: var(--on-surface); box-shadow: var(--cursor-box-shadow-lg); }
 .session-import-dialog[open] { display: flex; }
 .session-import-dialog::backdrop { background: #11111bb3; }
 .session-import-heading { display: flex; flex: none; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 20px 20px 12px; }
@@ -10,13 +10,13 @@
 .session-import-source button { min-height: 36px; }
 .session-import-paths { flex: none; margin: 0; padding: 0 20px 12px; color: var(--on-surface-muted); font-size: var(--text-xs); overflow-wrap: anywhere; }
 .session-import-warnings { flex: none; max-height: 100px; overflow: auto; margin: 0 20px 12px; color: var(--warning); font-size: var(--text-sm); }
-.session-import-body { display: grid; flex: 1; grid-template-columns: minmax(220px, 36%) minmax(0, 1fr); min-height: 0; background: color-mix(in srgb, var(--surface-sunken) 32%, transparent); }
+.session-import-body { display: grid; flex: 1; grid-template-columns: minmax(220px, 36%) minmax(0, 1fr); min-height: 0; background: var(--surface); }
 .session-import-list { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .session-import-list > label { padding: 12px; }
 .session-import-list input { width: 100%; font-size: var(--text-sm); }
 .session-import-candidates { flex: 1; overflow: auto; min-height: 0; padding: 0 6px 6px; }
 .session-import-candidates > button { display: grid; gap: 5px; width: 100%; margin-bottom: 4px; padding: 12px; border: 1px solid transparent; text-align: left; background: transparent; }
-.session-import-candidates > [aria-selected="true"] { background: var(--primary-container); }
+.session-import-candidates > [aria-selected="true"] { background: var(--cursor-bg-secondary, var(--surface-hover)); }
 .session-import-candidates strong { font-weight: 600; font-size: var(--text-sm); overflow-wrap: anywhere; }
 .session-import-candidates span, .session-import-candidates time { color: var(--on-surface-muted); font-size: var(--text-xs); overflow-wrap: anywhere; }
 .session-import-candidates > p { margin: 12px; color: var(--on-surface-muted); font-size: var(--text-sm); }
@@ -42,7 +42,7 @@
 	.session-import-paths { padding-inline: 12px; }
 	.session-import-body { display: flex; flex-direction: column; }
 	.session-import-list { flex: 1; border-right: 0; }
-	.session-import-body[data-preview="true"] .session-import-list { flex: 0 0 35%; border-bottom: 1px solid var(--border-subtle); }
+	.session-import-body[data-preview="true"] .session-import-list { flex: 0 0 35%; border-bottom: 1px solid var(--stroke-tertiary); }
 	.session-import-preview { flex: 1; padding: 12px; }
 	.session-import-body[data-preview="false"] .session-import-preview { display: none; }
 	.session-import-actions { flex-direction: column; align-items: stretch; gap: 12px; padding: 12px; }
@@ -52,25 +52,25 @@
 /* Dimensions verified against Devin 1.141.2 devin-webapp-host/index.css:
    text-13 = 13/18px, text-12 = 12/16px, h-7/h-8 = 28/32px,
    rounded-md/lg = 6/8px, gap-2/p-3/p-4 = 8/12/16px. */
-.session-import-dialog.session-import-dialog { border: 1px solid var(--stroke-secondary, var(--border)); border-radius: 10px; background: var(--surface); backdrop-filter: none; box-shadow: var(--cursor-box-shadow-lg, var(--dialog-shadow)); }
+html body .session-import-dialog.session-import-dialog[open] { border: 1px solid var(--stroke-secondary); border-radius: 10px; background: var(--surface); box-shadow: var(--cursor-box-shadow-lg); }
 .session-import-dialog::backdrop { background: var(--dialog-scrim); }
-.session-import-dialog .session-import-heading { align-items: center; padding: 12px 16px; gap: 12px; background: var(--surface-panel); border-bottom: 1px solid var(--stroke-tertiary, var(--border-subtle)); }
+.session-import-dialog .session-import-heading { align-items: center; padding: 12px 16px; gap: 12px; background: var(--surface-panel); border-bottom: 1px solid var(--stroke-tertiary); }
 .session-import-heading h2 { font-size: 15px; line-height: 22px; font-weight: 600; letter-spacing: -.005em; }
 .session-import-heading code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: inherit; font-size: 12px; line-height: 16px; font-weight: 400; color: var(--on-surface-muted); }
 .session-import-heading > button { display: grid; place-items: center; width: 28px; height: 28px; min-height: 28px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--on-surface-muted); }
 .session-import-dialog .session-import-source { grid-template-columns: 152px minmax(0, 1fr) auto; padding: 16px 16px 8px; gap: 12px; }
 .session-import-source label { gap: 8px; font-size: 12px; line-height: 16px; font-weight: 400; color: var(--on-surface-secondary); }
-.session-import-dialog :is(input, .select-trigger) { min-height: 32px; height: 32px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-sunken); font-size: 13px; line-height: 18px; letter-spacing: -.005em; }
+.session-import-dialog :is(input, .select-trigger) { min-height: 32px; height: 32px; padding: 6px 12px; border: 1px solid var(--stroke-secondary); border-radius: 6px; background: var(--surface); font-size: 13px; line-height: 18px; letter-spacing: -.005em; }
 .session-import-dialog :is(input, .select-trigger):focus-visible { outline-offset: -1px; box-shadow: none; }
-.session-import-dialog .session-import-source > button { min-height: 32px; height: 32px; padding: 6px 12px; border-color: var(--border); border-radius: 6px; background: transparent; font-size: 12px; line-height: 16px; }
+.session-import-dialog .session-import-source > button { min-height: 32px; height: 32px; padding: 6px 12px; border-color: var(--stroke-tertiary); border-radius: 6px; background: transparent; font-size: 12px; line-height: 16px; }
 .session-import-dialog .session-import-paths { padding: 0 16px 12px; font-size: 11px; line-height: 14px; }
-.session-import-dialog .session-import-body { border-top: 1px solid var(--border-subtle); background: transparent; }
-.session-import-dialog .session-import-list { border-right: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--surface-sunken) 35%, transparent); }
+.session-import-dialog .session-import-body { border-top: 1px solid var(--stroke-tertiary); background: var(--surface); }
+.session-import-dialog .session-import-list { border-right: 1px solid var(--stroke-tertiary); background: var(--surface-panel); }
 .session-import-dialog .session-import-list > label { padding: 12px; }
 .session-import-dialog .session-import-candidates { padding: 0 8px 8px; scrollbar-width: thin; }
 .session-import-candidates > button { min-height: 68px; padding: 8px 12px; margin-bottom: 2px; gap: 4px; border: 0; border-radius: 6px; }
-.session-import-candidates > button:hover:not(:disabled) { background: var(--surface-hover); }
-.session-import-candidates > [aria-selected="true"] { background: var(--selection-fill); }
+.session-import-candidates > button:hover:not(:disabled) { background: var(--cursor-bg-secondary, var(--surface-hover)); }
+.session-import-candidates > [aria-selected="true"] { background: var(--cursor-bg-secondary, var(--surface-hover)); }
 .session-import-candidates strong { font-size: 13px; line-height: 18px; font-weight: 500; letter-spacing: -.005em; }
 .session-import-candidates :is(span, time) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 14px; }
 .session-import-dialog .session-import-preview { padding: 16px; scrollbar-width: thin; }
@@ -80,13 +80,13 @@
 .session-import-empty strong { color: var(--on-surface-secondary); font-size: 13px; line-height: 18px; font-weight: 500; }
 .session-import-empty p { margin: 0; font-size: 12px; line-height: 16px; }
 .session-import-preview h3 { font-size: 15px; line-height: 22px; }
-.session-import-dialog .session-import-actions { padding: 12px 16px; border-top: 1px solid var(--border-subtle); }
-.session-import-actions > button { min-height: 32px; padding: 6px 12px; border: 0; border-radius: 6px; background: var(--on-surface); color: var(--surface); font-size: 13px; line-height: 18px; font-weight: 500; }
+.session-import-dialog .session-import-actions { padding: 12px 16px; border-top: 1px solid var(--stroke-tertiary); background: var(--surface-panel); }
+.session-import-actions > button { min-height: 32px; padding: 6px 12px; border: 0; border-radius: 6px; background: var(--primary); color: var(--on-primary); font-size: 13px; line-height: 18px; font-weight: 500; }
 .session-import-actions > button:disabled { background: var(--surface-hover); color: var(--on-surface-muted); opacity: 1; }
-.session-import-actions > button:hover:not(:disabled) { background: color-mix(in srgb, var(--on-surface) 90%, var(--surface)); color: var(--surface); }
-.session-import-actions > button:active:not(:disabled) { background: color-mix(in srgb, var(--on-surface) 80%, var(--surface)); color: var(--surface); }
+.session-import-actions > button:hover:not(:disabled) { background: var(--primary-hover); color: var(--on-primary); }
+.session-import-actions > button:active:not(:disabled) { background: var(--primary-hover); color: var(--on-primary); }
 @media (max-width: 600px) {
-	.session-import-dialog.session-import-dialog {
+	html body .session-import-dialog.session-import-dialog[open] {
 		width: 100%;
 		max-width: none;
 		height: var(--visual-viewport-height, 100dvh);

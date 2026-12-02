@@ -8,7 +8,7 @@
 	flex: none;
 }
 .mst-mini-glyph.is-working, .mst-row-glyph.is-working {
-	border: 1.6px solid var(--border-subtle);
+	border: 1.6px solid var(--stroke-tertiary);
 	border-top-color: var(--secondary);
 	animation: ap-spin 0.8s linear infinite;
 }
@@ -51,9 +51,9 @@
 	text-align: left;
 	font-variant-numeric: tabular-nums;
 }
-.mst-row + .mst-row { border-top: 1px solid var(--border-subtle); }
-.mst-row:hover { background: var(--surface-hover); }
-.mst-row.is-active { background: color-mix(in srgb, var(--surface-hover) 72%, transparent); }
+.mst-row + .mst-row { border-top: 1px solid var(--stroke-tertiary); }
+.mst-row:hover { background: var(--cursor-bg-secondary, var(--surface-hover)); }
+.mst-row.is-active { background: var(--cursor-bg-secondary, var(--surface-hover)); }
 .mst-row-title {
 	font-weight: 600;
 	color: var(--on-surface);
@@ -65,15 +65,16 @@
 }
 .mst-row-branch {
 	padding: 1px 6px;
-	border-radius: 999px;
+	border-radius: 4px;
 	background: var(--surface-panel);
 	color: var(--on-surface-muted);
-	font-size: var(--text-2xs);
+	font-size: 11px;
 	flex: none;
 	max-width: 120px;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+	font-variant-numeric: tabular-nums;
 }
 .mst-row-activity {
 	flex: 1;
@@ -92,7 +93,7 @@
 	align-items: center;
 	gap: 8px;
 	padding: 6px 14px;
-	border-bottom: 1px solid var(--border-subtle);
+	border-bottom: 1px solid var(--stroke-tertiary);
 	background: var(--surface-panel);
 	font-size: var(--text-xs);
 	min-width: 0;
@@ -102,9 +103,9 @@
 	align-items: center;
 	gap: 4px;
 	padding: 3px 9px;
-	border: 1px solid var(--border-subtle);
-	border-radius: 999px;
-	background: var(--surface-raised);
+	border: 1px solid var(--stroke-tertiary);
+	border-radius: 6px;
+	background: var(--surface-panel);
 	color: var(--on-surface-secondary);
 	font-size: var(--text-xs);
 	flex: none;
@@ -118,12 +119,13 @@
 }
 .split-child-branch {
 	padding: 1px 6px;
-	border-radius: 999px;
-	background: var(--surface-raised);
-	border: 1px solid var(--border-subtle);
+	border-radius: 4px;
+	background: var(--surface-panel);
+	border: 1px solid var(--stroke-tertiary);
 	color: var(--on-surface-muted);
-	font-size: var(--text-2xs);
+	font-size: 11px;
 	flex: none;
+	font-variant-numeric: tabular-nums;
 }
 .split-child-status {
 	margin-inline-start: auto;

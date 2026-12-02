@@ -7,10 +7,11 @@
 	gap: 8px;
 	max-width: min(300px, calc(100vw - 16px));
 	padding: 4px 8px;
-	border: 1px solid var(--stroke-secondary, var(--border));
+	border: 1px solid var(--stroke-secondary);
 	border-radius: 6px;
-	background: var(--surface-raised);
-	box-shadow: var(--glass-shadow-sm);
+	background: var(--surface-panel);
+	backdrop-filter: none;
+	box-shadow: var(--cursor-box-shadow-sm);
 	color: var(--on-surface);
 	font-size: 11px;
 	line-height: 16px;
