@@ -506,7 +506,11 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 					</div>;
 				}}</MotionItems>
 			</div></Presence>
-			<Presence show={!surface && empty} collapse><div className="composer-heading"><span className="composer-identity"><img src="/icon.svg" alt="" />Hasilan Code</span>{workspaceControl ?? (workspacePath && <code className="composer-workspace" title={workspacePath} aria-label={workspacePath}>{workspaceLabel(workspacePath, [])}</code>)}</div></Presence>
+			<Presence show={!surface && empty} collapse><div className="composer-heading" data-component="environment-row">
+				{workspaceControl ?? (workspacePath && <span className="composer-env-pill is-workspace" title={workspacePath} aria-label={workspacePath}><Icon name="folder" size="inline" className="composer-env-icon" /><code className="composer-workspace">{workspaceLabel(workspacePath, [])}</code></span>)}
+				{gitSummary?.branch && <span className="composer-env-pill is-branch" title={`ブランチ: ${gitSummary.branch}`}><Icon name="gitBranch" size="inline" className="composer-env-icon" /><span>{gitSummary.branch}</span></span>}
+				<span className="composer-env-pill is-location" title="ローカル環境で実行"><Icon name="laptop" size="inline" className="composer-env-icon" /><span>ローカル</span></span>
+			</div></Presence>
 			<Presence show={!!goalControl}><div className="motion-contents">{goalControl}</div></Presence>
 			<Presence show={!!swarmControl}><div className="motion-contents">{swarmControl}</div></Presence>
 			<Presence show={!!questionnaire} collapse>{questionnaire && <QuestionnaireToolbar questionnaire={questionnaire} disabled={sending || !connected} onSubmit={(reply) => { void submitQuickReply(reply); }} onDismiss={() => setDismissedQuestionnaireId(questionnaire.messageId)} />}</Presence>

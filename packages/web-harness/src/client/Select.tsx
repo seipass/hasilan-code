@@ -15,8 +15,8 @@ function choices(children: ReactNode, group?: string): Choice[] {
 }
 
 /** Shared, searchable selection menu. Option elements are data only, never native controls. */
-export function Select({ children, value, onChange, disabled, id, "aria-label": label }: {
-	children: ReactNode; value: string; onChange: (value: string) => void; disabled?: boolean; id?: string; "aria-label"?: string;
+export function Select({ children, value, onChange, disabled, id, leading, "aria-label": label }: {
+	children: ReactNode; value: string; onChange: (value: string) => void; disabled?: boolean; id?: string; leading?: ReactNode; "aria-label"?: string;
 }) {
 	const trigger = useRef<HTMLButtonElement>(null);
 	const popup = useRef<HTMLDivElement>(null);
@@ -91,5 +91,5 @@ export function Select({ children, value, onChange, disabled, id, "aria-label": 
 			{!filtered.length && <p>一致する項目はありません。</p>}
 		</div>
 	</div>;
-	return <span className="select-control"><button ref={trigger} type="button" id={id} className="select-trigger" role="combobox" aria-label={label} aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? listId : undefined} disabled={disabled} onClick={() => { setQuery(""); setCursor(Math.max(0, options.findIndex((option) => option.value === value))); setOpen(!open); }} onKeyDown={(event) => { if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); setCursor(Math.max(0, options.findIndex((option) => option.value === value))); setQuery(""); setOpen(true); } }}><span>{selected?.label ?? "選択してください"}</span><Icon name="chevronDown" size="inline" /></button>{menu && createPortal(menu, trigger.current?.closest("dialog, [role='dialog']") ?? document.body)}</span>;
+	return <span className="select-control"><button ref={trigger} type="button" id={id} className="select-trigger" role="combobox" aria-label={label} aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? listId : undefined} disabled={disabled} onClick={() => { setQuery(""); setCursor(Math.max(0, options.findIndex((option) => option.value === value))); setOpen(!open); }} onKeyDown={(event) => { if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); setCursor(Math.max(0, options.findIndex((option) => option.value === value))); setQuery(""); setOpen(true); } }}>{leading}<span>{selected?.label ?? "選択してください"}</span><Icon name="chevronDown" size="inline" /></button>{menu && createPortal(menu, trigger.current?.closest("dialog, [role='dialog']") ?? document.body)}</span>;
 }

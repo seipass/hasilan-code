@@ -1,6 +1,7 @@
-import { Select } from "./Select.tsx";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { Icon } from "./Icon.tsx";
 import { Presence, useContentMotion } from "./Motion.tsx";
+import { Select } from "./Select.tsx";
 import type { ModelCatalog } from "./types.ts";
 import "./ModelGroups.css";
 
@@ -92,7 +93,7 @@ export function ModelPicker({ catalog, value, onChange, disabled = false, autoFo
 		setCursor(next);
 		document.getElementById(`${resultsId}-${next}`)?.focus({ preventScroll: true });
 	}}>
-		{showCompactSearch && <label htmlFor={searchId} className="model-compact-search"><span className="sr-only">モデルを検索</span><input ref={search} id={searchId} type="search" role="combobox" disabled={disabled} aria-autocomplete="list" aria-expanded={matches.length > 0} aria-controls={resultsId} aria-activedescendant={matches.length ? `${resultsId}-${activeIndex}` : undefined} autoComplete="off" placeholder="モデルを検索" value={query} onChange={(event) => { setQuery(event.target.value); if (event.target.value) setCollapsedProviders(new Set()); }} onKeyDown={(event) => {
+		{showCompactSearch && <label htmlFor={searchId} className="model-compact-search"><span className="sr-only">モデルを検索</span><Icon name="search" size="inline" className="model-compact-search-icon" /><input ref={search} id={searchId} type="search" role="combobox" disabled={disabled} aria-autocomplete="list" aria-expanded={matches.length > 0} aria-controls={resultsId} aria-activedescendant={matches.length ? `${resultsId}-${activeIndex}` : undefined} autoComplete="off" placeholder="モデルを検索…" value={query} onChange={(event) => { setQuery(event.target.value); if (event.target.value) setCollapsedProviders(new Set()); }} onKeyDown={(event) => {
 			if (event.nativeEvent.isComposing) return;
 			if (event.key === "Escape" && query) { event.preventDefault(); event.stopPropagation(); setQuery(""); }
 			else if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); setCursor(Math.max(0, Math.min(matches.length - 1, activeIndex + (event.key === "ArrowDown" ? 1 : -1)))); }
@@ -100,11 +101,12 @@ export function ModelPicker({ catalog, value, onChange, disabled = false, autoFo
 		}} /></label>}
 		{!catalog ? <p role="status">モデル一覧を読み込み中…</p> : <>{filteredModels.length === 0 && <p role="status">{catalog.models.length === 0 ? "利用できるモデルがありません。" : "一致するモデルはありません。"}</p>}<ul ref={results} id={resultsId} className="model-picker-results" role="listbox" aria-label="モデル">
 			{groups.map(([providerId, models]) => <li role="presentation" key={providerId}>
-				<button type="button" className="model-group-heading" disabled={disabled} aria-expanded={!collapsedProviders.has(providerId)} onClick={() => setCollapsedProviders((current) => { const next = new Set(current); if (next.has(providerId)) next.delete(providerId); else next.add(providerId); return next; })}>{collapsedProviders.has(providerId) ? "▸" : "▾"} {models[0].providerName}</button>
+				<button type="button" className="model-group-heading" disabled={disabled} aria-expanded={!collapsedProviders.has(providerId)} onClick={() => setCollapsedProviders((current) => { const next = new Set(current); if (next.has(providerId)) next.delete(providerId); else next.add(providerId); return next; })}><Icon name="chevronRight" size="inline" className="model-group-chevron" /><span className="model-group-name">{models[0].providerName}</span><span className="model-group-count">{models.length}</span></button>
 				{!collapsedProviders.has(providerId) && models.map((model) => {
 				const index = matchIndices.get(`${model.provider}/${model.id}`) ?? 0;
 				const selected = value?.provider === model.provider && value.id === model.id;
-				return <button key={`${model.provider}/${model.id}`} id={`${resultsId}-${index}`} type="button" role="option" className="model-picker-option" disabled={disabled} aria-selected={selected} data-highlighted={activeIndex === index} onClick={() => onChange({ provider: model.provider, id: model.id })}>{model.name ?? model.id}{selected && <span className="model-selected-mark motion-label" aria-label="選択中">✓</span>}</button>;
+				const supportsThinking = (model.thinkingLevels?.length ?? 0) > 1;
+				return <button key={`${model.provider}/${model.id}`} id={`${resultsId}-${index}`} type="button" role="option" className="model-picker-option" disabled={disabled} aria-selected={selected} data-highlighted={activeIndex === index} onClick={() => onChange({ provider: model.provider, id: model.id })}><span className="model-option-name">{model.name ?? model.id}</span><span className="model-option-meta">{supportsThinking && <Icon name="brain" size="inline" className="model-option-thinking-icon" aria-hidden="true" />}{selected && <span className="model-selected-mark motion-label" aria-label="選択中"><Icon name="check" size="inline" /></span>}</span></button>;
 			})}</li>)}
 		</ul></>}
 	</div>;

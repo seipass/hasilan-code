@@ -28,6 +28,7 @@ export function ModelMenu({ catalog, value, thinkingLevel, onChange, onThinkingC
 		return { providers: catalog.providers.filter((entry) => configured.has(entry.id)), models: catalog.models.filter((model) => configured.has(model.provider)) };
 	}, [catalog]);
 	const selectedModel = available?.models.find((model) => model.provider === value?.provider && model.id === value.id);
+	const selectedProviderName = available?.providers.find((provider) => provider.id === (selectedModel?.provider ?? value?.provider))?.name;
 	const levels: ThinkingLevel[] = selectedModel?.thinkingLevels ?? ["off"];
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string>();
@@ -52,13 +53,18 @@ export function ModelMenu({ catalog, value, thinkingLevel, onChange, onThinkingC
 		if (!anchor || !element) return;
 		function position() {
 			const bounds = anchor!.getBoundingClientRect();
-			const width = Math.min(264, window.innerWidth - 24);
+			const width = Math.min(312, window.innerWidth - 24);
+			const spaceAbove = Math.max(0, bounds.top - 48);
+			const spaceBelow = Math.max(0, window.innerHeight - bounds.bottom - 36);
+			const openBelow = spaceAbove < 320 && spaceBelow > spaceAbove;
 			Object.assign(element!.style, {
 				position: "fixed",
 				width: `${width}px`,
-				left: `${Math.max(12, Math.min(bounds.left + (bounds.width - width) / 2, window.innerWidth - width - 12))}px`,
-				bottom: `${window.innerHeight - bounds.top + 8}px`,
-				maxHeight: `${Math.max(0, Math.min(380, bounds.top - 20))}px`,
+				left: `${Math.max(12, Math.min(bounds.left, window.innerWidth - width - 12))}px`,
+				top: openBelow ? `${bounds.bottom + 8}px` : "auto",
+				bottom: openBelow ? "auto" : `${window.innerHeight - bounds.top + 8}px`,
+				maxHeight: `${Math.min(400, openBelow ? spaceBelow : spaceAbove)}px`,
+				transformOrigin: openBelow ? "top left" : "bottom left",
 			});
 		}
 		position();
@@ -117,52 +123,69 @@ export function ModelMenu({ catalog, value, thinkingLevel, onChange, onThinkingC
 	const content = <>
 		{showModels ? <div className="model-menu-list-view">
 			<header className="model-menu-list-header">
-				{value ? <button type="button" aria-label="モデル選択、推論レベルに戻る" disabled={busy} onClick={() => selectView(false)}><Icon name="chevronLeft" size="control" />モデル選択</button> : <span>モデル選択</span>}
+				{value ? <button type="button" className="model-menu-back" aria-label="モデル選択、推論レベルに戻る" disabled={busy} onClick={() => selectView(false)}><Icon name="chevronLeft" size="inline" /><span>モデルを選択</span></button> : <span className="model-menu-list-title"><Icon name="sparkles" size="inline" /><span>モデルを選択</span></span>}
+				{available && available.models.length > 0 && <span className="model-menu-count">{available.models.length}件</span>}
 			</header>
 			<section className="model-menu-models" aria-label="モデル選択">
-				<ModelPicker catalog={available} value={value} onChange={(selection) => { void choose(selection); }} disabled={busy || disabled} autoFocus={!mobile} compact />
-				{available && available.models.length === 0 && <button type="button" className="model-settings-link" onClick={onSettings}>設定でモデルを接続</button>}
+				{available && available.models.length === 0 ? <div className="model-menu-empty-state">
+					<span className="model-menu-empty-icon" aria-hidden="true"><Icon name="sparkles" size="control" /></span>
+					<strong>接続済みのモデルがありません</strong>
+					<p>プロバイダーの認証を設定するとモデルを選べます。</p>
+					<button type="button" className="model-settings-link" onClick={onSettings}>設定でモデルを接続</button>
+				</div> : <ModelPicker catalog={available} value={value} onChange={(selection) => { void choose(selection); }} disabled={busy || disabled} autoFocus={!mobile} compact />}
 			</section>
 		</div> : <div className="model-menu-effort-view">
 			<button ref={heading} type="button" className="model-menu-current" aria-label="モデル一覧を開く" disabled={busy || disabled} onClick={() => selectView(true)}>
-				<span className="model-menu-effort-label">{currentLevel ? EFFORT_LABELS[currentLevel] : "自動"}</span>
-				<span className="model-menu-current-name">{selectedModel?.name ?? value?.name ?? value?.id ?? "モデルを選択"}</span>
-				<Icon name="chevronRight" size="inline" />
+				<span className="model-menu-current-icon" aria-hidden="true"><Icon name="sparkles" size="inline" /></span>
+				<span className="model-menu-current-copy">
+					{selectedProviderName && <span className="model-menu-provider-label">{selectedProviderName}</span>}
+					<span className="model-menu-current-name">{selectedModel?.name ?? value?.name ?? value?.id ?? "モデルを選択"}</span>
+				</span>
+				<span className="model-menu-switch-hint" aria-hidden="true"><span>変更</span><Icon name="chevronRight" size="inline" /></span>
 			</button>
-			{selectedModel && levels.length > 1 && <div className="model-effort-control" data-dragging={dragProgress !== undefined} style={{ "--effort-progress": dragProgress ?? effortIndex / (levels.length - 1) } as CSSProperties}>
-				<div className="model-effort-track" aria-hidden="true"><div className="model-effort-fill" /><div className="model-effort-ticks">{levels.map((level, index) => <span key={level} data-filled={index <= effortIndex} />)}</div></div>
-				<div ref={thumb} className="model-effort-thumb" aria-hidden="true" />
-				<input type="range" className="model-effort-slider" aria-label="推論レベル" aria-valuetext={currentLevel ? EFFORT_LABELS[currentLevel] : "自動"} min={0} max={levels.length - 1} step={1} value={effortIndex} disabled={disabled} aria-disabled={busy || undefined}
-					onPointerDown={(event) => {
-						if (event.button !== 0 || busy || pointer.current) { event.preventDefault(); return; }
-						const bounds = event.currentTarget.getBoundingClientRect();
-						const thumbWidth = thumb.current?.offsetWidth ?? 0;
-						pointer.current = { id: event.pointerId, startX: event.clientX, left: bounds.left + thumbWidth / 2, travel: Math.max(1, bounds.width - thumbWidth) };
-						event.currentTarget.setPointerCapture(event.pointerId);
-					}}
-					onPointerMove={(event) => {
-						const active = pointer.current;
-						if (active?.id !== event.pointerId || (dragProgress === undefined && Math.abs(event.clientX - active.startX) < 3)) return;
-						setDragProgress(Math.max(0, Math.min(1, (event.clientX - active.left) / active.travel)));
-					}}
-					onPointerUp={(event) => {
-						if (pointer.current?.id !== event.pointerId) return;
-						pointer.current = undefined;
-						setDragProgress(undefined);
-						void commitEffort(levels[event.currentTarget.valueAsNumber]);
-					}}
-					onLostPointerCapture={(event) => {
-						if (pointer.current?.id !== event.pointerId) return;
-						pointer.current = undefined;
-						setDragProgress(undefined);
-						setPreview(undefined);
-					}}
-					onChange={(event) => {
-						if (busy) return;
-						const level = levels[event.currentTarget.valueAsNumber];
-						if (pointer.current) setPreview(level);
-						else void commitEffort(level);
-					}} />
+			{selectedModel && levels.length > 1 && <div className="model-effort-section">
+				<div className="model-effort-header">
+					<span className="model-effort-title"><Icon name="brain" size="inline" />推論レベル</span>
+					<span className="model-menu-effort-pill">{currentLevel ? EFFORT_LABELS[currentLevel] : "自動"}</span>
+				</div>
+				<div className="model-effort-control" data-dragging={dragProgress !== undefined} style={{ "--effort-progress": dragProgress ?? effortIndex / (levels.length - 1) } as CSSProperties}>
+					<div className="model-effort-track" aria-hidden="true"><div className="model-effort-fill" /><div className="model-effort-ticks">{levels.map((level, index) => <span key={level} data-filled={index <= effortIndex} />)}</div></div>
+					<div ref={thumb} className="model-effort-thumb" aria-hidden="true" />
+					<input type="range" className="model-effort-slider" aria-label="推論レベル" aria-valuetext={currentLevel ? EFFORT_LABELS[currentLevel] : "自動"} min={0} max={levels.length - 1} step={1} value={effortIndex} disabled={disabled} aria-disabled={busy || undefined}
+						onPointerDown={(event) => {
+							if (event.button !== 0 || busy || pointer.current) { event.preventDefault(); return; }
+							const bounds = event.currentTarget.getBoundingClientRect();
+							const thumbWidth = thumb.current?.offsetWidth ?? 0;
+							pointer.current = { id: event.pointerId, startX: event.clientX, left: bounds.left + thumbWidth / 2, travel: Math.max(1, bounds.width - thumbWidth) };
+							event.currentTarget.setPointerCapture(event.pointerId);
+						}}
+						onPointerMove={(event) => {
+							const active = pointer.current;
+							if (active?.id !== event.pointerId || (dragProgress === undefined && Math.abs(event.clientX - active.startX) < 3)) return;
+							setDragProgress(Math.max(0, Math.min(1, (event.clientX - active.left) / active.travel)));
+						}}
+						onPointerUp={(event) => {
+							if (pointer.current?.id !== event.pointerId) return;
+							pointer.current = undefined;
+							setDragProgress(undefined);
+							void commitEffort(levels[event.currentTarget.valueAsNumber]);
+						}}
+						onLostPointerCapture={(event) => {
+							if (pointer.current?.id !== event.pointerId) return;
+							pointer.current = undefined;
+							setDragProgress(undefined);
+							setPreview(undefined);
+						}}
+						onChange={(event) => {
+							if (busy) return;
+							const level = levels[event.currentTarget.valueAsNumber];
+							if (pointer.current) setPreview(level);
+							else void commitEffort(level);
+						}} />
+				</div>
+				<div className="model-effort-labels" role="group" aria-label="推論レベルの選択">
+					{levels.map((level) => <button key={level} type="button" className="model-effort-step" data-active={level === currentLevel || undefined} disabled={busy || disabled} onClick={() => { void commitEffort(level); }}>{EFFORT_LABELS[level]}</button>)}
+				</div>
 			</div>}
 		</div>}
 		{disabled && <p className="fine-print">実行が終わるとモデルを変更できます。</p>}

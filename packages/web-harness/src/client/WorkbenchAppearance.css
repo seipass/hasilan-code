@@ -299,30 +299,28 @@ html body .app-shell > .topbar .detail-toggle[aria-expanded="true"] {
 }
 
 /* Keep the input distinct from the conversation without obscuring custom backgrounds. */
-.chat-pane .composer-identity {
-	color: var(--on-surface-muted);
-	font-weight: 500;
-}
-.chat-pane .composer-identity img {
-	width: 16px;
-	height: 16px;
-	filter: grayscale(1);
+.chat-pane .composer-heading {
+	justify-content: flex-start;
+	gap: 2px;
+	padding: 0 0 6px 4px;
 }
 .chat-pane .composer-workspace .select-trigger {
 	width: auto;
-	min-height: 26px;
-	padding: 4px 6px;
-	gap: 4px;
-	border-color: transparent;
+	height: 24px;
+	min-height: 24px;
+	padding: 0 7px;
+	gap: 5px;
+	border: 0;
 	border-radius: 6px;
 	background: transparent;
-	color: var(--on-surface-muted);
-	font-size: var(--text-xs);
-	line-height: 16px;
+	color: var(--on-surface-secondary);
+	font-size: 13px;
+	font-weight: 500;
+	line-height: 18px;
 }
 .chat-pane .composer-workspace .select-trigger:hover,
 .chat-pane .composer-workspace .select-trigger[aria-expanded="true"] {
-	background: var(--surface-hover);
+	background: var(--cursor-bg-secondary);
 	color: var(--on-surface);
 }
 html body .chat-pane .composer {
@@ -353,13 +351,10 @@ html body .files-markdown :not(pre) > code {
 	font-size: 12px;
 }
 html body .chat-pane .composer-footer {
-	padding-top: 4px;
+	padding-top: 6px;
 }
 html body .chat-pane .composer-footer-right {
 	flex: 0 1 auto;
-}
-html body .chat-pane .composer-footer .model-trigger {
-	color: var(--on-surface-secondary);
 }
 html body .chat-pane .composer .composer-input-row textarea {
 	min-height: 24px;
@@ -561,12 +556,19 @@ html body .app-shell .settings-dialog .settings-tabs button {
 	line-height: 16px;
 }
 /* Portals share the same surface as menus mounted inside the workspace. */
-html body :is(.command-picker, .model-popover, .usage-popover-content, .cw-popover, .cw-flyout, .session-context-menu, .detail-context-menu, .quick-open, .select-menu, .conversation-find-bar, .ui-tooltip, .mention-picker, .pr-conflict-popover, .pr-check-tooltip, .ap-popover) {
+html body :is(.usage-popover-content, .cw-popover, .cw-flyout, .session-context-menu, .detail-context-menu, .quick-open, .select-menu, .conversation-find-bar, .ui-tooltip, .mention-picker, .pr-conflict-popover, .pr-check-tooltip, .ap-popover) {
 	background: var(--surface-elevated, var(--surface));
 	border-color: var(--stroke-secondary);
 	border-radius: var(--workbench-widget-radius);
 	backdrop-filter: none;
 	box-shadow: var(--cursor-box-shadow-base);
+}
+html body :is(.command-picker, .model-popover) {
+	background: var(--surface-elevated, var(--surface));
+	border-color: var(--stroke-secondary);
+	border-radius: 12px;
+	backdrop-filter: none;
+	box-shadow: var(--cursor-box-shadow-lg);
 }
 html body .ui-tooltip {
 	border-radius: var(--workbench-control-radius);
@@ -576,10 +578,10 @@ html body .quick-open {
 	border-width: 0;
 	box-shadow: var(--cursor-box-shadow-lg);
 }
-html body :is(.command-picker-option, .model-picker-option, .select-options [role="option"], .conversation-find-btn, .quick-open-results button, .mention-picker-option) {
+html body :is(.select-options [role="option"], .conversation-find-btn, .quick-open-results button, .mention-picker-option) {
 	border-radius: var(--workbench-control-radius);
 }
-html body :is(.command-picker-option, .model-picker-option, .quick-open-results button, .mention-picker-option)[aria-selected="true"],
+html body :is(.command-picker-option, .quick-open-results button, .mention-picker-option)[aria-selected="true"],
 html body .select-options [data-highlighted="true"]:not(:disabled) {
 	background: var(--cursor-bg-secondary);
 }
@@ -792,9 +794,10 @@ html body .role-user .message-content:hover {
 html body .composer-footer button {
 	border-radius: var(--workbench-control-radius);
 }
+html body .composer-footer .model-trigger,
 html body .composer-footer .send-button,
 html body .composer-footer .stop-button {
-	border-radius: 999px;
+	border-radius: 9999px;
 }
 
 .git-review .git-review-modes button {

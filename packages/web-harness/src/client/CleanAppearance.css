@@ -203,10 +203,10 @@
 .composer textarea { min-height: 24px; padding: 1px 2px; }
 .composer-toolbar { min-height: 28px; padding-top: 0; gap: 8px; }
 .composer textarea::placeholder { color: var(--input-placeholder); }
-.composer-heading { padding-bottom: 10px; }
+.composer-heading { padding-bottom: 6px; }
 .composer-identity { font-size: var(--text-control); }
-.composer-workspace { opacity: .8; }
-.composer-chip { min-height: 28px; padding: 5px 6px; gap: 8px; border-radius: 6px; font-size: var(--text-sm); font-weight: 400; }
+.composer-workspace { opacity: 1; }
+.composer-chip { min-height: 24px; padding: 0 7px; gap: 5px; border-radius: 9999px; font-size: 12px; font-weight: 500; }
 .model-trigger .model-trigger-icon { display: none; }
 .composer-toolbar.is-compact { flex-wrap: nowrap; }
 .composer-toolbar.is-compact .composer-context { flex: 1 1 0; }
@@ -248,9 +248,8 @@ button, input, textarea, select { border-radius: var(--control-radius); }
 	box-shadow: var(--popup-shadow);
 }
 .command-picker-option, .model-picker-option { border-radius: var(--item-radius); }
-.session-context-menu, .detail-context-menu, .command-picker { padding: 4px; }
+.session-context-menu, .detail-context-menu { padding: 4px; }
 .session-context-menu button, .detail-context-menu button,
-.model-picker-option, .model-picker-compact .model-picker-option,
 .thinking-picker-results .model-picker-option {
 	min-height: 30px;
 	padding: 6px 8px;
@@ -261,20 +260,6 @@ button, input, textarea, select { border-radius: var(--control-radius); }
 .settings-dialog button.danger { color: var(--on-surface-secondary); border-color: var(--border); background: transparent; }
 .settings-dialog button.danger:hover:not(:disabled) { color: var(--danger); background: var(--danger-container); border-color: transparent; }
 html body .back-to-bottom { display: grid; place-items: center; width: 32px; height: 32px; min-height: 32px; padding: 0; border-radius: 50%; }
-.model-picker-results, .command-picker-options { gap: 0; }
-.model-group-heading, .model-picker-compact .model-group-heading { padding: 6px 8px; }
-.model-compact-search input { min-height: 32px; padding: 6px 12px; font-size: var(--text-control); line-height: 18px; }
-.command-picker-option { min-height: 48px; padding: 6px 8px; gap: 8px; border-width: 0; }
-.command-picker-copy { gap: 2px; }
-.command-picker-title { line-height: 18px; }
-.command-picker-description { line-height: 16px; }
-.command-picker-option[class*=" command-"] { min-height: 30px; padding-block: 4px; }
-.command-picker-option[class*=" command-"] .command-picker-copy { grid-template-columns: 72px minmax(0, 1fr); align-items: center; gap: 12px; }
-.command-picker-option[class*=" command-"] .command-picker-description { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.command-picker-option[class*=" command-"] .command-picker-title { font-family: inherit; font-weight: 400; }
-.command-picker-option[aria-selected="true"], .command-picker-option:hover { border-color: transparent; background: var(--selection-fill); }
-.model-picker-option[aria-selected="true"] { border-color: transparent; background: var(--selection-fill); }
-.model-group-heading { font-weight: 400; }
 .model-selected-mark { color: var(--on-surface); }
 .settings-dialog.settings-dialog { border-color: var(--border); border-radius: var(--dialog-radius); box-shadow: var(--dialog-shadow); }
 .settings-dialog .panel-heading h2 { font-size: 17px; line-height: 26px; letter-spacing: -.01em; }

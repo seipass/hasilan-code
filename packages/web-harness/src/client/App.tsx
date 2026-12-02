@@ -702,15 +702,15 @@ export function App() {
 	const thinking = session?.thinkingLevel ?? draftThinking;
 	const thinkingLabel = thinking ?? "自動";
 	const modelControl = <div className="model-control">
-		<button className="composer-chip model-trigger" type="button" aria-haspopup="dialog" aria-expanded={modelOpen} disabled={!!session?.currentRun} aria-label={`モデル・Thinkingを選択: ${selectedModel?.name ?? selectedModel?.id ?? "未選択"} · ${thinkingLabel}`} title={`${selectedModel?.name ?? selectedModel?.id ?? "モデルを選択"} · ${thinkingLabel}`} onClick={() => setModelOpen((value) => !value)}>
-			<Icon name="graph" className="model-trigger-icon" />
+		<button className="composer-chip model-trigger" type="button" aria-haspopup="dialog" aria-expanded={modelOpen} disabled={!!session?.currentRun} data-unselected={!selectedModel ? "true" : undefined} aria-label={`モデル・Thinkingを選択: ${selectedModel?.name ?? selectedModel?.id ?? "未選択"} · ${thinkingLabel}`} title={`${selectedModel?.name ?? selectedModel?.id ?? "モデルを選択"} · ${thinkingLabel}`} onClick={() => setModelOpen((value) => !value)}>
+			<Icon name="sparkles" size="inline" className="model-trigger-leading" />
 			<span className="model-trigger-name">{selectedModel?.name ?? selectedModel?.id ?? "モデルを選択"}</span>
-			<span className="model-trigger-thinking">{thinkingLabel}</span>
+			<span className="model-trigger-thinking" data-custom={thinking ? "true" : undefined}>{thinkingLabel}</span>
 			<Icon name="chevronDown" className="model-trigger-chevron" size="inline" />
 		</button>
 	</div>;
 	const workspaceControl = workspace && <div className="composer-workspace" title={workspace.path}>
-		<Select aria-label="作業フォルダー" value={workspace.workspaceId} onChange={selectWorkspace}>
+		<Select aria-label="作業フォルダー" leading={<Icon name="folder" size="inline" className="composer-env-icon" />} value={workspace.workspaceId} onChange={selectWorkspace}>
 			{workspaces.map((entry) => <option key={entry.workspaceId} value={entry.workspaceId}>{workspaceLabel(entry.path, workspaces.map((item) => item.path))}</option>)}
 		</Select>
 	</div>;
