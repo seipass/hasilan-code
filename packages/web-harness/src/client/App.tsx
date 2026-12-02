@@ -780,9 +780,13 @@ export function App() {
 		<header className="topbar">
 			<div className="topbar-leading">
 				<Tooltip label={sidebarOpen ? "履歴を閉じる" : "履歴を開く"}><button ref={sidebarOpener} className="icon-button sidebar-toggle" aria-label={sidebarOpen ? "履歴を閉じる" : "履歴を開く"} aria-controls="conversation-history" aria-expanded={sidebarOpen} onClick={() => setSidebarOpen((value) => !value)}><Icon name={sidebarOpen ? "chevronLeft" : "menu"} size="control" /></button></Tooltip>
-				{activeWorkspaceLabel && <span className="topbar-workspace">{activeWorkspaceLabel}</span>}
-				{activeWorkspaceLabel && <span className="topbar-sep" aria-hidden="true">/</span>}
-				<span className="page-title">{pageTitleText}</span>
+			</div>
+			<div className="topbar-center">
+				<div className="topbar-command-pill">
+					{activeWorkspaceLabel && <span className="topbar-workspace">{activeWorkspaceLabel}</span>}
+					{activeWorkspaceLabel && <span className="topbar-sep" aria-hidden="true">/</span>}
+					<span className="page-title">{pageTitleText}</span>
+				</div>
 			</div>
 			<div className="topbar-actions">
 				{hideComposer && <button type="button" className="quiet-button" onClick={() => setMode("chat")}><Icon name="chevronLeft" size="inline" />会話に戻る</button>}

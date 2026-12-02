@@ -23,6 +23,10 @@
 	--surface-sunken: #141414;
 	--surface-panel: #141414;
 	--surface-raised: #191919;
+	--surface-sidebar: #101010;
+	--surface-elevated: #1f1f1f;
+	--cursor-bg-input-field: color-mix(in srgb, #f5f5f5 3%, #191919);
+	--cursor-bg-card: rgba(245, 245, 245, 0.06);
 	--surface-hover: rgba(245, 245, 245, 0.08);
 	--surface-inverse: #f5f5f5;
 	--on-surface: #f5f5f5;
@@ -283,6 +287,7 @@ html body .back-to-bottom { display: grid; place-items: center; width: 32px; hei
 	border-radius: 8px;
 	background: transparent;
 }
+.settings-dialog .settings-section { background: var(--cursor-bg-card); }
 .settings-dialog .settings-provider-section { border-bottom-color: var(--border-subtle); border-radius: 0; }
 .settings-dialog :is(input:not([type="range"]):not([type="color"]), select, textarea) { background: var(--surface-panel); border-color: var(--border); }
 .settings-content :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), select) { min-height: 32px; padding: 6px 12px; }

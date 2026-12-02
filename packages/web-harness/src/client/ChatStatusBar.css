@@ -185,7 +185,7 @@ a.chat-status-item:focus-visible,
 	overflow: hidden;
 	border: 1px solid var(--stroke-secondary);
 	border-radius: 8px;
-	background: var(--surface-panel);
+	background: var(--surface-elevated, var(--surface));
 	backdrop-filter: none;
 	box-shadow: var(--cursor-box-shadow-base);
 	color: var(--on-surface);

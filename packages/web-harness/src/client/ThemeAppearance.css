@@ -13,17 +13,17 @@
 	gap: 6px;
 	flex-wrap: wrap;
 	padding: 2px 0 10px;
-	background: var(--surface-panel);
-	border-bottom: 1px solid var(--stroke-tertiary);
+	background: var(--surface);
+	border-bottom: 1px solid var(--stroke-quaternary);
 }
 .appearance-stack .appearance-jump-nav button {
-	padding: 4px 11px;
-	min-height: 28px;
-	border: 1px solid var(--stroke-tertiary);
+	padding: 4px 10px;
+	min-height: 26px;
+	border: 0;
 	border-radius: 6px;
-	background: color-mix(in srgb, var(--surface-panel) 78%, transparent);
-	color: var(--on-surface-secondary);
-	font-size: var(--text-xs);
+	background: transparent;
+	color: var(--text-tertiary);
+	font-size: 12px;
 }
 .appearance-stack .appearance-jump-nav button:hover {
 	background: var(--cursor-bg-secondary, var(--surface-hover));
@@ -31,18 +31,19 @@
 	color: var(--on-surface);
 }
 :root .settings-dialog .appearance-stack .appearance-jump-nav button[aria-current="true"] {
-	background: var(--cursor-bg-secondary, var(--surface-hover));
+	background: var(--cursor-bg-secondary);
 	color: var(--on-surface);
-	border-color: var(--stroke-secondary);
+	border-color: transparent;
+	font-weight: 500;
 }
 
 .appearance-card {
 	display: grid;
 	gap: 14px;
 	padding: 16px 18px;
-	border: 1px solid var(--stroke-tertiary);
-	border-radius: 8px;
-	background: var(--surface-panel);
+	border: 0;
+	border-radius: 12px;
+	background: var(--cursor-bg-card);
 	scroll-margin-top: 48px;
 }
 .appearance-card h3,
@@ -57,9 +58,10 @@
 	flex-wrap: wrap;
 }
 .appearance-card-header h3 {
-	font-size: var(--text-base);
-	font-weight: 600;
+	font-size: 14px;
+	font-weight: 500;
 	color: var(--on-surface);
+	line-height: 18px;
 }
 .appearance-card-desc {
 	margin-top: 2px;
@@ -100,7 +102,7 @@
 
 .appearance-divider {
 	height: 1px;
-	background: var(--border-subtle);
+	background: var(--stroke-quaternary);
 }
 .appearance-setting-row {
 	display: flex;
@@ -137,38 +139,45 @@
 	font-size: var(--text-xs);
 	color: var(--on-surface-muted);
 }
-.settings-dialog .appearance-card .settings-toggle input[type="checkbox"] {
+html body .app-shell .settings-dialog .settings-content .settings-toggle input[type="checkbox"] {
 	appearance: none;
 	position: relative;
-	width: 36px;
-	height: 20px;
-	min-height: 0;
+	width: 32px;
+	height: 18px;
+	min-height: 18px;
 	padding: 0;
 	flex: none;
-	border-radius: 999px;
-	border: 1px solid var(--stroke-tertiary);
-	background: var(--surface-sunken);
+	border-radius: 9999px;
+	border: 0;
+	background: var(--cursor-bg-secondary-hover);
 	cursor: pointer;
-	transition: background-color 140ms ease, border-color 140ms ease;
+	transition: background-color 140ms ease;
+	min-width: 32px;
+	margin: 0;
 }
-.settings-dialog .appearance-card .settings-toggle input[type="checkbox"]::after {
+html body .app-shell .settings-dialog .settings-content .settings-toggle input[type="checkbox"]::after {
 	content: "";
 	position: absolute;
 	top: 2px;
 	left: 2px;
 	width: 14px;
 	height: 14px;
-	border-radius: 999px;
-	background: var(--on-surface-muted);
-	transition: transform 140ms ease, background-color 140ms ease;
+	border-radius: 9999px;
+	background: #ffffff;
+	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+	transition: transform 140ms ease, opacity 140ms ease;
+	border: 0;
+	opacity: 0.92;
+	transform: translateX(0);
 }
-.settings-dialog .appearance-card .settings-toggle input[type="checkbox"]:checked {
+html body .app-shell .settings-dialog .settings-content .settings-toggle input[type="checkbox"]:checked {
 	background: var(--primary);
-	border-color: transparent;
+
 }
-.settings-dialog .appearance-card .settings-toggle input[type="checkbox"]:checked::after {
-	transform: translateX(16px);
-	background: var(--on-primary);
+html body .app-shell .settings-dialog .settings-content .settings-toggle input[type="checkbox"]:checked::after {
+	transform: translateX(14px);
+	background: #ffffff;
+	opacity: 1;
 }
 .appearance-status-msg {
 	font-size: var(--text-xs);
@@ -183,13 +192,13 @@
 	gap: 10px;
 	flex-wrap: wrap;
 }
-.theme-modes {
+html body .settings-dialog .appearance-card .theme-modes {
 	display: inline-grid;
 	grid-template-columns: repeat(3, minmax(0, 1fr));
-	padding: 3px;
+	padding: 2px;
 	border: 1px solid var(--stroke-tertiary);
-	border-radius: 6px;
-	background: var(--settings-input-bg, var(--surface-sunken));
+	border-radius: 7px;
+	background: var(--surface);
 	gap: 2px;
 	flex: 1 1 220px;
 	width: 100%;
@@ -211,17 +220,18 @@
 	color: var(--on-surface);
 }
 .appearance-card .theme-modes button[aria-pressed="true"] {
-	background: var(--cursor-bg-secondary, var(--surface-hover));
+	background: var(--cursor-bg-secondary-hover);
 	color: var(--on-surface);
-	border: 1px solid var(--stroke-secondary);
-	font-weight: 600;
+	border: 0;
+	font-weight: 500;
+	border-radius: 5px;
 }
-.theme-variants {
+html body .settings-dialog .appearance-card .theme-variants {
 	display: inline-flex;
 	padding: 2px;
 	border: 1px solid var(--stroke-tertiary);
-	border-radius: 6px;
-	background: var(--surface-sunken);
+	border-radius: 7px;
+	background: var(--surface);
 	gap: 2px;
 }
 .appearance-card .theme-variants button {
@@ -234,9 +244,11 @@
 	font-size: var(--text-xs);
 }
 .appearance-card .theme-variants button[aria-pressed="true"] {
-	background: var(--cursor-bg-secondary, var(--surface-hover));
+	background: var(--cursor-bg-secondary-hover);
 	color: var(--on-surface);
-	font-weight: 600;
+	font-weight: 500;
+	border: 0;
+	border-radius: 5px;
 }
 
 .theme-presets.appearance-preview-grid {
@@ -274,7 +286,7 @@
 }
 .appearance-card-preview-wrapper.selected {
 	border-color: var(--primary);
-	box-shadow: 0 0 0 2px var(--primary);
+	box-shadow: 0 0 0 1px var(--primary);
 }
 .appearance-preview-container {
 	display: flex;
@@ -381,7 +393,7 @@
 	padding: 8px 10px;
 	border: 1px solid var(--stroke-tertiary);
 	border-radius: 8px;
-	background: var(--surface-panel);
+	background: var(--surface);
 	cursor: pointer;
 	transition: border-color 120ms ease, background-color 120ms ease;
 }
@@ -462,7 +474,7 @@
 	padding: 12px;
 	border: 1px solid var(--stroke-tertiary);
 	border-radius: 8px;
-	background: var(--surface-panel);
+	background: var(--surface);
 }
 .theme-import textarea { resize: vertical; width: 100%; font-family: var(--font-code); font-size: var(--text-xs); }
 .theme-import-actions { display: flex; justify-content: flex-end; gap: 6px; }

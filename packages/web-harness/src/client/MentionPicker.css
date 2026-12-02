@@ -1,4 +1,4 @@
-.mention-picker {
+:root body .mention-picker {
 	position: absolute;
 	left: 0;
 	bottom: calc(100% + 6px);
@@ -10,8 +10,8 @@
 	padding: 4px;
 	border: 1px solid var(--stroke-secondary);
 	border-radius: var(--workbench-widget-radius, 8px);
-	background: var(--surface-panel);
-	box-shadow: var(--cursor-box-shadow-base, 0 8px 24px rgba(0, 0, 0, 0.3));
+	background: var(--surface-elevated);
+	box-shadow: var(--cursor-box-shadow-base);
 }
 .mention-picker.is-below {
 	bottom: auto;

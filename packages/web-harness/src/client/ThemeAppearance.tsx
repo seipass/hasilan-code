@@ -85,9 +85,22 @@ export function ApplicationTheme() {
 			theme.foreground.toLowerCase() === "#1c1c1c" &&
 			theme.accent.toLowerCase() === "#1680f3" &&
 			theme.contrast === 50;
+		const inputField = isDefaultDark ? "color-mix(in srgb, #f5f5f5 3%, #191919)" : isDefaultLight ? "color-mix(in srgb, #1c1c1c 2%, #ffffff)" : mix(theme.foreground, variant === "dark" ? 3 : 2);
 		const colors: Record<string, string> = {
 			"--surface": theme.background,
-			"--surface-sunken": isDefaultDark ? "#141414" : isDefaultLight ? "#f7f7f7" : variant === "dark" ? mix("#000000", 24) : mix(theme.foreground, 4 * amount),
+			"--surface-sunken": isDefaultDark ? "#141414" : isDefaultLight ? "#f5f5f5" : variant === "dark" ? mix("#000000", 24) : mix(theme.foreground, 4 * amount),
+			"--surface-sidebar": isDefaultDark ? "#101010" : isDefaultLight ? "#f5f5f5" : variant === "dark" ? mix("#000000", 34) : mix(theme.foreground, 4.5 * amount),
+			"--surface-elevated": isDefaultDark ? "#1f1f1f" : isDefaultLight ? "#ffffff" : variant === "dark" ? mix(theme.foreground, 5.5 * amount) : "#ffffff",
+			"--cursor-bg-input-field": inputField,
+			"--cursor-bg-card": isDefaultDark ? "rgba(245, 245, 245, 0.06)" : isDefaultLight ? "rgba(28, 28, 28, 0.04)" : mix(theme.foreground, variant === "dark" ? 6 : 4, "transparent"),
+			"--cursor-bg-quaternary": isDefaultDark ? "rgba(245, 245, 245, 0.04)" : isDefaultLight ? "rgba(28, 28, 28, 0.04)" : mix(theme.foreground, 4, "transparent"),
+			"--cursor-bg-tertiary": isDefaultDark ? "rgba(245, 245, 245, 0.06)" : isDefaultLight ? "rgba(28, 28, 28, 0.06)" : mix(theme.foreground, 6, "transparent"),
+			"--cursor-bg-secondary": isDefaultDark ? "rgba(245, 245, 245, 0.08)" : isDefaultLight ? "rgba(28, 28, 28, 0.08)" : mix(theme.foreground, 8, "transparent"),
+			"--cursor-bg-secondary-hover": isDefaultDark ? "rgba(245, 245, 245, 0.14)" : isDefaultLight ? "rgba(28, 28, 28, 0.12)" : mix(theme.foreground, variant === "dark" ? 14 : 12, "transparent"),
+			"--cursor-bg-secondary-active": isDefaultDark ? "rgba(245, 245, 245, 0.20)" : isDefaultLight ? "rgba(28, 28, 28, 0.18)" : mix(theme.foreground, 20, "transparent"),
+			"--cursor-box-shadow-sm": variant === "dark" ? "0 0 0 1px rgba(245, 245, 245, 0.08), 0 2px 8px 0 rgba(0, 0, 0, 0.28)" : "0 0 0 1px rgba(28, 28, 28, 0.08), 0 2px 8px 0 rgba(0, 0, 0, 0.08)",
+			"--cursor-box-shadow-base": variant === "dark" ? "0 0 0 1px rgba(245, 245, 245, 0.10), 0 0 4px 0 rgba(0, 0, 0, 0.24), 0 8px 24px 0 rgba(0, 0, 0, 0.36)" : "0 0 0 1px rgba(28, 28, 28, 0.10), 0 1px 4px 0 rgba(0, 0, 0, 0.06), 0 8px 24px 0 rgba(0, 0, 0, 0.10)",
+			"--cursor-box-shadow-lg": variant === "dark" ? "0 0 0 1px rgba(245, 245, 245, 0.10), 0 0 4px 0 rgba(0, 0, 0, 0.26), 0 16px 40px 0 rgba(0, 0, 0, 0.44)" : "0 0 0 1px rgba(28, 28, 28, 0.10), 0 2px 6px 0 rgba(0, 0, 0, 0.08), 0 16px 40px 0 rgba(0, 0, 0, 0.14)",
 			"--surface-panel": isDefaultDark ? "#141414" : isDefaultLight ? "#fcfcfc" : variant === "dark" ? mix("#000000", 22) : mix(theme.foreground, 2.5 * amount),
 			"--surface-raised": isDefaultDark ? "#191919" : isDefaultLight ? "#ffffff" : variant === "dark" ? mix(theme.foreground, 4 * amount) : mix("#ffffff", 82),
 			"--surface-hover": isDefaultDark ? "rgba(245, 245, 245, 0.08)" : isDefaultLight ? "rgba(28, 28, 28, 0.08)" : mix(theme.foreground, (variant === "dark" ? 8.5 : 7) * amount),
@@ -121,9 +134,9 @@ export function ApplicationTheme() {
 			"--text-tertiary": `color-mix(in srgb, ${theme.foreground} 60%, transparent)`,
 			"--text-quaternary": `color-mix(in srgb, ${theme.foreground} 36%, transparent)`,
 			"--icon-primary": theme.foreground,
-			"--icon-secondary": `color-mix(in srgb, ${theme.foreground} 50%, transparent)`,
-			"--icon-tertiary": `color-mix(in srgb, ${theme.foreground} 40%, transparent)`,
-			"--icon-quaternary": `color-mix(in srgb, ${theme.foreground} 24%, transparent)`,
+			"--icon-secondary": `color-mix(in srgb, ${theme.foreground} 66%, transparent)`,
+			"--icon-tertiary": `color-mix(in srgb, ${theme.foreground} 52%, transparent)`,
+			"--icon-quaternary": `color-mix(in srgb, ${theme.foreground} 28%, transparent)`,
 			"--stroke-primary": `color-mix(in srgb, ${theme.foreground} 20%, transparent)`,
 			"--stroke-secondary": `color-mix(in srgb, ${theme.foreground} 12%, transparent)`,
 			"--stroke-tertiary": `color-mix(in srgb, ${theme.foreground} 8%, transparent)`,
@@ -133,7 +146,7 @@ export function ApplicationTheme() {
 			"--titlebar-fg": isDefaultDark ? "rgba(245, 245, 245, 0.66)" : isDefaultLight ? "rgba(28, 28, 28, 0.66)" : mix(theme.foreground, 84),
 			"--sidebar-header-fg": isDefaultDark ? "rgba(245, 245, 245, 0.74)" : isDefaultLight ? "rgba(28, 28, 28, 0.74)" : mix(theme.foreground, 76),
 			"--tab-inactive-fg": isDefaultDark ? "rgba(245, 245, 245, 0.74)" : isDefaultLight ? "rgba(28, 28, 28, 0.74)" : mix(theme.foreground, 52),
-			"--link-fg": isDefaultDark ? "#8fbfff" : isDefaultLight ? "#085ab2" : variant === "dark" ? theme.foreground : "#1a1a1a",
+			"--link-fg": isDefaultDark ? "#71aeff" : isDefaultLight ? "#0f6ad0" : variant === "dark" ? theme.foreground : "#1a1a1a",
 			"--link-hover-fg": variant === "dark" ? "#ffffff" : "#000000",
 			"--primary": theme.accent,
 			"--primary-hover": isDefaultDark ? "#288afc" : isDefaultLight ? "#126fd4" : mix(theme.accent, 82, variant === "dark" ? "#ffffff" : "#000000"),
@@ -142,7 +155,7 @@ export function ApplicationTheme() {
 			"--checkbox-accent": isDefaultDark ? "#1372da" : isDefaultLight ? "#1680f3" : theme.accent,
 			"--on-checkbox-accent": isDefaultDark || isDefaultLight ? "#ffffff" : contrastText(theme.accent),
 			"--on-primary-container": theme.foreground,
-			"--secondary": isDefaultDark ? "#71aeff" : isDefaultLight ? "#085ab2" : variant === "dark" ? "#75beff" : "#2472c8",
+			"--secondary": isDefaultDark ? "#71aeff" : isDefaultLight ? "#0f6ad0" : variant === "dark" ? "#75beff" : "#2472c8",
 			"--secondary-hover": isDefaultDark ? "#8fbfff" : variant === "dark" ? "#9ad0ff" : "#1b5ca6",
 			"--secondary-container": isDefaultDark ? "#18302d" : isDefaultLight ? "#def5f2" : mix(variant === "dark" ? "#75beff" : "#2472c8", variant === "dark" ? 16 : 12),
 			"--on-secondary-container": theme.foreground,
@@ -187,18 +200,18 @@ export function ApplicationTheme() {
 			"--git-ignored": isDefaultDark ? "#999999" : isDefaultLight ? "#777777" : variant === "dark" ? "#8c8c8c" : "#737373",
 			"--glass-surface": variant === "dark" ? "color-mix(in srgb, var(--surface-raised) 86%, transparent)" : "color-mix(in srgb, #ffffff 80%, var(--surface))",
 			"--glass-panel": variant === "dark" ? "color-mix(in srgb, var(--surface-panel) 90%, transparent)" : "color-mix(in srgb, var(--surface-panel) 84%, transparent)",
-			"--glass-popup": isDefaultDark ? "color-mix(in srgb, #191919 94%, transparent)" : variant === "dark" ? "color-mix(in srgb, var(--surface-raised) 92%, transparent)" : "color-mix(in srgb, #ffffff 90%, var(--surface))",
-			"--glass-card": variant === "dark" ? "color-mix(in srgb, var(--surface-panel) 84%, transparent)" : "color-mix(in srgb, #ffffff 84%, var(--surface))",
+			"--glass-popup": "var(--surface-elevated)",
+			"--glass-card": "var(--cursor-bg-card)",
 			"--glass-pill": variant === "dark" ? "color-mix(in srgb, var(--surface-hover) 72%, transparent)" : "color-mix(in srgb, #ffffff 74%, var(--surface-hover))",
 			"--glass-rim": variant === "dark" ? "rgba(255, 255, 255, 0.06)" : "rgba(255, 255, 255, 0.9)",
 			"--glass-rim-soft": variant === "dark" ? "rgba(255, 255, 255, 0.04)" : "rgba(255, 255, 255, 0.68)",
-			"--glass-shadow": isDefaultDark ? "0 10px 28px -8px #00000085" : variant === "dark" ? "0 12px 32px -12px rgba(0, 0, 0, 0.7)" : "0 10px 28px -12px rgba(20, 20, 18, 0.14)",
-			"--glass-shadow-sm": isDefaultDark ? "0 4px 14px -6px #0000005c" : variant === "dark" ? "0 4px 14px -6px rgba(0, 0, 0, 0.52)" : "0 2px 10px -4px rgba(20, 20, 18, 0.09)",
-			"--glass-dialog-shadow": isDefaultDark ? "0 20px 60px -14px #000000a6" : variant === "dark" ? "0 24px 70px -16px rgba(0, 0, 0, 0.82)" : "0 22px 58px -18px rgba(20, 20, 18, 0.22)",
-			"--composer-surface": isDefaultDark ? "#141414" : isDefaultLight ? "#fcfcfc" : variant === "dark" ? mix("#000000", 22) : mix(theme.foreground, 2.5 * amount),
+			"--glass-shadow": "var(--cursor-box-shadow-base)",
+			"--glass-shadow-sm": "var(--cursor-box-shadow-sm)",
+			"--glass-dialog-shadow": "var(--cursor-box-shadow-lg)",
+			"--composer-surface": inputField,
 			"--composer-border": `color-mix(in srgb, ${theme.foreground} 12%, transparent)`,
 			"--composer-shadow": "none",
-			"--dialog-scrim": variant === "dark" ? "rgba(0, 0, 0, 0.58)" : "rgba(20, 20, 18, 0.34)",
+			"--dialog-scrim": isDefaultDark ? "rgba(0, 0, 0, 0.56)" : isDefaultLight ? "rgba(0, 0, 0, 0.28)" : variant === "dark" ? "rgba(0, 0, 0, 0.58)" : "rgba(20, 20, 18, 0.34)",
 			"--font-content": formatFontStack(settings.contentFont, "inherit"),
 			"--font-code": formatFontStack(settings.codeFont, CURSOR_CODE_FONT_STACK),
 			"--font-mono": "var(--font-code)",
@@ -425,8 +438,13 @@ export function ThemeAppearance() {
 								variant.background.toLowerCase() === preset.colors.background.toLowerCase() &&
 								variant.foreground.toLowerCase() === preset.colors.foreground.toLowerCase() &&
 								variant.accent.toLowerCase() === preset.colors.accent.toLowerCase();
-							const panelBg = `color-mix(in srgb, ${preset.colors.foreground} 4%, ${preset.colors.background})`;
-							const raisedBg = `color-mix(in srgb, ${preset.colors.foreground} 8%, ${preset.colors.background})`;
+							const sidebarBg = selected === "dark"
+								? `color-mix(in srgb, #000000 34%, ${preset.colors.background})`
+								: `color-mix(in srgb, ${preset.colors.foreground} 4%, ${preset.colors.background})`;
+							const panelBg = selected === "dark"
+								? `color-mix(in srgb, #000000 20%, ${preset.colors.background})`
+								: `color-mix(in srgb, ${preset.colors.foreground} 2%, ${preset.colors.background})`;
+							const cardBg = `color-mix(in srgb, ${preset.colors.foreground} ${selected === "dark" ? 6 : 4}%, ${preset.colors.background})`;
 							const lineColor = `color-mix(in srgb, ${preset.colors.foreground} 24%, transparent)`;
 							const subtleLine = `color-mix(in srgb, ${preset.colors.foreground} 14%, transparent)`;
 							return (
@@ -443,21 +461,21 @@ export function ThemeAppearance() {
 										aria-hidden="true"
 									>
 										<span className={`appearance-preview-container${active ? "" : " not-selected"}`}>
-											<span className="appearance-preview-sidebar" style={{ background: panelBg, borderColor: subtleLine }}>
+											<span className="appearance-preview-sidebar" style={{ background: sidebarBg, borderColor: subtleLine }}>
 												<i style={{ background: lineColor, width: "68%" }} />
 												<i style={{ background: preset.colors.accent, width: "84%", opacity: 0.75 }} />
 												<i style={{ background: subtleLine, width: "60%" }} />
 												<i style={{ background: subtleLine, width: "74%" }} />
 											</span>
 											<span className="appearance-preview-chat">
-												<span className="appearance-preview-bubble" style={{ background: raisedBg, borderColor: subtleLine }}>
+												<span className="appearance-preview-bubble" style={{ background: cardBg, borderColor: subtleLine }}>
 													<i style={{ background: lineColor, width: "78%" }} />
 												</span>
 												<span className="appearance-preview-prose">
 													<i style={{ background: lineColor, width: "92%" }} />
 													<i style={{ background: subtleLine, width: "66%" }} />
 												</span>
-												<span className="appearance-preview-composer" style={{ background: panelBg, borderColor: subtleLine }}>
+												<span className="appearance-preview-composer" style={{ background: cardBg, borderColor: subtleLine }}>
 													<i style={{ background: subtleLine, width: "48%" }} />
 													<i className="appearance-preview-send" style={{ background: preset.colors.accent }} />
 												</span>

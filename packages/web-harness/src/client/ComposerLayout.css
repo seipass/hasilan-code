@@ -1,15 +1,16 @@
 /* Quiet low-contrast composer: near-canvas surface, subtle hairline frame, borderless model selector. */
-html body .composer {
-	padding: 10px 12px 8px;
+html body .chat-pane form.composer {
+	padding: 8px 10px 6px;
 	border: 1px solid var(--stroke-secondary);
 	border-radius: 10px;
 	box-shadow: var(--composer-shadow, none);
 	transition: none;
 	animation: none;
 }
-html body .composer:focus-within { border-color: var(--stroke-primary); }
-html body .composer-home {
-	padding: 10px 12px 8px;
+html body .chat-pane form.composer:focus-within { border-color: var(--stroke-primary); }
+html body .chat-pane form.composer.composer-home {
+	padding: 9px 11px 7px;
+	border-radius: 12px;
 }
 
 html body .composer-input-row {
@@ -19,46 +20,48 @@ html body .composer-input-row {
 html body .composer-input-row.is-home {
 	min-height: 24px;
 }
-html body .composer-input-row textarea {
+html body .chat-pane form.composer .composer-input-row textarea {
 	display: block;
 	width: 100%;
 	min-width: 0;
 	min-height: 24px;
 	padding: 1px 2px;
-	line-height: 22px;
+	font-size: 13px;
+	line-height: 20px;
 	transition: none;
 	animation: none;
 }
 html body .composer-input-row textarea::placeholder {
-	color: var(--input-placeholder, #5e5e5e);
+	color: var(--text-quaternary, var(--input-placeholder));
+	opacity: 1;
 }
 html body .composer-input-row.is-home textarea {
 	min-height: 24px;
 }
 
-html body .composer-footer {
+html body .chat-pane .composer .composer-footer {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: 8px;
+	gap: 6px;
 	padding-top: 6px;
-	min-height: 26px;
+	min-height: 24px;
 	min-width: 0;
 }
 html body .composer-footer-left {
 	display: flex;
 	align-items: center;
-	gap: 6px;
+	gap: 4px;
 	min-width: 0;
-	flex: 1 1 auto;
+	flex: 0 0 auto;
 }
-html body .composer-footer-right {
+html body .chat-pane .composer .composer-footer-right {
 	display: flex;
 	align-items: center;
 	gap: 6px;
 	min-width: 0;
 	margin-inline-start: auto;
-	flex: none;
+	flex: 0 1 auto;
 }
 
 html body .composer-footer .model-control {
@@ -68,23 +71,25 @@ html body .composer-footer .model-control {
 html body .composer-footer .model-trigger {
 	display: inline-flex;
 	align-items: center;
-	height: 24px;
-	min-height: 24px;
+	height: 22px;
+	min-height: 22px;
 	padding: 0 7px;
 	gap: 4px;
 	border: 0;
-	border-radius: 5px;
-	background: var(--cursor-bg-quaternary, transparent);
+	border-radius: 6px;
+	background: var(--cursor-bg-secondary, var(--surface-hover));
 	color: var(--on-surface-secondary);
 	font-size: 12px;
 	line-height: 1;
+	opacity: 0.88;
 	max-width: 100%;
 	transition: background-color 120ms ease, color 120ms ease;
 }
 html body .composer-footer .model-trigger:hover:not(:disabled),
 html body .composer-footer .model-trigger[aria-expanded="true"] {
-	background: var(--cursor-bg-secondary, var(--surface-hover));
-	color: var(--on-surface-secondary);
+	background: var(--cursor-bg-secondary-hover, var(--surface-hover));
+	color: var(--on-surface);
+	opacity: 1;
 }
 html body .composer-footer .model-trigger:disabled {
 	opacity: 0.5;
@@ -102,11 +107,11 @@ html body .composer-footer .model-trigger-name {
 html body .composer-footer .model-trigger-thinking {
 	display: inline-flex;
 	align-items: center;
-	color: var(--on-surface-muted);
-	font-size: var(--text-2xs);
+	color: var(--text-tertiary, var(--on-surface-muted));
+	font-size: 11px;
 	font-weight: 400;
 	line-height: 1;
-	opacity: 0.78;
+	opacity: 0.85;
 	flex: none;
 }
 html body .composer-footer .model-trigger-thinking::before {
@@ -115,37 +120,42 @@ html body .composer-footer .model-trigger-thinking::before {
 	opacity: 0.65;
 }
 html body .composer-footer .model-trigger-chevron {
-	color: var(--on-surface-muted);
-	opacity: 0.72;
+	color: var(--icon-secondary, var(--on-surface-muted));
+	opacity: 0.8;
 	flex: none;
 	transition: transform 140ms ease, color 120ms ease;
 }
 html body .composer-footer .model-trigger[aria-expanded="true"] .model-trigger-chevron {
 	transform: rotate(180deg);
-	color: var(--on-surface-secondary);
 }
 
 html body .composer-footer .composer-attach-button {
 	display: grid;
 	place-items: center;
-	width: 24px;
-	height: 24px;
 	padding: 0;
-	border-radius: 5px;
 	border: 0;
-	background: transparent;
 	box-shadow: none;
-	color: var(--on-surface-muted);
 	flex: none;
 	transition: background-color 120ms ease, color 120ms ease;
 }
-html body .composer-footer .composer-attach-button svg {
-	width: 15px;
-	height: 15px;
+html body .composer-footer .composer-attach-button,
+html body .composer-footer .cw-trigger {
+	width: 22px;
+	height: 22px;
+	min-height: 22px;
+	border-radius: 5px;
+	background: transparent;
+	color: var(--icon-secondary, var(--on-surface-muted));
 }
-html body .composer-footer .composer-attach-button:hover:not(:disabled) {
+html body .composer-footer .composer-attach-button svg {
+	width: 14px;
+	height: 14px;
+}
+html body .composer-footer .composer-attach-button:hover:not(:disabled),
+html body .composer-footer .cw-trigger:hover,
+html body .composer-footer .cw-trigger.is-open {
 	background: var(--cursor-bg-secondary, var(--surface-hover));
-	color: var(--on-surface);
+	color: var(--icon-primary, var(--on-surface));
 }
 
 html body .composer-footer .composer-usage-slot {
@@ -153,13 +163,6 @@ html body .composer-footer .composer-usage-slot {
 	align-items: center;
 	flex: none;
 }
-html body .composer-footer .cw-trigger {
-	width: 26px;
-	height: 26px;
-	min-height: 26px;
-	border-radius: 999px;
-}
-
 html body .composer-footer .composer-delivery {
 	display: flex;
 	align-items: center;
@@ -167,25 +170,38 @@ html body .composer-footer .composer-delivery {
 	margin: 0;
 	flex: none;
 }
-html body .composer-footer .send-button,
-html body .composer-footer .stop-button {
-	width: 24px;
-	height: 24px;
-	border-radius: 999px;
+html body .composer-footer button:is(.send-button, .stop-button) {
+	width: 22px;
+	height: 22px;
+	min-width: 22px;
+	min-height: 22px;
+	padding: 0;
+	border-radius: 9999px;
+	border: 0;
 	box-shadow: none;
 }
 html body .composer-footer .send-button:not(:disabled) {
-	background: var(--on-surface);
-	color: var(--surface);
+	background: color-mix(in srgb, var(--on-surface) 84%, transparent);
+	color: var(--surface-panel);
+	opacity: 1;
 }
 html body .composer-footer .send-button:hover:not(:disabled) {
-	background: var(--on-surface-strong, var(--on-surface));
-	color: var(--surface);
-	opacity: 0.9;
+	background: var(--on-surface);
+	color: var(--surface-panel);
+	opacity: 1;
 }
 html body .composer-footer .send-button:disabled {
-	background: var(--cursor-bg-secondary, var(--surface-hover));
-	color: var(--icon-quaternary, var(--on-surface-muted));
+	background: color-mix(in srgb, var(--on-surface) 80%, transparent);
+	color: var(--surface-panel);
+	opacity: 0.28;
+}
+html body .composer-footer button.stop-button {
+	background: var(--cursor-bg-secondary-hover, var(--surface-hover));
+	color: var(--on-surface);
+	border: 1px solid var(--stroke-secondary);
+}
+html body .composer-footer .stop-button:hover:not(:disabled) {
+	background: var(--cursor-bg-secondary-active, var(--surface-hover));
 }
 
 /* Compact widths keep the model name and chevron visible with tighter truncation. */
@@ -194,14 +210,14 @@ html body .composer.is-compact .model-trigger-name {
 }
 
 @media (max-width: 900px), (pointer: coarse) {
-	html body .composer-input-row textarea {
+	html body .chat-pane form.composer .composer-input-row textarea {
 		font-size: 16px;
 		line-height: 22px;
 	}
 }
 @media (pointer: coarse) {
 	html body .composer-input-row,
-	html body .composer-input-row textarea {
+	html body .chat-pane form.composer .composer-input-row textarea {
 		min-height: 30px;
 	}
 	html body .composer-footer .model-trigger {
@@ -211,8 +227,7 @@ html body .composer.is-compact .model-trigger-name {
 	}
 	html body .composer-footer .composer-attach-button,
 	html body .composer-footer .cw-trigger,
-	html body .composer-footer .send-button,
-	html body .composer-footer .stop-button {
+	html body .composer-footer button:is(.send-button, .stop-button) {
 		width: 38px;
 		height: 38px;
 		min-width: 38px;
@@ -220,7 +235,8 @@ html body .composer.is-compact .model-trigger-name {
 	}
 }
 @media (max-width: 520px) {
-	html body .composer {
+	html body .chat-pane form.composer,
+	html body .chat-pane form.composer.composer-home {
 		padding: 10px 10px 8px;
 	}
 	html body .composer-footer .model-trigger-name {

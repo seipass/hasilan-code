@@ -1,15 +1,15 @@
 :root {
 	--glass-surface: var(--surface-raised);
 	--glass-panel: var(--surface-panel);
-	--glass-popup: var(--surface-panel);
-	--glass-card: var(--surface-panel);
+	--glass-popup: var(--surface-elevated);
+	--glass-card: var(--cursor-bg-card);
 	--glass-pill: var(--surface-hover);
 	--glass-rim: transparent;
 	--glass-rim-soft: transparent;
-	--glass-shadow: 0 0 0 1px var(--stroke-tertiary), 0 0 4px 0 rgba(0, 0, 0, 0.22), 0 8px 24px 0 rgba(0, 0, 0, 0.3);
-	--glass-shadow-sm: 0 0 0 1px var(--stroke-tertiary), 0 2px 8px 0 rgba(0, 0, 0, 0.24);
-	--glass-dialog-shadow: 0 0 0 1px var(--stroke-tertiary), 0 0 4px 0 rgba(0, 0, 0, 0.22), 0 16px 36px 0 rgba(0, 0, 0, 0.36);
-	--composer-surface: var(--input-surface, var(--surface-raised));
+	--glass-shadow: var(--cursor-box-shadow-base);
+	--glass-shadow-sm: var(--cursor-box-shadow-sm);
+	--glass-dialog-shadow: var(--cursor-box-shadow-lg);
+	--composer-surface: var(--cursor-bg-input-field);
 	--composer-border: var(--stroke-secondary, var(--border));
 	--composer-shadow: none;
 	--glass-filter: none;
@@ -46,7 +46,7 @@ html body .sp-card,
 html body .sp-notice,
 html body .home-card,
 html body .token-usage-card {
-	background: var(--surface-panel);
+	background: var(--cursor-bg-card);
 	backdrop-filter: none;
 	box-shadow: none;
 }
@@ -58,18 +58,12 @@ html body .pr-dock-diffstat-pill {
 }
 
 /* Unified Floating Popovers & Context Menus */
-html body .command-picker,
-html body .model-popover,
-html body .usage-popover-content,
-html body .cw-popover,
-html body .cw-flyout,
-html body .pr-conflict-popover,
-html body .pr-check-tooltip,
-html body .ap-popover,
-html body .session-context-menu,
-html body .detail-context-menu {
-	border-color: var(--stroke-secondary, var(--border));
-	background: var(--surface-panel);
+:root body :is(
+	.command-picker, .model-popover, .usage-popover-content, .cw-popover, .cw-flyout,
+	.pr-conflict-popover, .pr-check-tooltip, .ap-popover, .session-context-menu, .detail-context-menu
+) {
+	border: 1px solid var(--stroke-secondary);
+	background: var(--surface-elevated);
 	backdrop-filter: none;
 	box-shadow: var(--glass-shadow);
 }
@@ -83,18 +77,19 @@ html body .session-action-dialog,
 html body .quick-open {
 	border: 1px solid var(--stroke-secondary, var(--border));
 	border-radius: 10px;
-	background: var(--surface-panel);
+	background: var(--surface);
 	color: var(--on-surface);
 	backdrop-filter: none;
 	box-shadow: var(--glass-dialog-shadow);
 }
+:root body .quick-open { background: var(--surface-elevated); }
 html body :is(.session-import-dialog, .work-overview, .git-review, .session-action-dialog, .quick-open)::backdrop {
 	background: var(--dialog-scrim);
 	backdrop-filter: none;
 }
 html body .mobile-sheet {
 	border-color: var(--stroke-secondary, var(--border));
-	background: var(--surface-panel);
+	background: var(--surface-elevated);
 	backdrop-filter: none;
 	box-shadow: var(--glass-dialog-shadow);
 }
@@ -148,7 +143,7 @@ html body .session-action-buttons button[type="submit"]:not(.danger):hover:not(:
 /* Docked right panel: flush hairline border. */
 .right-panel { --detail-corner: 0; border-left: 1px solid var(--border-panel); border-radius: 0; background: var(--surface); box-shadow: none; }
 .right-panel-body.detail-panel-body { border-radius: 0; }
-.right-panel :is(.files-pane, .detail-toolbar, .detail-new-tab, .detail-file-empty, .files-tree, .files-view-mode, .files-viewer, .detail-auxiliary, .team-pane, .team-graph, .team-graph-viewport) { background-color: var(--surface); }
+.right-panel :is(.files-pane, .detail-new-tab, .detail-file-empty, .files-viewer, .detail-auxiliary, .team-pane, .team-graph, .team-graph-viewport) { background-color: var(--surface); }
 .right-panel .files-splitter { background-color: transparent; }
 .right-panel .team-pane { animation: none; }
 .right-panel .files-line-number { background: var(--editor-gutter, var(--surface-raised)); }

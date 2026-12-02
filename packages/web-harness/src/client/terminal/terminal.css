@@ -36,8 +36,8 @@
 	transition: border-color var(--motion-quick) ease, background-color var(--motion-quick) ease;
 }
 .terminal-tab-item:has([aria-selected="true"]) {
-	border-color: var(--border);
-	background: var(--surface-sunken);
+	border-color: transparent;
+	background: var(--cursor-bg-secondary);
 }
 .terminal-tab-item[data-dragging="true"] { opacity: 0.5; }
 .terminal-tab-item[data-drop-edge="before"] { box-shadow: -3px 0 0 var(--primary); }
@@ -63,13 +63,13 @@
 	white-space: nowrap;
 	font-size: var(--text-sm);
 }
-.terminal-pane .terminal-tab[aria-selected="true"] { color: var(--primary); }
+.terminal-pane .terminal-tab[aria-selected="true"] { color: var(--on-surface); }
 .terminal-pane .terminal-tab-close { width: 26px; padding: 2px; font-size: var(--text-lg); }
 .terminal-pane .terminal-new { width: 30px; padding: 2px; flex-shrink: 0; font-size: 19px; }
 .terminal-pane .terminal-new:disabled { width: auto; min-width: 30px; font-size: var(--text-sm); }
 .terminal-pane .terminal-tab:hover,
 .terminal-pane .terminal-tab-close:hover,
-.terminal-pane .terminal-new:hover { background: var(--primary-container); }
+.terminal-pane .terminal-new:hover { background: var(--cursor-bg-secondary); }
 .terminal-pane button:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
 .terminal-tab-exit { color: var(--on-surface-muted); font-size: var(--text-xs); }
 .terminal-status-controls {

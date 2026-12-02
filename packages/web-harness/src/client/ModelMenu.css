@@ -2,7 +2,7 @@
 	padding: 6px;
 	border: 1px solid var(--stroke-secondary);
 	border-radius: 8px;
-	background: var(--surface-panel);
+	background: var(--surface-elevated);
 	backdrop-filter: none;
 	box-shadow: var(--cursor-box-shadow-base);
 	overflow: hidden;

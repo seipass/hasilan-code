@@ -8,7 +8,7 @@ html body .git-review[open] {
 	color: var(--on-surface);
 	background: var(--surface);
 	border: 1px solid var(--stroke-secondary);
-	border-radius: 10px;
+	border-radius: 12px;
 	overflow: hidden;
 	box-shadow: var(--cursor-box-shadow-lg);
 }
@@ -55,10 +55,10 @@ html body .git-review[open] {
 }
 .git-review-modes button:hover { background: var(--cursor-bg-secondary, var(--surface-hover)); color: var(--on-surface); }
 .git-review-modes button[aria-pressed="true"] {
-	background: var(--primary);
-	border-color: transparent;
-	color: var(--on-primary);
-	font-weight: 600;
+	background: var(--cursor-bg-secondary);
+	border-color: var(--stroke-secondary);
+	color: var(--on-surface);
+	font-weight: 500;
 }
 
 .git-review-refresh {
@@ -102,7 +102,7 @@ html body .git-review[open] {
 .git-review-files details.git-review-file {
 	border: 1px solid var(--stroke-tertiary);
 	border-radius: 8px;
-	background: var(--surface-panel);
+	background: var(--cursor-bg-card);
 	overflow: visible;
 }
 .git-review-file-header {
@@ -114,7 +114,7 @@ html body .git-review[open] {
 	gap: 7px;
 	padding: 6px 10px;
 	border-radius: 7px;
-	background: var(--surface-panel);
+	background: transparent;
 	cursor: pointer;
 	list-style: none;
 	font-size: var(--text-xs);

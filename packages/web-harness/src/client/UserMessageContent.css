@@ -1,5 +1,7 @@
+.message.role-user > .message-content { background: var(--cursor-bg-card); }
 .sent-attachments { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
-.sent-attachment { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: min(100%, 320px); padding: 5px; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--surface-panel); color: var(--on-surface); text-align: left; cursor: pointer; }
+.sent-attachment { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: min(100%, 320px); padding: 5px; border: 1px solid var(--stroke-tertiary); border-radius: 8px; background: var(--cursor-bg-card); color: var(--on-surface); text-align: left; cursor: pointer; }
+.sent-attachment:hover { border-color: var(--stroke-secondary); background: var(--cursor-bg-secondary); }
 .sent-attachment img, .sent-attachment-icon { width: 40px; height: 40px; flex: none; border-radius: 5px; object-fit: cover; }
 .sent-attachment-icon { display: grid; place-items: center; background: var(--surface); }
 .sent-attachment-info { display: grid; min-width: 0; gap: 2px; }

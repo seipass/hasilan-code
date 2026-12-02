@@ -50,7 +50,7 @@
 	color: var(--text-tertiary, var(--on-surface-muted));
 	font-size: 12px;
 }
-.markdown-toc.is-floating {
+html body .markdown-toc.is-floating {
 	position: sticky;
 	top: 10px;
 	justify-self: end;
@@ -59,8 +59,10 @@
 	max-height: 55dvh;
 	margin: 10px 12px 10px 0;
 	padding: 8px;
-	border: 1px solid var(--stroke-tertiary);
+	border: 1px solid var(--stroke-secondary);
 	border-radius: 8px;
+	background: var(--surface-elevated);
+	box-shadow: var(--cursor-box-shadow-base);
 }
 .markdown-toc-title {
 	padding: 0 6px 6px;

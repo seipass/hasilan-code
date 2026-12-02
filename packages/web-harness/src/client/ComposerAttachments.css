@@ -23,21 +23,22 @@
 	margin: 0;
 	list-style: none;
 }
-.composer-attachment {
+.composer-attachments .composer-attachment {
 	display: flex;
 	align-items: center;
 	gap: 8px;
 	flex: 0 1 210px;
 	min-width: 0;
 	max-width: 100%;
-	padding: 5px;
+	padding: 4px 6px;
 	border: 1px solid var(--stroke-tertiary);
 	border-radius: 6px;
-	background: var(--surface-panel);
+	background: var(--cursor-bg-card);
 }
+.composer-attachments .composer-attachment:hover { border-color: var(--stroke-secondary); }
 .composer-attachment > img, .composer-attachment-icon { width: 40px; height: 40px; border-radius: 6px; flex: none; }
 .composer-attachment > img { object-fit: cover; }
-.composer-attachment-icon { display: grid; place-items: center; background: var(--surface-hover); }
+.composer-attachment-icon { display: grid; place-items: center; background: var(--cursor-bg-secondary); color: var(--icon-secondary); }
 .composer-attachment-icon svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.5; }
 .composer-attachment-info { display: flex; flex: 1; flex-direction: column; min-width: 0; gap: 3px; font-size: var(--text-sm); }
 .composer-attachment-info > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

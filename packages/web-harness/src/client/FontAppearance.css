@@ -14,10 +14,10 @@
 }
 .appearance-card .font-presets button:hover { background: var(--cursor-bg-secondary, var(--surface-hover)); color: var(--on-surface); }
 .appearance-card .font-presets button[aria-pressed="true"] {
-	background: var(--primary);
-	border-color: transparent;
-	color: var(--on-primary);
-	font-weight: 600;
+	background: var(--cursor-bg-secondary-hover);
+	border-color: var(--stroke-primary);
+	color: var(--on-surface);
+	font-weight: 500;
 }
 .font-size-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .font-size-control {
@@ -26,7 +26,7 @@
 	padding: 10px 12px;
 	border: 1px solid var(--stroke-tertiary);
 	border-radius: 8px;
-	background: var(--surface-panel);
+	background: var(--surface);
 }
 .font-size-label {
 	display: flex;
@@ -84,7 +84,7 @@ html body .settings-dialog .appearance-card .font-size-row input[type="number"] 
 	padding: 12px 14px;
 	border: 1px solid var(--stroke-tertiary);
 	border-radius: 8px;
-	background: var(--surface-panel);
+	background: var(--surface);
 }
 .font-preview-ui { font-size: var(--text-control); color: var(--on-surface); }
 .font-preview-content { font-family: var(--font-content, inherit); font-size: var(--text-reading); line-height: 1.5; color: var(--on-surface-secondary); }

@@ -58,7 +58,7 @@
 	align-items: center;
 }
 .home-bg-controls { display: grid; gap: 10px; align-content: start; min-width: 0; }
-.home-background-preview { position: relative; isolation: isolate; overflow: hidden; aspect-ratio: 16 / 9; max-height: 150px; border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--surface); display: grid; place-items: start center; }
+.home-background-preview { position: relative; isolation: isolate; overflow: hidden; aspect-ratio: 16 / 9; max-height: 150px; border: 1px solid var(--stroke-tertiary); border-radius: 8px; background: var(--surface); display: grid; place-items: start center; }
 .home-background-preview > span { margin-top: 14%; color: var(--on-surface-muted); font-size: var(--text-xs); }
 .home-background-preview > .home-backdrop { height: 94%; }
 .home-background-preview > .home-backdrop::after { backdrop-filter: blur(28px); }

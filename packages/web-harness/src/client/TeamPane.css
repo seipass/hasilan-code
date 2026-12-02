@@ -6,7 +6,7 @@
 }
 
 .detail-auxiliary > .team-pane {
-	--team-view-switch-height: 40px;
+	--team-view-switch-height: 32px;
 	position: relative;
 	container-type: inline-size;
 	display: block;
@@ -30,17 +30,20 @@
 	display: flex;
 	align-items: center;
 	gap: 2px;
-	padding: 6px 12px;
-	border-bottom: 1px solid var(--stroke-tertiary, var(--border-subtle));
+	padding: 4px 10px;
+	border: 0;
+	border-bottom: 1px solid var(--stroke-tertiary);
 	background: var(--surface-panel);
+	min-height: 32px;
+	border-radius: 0;
 }
 .team-view-switch button {
-	min-height: 26px;
-	padding: 4px 10px;
-	border: 1px solid transparent;
+	min-height: 24px;
+	padding: 2px 9px;
+	border: 0;
 	border-radius: 5px;
 	background: transparent;
-	color: var(--on-surface-muted);
+	color: var(--text-tertiary);
 	font-size: 11px;
 	line-height: 16px;
 	font-variant-numeric: tabular-nums;
@@ -51,10 +54,9 @@
 	color: var(--on-surface);
 }
 .team-view-switch button[aria-pressed="true"] {
-	background: var(--cursor-bg-secondary, var(--surface-hover));
+	background: var(--cursor-bg-secondary);
 	color: var(--on-surface);
-	border-color: transparent;
-	font-weight: 600;
+	font-weight: 500;
 }
 
 /* Empty & Loading States */
@@ -145,18 +147,18 @@
 	gap: 4px;
 	width: 100%;
 	padding: 10px 12px;
-	border: 1px solid var(--stroke-tertiary, var(--border-subtle));
-	border-radius: 7px;
-	background: var(--surface-panel);
+	border: 1px solid var(--stroke-tertiary);
+	border-radius: 8px;
+	background: var(--cursor-bg-card);
 	text-align: left;
 	transition: background-color 100ms ease, border-color 100ms ease;
 }
 .team-list-row:hover {
-	background: var(--surface-raised);
-	border-color: var(--stroke-secondary, var(--border));
+	background: var(--cursor-bg-secondary);
+	border-color: var(--stroke-secondary);
 }
 .team-list-row[aria-pressed="true"] {
-	background: var(--surface-raised);
+	background: var(--cursor-bg-secondary);
 	border-color: var(--stroke-primary, var(--border-strong));
 }
 .team-list-main {
@@ -225,16 +227,15 @@
 	grid-template-rows: 14px 20px minmax(0, 1fr) 22px;
 	gap: 5px;
 	padding: 12px 13px;
-	border: 1px solid var(--stroke-secondary, var(--border));
+	border: 1px solid var(--stroke-tertiary);
 	border-left: 2px solid var(--node-accent);
-	border-radius: 8px;
-	background: var(--surface-panel);
+	border-radius: 10px;
+	background: var(--cursor-bg-card);
 	color: var(--on-surface);
 	text-align: left;
 	cursor: pointer;
 	transition: left var(--motion-base) var(--motion-ease), top var(--motion-base) var(--motion-ease), border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
 }
-.team-graph-node.is-root { background: var(--surface-raised); }
 .team-graph-node.status-running,
 .team-graph-node.status-coordinating,
 .team-graph-node.status-queued { --node-accent: var(--secondary); }
@@ -248,12 +249,12 @@
 .team-graph-node.status-failed { --node-accent: var(--danger); }
 
 .team-graph-node:hover:not(:disabled) {
-	background: var(--surface-raised);
-	border-color: var(--stroke-primary, var(--border-strong));
+	background: var(--cursor-bg-secondary);
+	border-color: var(--stroke-secondary);
 }
 .team-graph-node.is-selected,
 .team-graph-node.is-selected:hover:not(:disabled) {
-	background: var(--surface-raised);
+	background: var(--cursor-bg-secondary);
 	border-color: var(--stroke-primary, var(--border-strong));
 	box-shadow: 0 0 0 1px color-mix(in srgb, var(--on-surface) 28%, transparent);
 }
@@ -346,8 +347,10 @@
 	bottom: 12px;
 	z-index: 3;
 	margin: 0;
-	border: 0;
-	background: transparent;
+	border: 1px solid var(--stroke-secondary);
+	background: var(--surface-elevated);
+	border-radius: 8px;
+	box-shadow: var(--cursor-box-shadow-sm);
 }
 .team-graph-controls > summary {
 	display: flex;
@@ -355,9 +358,9 @@
 	gap: 6px;
 	height: 28px;
 	padding: 0 9px;
-	border: 1px solid var(--stroke-secondary, var(--border));
-	border-radius: 6px;
-	background: var(--surface-panel);
+	border: 0;
+	border-radius: 7px;
+	background: transparent;
 	color: var(--on-surface-secondary);
 	font-size: 11px;
 	font-variant-numeric: tabular-nums;
@@ -377,10 +380,10 @@
 	gap: 10px;
 	width: 248px;
 	padding: 10px;
-	border: 1px solid var(--stroke-secondary, var(--border));
+	border: 1px solid var(--stroke-secondary);
 	border-radius: 8px;
-	background: var(--surface-panel);
-	box-shadow: var(--cursor-box-shadow-base, 0 8px 24px rgba(0, 0, 0, 0.3));
+	background: var(--surface-elevated);
+	box-shadow: var(--cursor-box-shadow-sm);
 }
 .team-graph-toolbar {
 	display: grid;
@@ -425,6 +428,11 @@
 	gap: 6px 12px;
 	color: var(--on-surface-muted);
 	font-size: 10px;
+	background: var(--surface-elevated);
+	border: 1px solid var(--stroke-secondary);
+	border-radius: 8px;
+	box-shadow: var(--cursor-box-shadow-sm);
+	padding: 4px 8px;
 }
 .team-graph-legend > span { display: inline-flex; align-items: center; gap: 5px; }
 .team-graph-line { width: 14px; height: 0; border-top: 1.5px solid var(--on-surface-muted); }
@@ -443,18 +451,18 @@
 	scrollbar-width: thin;
 	scrollbar-gutter: stable;
 	border-left: 1px solid var(--stroke-tertiary, var(--border-subtle));
-	background: var(--surface-panel);
+	background: var(--surface);
 }
 .team-graph-top {
 	padding: 14px;
 	border-bottom: 1px solid var(--stroke-tertiary, var(--border-subtle));
 }
-.team-graph-top > .team-overview {
+.team-overview {
 	max-width: none;
-	padding: 0;
-	border: 0;
-	border-radius: 0;
-	background: transparent;
+	padding: 14px;
+	border: 1px solid var(--stroke-tertiary);
+	border-radius: 10px;
+	background: var(--cursor-bg-card);
 }
 .team-overview h2 {
 	display: flex;
@@ -531,15 +539,16 @@
 }
 
 /* Agent Focus Details */
-.team-inspector > .team-focus {
+.team-focus {
 	position: relative;
-	width: 100%;
+	width: auto;
 	max-height: none;
 	padding: 14px;
-	border: 0;
-	border-radius: 0;
-	background: transparent;
+	border: 1px solid var(--stroke-tertiary);
+	border-radius: 10px;
+	background: var(--cursor-bg-card);
 	box-shadow: none;
+	margin: 14px;
 }
 .team-focus > .motion-size {
 	display: flex;
@@ -747,6 +756,7 @@
 	}
 }
 @media (pointer: coarse) {
+	.detail-auxiliary > .team-pane { --team-view-switch-height: 48px; }
 	.team-view-switch button { min-height: 36px; padding: 6px 12px; font-size: var(--text-xs); }
 	.team-focus-close { width: 36px; height: 36px; }
 	.team-list-row { min-height: 44px; padding: 10px 12px; }

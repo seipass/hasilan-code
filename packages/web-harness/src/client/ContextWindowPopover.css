@@ -18,7 +18,7 @@
 .cw-trigger .context-usage-tooltip {
 	border: 1px solid var(--stroke-secondary);
 	border-radius: 6px;
-	background: var(--surface-panel);
+	background: var(--surface-elevated);
 	backdrop-filter: none;
 	box-shadow: var(--cursor-box-shadow-sm);
 }
@@ -31,7 +31,7 @@
 	overflow: visible;
 	border: 1px solid var(--stroke-secondary);
 	border-radius: 8px;
-	background: var(--surface-panel);
+	background: var(--surface-elevated);
 	backdrop-filter: none;
 	box-shadow: var(--cursor-box-shadow-base);
 	font-size: var(--text-xs);
@@ -129,7 +129,7 @@
 	padding: 10px 12px;
 	border: 1px solid var(--stroke-secondary);
 	border-radius: 8px;
-	background: var(--surface-panel);
+	background: var(--surface-elevated);
 	backdrop-filter: none;
 	box-shadow: var(--cursor-box-shadow-base);
 	pointer-events: none;
@@ -137,7 +137,7 @@
 }
 .cw-flyout.is-right { left: calc(100% + 10px); }
 .cw-flyout.is-left { right: calc(100% + 10px); }
-html body .cw-flyout.is-inline {
+:root body .cw-flyout.is-inline {
 	position: static;
 	width: auto;
 	margin-top: 10px;

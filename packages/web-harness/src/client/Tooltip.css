@@ -1,4 +1,4 @@
-.ui-tooltip {
+:root body .ui-tooltip {
 	position: fixed;
 	z-index: 120;
 	pointer-events: none;
@@ -9,7 +9,7 @@
 	padding: 4px 8px;
 	border: 1px solid var(--stroke-secondary);
 	border-radius: 6px;
-	background: var(--surface-panel);
+	background: var(--surface-elevated);
 	backdrop-filter: none;
 	box-shadow: var(--cursor-box-shadow-sm);
 	color: var(--on-surface);
