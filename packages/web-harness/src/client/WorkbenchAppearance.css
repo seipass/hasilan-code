@@ -623,11 +623,7 @@ html body :is(
 	.file-changes-card,
 	.thinking-timeline,
 	.usage-panel-body,
-	.session-overview-card,
-	.swarm-hero,
-	.swarm-task-card,
-	.swarm-check-card,
-	.swarm-note-card
+	.session-overview-card
 ) {
 	background: var(--cursor-bg-card);
 	border: 1px solid var(--stroke-tertiary);
@@ -642,7 +638,7 @@ html body :is(.appearance-card, .account-usage-card) {
 	backdrop-filter: none;
 	box-shadow: none;
 }
-html body :is(.ap-card, .pr-card, .sp-card, .swarm-task-card, .swarm-check-card, .swarm-note-card, .session-overview-card, .home-card):hover {
+html body :is(.ap-card, .pr-card, .sp-card, .session-overview-card, .home-card):hover {
 	border-color: var(--stroke-secondary);
 }
 html body .pr-dock-diffstat-pill {
@@ -703,7 +699,6 @@ html body .team-graph-node.is-selected {
 	border-color: var(--stroke-primary);
 	box-shadow: 0 0 0 1px color-mix(in srgb, var(--on-surface) 28%, transparent);
 }
-html body .swarm-badge,
 html body .badge {
 	border-radius: 4px;
 	font-variant-numeric: tabular-nums;
