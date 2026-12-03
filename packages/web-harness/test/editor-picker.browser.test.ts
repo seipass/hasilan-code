@@ -89,9 +89,13 @@ createRoot(document.getElementById("root")).render(<><FilePreview workspaceId="w
 			.poll(() => saved)
 			.toEqual({ revision: "a".repeat(64), text: "const existingName = 1;\r\nexistingName" });
 		await expect.poll(() => page.getByText("保存済み").count()).toBe(2);
-		await page.getByRole("button", { name: "▾ Provider" }).click();
+		const providerToggle = page.getByRole("button", { name: /^Provider/ });
+		await expect.poll(() => providerToggle.getAttribute("aria-expanded")).toBe("true");
+		await providerToggle.click();
+		await expect.poll(() => providerToggle.getAttribute("aria-expanded")).toBe("false");
 		await expect.poll(() => page.getByRole("option", { name: "Model" }).count()).toBe(0);
-		await page.getByRole("button", { name: "▸ Provider" }).click();
+		await providerToggle.click();
+		await expect.poll(() => providerToggle.getAttribute("aria-expanded")).toBe("true");
 		await expect.poll(() => page.getByRole("option", { name: "Model" }).count()).toBe(1);
 	} finally {
 		await browser.close();

@@ -1,19 +1,19 @@
 import { expect, it } from "vitest";
 import { getBuiltinModel } from "../src/providers/all.ts";
 
-it("exposes GLM-5.4 on the China Coding Plan catalog", () => {
-	const model = getBuiltinModel("zai-coding-cn", "glm-5.4");
+it("exposes GLM-4.6V on the China Coding Plan catalog", () => {
+	const model = getBuiltinModel("zai-coding-cn", "glm-4.6v");
 
 	expect(model).toMatchObject({
-		id: "glm-5.4",
+		id: "glm-4.6v",
 		provider: "zai-coding-cn",
 		api: "openai-completions",
 		baseUrl: "https://open.bigmodel.cn/api/coding/paas/v4",
 		reasoning: true,
 		input: ["text", "image"],
-		cost: { input: 1.4, output: 4.4, cacheRead: 0.26, cacheWrite: 0 },
-		contextWindow: 1000000,
-		maxTokens: 131072,
+		cost: { input: 0.3, output: 0.9, cacheRead: 0.05, cacheWrite: 0 },
+		contextWindow: 128000,
+		maxTokens: 32768,
 		compat: {
 			maxTokensField: "max_tokens",
 			thinkingFormat: "zai",
