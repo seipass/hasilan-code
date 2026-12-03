@@ -103,8 +103,7 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 	const [caret, setCaret] = useState(0);
 	const [mentionDismissed, setMentionDismissed] = useState(false);
 	const [mentionIndex, setMentionIndex] = useState(0);
-	const [mentionEntries, setMentionEntries] = useState<MentionFileEntry[]>([]);
-	const [mentionLoading, setMentionLoading] = useState(false);
+	const [mentionResult, setMentionResult] = useState<{ workspaceId: string; query: string; entries: MentionFileEntry[] }>();
 	const [dismissedQuestionnaireId, setDismissedQuestionnaireId] = useState<string>();
 	const [workspaceCandidates, setWorkspaceCandidates] = useState<ConversationCandidate[]>();
 	const [workspaceIndex, setWorkspaceIndex] = useState(0);
@@ -125,40 +124,35 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 	const activeWorkspace = Math.min(workspaceIndex, Math.max(0, (workspaceCandidates?.length ?? 0) - 1));
 	const activeMention = !pickerOpen && !workspacePickerOpen && workspaceId ? findActiveMention(text, caret) : undefined;
 	const mentionOpen = !!activeMention && !mentionDismissed;
+	const mentionQuery = mentionOpen ? activeMention?.query.trim() : undefined;
+	const currentMentionResult = mentionResult?.workspaceId === workspaceId && mentionResult?.query === mentionQuery ? mentionResult : undefined;
+	const mentionEntries = currentMentionResult?.entries ?? [];
+	const mentionLoading = mentionOpen && !currentMentionResult;
 	const activeMentionIndex = Math.min(mentionIndex, Math.max(0, mentionEntries.length - 1));
 	useEffect(() => {
-		if (!mentionOpen || !workspaceId || !activeMention) {
-			setMentionEntries([]);
-			setMentionLoading(false);
-			return;
-		}
+		setMentionResult(undefined);
+		setMentionIndex(0);
+		if (!workspaceId || mentionQuery === undefined) return;
 		const controller = new AbortController();
-		const query = activeMention.query.trim();
-		const endpoint = query
-			? `/api/workspaces/${encodeURIComponent(workspaceId)}/file-search?q=${encodeURIComponent(query)}`
+		const endpoint = mentionQuery
+			? `/api/workspaces/${encodeURIComponent(workspaceId)}/file-search?q=${encodeURIComponent(mentionQuery)}`
 			: `/api/workspaces/${encodeURIComponent(workspaceId)}/files?path=`;
 		const timer = window.setTimeout(() => {
-			setMentionLoading(true);
 			void api<MentionFileEntry[]>(endpoint, { signal: controller.signal })
 				.then((entries) => {
-					if (controller.signal.aborted) return;
-					setMentionEntries(entries.slice(0, 14));
-					setMentionIndex(0);
+					if (!controller.signal.aborted) setMentionResult({ workspaceId, query: mentionQuery, entries: entries.slice(0, 14) });
 				})
 				.catch(() => {
-					if (!controller.signal.aborted) setMentionEntries([]);
-				})
-				.finally(() => {
-					if (!controller.signal.aborted) setMentionLoading(false);
+					if (!controller.signal.aborted) setMentionResult({ workspaceId, query: mentionQuery, entries: [] });
 				});
-		}, query ? 120 : 0);
+		}, mentionQuery ? 120 : 0);
 		return () => {
 			window.clearTimeout(timer);
 			controller.abort();
 		};
-	}, [mentionOpen, workspaceId, activeMention?.query]);
+	}, [mentionQuery, workspaceId]);
 	function chooseMention(entry: MentionFileEntry) {
-		if (!activeMention) return;
+		if (!activeMention || !mentionEntries.includes(entry)) return;
 		const applied = applyMention(text, activeMention, entry.path);
 		setText(applied.text);
 		setCaret(applied.caret);
@@ -552,6 +546,7 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 							if ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab") { event.preventDefault(); chooseCommand(suggestions[activeCommand].command); return; }
 						}
 						if (mentionOpen && event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setMentionDismissed(true); return; }
+							if (mentionLoading && matchesAppKeybinding(event, "composer.send")) { event.preventDefault(); return; }
 						if (mentionOpen && mentionEntries.length && !event.ctrlKey && !event.metaKey && !event.altKey) {
 							if (event.key === "ArrowDown" || event.key === "ArrowUp") {
 								event.preventDefault();

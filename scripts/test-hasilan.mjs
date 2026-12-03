@@ -41,6 +41,7 @@ execFileSync(
 		"--testTimeout=30000",
 		"--hookTimeout=30000",
 		"test/browser.test.ts",
+		"test/composer-mention.browser.test.ts",
 		"test/model-picker.browser.test.ts",
 		"test/team-focus.browser.test.ts",
 		"test/settings-search.browser.test.ts",
