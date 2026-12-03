@@ -103,7 +103,7 @@ html body .ap-approve-button:not(:disabled),
 html body .pr-cta-btn.is-primary:not(:disabled),
 html body .pr-dock-action-btn.is-primary:not(:disabled),
 html body .sp-btn.is-primary:not(:disabled),
-html body .session-import-actions > button:not(:disabled),
+html body .session-import-actions .session-import-primary:not(:disabled),
 html body .session-action-buttons button[type="submit"]:not(.danger):not(:disabled) {
 	background: var(--primary);
 	border-color: transparent;
@@ -114,7 +114,7 @@ html body .ap-approve-button:hover:not(:disabled),
 html body .pr-cta-btn.is-primary:hover:not(:disabled),
 html body .pr-dock-action-btn.is-primary:hover:not(:disabled),
 html body .sp-btn.is-primary:hover:not(:disabled),
-html body .session-import-actions > button:hover:not(:disabled),
+html body .session-import-actions .session-import-primary:hover:not(:disabled),
 html body .session-action-buttons button[type="submit"]:not(.danger):hover:not(:disabled) {
 	background: var(--primary-hover);
 	color: var(--on-primary);
