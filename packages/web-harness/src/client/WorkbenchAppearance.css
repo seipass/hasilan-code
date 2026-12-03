@@ -563,12 +563,19 @@ html body :is(.usage-popover-content, .cw-popover, .cw-flyout, .session-context-
 	backdrop-filter: none;
 	box-shadow: var(--cursor-box-shadow-base);
 }
-html body :is(.command-picker, .model-popover) {
+html body .model-popover {
 	background: var(--surface-elevated, var(--surface));
 	border-color: var(--stroke-secondary);
 	border-radius: 12px;
 	backdrop-filter: none;
 	box-shadow: var(--cursor-box-shadow-lg);
+}
+html body .command-picker {
+	background: var(--surface-elevated, var(--surface));
+	border: 0;
+	border-radius: 12px;
+	backdrop-filter: none;
+	box-shadow: var(--cursor-box-shadow-base);
 }
 html body .ui-tooltip {
 	border-radius: var(--workbench-control-radius);
@@ -581,7 +588,7 @@ html body .quick-open {
 html body :is(.select-options [role="option"], .conversation-find-btn, .quick-open-results button, .mention-picker-option) {
 	border-radius: var(--workbench-control-radius);
 }
-html body :is(.command-picker-option, .quick-open-results button, .mention-picker-option)[aria-selected="true"],
+html body :is(.quick-open-results button, .mention-picker-option)[aria-selected="true"],
 html body .select-options [data-highlighted="true"]:not(:disabled) {
 	background: var(--cursor-bg-secondary);
 }

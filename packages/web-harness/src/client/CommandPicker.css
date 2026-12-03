@@ -1,221 +1,189 @@
+/* Cursor 3.32.10 ComposerSlashMenu / EditorSuggest (size="sm") fidelity. */
 .chat-pane.has-surface:has(.command-picker), .chat-pane.is-empty:has(.command-picker) { overflow: visible; z-index: 6; }
 .command-picker-anchor { position: relative; }
 
-html body .command-picker {
+:root body .command-picker {
 	position: absolute;
 	z-index: 12;
-	inset-inline: 0;
-	bottom: calc(100% + 8px);
+	left: 0;
+	right: auto;
+	bottom: calc(100% + 4px);
+	width: min(312px, 100%);
+	max-width: 100%;
 	display: flex;
 	flex-direction: column;
-	max-height: min(50dvh, var(--command-picker-available-height, 390px));
+	max-height: min(342px, var(--command-picker-available-height, 342px));
 	padding: 0;
-	border: 1px solid var(--stroke-secondary);
+	border: 0;
 	border-radius: 12px;
 	background: var(--surface-elevated);
 	backdrop-filter: none;
-	box-shadow: var(--cursor-box-shadow-lg);
+	box-shadow: var(--cursor-box-shadow-base);
 	overflow: hidden;
-	transform-origin: bottom center;
+	user-select: none;
+	transform-origin: bottom left;
 	animation: surface-enter var(--motion-base) var(--motion-ease);
 }
-html body .command-picker.is-below {
-	top: calc(100% + 8px);
+:root body .command-picker[data-wide="true"] {
+	width: min(380px, 100%);
+}
+:root body .command-picker.is-below {
+	top: calc(100% + 4px);
 	bottom: auto;
-	transform-origin: top center;
-}
-
-.command-picker-header {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 8px;
-	flex: none;
-	padding: 7px 12px 6px;
-	border-bottom: 1px solid var(--stroke-quaternary);
-	color: var(--text-tertiary);
-	font-size: 11px;
-	font-weight: 500;
-	line-height: 14px;
-	user-select: none;
-}
-.command-picker-hints {
-	display: inline-flex;
-	align-items: center;
-	gap: 4px;
-}
-.command-picker-hints kbd {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	min-width: 18px;
-	height: 17px;
-	padding: 0 4px;
-	border: 1px solid var(--stroke-tertiary);
-	border-radius: 4px;
-	background: var(--surface);
-	color: var(--text-quaternary);
-	font-family: var(--font-code);
-	font-size: 10px;
-	line-height: 1;
+	transform-origin: top left;
 }
 
 .command-picker-options {
 	display: flex;
 	flex-direction: column;
-	gap: 2px;
-	padding: 5px;
+	gap: 1px;
+	padding: 4px 0;
 	min-height: 0;
-	max-height: min(38dvh, 320px);
 	overflow-y: auto;
 	scrollbar-width: thin;
 	overscroll-behavior: contain;
 }
 
-html body .command-picker-option {
+.command-picker-section-title {
 	display: flex;
 	align-items: center;
-	gap: 10px;
+	flex: none;
+	min-height: 18px;
+	padding: 3px 10px 2px;
+	color: var(--text-tertiary);
+	font-size: 11px;
+	font-weight: 400;
+	line-height: 14px;
+	user-select: none;
+}
+
+html body .command-picker-option {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: 0;
 	width: 100%;
-	min-height: 40px;
-	padding: 6px 8px;
+	min-height: 24px;
+	padding: 3px 10px;
 	border: 0;
+	border-radius: 0;
+	background: transparent;
+	color: var(--on-surface);
+	text-align: left;
+	cursor: pointer;
+	outline: none;
+	box-sizing: border-box;
+}
+html body .command-picker-option[data-has-description="true"] {
+	align-items: flex-start;
+	padding-block: 3px;
+}
+html body .command-picker-option::before {
+	content: "";
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	inset-inline: 4px;
 	border-radius: 8px;
 	background: transparent;
-	text-align: left;
-	transition: background-color 100ms ease, color 100ms ease;
+	pointer-events: none;
+	z-index: 0;
+}
+html body .command-picker-option[aria-selected="true"]::before {
+	background: var(--cursor-bg-secondary);
 }
 html body .command-picker-option[aria-selected="true"],
 html body .command-picker-option:hover {
-	background: var(--cursor-bg-secondary);
+	background: transparent;
 }
 
 .command-picker-icon {
-	display: grid;
-	place-items: center;
-	flex: none;
-	width: 26px;
-	height: 26px;
-	border: 1px solid var(--stroke-quaternary);
-	border-radius: 7px;
-	background: var(--cursor-bg-quaternary);
-	color: var(--icon-secondary);
-	transition: background-color 100ms ease, border-color 100ms ease, color 100ms ease;
-}
-.command-picker-icon > svg {
-	width: 13px;
-	height: 13px;
-}
-.command-picker-option[aria-selected="true"] .command-picker-icon,
-.command-picker-option:hover .command-picker-icon {
-	background: var(--surface);
-	border-color: var(--stroke-tertiary);
-	color: var(--on-surface);
-}
-
-.command-picker-copy {
-	flex: 1 1 auto;
-	min-width: 0;
-	display: flex;
-	flex-direction: column;
-	gap: 2px;
-}
-.command-picker-row-head {
-	display: flex;
-	align-items: baseline;
-	gap: 7px;
-	min-width: 0;
-}
-.command-picker-title {
-	flex: none;
-	color: var(--on-surface);
-	font-size: 12.5px;
-	font-weight: 500;
-	line-height: 17px;
-}
-code.command-picker-title {
-	font-family: var(--font-code);
-	font-size: 12px;
-	padding: 0;
-	background: transparent;
-}
-.command-picker-arg {
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	color: var(--text-quaternary);
-	font-size: 11px;
-	line-height: 15px;
-}
-.command-picker-description {
-	color: var(--text-tertiary);
-	font-size: 11.5px;
-	line-height: 15px;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-.command-picker-option[aria-selected="true"] .command-picker-description {
-	color: var(--on-surface-secondary);
-}
-
-.command-picker-enter {
+	position: relative;
+	z-index: 1;
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
 	flex: none;
-	min-width: 20px;
-	height: 20px;
-	padding: 0 5px;
-	border: 1px solid var(--stroke-tertiary);
-	border-radius: 5px;
-	background: var(--surface);
-	color: var(--text-tertiary);
-	font-family: var(--font-code);
-	font-size: 10.5px;
-	line-height: 1;
-	opacity: 0;
-	transform: translateX(-3px);
-	transition: opacity 100ms ease, transform 120ms ease;
+	width: 14px;
+	height: 14px;
+	margin-inline-end: 6px;
+	color: var(--icon-secondary);
 }
-.command-picker-option[aria-selected="true"] .command-picker-enter {
-	opacity: 1;
-	transform: translateX(0);
+.command-picker-option[data-has-description="true"] .command-picker-icon {
+	align-self: flex-start;
+	margin-top: 3px;
+}
+.command-picker-icon > svg {
+	width: 13px;
+	height: 13px;
+	stroke-width: 1.65;
+}
+.command-picker-option[aria-selected="true"] .command-picker-icon {
+	color: var(--icon-primary);
+}
+
+.command-picker-copy {
+	position: relative;
+	z-index: 1;
+	flex: 1 1 0;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 0;
+}
+.command-picker-row-head {
+	display: block;
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 13px;
+	font-weight: 400;
+	line-height: 1.5;
+	color: var(--on-surface);
+}
+.command-picker-title {
+	color: var(--on-surface);
+	font-size: inherit;
+	font-weight: 400;
+	line-height: inherit;
+}
+.command-picker-arg {
+	color: var(--text-tertiary);
+	font-size: inherit;
+	font-weight: 400;
+	line-height: inherit;
+}
+.command-picker-description {
+	display: block;
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--text-tertiary);
+	font-size: 12px;
+	font-weight: 400;
+	line-height: 16px;
 }
 
 .command-picker-empty {
 	display: flex;
 	align-items: center;
-	gap: 10px;
-	padding: 16px 12px;
+	min-height: 24px;
+	padding: 3px 10px;
 	color: var(--text-tertiary);
 	font-size: 12px;
-}
-.command-picker-empty > svg {
-	flex: none;
-	color: var(--icon-quaternary);
-}
-.command-picker-empty > div {
-	display: grid;
-	gap: 2px;
-}
-.command-picker-empty strong {
-	color: var(--on-surface-secondary);
-	font-weight: 500;
-}
-.command-picker-empty span {
-	color: var(--text-tertiary);
-	font-size: 11.5px;
+	line-height: 16px;
+	cursor: default;
 }
 
 @media (max-width: 600px) {
-	.command-picker-hints { display: none; }
-	html body .command-picker-option { padding-inline: 7px; }
+	:root body .command-picker,
+	:root body .command-picker[data-wide="true"] {
+		width: 100%;
+	}
 }
 @media (prefers-reduced-motion: reduce) {
-	.command-picker,
-	.command-picker-option,
-	.command-picker-icon,
-	.command-picker-enter { transition: none; animation: none; }
+	.command-picker { animation: none; }
 }
