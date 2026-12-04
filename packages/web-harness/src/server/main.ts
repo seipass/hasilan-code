@@ -91,6 +91,7 @@ import { ComputerManager } from "./tools/computer/index.ts";
 import { JevComputer } from "./tools/computer/jev.ts";
 import { LazyBrowserManager } from "./tools/lazy-browser.ts";
 import { UiPreferencesStore } from "./ui-preferences.ts";
+import { UpdateChecker } from "./updates.ts";
 import { WorkspaceFiles } from "./workspace-files.ts";
 
 export interface HarnessHooks {
@@ -257,6 +258,9 @@ async function createHarness(
 	const customProviders = await CustomProviders.open(agentDir, modelRuntime);
 	const settings = await SettingsService.open(agentDir, modelRuntime);
 	const uiPreferences = await UiPreferencesStore.open(agentDir);
+	const updateChecker = new UpdateChecker({
+		getAutoUpdate: () => uiPreferences.get("pi-web-auto-update-check") !== "false",
+	});
 	const authLogin = new AuthLoginManager(modelRuntime, { getDeviceId: () => agentSettings.getOrCreateDeviceId() });
 	const jevComputer = new JevComputer(computer, modelRuntime, () => ({
 		jev: settings.get().jev.model,
@@ -620,6 +624,13 @@ async function createHarness(
 						});
 					}
 					if (method === "PATCH") return reply(await settings.patch(await readJson(request, settingsPatchSchema)));
+				}
+				if (url.pathname === "/api/updates" && method === "GET") {
+					return reply(updateChecker.getState());
+				}
+				if (url.pathname === "/api/updates/check" && method === "POST") {
+					const force = url.searchParams.get("force") === "1";
+					return reply(await updateChecker.check({ force }));
 				}
 				if (url.pathname === "/api/models" && method === "GET") {
 					await settings.refreshModelsIfStale();

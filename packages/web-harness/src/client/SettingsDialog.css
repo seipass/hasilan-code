@@ -936,3 +936,106 @@ html body .settings-content .keybinding-controls kbd {
 		transition: none !important;
 	}
 }
+
+/* Update settings */
+.settings-tabs .update-tab-dot {
+	width: 6px;
+	height: 6px;
+	margin-left: auto;
+	border-radius: 999px;
+	background: var(--accent);
+	flex: none;
+}
+.update-status-card {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+.update-version-meta {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+.update-version-meta h4 {
+	margin: 0;
+}
+.update-version-meta .fine-print {
+	margin: 0;
+}
+.update-available-block,
+.update-ready-block,
+.update-progress-block,
+.update-cli-command {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.update-available-block p,
+.update-ready-block p,
+.update-progress-block p {
+	margin: 0;
+}
+.update-cmd-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+.update-cmd-row .settings-cmd-block {
+	flex: 1 1 200px;
+}
+.update-cmd-row button {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+}
+.update-progress-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	font-size: var(--text-sm);
+}
+.update-progress-percent {
+	font-family: var(--font-code);
+	font-size: var(--text-xs);
+	color: var(--on-surface-secondary);
+}
+.update-progress-track {
+	width: 100%;
+	height: 6px;
+	border-radius: 999px;
+	background: var(--cursor-bg-secondary, var(--surface-hover));
+	overflow: hidden;
+}
+.update-progress-fill {
+	height: 100%;
+	border-radius: 999px;
+	background: var(--accent);
+	transition: width 180ms ease;
+}
+.update-links {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+}
+.update-release-link {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	font-size: var(--text-xs);
+	color: var(--accent);
+	text-decoration: none;
+}
+.update-release-link:hover {
+	text-decoration: underline;
+}
+html body .settings-dialog .update-primary-button {
+	border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+	background: color-mix(in srgb, var(--accent) 18%, transparent);
+	color: var(--accent);
+	font-weight: 500;
+}
+html body .settings-dialog .update-primary-button:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--accent) 26%, transparent);
+}

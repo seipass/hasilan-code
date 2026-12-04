@@ -18,7 +18,15 @@ import {
 import { autoUpdater } from "electron-updater";
 import { installContextMenu } from "./context-menu.ts";
 import { DesktopHost } from "./host.ts";
-import { type DesktopWindowState, describeActivity, externalLink, readBrowserHistory } from "./protocol.ts";
+import {
+	type DesktopUpdateState,
+	type DesktopWindowState,
+	describeActivity,
+	externalLink,
+	parseDesktopUpdateAction,
+	readBrowserHistory,
+} from "./protocol.ts";
+import { DesktopUpdater } from "./updater.ts";
 
 app.setName("Hasilan Code");
 if (process.env.HASILAN_CODE_DESKTOP_DATA_DIR) {
@@ -45,12 +53,10 @@ else
 let window: BrowserWindow;
 let tray: Tray | undefined;
 let host: DesktopHost | undefined;
+let updater: DesktopUpdater | undefined;
 let quitting = false;
 let checkingQuit = false;
 let starting = false;
-let updateDownloaded = false;
-let updateBusy = false;
-let updateError = false;
 const shellAssets = join(app.getAppPath(), "dist");
 const fallbackPage = join(shellAssets, "startup.html");
 const fallbackUrl = pathToFileURL(fallbackPage).href;
@@ -154,53 +160,9 @@ async function flushPreferences(): Promise<void> {
 	await window.webContents.executeJavaScript("window.hasilanFlushPreferences?.()");
 }
 
-async function checkUpdates(): Promise<void> {
-	if (updateBusy) return;
-	if (!app.isPackaged) {
-		await dialog.showMessageBox(window, {
-			message: "開発実行では更新しません。配布版ではアプリ全体を更新できます。",
-		});
-		return;
-	}
-	if (updateDownloaded) {
-		await requestQuit(true);
-		return;
-	}
-	updateBusy = true;
-	updateError = false;
-	try {
-		const result = await autoUpdater.checkForUpdates();
-		if (updateError || !result) return;
-		if (!result.isUpdateAvailable) {
-			await dialog.showMessageBox(window, { message: "最新のバージョンです。" });
-			return;
-		}
-		const answer = await dialog.showMessageBox(window, {
-			message: `Hasilan Code ${result.updateInfo.version}をダウンロードしますか？`,
-			buttons: ["ダウンロード", "あとで"],
-			defaultId: 0,
-			cancelId: 1,
-		});
-		if (answer.response !== 0) return;
-		await autoUpdater.downloadUpdate();
-		updateDownloaded = true;
-		const install = await dialog.showMessageBox(window, {
-			message: "更新の準備ができました。再起動して適用しますか？",
-			buttons: ["再起動して更新", "あとで"],
-			defaultId: 1,
-			cancelId: 1,
-		});
-		if (install.response === 0) await requestQuit(true);
-	} catch {
-		if (!updateError)
-			await dialog.showMessageBox(window, {
-				type: "warning",
-				message:
-					"更新を確認できませんでした。配布ファイルが未公開の場合や、ネットワークに接続できない場合があります。",
-			});
-	} finally {
-		updateBusy = false;
-	}
+function openUpdateSettings(): void {
+	showWindow();
+	if (window && !window.isDestroyed()) window.webContents.send("hasilan:open-updates");
 }
 
 async function start(): Promise<void> {
@@ -461,93 +423,113 @@ async function start(): Promise<void> {
 	session
 		.fromPartition("persist:hasilan-browser")
 		.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-	const menu: Electron.MenuItemConstructorOptions[] = [
+	const buildUpdateMenuItem = (state: DesktopUpdateState): Electron.MenuItemConstructorOptions => {
+		if (state.status === "downloaded") {
+			return {
+				label: state.latestVersion ? `v${state.latestVersion} に再起動して更新` : "再起動して更新",
+				click: () => {
+					void updater?.installUpdate();
+				},
+			};
+		}
+		if (state.status === "downloading") {
+			return {
+				label: `更新をダウンロード中 (${Math.round(state.progress?.percent ?? 0)}%)…`,
+				click: openUpdateSettings,
+			};
+		}
+		return {
+			label: "更新を確認…",
+			click: () => {
+				openUpdateSettings();
+				void updater?.checkForUpdates();
+			},
+		};
+	};
+	const viewSubmenu: Electron.MenuItemConstructorOptions[] = [
 		{
-			label: "Hasilan Code",
-			submenu: [
-				{ label: "ウィンドウを表示", click: showWindow },
-				{
-					label: "更新を確認…",
-					click: () => {
-						void checkUpdates();
-					},
-				},
-				{ type: "separator" },
-				{
-					label: "終了",
-					accelerator: "CmdOrCtrl+Q",
-					click: () => {
-						void requestQuit();
-					},
-				},
-			],
+			label: "再読み込み",
+			accelerator: "CmdOrCtrl+R",
+			click: async () => {
+				try {
+					await flushPreferences();
+					if (host?.url) await window.loadURL(host.url);
+				} catch (error) {
+					dialog.showErrorBox(
+						"再読み込みできませんでした",
+						error instanceof Error ? error.message : "設定を保存できませんでした",
+					);
+				}
+			},
 		},
 		{
-			label: "編集",
-			submenu: [
-				{ role: "undo" },
-				{ role: "redo" },
-				{ type: "separator" },
-				{ role: "cut" },
-				{ role: "copy" },
-				{ role: "paste" },
-				{ role: "selectAll" },
-			],
+			label: "サーバーを再起動",
+			click: async () => {
+				const result = await dialog.showMessageBox(window, {
+					message: "処理を停止してサーバーを再起動しますか？",
+					buttons: ["戻る", "再起動"],
+					defaultId: 0,
+					cancelId: 0,
+				});
+				if (result.response === 1) await launchHost();
+			},
 		},
-		{
-			label: "表示",
-			submenu: [
-				{
-					label: "再読み込み",
-					accelerator: "CmdOrCtrl+R",
-					click: async () => {
-						try {
-							await flushPreferences();
-							if (host?.url) await window.loadURL(host.url);
-						} catch (error) {
-							dialog.showErrorBox(
-								"再読み込みできませんでした",
-								error instanceof Error ? error.message : "設定を保存できませんでした",
-							);
-						}
-					},
-				},
-				{
-					label: "サーバーを再起動",
-					click: async () => {
-						const result = await dialog.showMessageBox(window, {
-							message: "処理を停止してサーバーを再起動しますか？",
-							buttons: ["戻る", "再起動"],
-							defaultId: 0,
-							cancelId: 0,
-						});
-						if (result.response === 1) await launchHost();
-					},
-				},
-				{ role: "resetZoom" },
-				{ role: "zoomIn" },
-				{ role: "zoomOut" },
-				{ role: "togglefullscreen" },
-				...(!app.isPackaged ? [{ role: "toggleDevTools" as const }] : []),
-			],
-		},
+		{ role: "resetZoom" },
+		{ role: "zoomIn" },
+		{ role: "zoomOut" },
+		{ role: "togglefullscreen" },
+		...(!app.isPackaged ? [{ role: "toggleDevTools" as const }] : []),
 	];
-	Menu.setApplicationMenu(Menu.buildFromTemplate(menu));
-	if (process.platform !== "darwin") window.setMenuBarVisibility(false);
-	try {
-		tray = new Tray(icon.resize({ width: 20, height: 20 }));
-		tray.setToolTip("Hasilan Code — ウィンドウを閉じても作業を続けます");
-		tray.setContextMenu(
+	let lastMenuSignature = "";
+	const refreshMenus = (state: DesktopUpdateState) => {
+		const signature =
+			state.status === "downloading"
+				? `downloading:${Math.floor((state.progress?.percent ?? 0) / 10)}`
+				: `${state.status}:${state.latestVersion ?? ""}`;
+		if (signature === lastMenuSignature) return;
+		lastMenuSignature = signature;
+		const updateItem = buildUpdateMenuItem(state);
+		const menu: Electron.MenuItemConstructorOptions[] = [
+			{
+				label: "Hasilan Code",
+				submenu: [
+					{ label: "ウィンドウを表示", click: showWindow },
+					updateItem,
+					{ type: "separator" },
+					{
+						label: "終了",
+						accelerator: "CmdOrCtrl+Q",
+						click: () => {
+							void requestQuit();
+						},
+					},
+				],
+			},
+			{
+				label: "編集",
+				submenu: [
+					{ role: "undo" },
+					{ role: "redo" },
+					{ type: "separator" },
+					{ role: "cut" },
+					{ role: "copy" },
+					{ role: "paste" },
+					{ role: "selectAll" },
+				],
+			},
+			{
+				label: "表示",
+				submenu: viewSubmenu,
+			},
+		];
+		Menu.setApplicationMenu(Menu.buildFromTemplate(menu));
+		if (process.platform !== "darwin") window.setMenuBarVisibility(false);
+		tray?.setContextMenu(
 			Menu.buildFromTemplate([
 				{ label: "Hasilan Codeを開く", click: showWindow },
-				{
-					label: "更新を確認…",
-					click: () => {
-						void checkUpdates();
-					},
-				},
+				updateItem,
 				{ type: "separator" },
-				{ label: "表示", submenu: menu[2].submenu },
+				{ label: "表示", submenu: viewSubmenu },
 				{
 					label: "終了",
 					click: () => {
@@ -556,25 +538,50 @@ async function start(): Promise<void> {
 				},
 			]),
 		);
+	};
+	try {
+		tray = new Tray(icon.resize({ width: 20, height: 20 }));
+		tray.setToolTip("Hasilan Code — ウィンドウを閉じても作業を続けます");
 		tray.on("click", showWindow);
 	} catch {
 		tray = undefined;
 	}
-	autoUpdater.autoDownload = false;
-	autoUpdater.autoInstallOnAppQuit = false;
-	autoUpdater.logger = null;
-	autoUpdater.on("error", () => {
-		updateError = true;
-		if (quitting) {
-			quitting = false;
-			showWindow();
-			void status("更新を適用できませんでした。もう一度起動して作業を再開できます。", true);
-		}
-		void dialog.showMessageBox(window, {
-			type: "warning",
-			message: "更新を取得できませんでした。接続と配布状況を確認してください。",
-		});
+	const publishUpdateState = (state: DesktopUpdateState) => {
+		if (!window.isDestroyed()) window.webContents.send("hasilan:update-state", state);
+	};
+	updater = new DesktopUpdater({
+		autoUpdater,
+		dataDir: app.getPath("userData"),
+		currentVersion: app.getVersion(),
+		isPackaged: app.isPackaged,
+		onStateChange: (state) => {
+			publishUpdateState(state);
+			refreshMenus(state);
+		},
+		onInstallRequested: () => requestQuit(true),
+		onInstallError: () => {
+			if (quitting) {
+				quitting = false;
+				showWindow();
+				void status("更新を適用できませんでした。もう一度起動して作業を再開できます。", true);
+			}
+		},
 	});
+	ipcMain.handle("hasilan:update-state", (event) => {
+		if (!trustedWindowRequest(event)) throw new Error("Update request is unavailable");
+		return updater?.getState();
+	});
+	ipcMain.on("hasilan:update-action", (event, payload: unknown) => {
+		if (!trustedWindowRequest(event) || !updater) return;
+		const parsed = parseDesktopUpdateAction(payload);
+		if (!parsed) return;
+		if (parsed.action === "sync") publishUpdateState(updater.getState());
+		else if (parsed.action === "check") void updater.checkForUpdates();
+		else if (parsed.action === "download") void updater.downloadUpdate();
+		else if (parsed.action === "install") void updater.installUpdate();
+		else if (parsed.action === "set-auto-update") updater.setAutoUpdate(parsed.enabled);
+	});
+	updater.start();
 	await launchHost();
 }
 
@@ -589,7 +596,10 @@ app.on("before-quit", (event) => {
 		void requestQuit();
 	}
 });
-app.on("will-quit", () => tray?.destroy());
+app.on("will-quit", () => {
+	updater?.stop();
+	tray?.destroy();
+});
 
 // Packaging errors fail explicitly before attempting to spawn a missing backend.
 if (

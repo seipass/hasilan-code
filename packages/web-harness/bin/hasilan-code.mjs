@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CLI_HELP, parseCliArgs, terminalSupportFailure } from "../dist/server/cli.js";
+import { runSelfUpdate } from "../dist/server/self-update.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
@@ -18,6 +19,12 @@ function terminalModuleFailure() {
 try {
 	if (args.length === 1 && (args[0] === "--version" || args[0] === "-v")) {
 		console.log(`Hasilan Code ${manifest.version} (Pi ${manifest.hasilanCode.piVersion})`);
+	} else if (args[0] === "update") {
+		await runSelfUpdate({
+			packageRoot: root,
+			currentVersion: manifest.version,
+			args: args.slice(1),
+		});
 	} else if (args[0] === "setup") {
 		for (const option of args.slice(1)) {
 			if (option !== "--build-pty" && option !== "--skip-browser")

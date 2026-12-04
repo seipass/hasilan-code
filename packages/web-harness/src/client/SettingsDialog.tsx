@@ -19,6 +19,8 @@ import "./SettingsMotion.css";
 import "./SettingsDialog.css";
 import { OAuthLogin } from "./OAuthLogin.tsx";
 import { Icon } from "./Icon.tsx";
+import { UpdateSettings } from "./UpdateSettings.tsx";
+import type { UpdateController } from "./updates.ts";
 import type { ModelCatalog, Settings } from "./types.ts";
 
 const TABS = [
@@ -30,10 +32,11 @@ const TABS = [
 	{ id: "translation", label: "翻訳・要約", icon: "copy" },
 	{ id: "appearance", label: "外観", icon: "pencil" },
 	{ id: "environment", label: "環境", icon: "settings" },
+	{ id: "updates", label: "アップデート", icon: "refresh" },
 	{ id: "beta", label: "ベータ", icon: "plus" },
 ] as const;
 const TABS_WITHOUT_ARCHIVE = TABS.filter((entry) => entry.id !== "archive");
-type SettingsTab = (typeof TABS)[number]["id"];
+export type SettingsTab = (typeof TABS)[number]["id"];
 const SEARCH_KEY_PROVIDERS = [
 	{ id: "brave", label: "Brave" },
 	{ id: "tavily", label: "Tavily" },
@@ -69,12 +72,14 @@ function BetaSettings() {
 	</>;
 }
 
-export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgroundChange, onSessionRestored }: {
+export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgroundChange, onSessionRestored, initialTab, updater }: {
 	onClose: () => void;
 	onSessionRestored?: () => Promise<void>;
 	onSaved: () => void;
 	homeBackground?: HomeBackground;
 	onHomeBackgroundChange: (next: HomeBackground | undefined) => void;
+	initialTab?: SettingsTab;
+	updater?: UpdateController;
 }) {
 	const profile = usePluginProfile();
 	const archiveEnabled = !!profile?.persistentSessions && profile.activeIds.includes(SESSION_ARCHIVE_ID);
@@ -83,7 +88,7 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 	const [settings, setSettings] = useState<Settings>();
 	const [savedSettings, setSavedSettings] = useState<Settings>();
 	const [catalog, setCatalog] = useState<ModelCatalog>();
-	const [tab, setTab] = useState<SettingsTab>("providers");
+	const [tab, setTab] = useState<SettingsTab>(initialTab ?? "providers");
 	const [error, setError] = useState<string>();
 	const [notice, setNotice] = useState<string>();
 	const [busy, setBusy] = useState(false);
@@ -254,13 +259,16 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 				else return;
 				event.preventDefault(); setTab(tabs[next].id); tabRefs.current[next]?.focus();
 			}}>
-				{tabs.map((entry, index) => <button key={entry.id} type="button" ref={(element) => { tabRefs.current[index] = element; }} role="tab" id={`${tabsId}-${entry.id}-tab`} aria-controls={`${tabsId}-${entry.id}-panel`} aria-selected={tab === entry.id} tabIndex={tab === entry.id ? 0 : -1} onClick={() => { if (tab !== entry.id) setTab(entry.id); }}><Icon name={entry.icon} size="control" /><span>{entry.label}</span></button>)}
+				{tabs.map((entry, index) => <button key={entry.id} type="button" ref={(element) => { tabRefs.current[index] = element; }} role="tab" id={`${tabsId}-${entry.id}-tab`} aria-controls={`${tabsId}-${entry.id}-panel`} aria-selected={tab === entry.id} tabIndex={tab === entry.id ? 0 : -1} onClick={() => { if (tab !== entry.id) setTab(entry.id); }}><Icon name={entry.icon} size="control" /><span>{entry.label}</span>{entry.id === "updates" && (updater?.state?.status === "available" || updater?.state?.status === "downloaded") && <span className="update-tab-dot" aria-hidden="true" />}</button>)}
 			</div>
 			<div className="settings-main">
 			<Presence show={!!error} collapse><div className="error" role="alert"><p>{error}</p>{!settings && <button type="button" onClick={() => setLoadAttempt((value) => value + 1)}>再読み込み</button>}</div></Presence>
 			<Presence show={!!notice} collapse><p className="settings-notice" role="status">{notice}</p></Presence>
 			<Presence show={!settings && !error} collapse><p role="status">設定を読み込み中…</p></Presence>
 			<div className="settings-panels">
+			<Presence show={tab === "updates"}><section className="settings-content" role="tabpanel" id={`${tabsId}-updates-panel`} aria-labelledby={`${tabsId}-updates-tab`}>
+				{updater && <UpdateSettings updater={updater} />}
+			</section></Presence>
 			<Presence show={tab === "beta"}><section className="settings-content" role="tabpanel" id={`${tabsId}-beta-panel`} aria-labelledby={`${tabsId}-beta-tab`}>
 				<BetaSettings />
 			</section></Presence>

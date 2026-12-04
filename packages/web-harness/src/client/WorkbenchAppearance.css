@@ -286,6 +286,49 @@ html body .app-shell > .topbar .detail-toggle[aria-expanded="true"] {
 .topbar :is(.quiet-button, .icon-button):hover {
 	background: var(--cursor-bg-secondary);
 }
+.topbar .topbar-update-pill {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	height: 22px;
+	min-height: 22px;
+	padding: 0 8px;
+	margin-right: 4px;
+	border: 1px solid var(--stroke-tertiary);
+	border-radius: 999px;
+	background: var(--cursor-bg-secondary);
+	color: var(--on-surface-secondary);
+	font-size: 11px;
+	font-weight: 500;
+	line-height: 1;
+	white-space: nowrap;
+	transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.topbar .topbar-update-pill:hover {
+	background: var(--surface-hover);
+	border-color: var(--stroke-secondary);
+	color: var(--on-surface);
+}
+.topbar .topbar-update-pill.is-ready {
+	border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+	background: color-mix(in srgb, var(--accent) 16%, transparent);
+	color: var(--accent);
+}
+.topbar .topbar-update-pill.is-ready:hover {
+	background: color-mix(in srgb, var(--accent) 24%, transparent);
+}
+.topbar .topbar-update-pill.is-available {
+	border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+	color: var(--on-surface);
+}
+.sidebar-bottom .update-sidebar-dot {
+	width: 6px;
+	height: 6px;
+	margin-left: auto;
+	border-radius: 999px;
+	background: var(--accent);
+	flex: none;
+}
 @media (max-width: 640px) {
 	.app-shell > .topbar {
 		display: flex;

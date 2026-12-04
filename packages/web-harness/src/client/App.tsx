@@ -35,13 +35,14 @@ import { usePluginProfile } from "./plugins/profile.tsx";
 import type { WorkspacePanel } from "./plugins/workspace-panels.ts";
 import { SessionActions, type SessionActionTarget } from "./SessionActions.tsx";
 import { SessionImportDialog } from "./SessionImportDialog.tsx";
-import { SettingsDialog } from "./SettingsDialog.tsx";
+import { SettingsDialog, type SettingsTab } from "./SettingsDialog.tsx";
 import { Select } from "./Select.tsx";
 import { useChannel } from "./subscriptions.ts";
 import { COMPOSER_COMMANDS, parseComposerCommand } from "./slash-command.ts";
 import { RUN_LABELS, TeamPane } from "./TeamPane.tsx";
 import { ToolInspector } from "./ToolInspector.tsx";
 import { Tooltip } from "./Tooltip.tsx";
+import { useUpdateState } from "./updates.ts";
 import { WorkOverview } from "./WorkOverview.tsx";
 import { workspaceLabel } from "./workspace-label.ts";
 import { sendWorkspacePrompt } from "./workspace-send.ts";
@@ -111,7 +112,18 @@ export function App() {
 	const draftThinking = draftSelection.thinkingLevel;
 	function setDraftModel(model: Model | undefined) { setDraftSelection((previous) => ({ ...previous, model: model ? { provider: model.provider, id: model.id } : undefined })); }
 	function setDraftThinking(thinkingLevel: ThinkingLevel | undefined) { setDraftSelection((previous) => ({ ...previous, thinkingLevel })); }
+	const updater = useUpdateState();
 	const [settingsOpen, setSettingsOpen] = useState(false);
+	const [settingsTab, setSettingsTab] = useState<SettingsTab>("providers");
+	const openSettings = useCallback((initialTab: SettingsTab = "providers") => {
+		setSettingsTab(initialTab);
+		setSettingsOpen(true);
+	}, []);
+	useEffect(() => {
+		const onOpenUpdates = () => openSettings("updates");
+		window.addEventListener("hasilan:open-updates", onOpenUpdates);
+		return () => window.removeEventListener("hasilan:open-updates", onOpenUpdates);
+	}, [openSettings]);
 	const [workOpen, setWorkOpen] = useState(false);
 	const [importOpen, setImportOpen] = useState(false);
 	const [layoutSwitcherOpen, setLayoutSwitcherOpen] = useState(false);
@@ -789,6 +801,30 @@ export function App() {
 				</div>
 			</div>
 			<div className="topbar-actions">
+				{updater.state?.status === "downloaded" && (
+					<Tooltip label={`Hasilan Code v${updater.state.latestVersion ?? ""} を再起動して適用`}>
+						<button type="button" className="topbar-update-pill is-ready" onClick={updater.install}>
+							<Icon name="refresh" size="inline" />
+							<span>再起動して更新</span>
+						</button>
+					</Tooltip>
+				)}
+				{updater.state?.status === "downloading" && (
+					<Tooltip label={`Hasilan Code v${updater.state.latestVersion ?? ""} をダウンロード中`}>
+						<button type="button" className="topbar-update-pill is-downloading" onClick={() => openSettings("updates")}>
+							<Icon name="refresh" size="inline" />
+							<span>更新中 {Math.round(updater.state.progress?.percent ?? 0)}%</span>
+						</button>
+					</Tooltip>
+				)}
+				{updater.state?.status === "available" && (
+					<Tooltip label={`Hasilan Code v${updater.state.latestVersion ?? ""} が利用可能です`}>
+						<button type="button" className="topbar-update-pill is-available" onClick={() => openSettings("updates")}>
+							<Icon name="refresh" size="inline" />
+							<span>v{updater.state.latestVersion} あり</span>
+						</button>
+					</Tooltip>
+				)}
 				{hideComposer && <button type="button" className="quiet-button" onClick={() => setMode("chat")}><Icon name="chevronLeft" size="inline" />会話に戻る</button>}
 				{activeConversationReady && <Tooltip label="会話内を検索"><button type="button" className="quiet-button detail-toggle" aria-label="会話内を検索" onClick={() => window.dispatchEvent(new Event("hasilan:conversation-find"))}><Icon name="search" size="control" /></button></Tooltip>}
 				{narrowViewport && activeConversationReady && !rightOpen && gitReviewEnabled && <button type="button" className="quiet-button detail-toggle" aria-label="変更をレビュー" onClick={() => window.dispatchEvent(new Event("hasilan:git-review"))}><Icon name="pencil" size="control" /></button>}
@@ -834,7 +870,7 @@ export function App() {
 					</details>;
 				}}</MotionItems>
 			</nav>
-			<div className="sidebar-bottom"><button onClick={() => { if (narrowViewport) setSidebarOpen(false); setSettingsOpen(true); }}><Icon name="settings" size="control" />設定</button></div>
+			<div className="sidebar-bottom"><button onClick={() => { if (narrowViewport) setSidebarOpen(false); openSettings(); }}><Icon name="settings" size="control" />設定{(updater.state?.status === "available" || updater.state?.status === "downloaded") && <span className="update-sidebar-dot" aria-label="アップデートがあります" />}</button></div>
 		</aside>
 		<div className="workspace-surface">
 			<div className="home-backdrop-anchor"><HomeBackdrop background={homeBackgroundVisible ? background : undefined} /></div>
@@ -869,7 +905,7 @@ export function App() {
 			onOpenWorkOverview={() => setWorkOpen(true)}
 			onOpenSettings={() => setSettingsOpen(true)}
 		/>}
-		{settingsOpen && <SettingsDialog homeBackground={background} onHomeBackgroundChange={changeBackground} onClose={() => setSettingsOpen(false)} onSaved={() => { setCatalogVersion((value) => value + 1); }} onSessionRestored={async () => {
+		{settingsOpen && <SettingsDialog initialTab={settingsTab} updater={updater} homeBackground={background} onHomeBackgroundChange={changeBackground} onClose={() => setSettingsOpen(false)} onSaved={() => { setCatalogVersion((value) => value + 1); }} onSessionRestored={async () => {
 			const [folders, sessions] = await Promise.all([api<Workspace[]>("/api/workspaces"), api<SessionSummary[]>("/api/sessions")]);
 			setWorkspaces(folders);
 			setInitialSessions(sessions);

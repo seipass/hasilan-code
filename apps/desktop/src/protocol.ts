@@ -12,6 +12,54 @@ export interface DesktopWindowState {
 	canGoForward: boolean;
 }
 
+export type DesktopUpdateStatus =
+	| "idle"
+	| "checking"
+	| "available"
+	| "downloading"
+	| "downloaded"
+	| "up-to-date"
+	| "unsupported"
+	| "error";
+
+export interface DesktopUpdateProgress {
+	percent: number;
+	transferred: number;
+	total: number;
+	bytesPerSecond: number;
+}
+
+export interface DesktopUpdateState {
+	runtime: "desktop";
+	currentVersion: string;
+	status: DesktopUpdateStatus;
+	autoUpdate: boolean;
+	canAutoInstall: boolean;
+	latestVersion?: string;
+	releaseUrl?: string;
+	releaseDate?: string;
+	progress?: DesktopUpdateProgress;
+	lastCheckedAt?: string;
+	error?: string;
+	unsupportedReason?: string;
+}
+
+export type DesktopUpdateAction =
+	| { action: "sync" | "check" | "download" | "install" }
+	| { action: "set-auto-update"; enabled: boolean };
+
+export function parseDesktopUpdateAction(value: unknown): DesktopUpdateAction | undefined {
+	if (!value || typeof value !== "object") return undefined;
+	const data = value as Record<string, unknown>;
+	if (data.action === "sync" || data.action === "check" || data.action === "download" || data.action === "install") {
+		return { action: data.action };
+	}
+	if (data.action === "set-auto-update" && typeof data.enabled === "boolean") {
+		return { action: "set-auto-update", enabled: data.enabled };
+	}
+	return undefined;
+}
+
 export function readActivity(value: unknown): Activity | undefined {
 	if (!value || typeof value !== "object") return undefined;
 	const activity = value as Record<string, unknown>;

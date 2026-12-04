@@ -45,6 +45,7 @@ Usage: hasilan-code [--lan] [--dev] [--no-open] [--port <0..65535>] [--cwd <dire
   --help     Show this help
   --version  Show the Hasilan Code and bundled Pi versions
   setup      Install Chromium; --build-pty explicitly builds the terminal addon
+  update     Check for or install the latest Hasilan Code release (--check, --version, --setup)
 
 Source checkout: npm run web -- [options]
 Local development without launch authentication: npm run web:dev -- [options]

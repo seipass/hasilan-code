@@ -4,7 +4,7 @@ import closeIcon from "../assets/codicons/chrome-close.svg";
 import maximizeIcon from "../assets/codicons/chrome-maximize.svg";
 import minimizeIcon from "../assets/codicons/chrome-minimize.svg";
 import restoreIcon from "../assets/codicons/chrome-restore.svg";
-import type { DesktopWindowState } from "./protocol.ts";
+import { type DesktopUpdateState, type DesktopWindowState, parseDesktopUpdateAction } from "./protocol.ts";
 
 // Window controls follow VS Code's NativeTitlebarPart custom-controls implementation.
 // IPC stays in the isolated preload; no Electron API is exposed to page JavaScript.
@@ -13,6 +13,17 @@ if (process.isMainFrame) {
 	ipcRenderer.on("hasilan:browser-side-navigation", (_event, command: unknown) => {
 		if (command === "browser-backward" || command === "browser-forward")
 			window.dispatchEvent(new CustomEvent("hasilan:browser-side-navigation", { detail: command }));
+	});
+	let latestUpdateState: DesktopUpdateState | undefined;
+	const emitUpdateState = (state: DesktopUpdateState) => {
+		latestUpdateState = state;
+		if (location.protocol === "http:" || location.protocol === "https:") {
+			window.postMessage({ type: "hasilan:update-state", state }, location.origin);
+		}
+	};
+	ipcRenderer.on("hasilan:update-state", (_event, state: DesktopUpdateState) => emitUpdateState(state));
+	ipcRenderer.on("hasilan:open-updates", () => {
+		window.dispatchEvent(new Event("hasilan:open-updates"));
 	});
 	window.addEventListener("DOMContentLoaded", () => {
 		const root = document.documentElement;
@@ -85,7 +96,19 @@ if (process.isMainFrame) {
 				event.source !== window ||
 				event.origin !== location.origin ||
 				!event.data ||
-				typeof event.data !== "object" ||
+				typeof event.data !== "object"
+			)
+				return;
+			if ("type" in event.data && event.data.type === "hasilan:update-action") {
+				const parsed = parseDesktopUpdateAction(event.data);
+				if (!parsed) return;
+				if (parsed.action === "sync" && latestUpdateState) {
+					emitUpdateState(latestUpdateState);
+				}
+				ipcRenderer.send("hasilan:update-action", parsed);
+				return;
+			}
+			if (
 				!("type" in event.data) ||
 				event.data.type !== "hasilan:choose-link" ||
 				!("url" in event.data) ||
@@ -177,6 +200,12 @@ if (process.isMainFrame) {
 		void ipcRenderer
 			.invoke("hasilan:window-state")
 			.then(applyState)
+			.catch(() => undefined);
+		void ipcRenderer
+			.invoke("hasilan:update-state")
+			.then((state: DesktopUpdateState | undefined) => {
+				if (state) emitUpdateState(state);
+			})
 			.catch(() => undefined);
 		window.addEventListener("resize", () => updateGeometry());
 		updateGeometry();
