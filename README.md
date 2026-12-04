@@ -42,7 +42,7 @@ Web 版と同じ画面およびデータを共有して利用できる [Electron
 
 ### インストール方法の選択
 
-目的に応じた方法を選択してください。Web 版はインストール後に `hasilan-code` コマンドで起動し、Windows デスクトップ版はスタートメニューから起動できます。
+目的に応じた方法を選択してください。Web 版はインストール後に `hsc` コマンドで起動し、Windows デスクトップ版はスタートメニューから起動できます。
 
 1. **[npm による導入・更新](#npm-から導入更新)**：Node.js 環境が整っている場合の標準的な方法。
 2. **[GitHub Releases からの導入](#github-releases-から導入)**：インストーラーや配布スクリプトを利用する方法。
@@ -61,7 +61,7 @@ Web 版と同じ画面およびデータを共有して利用できる [Electron
 Web 版で特定の作業フォルダーを指定して起動する場合は、`--cwd` オプションを使用します。
 
 ```sh
-hasilan-code --cwd /path/to/project
+hsc --cwd /path/to/project
 ```
 
 ソースコードから起動する場合は `npm run web -- --cwd /path/to/project` を実行します。
@@ -82,20 +82,20 @@ Node.js 22.19.0 以上が必要です。Linux 環境をご利用の場合は、�
 
 ```sh
 npm install --global --ignore-scripts hasilan-code
-hasilan-code setup
-hasilan-code --version
-hasilan-code
+hsc setup
+hsc --version
+hsc
 ```
 
-`setup` は導入後の初期セットアップ用コマンドです。ブラウザー操作機能に必要な Chromium の確認・取得や、macOS における端末用ヘルパーの実行権限設定を行います。すでに互換性のある Chromium がシステム上に存在する場合はそれを再利用します。ブラウザー操作機能が不要な場合は、`hasilan-code setup --skip-browser` で取得をスキップできます。
+`setup` は導入後の初期セットアップ用コマンドです。ブラウザー操作機能に必要な Chromium の確認・取得や、macOS における端末用ヘルパーの実行権限設定を行います。すでに互換性のある Chromium がシステム上に存在する場合はそれを再利用します。ブラウザー操作機能が不要な場合は、`hsc setup --skip-browser` で取得をスキップできます。
 
-更新を実行すると、npm の `latest` バージョンが適用されます。認証情報・会話履歴・チーム状態は配布物とは独立した `~/.hasilan-code/agent` 配下に永続化されているため、更新によってデータが消失することはありません。バージョンを固定して導入したい場合は、`hasilan-code@0.2.0` のようにバージョンを明示してください。
+更新は `hsc update` で最新リリースを確認・適用できます（`npm install --global --ignore-scripts hasilan-code` でも更新可能）。認証情報・会話履歴・チーム状態は配布物とは独立した `~/.hasilan-code/agent` 配下に永続化されているため、更新によってデータが消失することはありません。バージョンを固定して導入したい場合は、`hasilan-code@0.2.0` のようにバージョンを明示してください。
 
-起動コマンド `hasilan-code` を実行すると、既定で `127.0.0.1:3080` にローカルサーバーが起動し、コンソールにワンタイム認証トークン付きの起動用 URL が出力されます。ブラウザーは自動起動しないため、出力された URL を手動で開いてください。認証付き URL は第三者に漏洩しないよう安全に取り扱ってください。
+起動コマンド `hsc` を実行すると、既定で `127.0.0.1:3080` にローカルサーバーが起動し、コンソールにワンタイム認証トークン付きの起動用 URL が出力されます。ブラウザーは自動起動しないため、出力された URL を手動で開いてください。認証付き URL は第三者に漏洩しないよう安全に取り扱ってください。
 
 #### Linux での事前準備
 
-Linux でターミナルを使うには、端末制御用の `node-pty` をローカルでビルドします。C++ コンパイラ、make、Python を用意した上で、`hasilan-code setup --build-pty` を実行してください。
+Linux でターミナルを使うには、端末制御用の `node-pty` をローカルでビルドします。C++ コンパイラ、make、Python を用意した上で、`hsc setup --build-pty` を実行してください。
 
 Debian / Ubuntu での準備例:
 
@@ -103,7 +103,7 @@ Debian / Ubuntu での準備例:
 sudo apt-get update
 sudo apt-get install -y build-essential python3
 npm install --global --ignore-scripts hasilan-code
-hasilan-code setup --build-pty
+hsc setup --build-pty
 ```
 
 その他のディストリビューションでは、以下のパッケージをインストールしてください。
@@ -124,8 +124,8 @@ node "$(npm root -g)/hasilan-code/node_modules/playwright/cli.js" install-deps c
 準備完了後、バージョン確認および起動を行います。
 
 ```sh
-hasilan-code --version
-hasilan-code
+hsc --version
+hsc
 ```
 
 ### GitHub Releases から導入
@@ -168,7 +168,7 @@ npm run web
 スマートフォンやタブレット、別の PC からアクセスする場合は、ホストマシンと同一の信頼できるローカルネットワークに接続し、`--lan` オプションを付けて起動します。
 
 ```sh
-hasilan-code --lan
+hsc --lan
 ```
 
 ソースコードから起動する場合は `npm run web -- --lan` を指定します。

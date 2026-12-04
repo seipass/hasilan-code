@@ -31,10 +31,7 @@ try {
 		execFileSync(process.execPath, [cli, "--version"], { cwd: workspace, encoding: "utf8" }).trim(),
 		`Hasilan Code ${release.version} (Pi ${release.piVersion})`,
 	);
-	assert.match(
-		execFileSync(process.execPath, [cli, "--help"], { cwd: workspace, encoding: "utf8" }),
-		/Usage: hasilan-code/,
-	);
+	assert.match(execFileSync(process.execPath, [cli, "--help"], { cwd: workspace, encoding: "utf8" }), /Usage: hsc/);
 	const contract = join(temporary, "sdk-contract.mjs");
 	writeFileSync(
 		contract,

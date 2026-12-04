@@ -54,7 +54,7 @@ export function UpdateSettings({ updater }: { updater: UpdateController }) {
 	const busy = state?.status === "checking" || state?.status === "downloading";
 
 	const copyUpdateCommand = () => {
-		void navigator.clipboard?.writeText("hasilan-code update").then(() => {
+		void navigator.clipboard?.writeText("hsc update").then(() => {
 			setCopied(true);
 			window.setTimeout(() => setCopied(false), 2000);
 		});
@@ -103,7 +103,7 @@ export function UpdateSettings({ updater }: { updater: UpdateController }) {
 							<div className="update-cli-command">
 								<p className="fine-print">ターミナルで次のコマンドを実行してアップデートできます。</p>
 								<div className="update-cmd-row">
-									<code className="settings-cmd-block">hasilan-code update</code>
+									<code className="settings-cmd-block">hsc update</code>
 									<button type="button" onClick={copyUpdateCommand}>
 										<Icon name={copied ? "check" : "copy"} size="inline" />
 										<span>{copied ? "コピー済み" : "コピー"}</span>

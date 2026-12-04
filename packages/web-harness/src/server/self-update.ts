@@ -22,13 +22,13 @@ export interface UpdateCliOptions {
 
 export const UPDATE_HELP = `Hasilan Code Update
 
-Usage: hasilan-code update [--check] [--version <X.Y.Z>] [--force] [--setup] [--build-pty]
+Usage: hsc update [--check] [--version <X.Y.Z>] [--force] [--setup] [--build-pty]
 
   --check      Check for updates without installing
   --version    Install a specific Hasilan Code version
   --force      Reinstall even if already on the latest version
-  --setup      Run hasilan-code setup after updating
-  --build-pty  Run hasilan-code setup --build-pty after updating (Linux terminals)
+  --setup      Run hsc setup after updating
+  --build-pty  Run hsc setup --build-pty after updating (Linux terminals)
   --help       Show this help
 `;
 
@@ -136,7 +136,7 @@ export async function runSelfUpdate(options: RunSelfUpdateOptions): Promise<void
 		if (newer) {
 			log(`Update available: Hasilan Code ${options.currentVersion} -> ${release.version}`);
 			log(`Release: ${release.releaseUrl}`);
-			log("Run `hasilan-code update` to install.");
+			log("Run `hsc update` to install.");
 		} else if (same) {
 			log(`Hasilan Code ${options.currentVersion} is up to date.`);
 		} else {
@@ -248,7 +248,7 @@ export async function runSelfUpdate(options: RunSelfUpdateOptions): Promise<void
 			});
 			if (result.error) throw result.error;
 			if (result.status !== 0) {
-				throw new Error("Package updated, but setup failed; rerun `hasilan-code setup`");
+				throw new Error("Package updated, but setup failed; rerun `hsc setup`");
 			}
 		}
 		log(`Updated to ${check.stdout.trim()}`);
@@ -264,7 +264,7 @@ export async function runSelfUpdate(options: RunSelfUpdateOptions): Promise<void
 				{ stdio: "ignore" },
 			);
 			if (ptyCheck.status !== 0) {
-				log("Terminal support needs a native rebuild on Linux. Run: hasilan-code setup --build-pty");
+				log("Terminal support needs a native rebuild on Linux. Run: hsc setup --build-pty");
 			}
 		}
 	} finally {

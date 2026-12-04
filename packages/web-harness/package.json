@@ -6,7 +6,7 @@
 	"type": "module",
 	"license": "GPL-3.0-only",
 	"bin": {
-		"hasilan-code": "bin/hasilan-code.mjs"
+		"hsc": "bin/hasilan-code.mjs"
 	},
 	"files": [
 		"bin",

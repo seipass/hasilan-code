@@ -4,7 +4,7 @@ Hasilan CodeのWeb画面とサーバーです。Pi v1.5.0を基盤とし、上�
 
 ## 起動
 
-ビルド済みのnpmパッケージ・GitHub Releasesから導入する場合は、[導入・更新](../../README.md#導入更新)を参照してください。`hasilan-code --version`でアプリと基盤Piのバージョンを確認できます。
+ビルド済みのnpmパッケージ・GitHub Releasesから導入する場合は、[導入・更新](../../README.md#導入更新)を参照してください。`hsc --version`でアプリと基盤Piのバージョンを確認できます。
 
 ### ソースから起動
 
@@ -22,14 +22,14 @@ npm run web
 
 既定は `127.0.0.1:3080`。`--port 0` はOS割当です。port衝突や明示指定した無効なcwdで終了し、別のport/cwdへ切り替えません。ブラウザーは自動起動しません。表示された認証付き起動URLを手動で開いてください。URLはHttpOnly/SameSite=Strict cookieへ交換され、URLからtokenを除去します。起動URLは秘密として扱ってください。`--no-open`の指定は不要です。
 
-Windowsで `node-pty` のビルドに失敗した場合は、Python 3.11/3.12、Visual Studio 2022 C++ Build Tools、Windows SDK、Spectre対応ライブラリを用意してビルドし直します。Linuxでターミナルを使うには、C++コンパイラー・make・Pythonを用意して `hasilan-code setup --build-pty` を実行します。起動時に `node-pty` を読み込めなかった場合、ターミナルはプラグイン管理画面に失敗理由が表示されます。
+Windowsで `node-pty` のビルドに失敗した場合は、Python 3.11/3.12、Visual Studio 2022 C++ Build Tools、Windows SDK、Spectre対応ライブラリを用意してビルドし直します。Linuxでターミナルを使うには、C++コンパイラー・make・Pythonを用意して `hsc setup --build-pty` を実行します。起動時に `node-pty` を読み込めなかった場合、ターミナルはプラグイン管理画面に失敗理由が表示されます。
 ネイティブフォルダー選択はホストのデスクトップ上に表示します。WindowsはPowerShell/WinForms、macOSは標準のフォルダー選択、Linuxはzenityまたはkdialogを使用します。SSHやデスクトップ環境のないホストではダイアログを利用できません。同時に開くダイアログは一つです。
 
 `npm run web` は `dist` の配信用ファイルを使います。Web側のソースを変更した後は `npm run build --workspace=hasilan-code` で更新し、サーバーを再起動してブラウザーを再読み込みしてください。依存するPiのソースも変更した場合は、`npm run build:hasilan`でアプリと依存SDKをまとめてビルドします。配布物の作成・検証・公開方法は[リリース手順](../../docs/release.md)を参照してください。
 
 ### LAN接続とQRコード
 
-`npm run web -- --lan`でプライベートIPv4 LANとTailscale IPv4からの接続を有効にします。`hasilan-code --lan`でも同じです。ホストは`0.0.0.0`で待ち受けますが、Hostは起動時に検出したアドレスと`127.0.0.1`の実ポートだけを許可し、接続元もループバック、プライベートIPv4、またはローカルに同帯域のアドレスがある場合の`100.64.0.0/10`に制限します。この帯域はTailscale以外でも使用されるため、接続元の識別はTailscaleのアクセス制御と起動URLの認証に依存します。変更APIとWebSocketのOriginは、各リクエストのHostと一致する必要があります。転送ヘッダーから許可先や認証を判断することはありません。通常起動は従来どおり`127.0.0.1`だけで待ち受けます。
+`npm run web -- --lan`でプライベートIPv4 LANとTailscale IPv4からの接続を有効にします。`hsc --lan`でも同じです。ホストは`0.0.0.0`で待ち受けますが、Hostは起動時に検出したアドレスと`127.0.0.1`の実ポートだけを許可し、接続元もループバック、プライベートIPv4、またはローカルに同帯域のアドレスがある場合の`100.64.0.0/10`に制限します。この帯域はTailscale以外でも使用されるため、接続元の識別はTailscaleのアクセス制御と起動URLの認証に依存します。変更APIとWebSocketのOriginは、各リクエストのHostと一致する必要があります。転送ヘッダーから許可先や認証を判断することはありません。通常起動は従来どおり`127.0.0.1`だけで待ち受けます。
 
 起動ログにはローカル用の認証URLと、各LANアドレス用の認証URLを表示します。TTYへ直接出力している場合だけ、LAN用URLを読み取れるQRも表示します。認証トークンは起動ごとに変わり、APIや会話のprojectionには含めません。HTTPは暗号化されないため、信頼できるLAN内だけで利用してください。接続方法とファイアウォールの注意は[ルートREADME](../../README.md#同じlanの別端末から使う)を参照してください。
 

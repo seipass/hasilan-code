@@ -109,14 +109,14 @@ try {
 			stdio: "inherit",
 		});
 		if (result.error) throw result.error;
-		if (result.status !== 0) throw new Error("Package installed, but setup failed; rerun hasilan-code setup");
+		if (result.status !== 0) throw new Error("Package installed, but setup failed; rerun hsc setup");
 	}
 	console.log(check.stdout.trim());
 	console.log(`Installed to ${prefix}`);
-	console.log(`Add ${process.platform === "win32" ? prefix : join(prefix, "bin")} to PATH, then run hasilan-code.`);
+	console.log(`Add ${process.platform === "win32" ? prefix : join(prefix, "bin")} to PATH, then run hsc.`);
 	if (!setup)
 		console.log(
-			"Run hasilan-code setup to prepare terminal permissions and install Chromium. Linux terminals also require hasilan-code setup --build-pty.",
+			"Run hsc setup to prepare terminal permissions and install Chromium. Linux terminals also require hsc setup --build-pty.",
 		);
 } finally {
 	await rm(temporary, { recursive: true, force: true });

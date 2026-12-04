@@ -75,7 +75,7 @@ try {
 		console.log("Hasilan Code setup completed.");
 		if (process.platform === "linux" && !args.includes("--build-pty") && terminalModuleFailure())
 			console.log(
-				"Terminal support is not built yet. Run hasilan-code setup --build-pty before starting the server; the terminal feature needs a C++ compiler, make and Python.",
+				"Terminal support is not built yet. Run hsc setup --build-pty before starting the server; the terminal feature needs a C++ compiler, make and Python.",
 			);
 	} else {
 		const options = parseCliArgs(args);
