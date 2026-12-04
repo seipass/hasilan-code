@@ -1,4 +1,5 @@
-import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -245,5 +246,18 @@ describe("shared Web and desktop preferences", () => {
 			).rejects.toThrow("HTTP 400");
 		}
 		expect(store.snapshot().values).toEqual({});
+	});
+
+	it("ignores unknown preference keys from newer or older versions without deleting them", async () => {
+		const futureKey = "pi-web-future-feature-flag";
+		const futureHash = `${createHash("sha256").update(futureKey).digest("hex")}.json`;
+		const futurePath = join(directory, "web-harness", "ui-preferences", futureHash);
+		const futurePayload = JSON.stringify({ key: futureKey, value: "true" });
+		await writeFile(futurePath, futurePayload, "utf8");
+		await host.close();
+		await store.close();
+		await start();
+		expect(store.snapshot().values).toEqual({});
+		expect(await readFile(futurePath, "utf8")).toBe(futurePayload);
 	});
 });

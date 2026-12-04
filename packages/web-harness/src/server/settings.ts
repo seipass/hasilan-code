@@ -125,8 +125,17 @@ const settingsFileSchema = Type.Object(
 			{ additionalProperties: false },
 		),
 	},
-	{ additionalProperties: false },
+	{ additionalProperties: true },
 );
+const KNOWN_SETTINGS_KEYS: ReadonlySet<string> = new Set([
+	"schemaVersion",
+	"agentModels",
+	"jev",
+	"jevComputer",
+	"translation",
+	"search",
+	"teams",
+]);
 const credentialsSchema = Type.Object(
 	{
 		schemaVersion: Type.Literal(1),
@@ -166,6 +175,7 @@ export class SettingsService {
 	private readonly directory: string;
 	private readonly modelRuntime: SettingsModelRuntime;
 	private settings: HarnessSettings;
+	private readonly extraFields: Record<string, unknown>;
 	private credentials: Partial<Record<SearchProviderId, string>>;
 	private queue: Promise<void> = Promise.resolve();
 
@@ -174,11 +184,13 @@ export class SettingsService {
 		modelRuntime: SettingsModelRuntime,
 		settings: HarnessSettings,
 		credentials: Partial<Record<SearchProviderId, string>>,
+		extraFields: Record<string, unknown>,
 	) {
 		this.directory = directory;
 		this.modelRuntime = modelRuntime;
 		this.settings = settings;
 		this.credentials = credentials;
+		this.extraFields = extraFields;
 	}
 
 	static async open(agentDir: string, modelRuntime: SettingsModelRuntime): Promise<SettingsService> {
@@ -216,11 +228,17 @@ export class SettingsService {
 						...(savedSettings.jev ? { jev: savedSettings.jev } : {}),
 						...(savedSettings.jevComputer ? { jevComputer: savedSettings.jevComputer } : {}),
 					};
+		const extraFields: Record<string, unknown> = {};
+		if (savedSettings && typeof savedSettings === "object") {
+			for (const [key, value] of Object.entries(savedSettings)) {
+				if (!KNOWN_SETTINGS_KEYS.has(key)) extraFields[key] = value;
+			}
+		}
 		if (savedCredentials !== undefined && process.platform !== "win32")
 			await chmod(join(directory, "credentials.json"), 0o600);
 		if (savedSettings !== storedSettings)
-			await saveJson(join(directory, "settings.json"), { schemaVersion: 1, ...settings });
-		return new SettingsService(directory, modelRuntime, settings, savedCredentials?.search ?? {});
+			await saveJson(join(directory, "settings.json"), { ...extraFields, schemaVersion: 1, ...settings });
+		return new SettingsService(directory, modelRuntime, settings, savedCredentials?.search ?? {}, extraFields);
 	}
 
 	get(): SettingsSnapshot {
@@ -329,7 +347,7 @@ export class SettingsService {
 				if (patch.jevComputer.textModel) next.jevComputer = { textModel: { ...patch.jevComputer.textModel } };
 				else delete next.jevComputer;
 			}
-			await saveJson(join(this.directory, "settings.json"), { schemaVersion: 1, ...next });
+			await saveJson(join(this.directory, "settings.json"), { ...this.extraFields, schemaVersion: 1, ...next });
 			this.settings = next;
 			return this.get();
 		});

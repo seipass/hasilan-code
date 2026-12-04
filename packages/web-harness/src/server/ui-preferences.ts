@@ -41,12 +41,14 @@ export class UiPreferencesStore {
 				typeof entry !== "object" ||
 				!("key" in entry) ||
 				typeof entry.key !== "string" ||
-				!("value" in entry) ||
-				!validUiPreference(entry.key, entry.value)
+				!("value" in entry)
 			)
 				throw new Error(`Invalid UI preference file: ${file}`);
 			if (file !== `${createHash("sha256").update(entry.key).digest("hex")}.json`)
 				throw new Error(`Invalid UI preference filename: ${file}`);
+			// Ignore preferences written by newer or older versions without deleting their files on disk.
+			if (uiPreferenceLimit(entry.key) === undefined) continue;
+			if (!validUiPreference(entry.key, entry.value)) throw new Error(`Invalid UI preference file: ${file}`);
 			store.values.set(entry.key, entry.value);
 			if (entry.key.startsWith("pi-web-attachments:")) store.attachmentVersions.set(entry.key, randomUUID());
 			// Oversized values (home background images) load on demand instead of every startup.

@@ -252,6 +252,21 @@ export async function runSelfUpdate(options: RunSelfUpdateOptions): Promise<void
 			}
 		}
 		log(`Updated to ${check.stdout.trim()}`);
+		if (platform === "linux" && !parsed.buildPty) {
+			const ptyCheck = spawnSync(
+				process.execPath,
+				[
+					"--input-type=module",
+					"-e",
+					"import { createRequire } from 'node:module'; createRequire(process.argv[1])('node-pty');",
+					join(directory, "package.json"),
+				],
+				{ stdio: "ignore" },
+			);
+			if (ptyCheck.status !== 0) {
+				log("Terminal support needs a native rebuild on Linux. Run: hasilan-code setup --build-pty");
+			}
+		}
 	} finally {
 		await rm(temporary, { recursive: true, force: true });
 	}

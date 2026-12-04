@@ -225,6 +225,26 @@ describe("Web harness settings", () => {
 		expect(await readFile(path, "utf8")).toBe("broken-secret-json");
 	});
 
+	it("preserves unknown top-level fields from newer versions when reading and saving", async () => {
+		await SettingsService.open(directory, runtime);
+		const path = join(directory, "web-harness", "settings.json");
+		await writeFile(
+			path,
+			JSON.stringify({
+				schemaVersion: 1,
+				search: { defaultProvider: "brave" },
+				teams: { maxConcurrentAgents: 4, maxDepth: 3 },
+				futureFeature: { enabled: true, level: 2 },
+			}),
+		);
+		const settings = await SettingsService.open(directory, runtime);
+		expect(settings.get()).not.toHaveProperty("futureFeature");
+		await settings.patch({ teams: { maxDepth: 4 } });
+		const saved = JSON.parse(await readFile(path, "utf8")) as Record<string, unknown>;
+		expect(saved.futureFeature).toEqual({ enabled: true, level: 2 });
+		expect(saved.teams).toEqual({ maxConcurrentAgents: 4, maxDepth: 4 });
+	});
+
 	it("saves SDK keys and redacts credential-bearing failures", async () => {
 		const settings = await SettingsService.open(directory, runtime);
 		const provider = "commandcode";
