@@ -56,7 +56,7 @@ const APPEARANCE_SECTIONS = [
 ] as const;
 
 function BetaSettings() {
-	const [enabled, setEnabled] = usePreferenceState("pi-web-beta-turn-activity", false);
+	const [enabled, setEnabled] = usePreferenceState("pi-web-beta-turn-activity", true);
 	return <>
 		<h3>ベータ機能</h3>
 		<p className="settings-description">開発中の実験的な表示機能を先行して試せます。</p>
@@ -88,6 +88,12 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 	const [settings, setSettings] = useState<Settings>();
 	const [savedSettings, setSavedSettings] = useState<Settings>();
 	const [catalog, setCatalog] = useState<ModelCatalog>();
+	const [isNarrow, setIsNarrow] = useState(() => typeof window !== "undefined" && window.innerWidth <= 640);
+	useEffect(() => {
+		const onResize = () => setIsNarrow(window.innerWidth <= 640);
+		window.addEventListener("resize", onResize);
+		return () => window.removeEventListener("resize", onResize);
+	}, []);
 	const [tab, setTab] = useState<SettingsTab>(initialTab ?? "providers");
 	const [error, setError] = useState<string>();
 	const [notice, setNotice] = useState<string>();
@@ -249,11 +255,11 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 				</div>
 			</header>
 			<div className="settings-layout">
-			<div className="settings-tabs" role="tablist" aria-label="設定のカテゴリ" aria-orientation="vertical" onKeyDown={(event) => {
+			<div className="settings-tabs" role="tablist" aria-label="設定のカテゴリ" aria-orientation={isNarrow ? "horizontal" : "vertical"} onKeyDown={(event) => {
 				const index = tabs.findIndex((entry) => entry.id === tab);
 				let next: number;
-				if (event.key === "ArrowDown") next = (index + 1) % tabs.length;
-				else if (event.key === "ArrowUp") next = (index + tabs.length - 1) % tabs.length;
+				if (event.key === (isNarrow ? "ArrowRight" : "ArrowDown")) next = (index + 1) % tabs.length;
+				else if (event.key === (isNarrow ? "ArrowLeft" : "ArrowUp")) next = (index + tabs.length - 1) % tabs.length;
 				else if (event.key === "Home") next = 0;
 				else if (event.key === "End") next = tabs.length - 1;
 				else return;
@@ -264,7 +270,7 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 			<div className="settings-main">
 			<Presence show={!!error} collapse><div className="error" role="alert"><p>{error}</p>{!settings && <button type="button" onClick={() => setLoadAttempt((value) => value + 1)}>再読み込み</button>}</div></Presence>
 			<Presence show={!!notice} collapse><p className="settings-notice" role="status">{notice}</p></Presence>
-			<Presence show={!settings && !error} collapse><p role="status">設定を読み込み中…</p></Presence>
+			<Presence show={!settings && !error && tab !== "updates" && tab !== "beta" && tab !== "appearance" && tab !== "archive"} collapse><p role="status">設定を読み込み中…</p></Presence>
 			<div className="settings-panels">
 			<Presence show={tab === "updates"}><section className="settings-content" role="tabpanel" id={`${tabsId}-updates-panel`} aria-labelledby={`${tabsId}-updates-tab`}>
 				{updater && <UpdateSettings updater={updater} />}

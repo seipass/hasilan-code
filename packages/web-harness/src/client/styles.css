@@ -715,7 +715,7 @@ legend { font-weight: 600; padding: 0 .4rem; }
 .hashline-output-line { display: block; white-space: pre; }
 .hashline-output-line code { font-size: inherit; }
 .hashline-read, .hashline-diff { white-space: pre; overflow-wrap: normal; }
-.dialog-backdrop { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; padding: 24px; background: #11111bb3; backdrop-filter: blur(3px); }
+.dialog-backdrop { position: fixed; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center; padding: 24px; background: var(--dialog-scrim, #11111bb3); backdrop-filter: none; }
 .settings-dialog { width: min(760px, 100%); max-height: calc(100dvh - 48px); overflow: auto; border: 1px solid var(--border-subtle); border-radius: 18px; padding: 24px; background: var(--surface-raised); box-shadow: 0 25px 85px #11111b80; }
 .settings-dialog .panel-heading { display: flex; align-items: center; justify-content: space-between; }
 .settings-dialog .panel-heading h2 { margin: 0; font-size: var(--text-2xl); }

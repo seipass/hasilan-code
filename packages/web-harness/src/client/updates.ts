@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { parseUpdateState, type UpdateAction, type UpdateState } from "../shared/updates.ts";
-import { api, command } from "./api.ts";
+import { api, command, errorMessage } from "./api.ts";
 import { usePreferenceState } from "./preferences.ts";
 
 const WEB_POLL_INTERVAL_MS = 4 * 60 * 60 * 1000;
 
 export interface UpdateController {
 	state?: UpdateState;
+	loading: boolean;
+	loadError?: string;
 	check: () => Promise<void>;
 	download: () => void;
 	install: () => void;
@@ -25,6 +27,20 @@ function postDesktopAction(action: UpdateAction): void {
 export function useUpdateState(): UpdateController {
 	const [desktop] = useState(isDesktopRuntime);
 	const [state, setState] = useState<UpdateState>();
+	const [loading, setLoading] = useState(true);
+	const [loadError, setLoadError] = useState<string>();
+	const webLoad = useRef<AbortController | undefined>(undefined);
+	const desktopDeadline = useRef<number | undefined>(undefined);
+	const syncDesktop = useCallback(() => {
+		setLoading(true);
+		setLoadError(undefined);
+		window.clearTimeout(desktopDeadline.current);
+		desktopDeadline.current = window.setTimeout(() => {
+			setLoading(false);
+			setLoadError("デスクトップアプリから応答がありませんでした。");
+		}, 15000);
+		postDesktopAction({ type: "hasilan:update-action", action: "sync" });
+	}, []);
 	const [webAutoCheck, setWebAutoCheck] = usePreferenceState("pi-web-auto-update-check", true);
 
 	useEffect(() => {
@@ -35,30 +51,57 @@ export function useUpdateState(): UpdateController {
 			const payload = event.data as { type?: unknown; state?: unknown };
 			if (payload.type !== "hasilan:update-state") return;
 			const parsed = parseUpdateState(payload.state);
-			if (parsed) setState(parsed);
+			window.clearTimeout(desktopDeadline.current);
+			setLoading(false);
+			if (parsed) {
+				setState(parsed);
+				setLoadError(undefined);
+			} else {
+				setLoadError("更新情報の形式が正しくありません。");
+			}
 		};
 		window.addEventListener("message", onMessage);
-		postDesktopAction({ type: "hasilan:update-action", action: "sync" });
-		return () => window.removeEventListener("message", onMessage);
-	}, [desktop]);
+		syncDesktop();
+		return () => {
+			window.removeEventListener("message", onMessage);
+			window.clearTimeout(desktopDeadline.current);
+		};
+	}, [desktop, syncDesktop]);
+
+	const loadInitial = useCallback(
+		async (signal: AbortSignal) => {
+			setLoading(true);
+			setLoadError(undefined);
+			let initial: UpdateState;
+			try {
+				const parsed = parseUpdateState(await api<unknown>("/api/updates", { signal }));
+				if (signal.aborted) return;
+				if (!parsed) throw new Error("更新情報の形式が正しくありません。");
+				initial = parsed;
+				setState({ ...initial, autoUpdate: webAutoCheck });
+			} catch (reason) {
+				if (!signal.aborted) setLoadError(errorMessage(reason));
+				return;
+			} finally {
+				if (!signal.aborted) setLoading(false);
+			}
+			if (webAutoCheck && initial.status === "idle") {
+				try {
+					const checked = parseUpdateState(await command<unknown>("/api/updates/check", {}, "POST"));
+					if (checked && !signal.aborted) setState({ ...checked, autoUpdate: webAutoCheck });
+				} catch {
+					/* Keep the loaded update information if the automatic check fails. */
+				}
+			}
+		},
+		[webAutoCheck],
+	);
 
 	useEffect(() => {
 		if (desktop) return;
 		const controller = new AbortController();
-		const load = async () => {
-			try {
-				const initial = parseUpdateState(await api<unknown>("/api/updates", { signal: controller.signal }));
-				if (!initial || controller.signal.aborted) return;
-				setState({ ...initial, autoUpdate: webAutoCheck });
-				if (webAutoCheck && initial.status === "idle") {
-					const checked = parseUpdateState(await command<unknown>("/api/updates/check", {}, "POST"));
-					if (checked && !controller.signal.aborted) setState({ ...checked, autoUpdate: webAutoCheck });
-				}
-			} catch {
-				/* Update checks are best-effort and never block the workspace. */
-			}
-		};
-		void load();
+		webLoad.current = controller;
+		void loadInitial(controller.signal);
 		if (!webAutoCheck) return () => controller.abort();
 		const interval = window.setInterval(() => {
 			void command<unknown>("/api/updates/check", {}, "POST")
@@ -72,17 +115,23 @@ export function useUpdateState(): UpdateController {
 			controller.abort();
 			window.clearInterval(interval);
 		};
-	}, [desktop, webAutoCheck]);
+	}, [desktop, webAutoCheck, loadInitial]);
 
 	const check = useCallback(async () => {
 		if (desktop) {
-			postDesktopAction({ type: "hasilan:update-action", action: "check" });
+			if (state) postDesktopAction({ type: "hasilan:update-action", action: "check" });
+			else syncDesktop();
+			return;
+		}
+		if (!state) {
+			if (!loading && webLoad.current) await loadInitial(webLoad.current.signal);
 			return;
 		}
 		setState((previous) => (previous ? { ...previous, status: "checking", error: undefined } : previous));
 		try {
 			const checked = parseUpdateState(await command<unknown>("/api/updates/check?force=1", {}, "POST"));
-			if (checked) setState({ ...checked, autoUpdate: webAutoCheck });
+			if (!checked) throw new Error("更新情報の形式が正しくありません。");
+			setState({ ...checked, autoUpdate: webAutoCheck });
 		} catch (error) {
 			setState((previous) =>
 				previous
@@ -94,7 +143,7 @@ export function useUpdateState(): UpdateController {
 					: previous,
 			);
 		}
-	}, [desktop, webAutoCheck]);
+	}, [desktop, webAutoCheck, state, syncDesktop, loading, loadInitial]);
 
 	const download = useCallback(() => {
 		if (desktop) postDesktopAction({ type: "hasilan:update-action", action: "download" });
@@ -117,5 +166,5 @@ export function useUpdateState(): UpdateController {
 		[desktop, setWebAutoCheck],
 	);
 
-	return { state, check, download, install, setAutoUpdate };
+	return { state, loading, loadError, check, download, install, setAutoUpdate };
 }

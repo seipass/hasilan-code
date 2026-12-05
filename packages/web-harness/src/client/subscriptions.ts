@@ -10,17 +10,31 @@ import {
 import { ApiError, api, errorMessage, websocketUrl } from "./api.ts";
 import { nextClientId } from "./ids.ts";
 
-interface Envelope<T> {
-	type: "snapshot" | "event" | "error";
-	subscriptionId: string;
-	channel: "workspace" | "session";
-	id: string;
-	epoch: string;
-	seq: number;
-	data?: T;
-	event?: { type: string; data?: T; patch?: HistoryPatch<T & HistorySource>; workspaceId?: string; paths?: string[] };
-	error?: string;
-}
+type Envelope<T> =
+	| {
+			type: "error";
+			subscriptionId?: string;
+			channel?: "workspace" | "session";
+			id?: string;
+			error?: string;
+			message?: string;
+	  }
+	| {
+			type: "snapshot" | "event";
+			subscriptionId: string;
+			channel: "workspace" | "session";
+			id: string;
+			epoch: string;
+			seq: number;
+			data?: T;
+			event?: {
+				type: string;
+				data?: T;
+				patch?: HistoryPatch<T & HistorySource>;
+				workspaceId?: string;
+				paths?: string[];
+			};
+	  };
 
 export function useChannel<T>(
 	channel: "workspace" | "session",
@@ -98,6 +112,25 @@ export function useChannel<T>(
 		let disposed = false;
 		let socket: WebSocket | undefined;
 		let timer: number | undefined;
+		let snapshotTimer: number | undefined;
+		let pending = false;
+		const finishWaiting = () => {
+			pending = false;
+			window.clearTimeout(snapshotTimer);
+		};
+		const fail = (message: string) => {
+			finishWaiting();
+			setConnection("disconnected");
+			setError(message);
+		};
+		const waitForSnapshot = () => {
+			if (pending) return;
+			pending = true;
+			setConnection("connecting");
+			snapshotTimer = window.setTimeout(() => {
+				fail("購読データを受信できませんでした。接続を確認してページを再読み込みしてください。");
+			}, 15000);
+		};
 		let delay = 500;
 		let subscriptionId = "";
 		let epoch: string | undefined;
@@ -113,6 +146,7 @@ export function useChannel<T>(
 			subscriptionId = nextClientId();
 			epoch = undefined;
 			seq = -1;
+			waitForSnapshot();
 			socket.send(JSON.stringify({ type: "subscribe", subscriptionId, channel, id }));
 		};
 		resubscribe.current = subscribe;
@@ -122,7 +156,7 @@ export function useChannel<T>(
 		};
 		const connect = () => {
 			if (disposed) return;
-			setConnection("connecting");
+			waitForSnapshot();
 			socket = new WebSocket(websocketUrl("/api/events"));
 			socket.onopen = () => {
 				delay = 500;
@@ -136,39 +170,36 @@ export function useChannel<T>(
 				} catch {
 					return;
 				}
-				if (envelope.subscriptionId !== subscriptionId || envelope.channel !== channel || envelope.id !== id)
-					return;
 				if (envelope.type === "error") {
-					setError(envelope.error ?? "購読に失敗しました");
+					if (envelope.subscriptionId && envelope.subscriptionId !== subscriptionId) return;
+					if (envelope.channel && envelope.channel !== channel) return;
+					if (envelope.id && envelope.id !== id) return;
+					if (!envelope.subscriptionId && !(envelope.channel && envelope.id) && !pending) return;
+					fail(envelope.message ?? envelope.error ?? "購読に失敗しました");
 					return;
 				}
+				if (envelope.subscriptionId !== subscriptionId || envelope.channel !== channel || envelope.id !== id)
+					return;
 				if (envelope.type === "snapshot") {
-					if (epoch !== undefined) return;
+					if (epoch !== undefined || envelope.data === undefined) return;
+					finishWaiting();
 					epoch = envelope.epoch;
 					seq = envelope.seq;
-					if (envelope.data !== undefined) {
-						const previous = current.current;
-						update(
-							channel === "session" &&
-								previous?.id === id &&
-								isHistorySource(previous.value) &&
-								isHistorySource(envelope.data)
-								? reconcileHistory(previous.value, envelope.data)
-								: envelope.data,
-						);
-					}
+					const previous = current.current;
+					update(
+						channel === "session" &&
+							previous?.id === id &&
+							isHistorySource(previous.value) &&
+							isHistorySource(envelope.data)
+							? reconcileHistory(previous.value, envelope.data)
+							: envelope.data,
+					);
 					setConnection("connected");
 					setError(undefined);
 					return;
 				}
-				if (envelope.type !== "event" || envelope.seq <= seq) return;
-				if (epoch !== envelope.epoch) {
-					setConnection("connecting");
-					subscribe();
-					return;
-				}
-				if (envelope.seq !== seq + 1) {
-					setConnection("connecting");
+				if (envelope.type !== "event" || epoch === undefined || envelope.seq <= seq) return;
+				if (epoch !== envelope.epoch || envelope.seq !== seq + 1) {
 					subscribe();
 					return;
 				}
@@ -190,9 +221,14 @@ export function useChannel<T>(
 					update(applyHistoryPatch(current.current.value, envelope.event.patch));
 				if (envelope.event?.type === "files_changed") filesCallback.current?.(envelope.event.paths ?? []);
 			};
-			socket.onerror = () => setError("接続できません。認証・サーバーの起動状態を確認してください。");
+			socket.onerror = () => {
+				if (!disposed) fail("接続できません。認証・サーバーの起動状態を確認してください。");
+			};
 			socket.onclose = () => {
 				if (disposed) return;
+				if (pending)
+					setError((previous) => previous ?? "購読が完了する前に接続が閉じられました。再接続しています。");
+				finishWaiting();
 				generation.current++;
 				historyRequest.current?.abort();
 				historyRequest.current = undefined;
@@ -205,6 +241,7 @@ export function useChannel<T>(
 		connect();
 		return () => {
 			disposed = true;
+			finishWaiting();
 			generation.current++;
 			historyRequest.current?.abort();
 			historyRequest.current = undefined;

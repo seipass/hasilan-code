@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from "react";
 import { Icon, type IconName } from "./Icon.tsx";
 import { MotionItems, Presence, useLayoutMotion } from "./Motion.tsx";
+import { usePickerPlacement } from "./picker-placement.ts";
 import "./CommandPicker.css";
 
 function commandIcon(command: string): IconName {
@@ -34,32 +35,7 @@ export function CommandPicker({ id, commands, activeIndex, onActive, onChoose, b
 }) {
 	const panel = useRef<HTMLDivElement>(null);
 	useLayoutMotion(panel, commands, true, true);
-	useLayoutEffect(() => {
-		const element = panel.current;
-		const anchor = element?.closest<HTMLElement>(".command-picker-anchor");
-		if (!element || !anchor) return;
-		const updateAvailableHeight = () => {
-			const bounds = anchor.getBoundingClientRect();
-			const viewport = window.visualViewport;
-			const top = viewport?.offsetTop ?? 0;
-			const bottom = top + (viewport?.height ?? window.innerHeight);
-			element.style.setProperty("--command-picker-available-height", `${Math.max(0, (below ? bottom - bounds.bottom : bounds.top - top) - 16)}px`);
-		};
-		updateAvailableHeight();
-		const observer = new ResizeObserver(updateAvailableHeight);
-		observer.observe(anchor);
-		window.addEventListener("resize", updateAvailableHeight);
-		window.visualViewport?.addEventListener("resize", updateAvailableHeight);
-		window.visualViewport?.addEventListener("scroll", updateAvailableHeight);
-		document.addEventListener("scroll", updateAvailableHeight, true);
-		return () => {
-			observer.disconnect();
-			window.removeEventListener("resize", updateAvailableHeight);
-			window.visualViewport?.removeEventListener("resize", updateAvailableHeight);
-			window.visualViewport?.removeEventListener("scroll", updateAvailableHeight);
-			document.removeEventListener("scroll", updateAvailableHeight, true);
-		};
-	}, [below]);
+	const placement = usePickerPlacement(panel, below, 342);
 	useLayoutEffect(() => {
 		const list = panel.current?.querySelector<HTMLElement>(".command-picker-options");
 		const active = list?.querySelector<HTMLElement>('[aria-selected="true"]');
@@ -73,7 +49,7 @@ export function CommandPicker({ id, commands, activeIndex, onActive, onChoose, b
 	const sectionTitle = label === "スラッシュコマンド" ? "コマンド" : label;
 	const isWide = commands.some((entry) => Boolean(entry.label));
 
-	return <div ref={panel} className={`command-picker${below ? " is-below" : ""}`} data-wide={isWide ? "true" : undefined}>
+	return <div ref={panel} className={`command-picker${placement.below ? " is-below" : ""}`} style={{ maxHeight: placement.maxHeight }} data-wide={isWide ? "true" : undefined}>
 		<div id={id} role="listbox" aria-label={label} aria-busy={disabled} className="command-picker-options">
 			{commands.length > 0 && <div className="command-picker-section-title" aria-hidden="true">{sectionTitle}</div>}
 			<MotionItems items={commands} itemKey={(entry) => entry.command}>{(entry) => {

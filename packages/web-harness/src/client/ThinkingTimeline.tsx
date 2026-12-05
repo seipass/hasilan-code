@@ -89,10 +89,12 @@ export function ThinkingTimeline({
 	block,
 	onFile,
 	rawChildren,
+	findQuery,
 }: {
 	block: TurnActivity;
 	onFile: (path: string, line?: number) => void;
 	rawChildren?: ReactNode;
+	findQuery?: string;
 }) {
 	const graph = useMemo(() => buildThinkingGraph(block), [block]);
 	const listRef = useRef<HTMLDivElement>(null);
@@ -101,6 +103,8 @@ export function ThinkingTimeline({
 	const [expandedCitations, setExpandedCitations] = useState<Record<string, boolean>>({});
 	const [expandedThoughts, setExpandedThoughts] = useState<Record<string, boolean>>({});
 	const [showRaw, setShowRaw] = useState(false);
+	const query = findQuery?.trim().toLocaleLowerCase();
+	const displayRaw = showRaw || Boolean(query);
 
 	useLayoutEffect(() => {
 		const container = listRef.current;
@@ -200,7 +204,8 @@ export function ThinkingTimeline({
 					const allCitations = expandedCitations[node.id] === true;
 					const visibleCitations = allCitations ? citations : citations.slice(0, MAX_VISIBLE_CITATIONS);
 					const hiddenCount = citations.length - visibleCitations.length;
-					const thoughtOpen = expandedThoughts[node.id] === true;
+					const matchesHiddenThought = query && node.thinkingText?.toLocaleLowerCase().includes(query) && !node.label.toLocaleLowerCase().includes(query);
+					const thoughtOpen = expandedThoughts[node.id] === true || Boolean(matchesHiddenThought);
 					const hasExpandableThought = !!node.thinkingText && node.thinkingText.length > 96;
 					return (
 						<div
@@ -256,12 +261,13 @@ export function ThinkingTimeline({
 					<button
 						type="button"
 						className="tt-raw-toggle"
-						aria-expanded={showRaw}
+						aria-expanded={displayRaw}
+						disabled={Boolean(query)}
 						onClick={() => setShowRaw((value) => !value)}
 					>
-						{showRaw ? "ツール詳細を折りたたむ" : "ツール詳細を表示"}
+						{displayRaw ? "ツール詳細を折りたたむ" : "ツール詳細を表示"}
 					</button>
-					{showRaw && <div className="turn-activity-items">{rawChildren}</div>}
+					{displayRaw && <div className="turn-activity-items">{rawChildren}</div>}
 				</div>
 			)}
 		</div>

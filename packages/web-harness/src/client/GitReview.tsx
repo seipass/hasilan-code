@@ -27,13 +27,40 @@ function diffLines(patch: string): Line[] {
 	});
 }
 
-function gitFiles(patches: string[]) {
+function unquoteGitPath(path: string): string {
+	if (!path.startsWith('"') || !path.endsWith('"')) return path;
+	const bytes: number[] = [];
+	const encoder = new TextEncoder();
+	const escapes: Record<string, string> = { a: "\x07", b: "\b", t: "\t", n: "\n", v: "\v", f: "\f", r: "\r", '"': '"', "\\": "\\" };
+	for (const token of path.slice(1, -1).match(/\\(?:[0-7]{3}|.)|[^\\]+/g) ?? []) {
+		if (/^\\[0-7]{3}$/.test(token)) bytes.push(Number.parseInt(token.slice(1), 8));
+		else bytes.push(...encoder.encode(token.startsWith("\\") ? escapes[token[1]] ?? token : token));
+	}
+	return new TextDecoder().decode(Uint8Array.from(bytes));
+}
+
+export function gitFiles(patches: string[]) {
 	return patches.flatMap((patch) => patch.split(/(?=^diff --git )/m).filter((chunk) => chunk.startsWith("diff --git ")).map((chunk) => {
 		const metadata = chunk.split(/^@@ /m, 1)[0];
 		const header = /^\+\+\+ (.+)$/m.exec(metadata)?.[1];
 		const original = /^--- (.+)$/m.exec(metadata)?.[1];
-		const raw = header && header !== "/dev/null" ? header : original;
-		return { path: raw?.replace(/\t$/, "").replace(/^([ab])\//, "") ?? /^rename to (.+)$/m.exec(metadata)?.[1] ?? chunk.split("\n", 1)[0].slice(11), patches: [chunk.replace(/\n$/, "")] };
+		const source = original?.replace(/\t$/, "");
+		const destination = header?.replace(/\t$/, "");
+		const deleted = destination === "/dev/null" || /^deleted file mode /m.test(metadata);
+		const extendedPath = /^(?:rename|copy) to (.+)$/m.exec(metadata)?.[1];
+		const gitHeader = chunk.split("\n", 1)[0].slice("diff --git ".length);
+		// Unquoted paths can contain spaces, including " b/". Prefer matching source and
+		// destination paths before falling back to a split for headers with distinct paths.
+		const samePath = /^a\/(.+) b\/\1$/.exec(gitHeader)?.[1];
+		const pair = /^("(?:\\.|[^"\\])*"|a\/.*?) ("(?:\\.|[^"\\])*"|b\/.*)$/.exec(gitHeader);
+		const fileHeader = deleted ? source : destination;
+		const side = deleted ? pair?.[1] : pair?.[2];
+		const path = !deleted && extendedPath
+			? unquoteGitPath(extendedPath)
+			: fileHeader
+				? unquoteGitPath(fileHeader).replace(/^[ab]\//, "")
+				: samePath ?? unquoteGitPath(side ?? "").replace(/^[ab]\//, "");
+		return { path, patches: [chunk.replace(/\n$/, "")] };
 	}));
 }
 

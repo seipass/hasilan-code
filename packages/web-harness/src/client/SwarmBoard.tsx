@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type {
 	Swarm,
 	SwarmBoardNote,
@@ -725,47 +725,54 @@ export function SwarmBoard({
 	);
 }
 
-export function AgentWorktreeInspector({
-	sessionId,
-	worktree,
-	busy,
-}: {
+interface AgentWorktreeInspectorProps {
 	sessionId: string;
 	worktree: "active" | "adopted" | "discarded";
 	busy: boolean;
-}) {
+}
+
+export function AgentWorktreeInspector(props: AgentWorktreeInspectorProps) {
+	return <WorktreeDiff key={`${props.sessionId}:${props.worktree}`} {...props} />;
+}
+
+function WorktreeDiff({ sessionId, worktree, busy }: AgentWorktreeInspectorProps) {
 	const [open, setOpen] = useState(false);
 	const [loading, setLoading] = useState(false);
 	const [diffResult, setDiffResult] = useState<{ diff: string; changed: boolean; truncated: boolean }>();
 	const [error, setError] = useState<string>();
+	const request = useRef<AbortController | undefined>(undefined);
 
 	const loadDiff = useCallback(async () => {
 		if (busy) return;
+		request.current?.abort();
+		const controller = new AbortController();
+		request.current = controller;
 		setLoading(true);
 		setError(undefined);
 		try {
 			const data = await api<{ status: string; diff: string; truncated: boolean; changed: boolean }>(
 				`/api/work/${encodeURIComponent(sessionId)}/diff`,
+				{ signal: controller.signal },
 			);
+			if (controller.signal.aborted) return;
 			setDiffResult({ diff: data.diff, changed: data.changed, truncated: data.truncated });
 		} catch (reason) {
-			setError(errorMessage(reason));
+			if (!controller.signal.aborted) setError(errorMessage(reason));
 		} finally {
-			setLoading(false);
+			if (request.current === controller) {
+				request.current = undefined;
+				setLoading(false);
+			}
 		}
 	}, [sessionId, busy]);
 
-	useEffect(() => {
-		setDiffResult(undefined);
-		setError(undefined);
-		setOpen(false);
-	}, [sessionId, worktree]);
+	useEffect(() => () => request.current?.abort(), []);
 
 	useEffect(() => {
-		if (open && !busy && !diffResult && !loading) {
+		if (open && !busy && !diffResult && !loading && !error) {
 			void loadDiff();
 		}
-	}, [open, busy, diffResult, loading, loadDiff]);
+	}, [open, busy, diffResult, loading, error, loadDiff]);
 
 	const tone = worktree === "adopted" ? "is-ok" : worktree === "discarded" ? "is-warn" : "is-active";
 
@@ -785,7 +792,7 @@ export function AgentWorktreeInspector({
 							void loadDiff();
 						}}
 					>
-						{loading ? "読み込み中…" : "更新"}
+						{loading ? "読み込み中…" : error ? "再試行" : "更新"}
 					</button>
 				)}
 			</div>

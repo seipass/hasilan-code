@@ -347,7 +347,7 @@ it("opens built-in and external panels from the sidebar and preserves composer n
 				expect(scriptRequests).toEqual([]);
 				await notesButton.click();
 				await page.getByRole("region", { name: "Notes" }).getByRole("button", { name: "Insert workspace" }).click();
-				await expect.poll(() => input.inputValue()).toBe("from Notes");
+				await expect.poll(() => input.inputValue()).toBe("保存する下書き\n\nfrom Notes");
 				expect(scriptRequests).toHaveLength(1);
 			}
 			await input.fill("/canvas");

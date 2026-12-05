@@ -333,12 +333,59 @@ html body .app-shell > .topbar .detail-toggle[aria-expanded="true"] {
 	.app-shell > .topbar {
 		display: flex;
 		justify-content: space-between;
+		height: calc(44px + env(safe-area-inset-top, 0px));
+		min-height: calc(44px + env(safe-area-inset-top, 0px));
+		padding-top: env(safe-area-inset-top, 0px);
+	}
+	html body .app-shell > .topbar :is(.sidebar-toggle, .detail-toggle) {
+		width: 34px;
+		min-width: 34px;
+		height: 34px;
+		min-height: 34px;
 	}
 	.topbar-center {
 		flex: 1 1 auto;
 		max-width: none;
 		justify-content: flex-start;
+		min-width: 0;
 	}
+	.topbar .topbar-update-pill span {
+		display: none;
+	}
+	.topbar .topbar-update-pill {
+		padding: 0 6px;
+	}
+}
+@media (max-width: 900px) and (min-width: 641px) {
+	.app-shell > .topbar {
+		height: calc(42px + env(safe-area-inset-top, 0px));
+		min-height: calc(42px + env(safe-area-inset-top, 0px));
+		padding-top: env(safe-area-inset-top, 0px);
+	}
+}
+@media (hover: hover) and (pointer: fine) {
+	:where(
+		.topbar .topbar-update-pill,
+		.sidebar .new-conversation,
+		.layout-switcher-overlay__tile,
+		.settings-content button[type="submit"],
+		.settings-content .update-primary-button,
+		.ap-approve-button,
+		.pr-cta-btn.is-primary,
+		.pr-dock-action-btn.is-primary,
+		.sp-btn.is-primary,
+		.session-import-actions .session-import-primary
+	):active:not(:disabled) {
+		transform: scale(0.97);
+	}
+}
+.chat-pane,
+.conversation,
+.sidebar .history-navigation,
+.files-tree,
+.right-panel-body {
+	scrollbar-width: thin;
+	scrollbar-color: var(--scroll-thumb) transparent;
 }
 
 /* Keep the input distinct from the conversation without obscuring custom backgrounds. */
@@ -379,7 +426,8 @@ html body .composer:focus-within {
 	border-color: var(--stroke-primary);
 }
 html body .composer:has(textarea:focus-visible) {
-	box-shadow: none;
+	border-color: var(--primary);
+	box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-ring) 42%, transparent);
 }
 html body .chat-pane .message-content pre,
 html body .files-markdown pre {
@@ -709,7 +757,7 @@ html body :is(.session-import-dialog.session-import-dialog, .work-overview, .git
 	box-shadow: var(--cursor-box-shadow-lg);
 }
 html body :is(.session-import-dialog, .work-overview, .git-review, .session-action-dialog, .quick-open)::backdrop {
-	background: rgba(0, 0, 0, 0.56);
+	background: var(--dialog-scrim);
 	backdrop-filter: none;
 }
 

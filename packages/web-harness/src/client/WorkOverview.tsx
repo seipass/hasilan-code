@@ -141,6 +141,7 @@ export function WorkOverview({
 			ref={dialog}
 			aria-labelledby={title}
 			onClose={onClose}
+			onCancel={(event) => { event.preventDefault(); onClose(); }}
 			onClick={(event) => {
 				if (event.target === event.currentTarget) dialog.current?.close();
 			}}

@@ -49,8 +49,9 @@ export function DetailPane({ workspaceId, target, browserTarget, browserModel, r
 	const [transformRequest, setTransformRequest] = useState<{ id: string; path: string; operation: "translate" | "summarize"; requestId: string }>();
 	const [listFailed, setListFailed] = useState(false);
 	const [listAttempt, setListAttempt] = useState(0);
-	const [restored, setRestored] = useState(false);
-	const didRestore = useRef(false);
+	const [loadedLayoutKey, setLoadedLayoutKey] = useState<string>();
+	const restored = loadedLayoutKey === layoutKey;
+	const restoredTerminalsKey = useRef<string | undefined>(undefined);
 	const savedLayout = usePreferenceString(layoutKey);
 	const [creating, setCreating] = useState<string[]>([]);
 	const [closing, setClosing] = useState<string[]>([]);
@@ -110,26 +111,26 @@ export function DetailPane({ workspaceId, target, browserTarget, browserModel, r
 		void entries.then((items) => {
 			if (controller.signal.aborted) return;
 			const available = items.filter((item) => !dismissed.current.has(item.terminalId));
-			if (!didRestore.current) {
+			if (restoredTerminalsKey.current !== layoutKey) {
 				const saved = restoreDetailTabs(preferences.getItem(layoutKey), available, filesEnabled);
 				terminalNumber.current = Math.max(0, ...saved.tabs.map((tab) => tab.kind === "terminal" ? tab.number : 0));
 				dispatch({ type: "restoreLayout", layout: saved });
-				setRestored(true);
-				didRestore.current = true;
+				restoredTerminalsKey.current = layoutKey;
+				setLoadedLayoutKey(layoutKey);
 			} else dispatch({ type: "restoreTerminals", tabs: available.map((summary) => ({ id: `terminal-${summary.terminalId}`, pane: 0, kind: "terminal", summary, number: ++terminalNumber.current })) });
 			setListFailed(false);
 		}).catch((reason: unknown) => { if (!controller.signal.aborted) {
 			setError(errorMessage(reason)); setListFailed(true);
-			if (!didRestore.current) {
+			if (restoredTerminalsKey.current !== layoutKey) {
 				dispatch({ type: "restoreLayout", layout: restoreDetailTabs(preferences.getItem(layoutKey), [], filesEnabled) });
-				didRestore.current = true; setRestored(true);
+				setLoadedLayoutKey(layoutKey);
 			}
 		} });
 		return () => controller.abort();
 	}, [workspaceId, listAttempt, layoutKey, filesEnabled, terminalEnabled]);
 	useEffect(() => { if (restored && !listFailed) preferences.setItem(layoutKey, saveDetailTabs(layout)); }, [layoutKey, layout, restored, listFailed]);
 	useEffect(() => {
-		if (!restored || savedLayout === null || savedLayout === saveDetailTabs(layoutRef.current)) return;
+		if (!restored || listFailed || savedLayout === null || savedLayout === saveDetailTabs(layoutRef.current)) return;
 		const controller = new AbortController();
 		const entries = terminalEnabled
 			? api<TerminalSummary[]>(`/api/terminals?workspaceId=${encodeURIComponent(workspaceId)}`, { signal: controller.signal })
@@ -141,7 +142,7 @@ export function DetailPane({ workspaceId, target, browserTarget, browserModel, r
 			dispatch({ type: "restoreLayout", layout: restored });
 		}).catch((reason: unknown) => { if (!controller.signal.aborted) setError(errorMessage(reason)); });
 		return () => controller.abort();
-	}, [workspaceId, savedLayout, restored, filesEnabled, terminalEnabled]);
+	}, [workspaceId, savedLayout, restored, listFailed, filesEnabled, terminalEnabled]);
 	useEffect(() => {
 		if (!filesEnabled || !restored || !target || target.requestId === handledRequest.current) return;
 		handledRequest.current = target.requestId;

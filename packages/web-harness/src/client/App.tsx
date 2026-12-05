@@ -114,6 +114,10 @@ export function App() {
 	function setDraftThinking(thinkingLevel: ThinkingLevel | undefined) { setDraftSelection((previous) => ({ ...previous, thinkingLevel })); }
 	const updater = useUpdateState();
 	const [settingsOpen, setSettingsOpen] = useState(false);
+	const navRevision = useRef(0);
+	useEffect(() => {
+		if (settingsOpen) window.dispatchEvent(new Event("hasilan:close-popovers"));
+	}, [settingsOpen]);
 	const [settingsTab, setSettingsTab] = useState<SettingsTab>("providers");
 	const openSettings = useCallback((initialTab: SettingsTab = "providers") => {
 		setSettingsTab(initialTab);
@@ -335,6 +339,7 @@ export function App() {
 	useEffect(() => {
 		// Browser back/forward restores the conversation named by the URL instead of leaving the app.
 		const restore = () => {
+			navRevision.current++;
 			const id = sessionFromLocation();
 			if (!id) { draftSession.current = undefined; setSessionId(undefined); return; }
 			// An overlay guard pops an entry with the same URL; keep canvas and scroll state.
@@ -351,18 +356,18 @@ export function App() {
 	}, [initialSessions, projections]);
 	useEffect(() => {
 		const keydown = (event: KeyboardEvent) => {
+			if (settingsOpen || workOpen || importOpen || layoutSwitcherOpen) return;
 			if (matchesAppKeybinding(event, "layout.switcher")) { event.preventDefault(); setLayoutSwitcherOpen((value) => !value); return; }
 			if (searchEnabled && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") { event.preventDefault(); setSidebarOpen(true); requestAnimationFrame(() => searchInput.current?.focus()); }
 			if (filesEnabled && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "p") { event.preventDefault(); setRightTab("tabs"); setRightOpen(true); window.dispatchEvent(new Event("hasilan:quick-open")); }
 			if (event.key !== "Escape") return;
-			if (layoutSwitcherOpen) setLayoutSwitcherOpen(false);
-			else if (modelOpen) setModelOpen(false);
+			if (modelOpen) setModelOpen(false);
 			// Overlays cover the page below 900px, so Escape is the only pointer-free way out.
 			else if (rightOpen && window.innerWidth < 900) setRightOpen(false);
 			else if (sidebarOpen && window.innerWidth < 900) setSidebarOpen(false);
 		};
 		window.addEventListener("keydown", keydown); return () => window.removeEventListener("keydown", keydown);
-	}, [layoutSwitcherOpen, modelOpen, rightOpen, sidebarOpen, searchEnabled, filesEnabled]);
+	}, [settingsOpen, workOpen, importOpen, layoutSwitcherOpen, modelOpen, rightOpen, sidebarOpen, searchEnabled, filesEnabled]);
 	// Android's back button must close one overlay instead of leaving the app. While any
 	// overlay is open we hold one extra history entry with the same URL; popping it closes
 	// the top overlay (settings, a dialog, the model sheet, then the panel and the drawer).
@@ -419,10 +424,10 @@ export function App() {
 		}
 	}, [overlayCount]);
 	function selectSession(id: string, knownWorkspaceId?: string) {
-		if (commandPending.current) return;
 		const targetWorkspaceId = knownWorkspaceId ?? summaries.find((entry) => entry.sessionId === id)?.workspaceId;
 		const changingWorkspace = targetWorkspaceId && targetWorkspaceId !== workspaceId;
 		if (changingWorkspace && dirtyPanels.length > 0 && !window.confirm("プラグイン画面の未保存の変更を破棄して移動しますか？")) return;
+		navRevision.current++;
 		setDraftInsertion(undefined);
 		if (changingWorkspace) { setDirtyPanels([]); setOpenedPanels([]); }
 		draftSession.current = undefined;
@@ -434,16 +439,16 @@ export function App() {
 		return true;
 	}
 	function selectWorkspace(id: string) {
-		if (commandPending.current) return;
 		if (id !== workspaceId && dirtyPanels.length > 0 && !window.confirm("プラグイン画面の未保存の変更を破棄して移動しますか？")) return;
 		setDraftInsertion(undefined);
 		setExpandedWorkspaces((previous) => ({ ...previous, [id]: true }));
 		if (id === workspaceId) return;
+		navRevision.current++;
 		setWorkspaceId(id); setSessionId(undefined); draftSession.current = undefined; setFileTarget(undefined); setModelOpen(false); setError(undefined); setDirtyPanels([]); setOpenedPanels([]); setMode("chat");
 	}
 	function newConversation(targetWorkspaceId = workspaceId) {
-		if (commandPending.current) return;
 		if (targetWorkspaceId !== workspaceId && dirtyPanels.length > 0 && !window.confirm("プラグイン画面の未保存の変更を破棄して移動しますか？")) return;
+		navRevision.current++;
 		if (targetWorkspaceId !== workspaceId) { setDirtyPanels([]); setOpenedPanels([]); }
 		setWorkspaceId(targetWorkspaceId);
 		setExpandedWorkspaces((previous) => Object.fromEntries(workspaces.map((entry) => [entry.workspaceId, previous[entry.workspaceId] ?? entry.workspaceId === workspaceId])));
@@ -497,16 +502,17 @@ export function App() {
 			setHistoryQuery("");
 		} catch (reason) { setError(errorMessage(reason)); } finally { setAddingWorkspace(false); }
 	}
-	async function inputSession(): Promise<string> {
+	async function inputSession(revision = navRevision.current): Promise<string> {
 		if (!workspaceId) throw new Error("作業フォルダーを準備できません。フォルダーを選択してください。");
 		if (modelNeedsAuthentication) { setSettingsOpen(true); throw new Error("プロバイダーの認証を設定してください。"); }
 		if (!model) { setModelOpen(true); throw new Error("送信するモデルを選択してください。"); }
 		let target = sessionId ?? draftSession.current;
-		if (!target) { const created = await command<SessionSummary>("/api/sessions", { workspaceId, model: { provider: model.provider, id: model.id }, ...(draftThinking ? { thinkingLevel: draftThinking } : {}) }); target = created.sessionId; draftSession.current = target; }
+		if (!target) { const created = await command<SessionSummary>("/api/sessions", { workspaceId, model: { provider: model.provider, id: model.id }, ...(draftThinking ? { thinkingLevel: draftThinking } : {}) }); target = created.sessionId; if (navRevision.current === revision) draftSession.current = target; }
 		return target;
 	}
 	async function send(text: string, executionMode: "prompt" | "steer" | "followUp", attachments: AttachmentUpload[], destination?: ComposerDestination): Promise<ComposerSendResult> {
 		if (commandPending.current) throw new Error("送信処理中です。完了してから送信してください。");
+		const revision = navRevision.current;
 		commandPending.current = true;
 		try {
 			const parsed = parseComposerCommand(text);
@@ -544,6 +550,7 @@ export function App() {
 					},
 				});
 				if (routed.kind === "candidates") return { destinationCandidates: routed.candidates };
+				if (navRevision.current !== revision) return { disposition: routed.disposition };
 				if (routed.workspace.workspaceId !== workspaceId) { setDirtyPanels([]); setOpenedPanels([]); }
 				draftSession.current = undefined;
 				setWorkspaceId(routed.workspace.workspaceId); setSessionId(routed.sessionId);
@@ -552,14 +559,14 @@ export function App() {
 				if (window.innerWidth < 900) setSidebarOpen(false);
 				result = { disposition: routed.disposition };
 			} else if (parsed.kind === "hyakki") {
-				await startSwarm(parsed.objective);
+				await startSwarm(parsed.objective, revision);
 				result = { notice: "スウォームを開始しました。追加指示はこの入力欄から送れます。" };
 			} else if (parsed.kind === "hyakki-continue") {
 				const manager = team?.agents.find((agent) => agent.agentId === workspaceTeam?.rootAgentId);
 				const target = manager?.sessionId ?? sessionId;
 				if (!target) throw new Error("再開するスウォームがありません。");
 				await continueSwarm(target);
-				setSessionId(target); setMode("chat"); setRightTab("team"); setRightOpen(true);
+				if (navRevision.current === revision) { setSessionId(target); setMode("chat"); setRightTab("team"); setRightOpen(true); }
 				result = { notice: "スウォームを再開しました。" };
 			} else if (parsed.kind === "hyakki-pause") {
 				const manager = team?.agents.find((agent) => agent.agentId === workspaceTeam?.rootAgentId);
@@ -580,24 +587,24 @@ export function App() {
 				const goal = await goalAction(parsed.action);
 				result = { notice: goal ? `Goal: ${goal.objective}` : "Goal は設定されていません。" };
 			} else if (parsed.kind === "plan") {
-				const target = await inputSession();
+				const target = await inputSession(revision);
 				const planPrompt = `${parsed.task}\n\nまず関連ファイルを調査し、変更を加える前に action_plan ツールの propose で編集・承認可能なステップ一覧を提示してください。承認後は各ステップの前後で action_plan の start_step / complete_step を呼び出して進捗を記録してください。`;
 				result = await command<{ runId: string; disposition: "queued" | "started" }>(`/api/sessions/${encodeURIComponent(target)}/prompt`, { text: planPrompt, mode: executionMode });
-				setSessionId(target);
+				if (navRevision.current === revision) setSessionId(target);
 			} else if (parsed.kind === "split") {
-				const target = await inputSession();
+				const target = await inputSession(revision);
 				const created = await command<{ session: SessionDetail }>(`/api/sessions/${encodeURIComponent(target)}/split`, { text: parsed.task });
-				setSessionId(created.session.sessionId);
+				if (navRevision.current === revision) setSessionId(created.session.sessionId);
 				result = { notice: "新しいワークツリーセッションを開始しました。" };
 			} else if (parsed.kind === "pr") {
-				const target = await inputSession();
+				const target = await inputSession(revision);
 				await command(`/api/sessions/${encodeURIComponent(target)}/pr`, parsed.title ? { title: parsed.title } : {});
-				setSessionId(target);
+				if (navRevision.current === revision) setSessionId(target);
 				result = { notice: "PR ライフサイクルを開始しました。" };
 			} else {
-				const target = await inputSession();
+				const target = await inputSession(revision);
 				result = await command<{ runId: string; disposition: "queued" | "started" }>(`/api/sessions/${encodeURIComponent(target)}/prompt`, { text: parsed.text, mode: executionMode, ...(attachments.length ? { attachments } : {}) });
-				setSessionId(target);
+				if (navRevision.current === revision) setSessionId(target);
 			}
 			return result;
 		} finally { commandPending.current = false; }
@@ -608,7 +615,9 @@ export function App() {
 		const running = summaries.filter((entry) => entry.workspaceId === workspaceId && (entry.currentRun || entry.latestRun?.status === "running"));
 		if (!running.length) return;
 		if (!window.confirm(`実行中の会話 ${running.length}件を停止しますか？`)) return;
-		await Promise.allSettled(running.map((entry) => command(`/api/sessions/${encodeURIComponent(entry.sessionId)}/abort`, {})));
+		const results = await Promise.allSettled(running.map((entry) => command(`/api/sessions/${encodeURIComponent(entry.sessionId)}/abort`, {})));
+		const failed = running.filter((_, index) => results[index].status === "rejected");
+		if (failed.length) setError(`停止できなかった会話: ${failed.map((entry) => entry.title?.trim() || entry.sessionId).join("、")}。接続を確認して、もう一度停止してください。`);
 	}
 	/** Re-sends the newest user request as a new turn; the previous reply stays in history. */
 	async function retryLast(): Promise<void> {
@@ -621,13 +630,14 @@ export function App() {
 	async function goalAction(action: GoalAction): Promise<Goal | null> {
 		if (!profile) throw new Error("プラグインの読み込みが完了してから操作してください。");
 		if (!goalEnabled) throw new Error("Goal が無効です。");
-		const target = action.op === "create" ? await inputSession() : sessionId;
+		const revision = navRevision.current;
+		const target = action.op === "create" ? await inputSession(revision) : sessionId;
 		if (!target) {
 			if (action.op === "get") return null;
 			throw new Error("会話を選択してください。");
 		}
 		const result = await command<Goal | null>(`/api/sessions/${encodeURIComponent(target)}/goal`, action);
-		if (action.op === "create") setSessionId(target);
+		if (action.op === "create" && navRevision.current === revision) setSessionId(target);
 		return result;
 	}
 	async function pauseSwarm(targetSessionId: string): Promise<void> {
@@ -640,7 +650,7 @@ export function App() {
 		if (!swarmEnabled) throw new Error("Hyakki-Yako が無効です。");
 		await command(`/api/sessions/${encodeURIComponent(targetSessionId)}/swarm/continue`, {});
 	}
-	async function startSwarm(objective: string): Promise<void> {
+	async function startSwarm(objective: string, revision: number): Promise<void> {
 		if (!workspaceId) throw new Error("ワークスペースを選択してください。");
 		const manager = team?.agents.find((agent) => agent.agentId === workspaceTeam?.rootAgentId);
 		if (!manager && modelSetup) {
@@ -655,6 +665,7 @@ export function App() {
 				...(draftThinking ? { thinkingLevel: draftThinking } : {}),
 			} : {}),
 		});
+		if (navRevision.current !== revision) return;
 		draftSession.current = undefined;
 		setSessionId(result.sessionId);
 		setMode("chat");
@@ -662,6 +673,7 @@ export function App() {
 		setRightOpen(true);
 	}
 	function openPanel(id: string): void {
+		navRevision.current++;
 		setOpenedPanels((previous) => previous.includes(id) ? previous : [...previous, id]);
 		setMode(id);
 		setModelOpen(false);
@@ -789,7 +801,7 @@ export function App() {
 	const pageTitleText = activePanel ? activePanel.title : selectedAgent && workspaceTeam?.teamId === selectedAgent.teamId ? selectedAgent.parentAgentId ? selectedAgent.name : "マネージャー" : session?.parentSessionId ? "エージェントの会話" : session?.title?.replace(/\s+/g, " ").slice(0, 70) ?? "新しい会話";
 	const activeWorkspaceLabel = workspace ? workspaceLabel(workspace.path, workspaces.map((item) => item.path)) : undefined;
 	return <div className={`app-shell ${sidebarOpen ? "sidebar-open" : "sidebar-closed"} ${rightOpen ? "inspector-open" : ""}${showStatusBar ? " has-status-bar" : ""}`} data-home-background={homeBackgroundVisible || undefined}>
-		<header className="topbar">
+		<header className="topbar" inert={settingsOpen}>
 			<div className="topbar-leading">
 				<Tooltip label={sidebarOpen ? "履歴を閉じる" : "履歴を開く"}><button ref={sidebarOpener} className="icon-button sidebar-toggle" aria-label={sidebarOpen ? "履歴を閉じる" : "履歴を開く"} aria-controls="conversation-history" aria-expanded={sidebarOpen} onClick={() => setSidebarOpen((value) => !value)}><Icon name={sidebarOpen ? "chevronLeft" : "menu"} size="control" /></button></Tooltip>
 			</div>
@@ -833,7 +845,7 @@ export function App() {
 				<Tooltip label={rightOpen ? "詳細パネルを閉じる" : "詳細パネルを開く"}><button ref={rightPanelToggle} className="quiet-button detail-toggle" aria-label="詳細" aria-controls="detail-sidebar" aria-expanded={rightOpen} onClick={() => setRightOpen((value) => !value)}><Icon name="panel" size="control" /></button></Tooltip>
 			</div>
 		</header>
-		<div className="app-body">
+		<div className="app-body" inert={settingsOpen}>
 		{workspaces.filter((entry) => entry.workspaceId !== workspaceId && (expandedWorkspaces[entry.workspaceId] ?? false)).map((entry) => <WorkspaceFeed key={entry.workspaceId} id={entry.workspaceId} onUpdate={updateProjection} onFiles={filesChanged} />)}
 		<button className="navigation-scrim" aria-label="履歴を閉じる" title="履歴を閉じる" aria-hidden={!sidebarOpen} inert={!sidebarOpen} tabIndex={-1} onClick={() => setSidebarOpen(false)} />
 		<aside ref={sidebarRef} id="conversation-history" className="sidebar" aria-label="会話の履歴" aria-hidden={!sidebarOpen} inert={!sidebarOpen}>
@@ -841,7 +853,6 @@ export function App() {
 			{importEnabled && <Tooltip label="セッションを引き継ぐ"><button type="button" className="session-import-trigger" aria-label="セッションを引き継ぐ" disabled={!workspace} onClick={() => { if (narrowViewport) setSidebarOpen(false); setImportOpen(true); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h5a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-5M3 12h12m-4-4 4 4-4 4" /></svg></button></Tooltip>}</div>
 			{activePanels && activePanels.length > 0 && <nav className="sidebar-plugin-panels" aria-label="プラグイン">
 				{activePanels.map(({ id, title, icon, requiresWorkspace = true }) => <button type="button" key={id} aria-current={mode === id ? "page" : undefined} disabled={requiresWorkspace && !workspaceId} onClick={() => {
-					if (commandPending.current) return;
 					openPanel(id);
 					if (narrowViewport) setSidebarOpen(false);
 				}}><Icon name={icon} />{title}</button>)}
@@ -894,6 +905,7 @@ export function App() {
 		</div>
 		</div>
 		{showStatusBar && <ChatStatusBar
+			inert={settingsOpen}
 			session={session}
 			summaries={summaries}
 			workspaceId={workspaceId}

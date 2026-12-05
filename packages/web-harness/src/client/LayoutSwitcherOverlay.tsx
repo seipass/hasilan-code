@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { type KeyboardEvent as ReactKeyboardEvent, useLayoutEffect, useRef, useState } from "react";
 import "./LayoutSwitcherOverlay.css";
 
 export type WorkbenchLayoutPreset = "focus" | "standard" | "editor" | "team" | "canvas";
@@ -33,45 +33,52 @@ export function LayoutSwitcherOverlay({
 	const initialIndex = Math.max(0, options.findIndex((entry) => entry.id === current));
 	const [activeIndex, setActiveIndex] = useState(initialIndex);
 
-	useEffect(() => {
-		if (!open) return;
-		setActiveIndex(Math.max(0, options.findIndex((entry) => entry.id === current)));
-	}, [open, current]);
+	const tiles = useRef<(HTMLButtonElement | null)[]>([]);
 
-	useEffect(() => {
+	useLayoutEffect(() => {
 		if (!open) return;
-		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key === "Escape") {
-				event.preventDefault();
-				event.stopPropagation();
-				onClose();
-				return;
-			}
-			if (event.key === "ArrowRight" || event.key === "ArrowDown" || event.key === "Tab") {
-				event.preventDefault();
-				setActiveIndex((index) => (index + (event.shiftKey ? -1 : 1) + options.length) % options.length);
-				return;
-			}
-			if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
-				event.preventDefault();
-				setActiveIndex((index) => (index - 1 + options.length) % options.length);
-				return;
-			}
-			if (event.key === "Enter") {
-				event.preventDefault();
-				const chosen = options[activeIndex];
-				if (chosen) onSelect(chosen.id);
-				onClose();
-			}
+		const previous = document.activeElement;
+		return () => {
+			if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
 		};
-		window.addEventListener("keydown", onKeyDown, true);
-		return () => window.removeEventListener("keydown", onKeyDown, true);
-	}, [open, activeIndex, options, onSelect, onClose]);
+	}, [open]);
+
+	useLayoutEffect(() => {
+		if (open) tiles.current[initialIndex]?.focus();
+	}, [open, initialIndex]);
+
+	function onKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+		if (event.key === "Escape") {
+			event.preventDefault();
+			event.stopPropagation();
+			onClose();
+			return;
+		}
+
+		const focused = tiles.current.findIndex((tile) => tile === document.activeElement);
+		const index = focused < 0 ? initialIndex : focused;
+		let next: number;
+		switch (event.key) {
+			case "Home": next = 0; break;
+			case "End": next = options.length - 1; break;
+			case "ArrowLeft":
+			case "ArrowUp": next = index - 1; break;
+			case "ArrowRight":
+			case "ArrowDown": next = index + 1; break;
+			case "Tab": next = index + (event.shiftKey ? -1 : 1); break;
+			default: return; // Buttons handle Enter and Space through their native click behavior.
+		}
+		event.preventDefault();
+		event.stopPropagation();
+		const tile = tiles.current[(next + options.length) % options.length];
+		tile?.focus({ preventScroll: true });
+		tile?.scrollIntoView({ block: "nearest", inline: "nearest" });
+	}
 
 	if (!open) return null;
 
 	return (
-		<div className="layout-switcher-overlay" role="dialog" aria-modal="true" aria-label="レイアウトを切り替え">
+		<div className="layout-switcher-overlay" role="dialog" aria-modal="true" aria-label="レイアウトを切り替え" onKeyDown={onKeyDown}>
 			<div className="layout-switcher-overlay__backdrop" onClick={onClose} />
 			<div className="layout-switcher-overlay__container">
 				{options.map((option, index) => {
@@ -82,7 +89,8 @@ export function LayoutSwitcherOverlay({
 							type="button"
 							className={`layout-switcher-overlay__tile${selected ? " is-selected" : ""}`}
 							aria-pressed={option.id === current}
-							onPointerEnter={() => setActiveIndex(index)}
+							ref={(element) => { tiles.current[index] = element; }}
+							onFocus={() => setActiveIndex(index)}
 							onClick={() => {
 								onSelect(option.id);
 								onClose();

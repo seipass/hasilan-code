@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { FileIcon } from "./files/FileIcon.tsx";
 import { Icon } from "./Icon.tsx";
 import { type MentionFileEntry, splitRelativePath } from "./mention.ts";
+import { usePickerPlacement } from "./picker-placement.ts";
 import "./MentionPicker.css";
 
 export function MentionPicker({
@@ -23,6 +24,8 @@ export function MentionPicker({
 	onActive: (index: number) => void;
 	onChoose: (entry: MentionFileEntry) => void;
 }) {
+	const panel = useRef<HTMLDivElement>(null);
+	const placement = usePickerPlacement(panel, below, 280);
 	const list = useRef<HTMLDivElement>(null);
 	useEffect(() => {
 		list.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
@@ -30,7 +33,9 @@ export function MentionPicker({
 
 	return (
 		<div
-			className={`mention-picker${below ? " is-below" : ""}`}
+			ref={panel}
+			className={`mention-picker${placement.below ? " is-below" : ""}`}
+			style={{ maxHeight: placement.maxHeight, ...(placement.below ? { top: "calc(100% + 6px)", bottom: "auto" } : {}) }}
 			role="listbox"
 			id={id}
 			aria-label="ファイル・フォルダーを参照"
@@ -61,6 +66,7 @@ export function MentionPicker({
 								role="option"
 								className="mention-picker-option"
 								aria-selected={selected}
+								disabled={loading}
 								onMouseDown={(event) => event.preventDefault()}
 								onPointerMove={() => onActive(index)}
 								onClick={() => onChoose(entry)}

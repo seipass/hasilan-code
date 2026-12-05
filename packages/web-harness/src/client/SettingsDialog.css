@@ -327,8 +327,9 @@ html body .settings-dialog :where(input:not([type="checkbox"]):not([type="radio"
 	border-color: var(--border-strong);
 }
 html body .settings-dialog :where(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), textarea, select):focus-visible {
-	outline: none;
-	border-color: var(--stroke-primary);
+	outline: 2px solid var(--focus-ring);
+	outline-offset: -1px;
+	border-color: var(--primary);
 }
 html body .settings-dialog :is(input, textarea)::placeholder {
 	color: var(--input-placeholder);
@@ -369,7 +370,7 @@ html body .settings-content button:disabled {
 	cursor: not-allowed;
 }
 
-/* Primary CTAs across all Settings tabs: clean matte Inverse */
+/* Primary CTAs across all Settings tabs */
 html body .settings-content button[type="submit"],
 html body .settings-content .oauth-login-start,
 html body .settings-content .appearance-primary-btn {
@@ -377,8 +378,8 @@ html body .settings-content .appearance-primary-btn {
 	padding: 4px 12px;
 	border: 0;
 	border-radius: 6px;
-	background: var(--primary);
-	color: #ffffff;
+	background: var(--button-bg, var(--primary));
+	color: var(--on-primary, #ffffff);
 	font-weight: 500;
 	box-shadow: none;
 	font-size: 12px;
@@ -386,9 +387,9 @@ html body .settings-content .appearance-primary-btn {
 html body .settings-content button[type="submit"]:hover:not(:disabled),
 html body .settings-content .oauth-login-start:hover:not(:disabled),
 html body .settings-content .appearance-primary-btn:hover:not(:disabled) {
-	background: var(--primary-hover);
+	background: var(--button-hover-bg, var(--primary-hover));
 	border-color: transparent;
-	color: #ffffff;
+	color: var(--on-primary, #ffffff);
 }
 html body .settings-content button[type="submit"]:disabled,
 html body .settings-content .oauth-login-start:disabled,
@@ -949,7 +950,37 @@ html body .settings-content .keybinding-controls kbd {
 .update-status-card {
 	display: flex;
 	flex-direction: column;
-	gap: 12px;
+	gap: 10px;
+}
+.update-status-card .credential-status[data-status="error"] {
+	border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+	background: var(--danger-container);
+	color: var(--on-danger-container, var(--danger));
+}
+.update-status-card .credential-status[data-status="error"]::before {
+	background: var(--danger);
+}
+.update-status-card .credential-status[data-status="available"] {
+	border-color: color-mix(in srgb, var(--primary) 35%, transparent);
+	background: var(--primary-container);
+	color: var(--secondary, var(--primary));
+}
+.update-status-card .credential-status[data-status="available"]::before {
+	background: var(--primary);
+}
+.update-status-card > .error {
+	margin: 0;
+	padding: 8px 10px;
+	border: 1px solid color-mix(in srgb, var(--danger) 28%, transparent);
+	border-radius: 6px;
+	background: var(--danger-container);
+	color: var(--on-danger-container, var(--danger));
+	font-size: var(--text-xs);
+	line-height: 1.5;
+}
+.update-status-card .settings-form-footer {
+	margin-top: 2px;
+	padding-top: 10px;
 }
 .update-version-meta {
 	display: flex;

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { ComputerActivity } from "../src/client/ComputerActivity.tsx";
 import { computerAction, computerFrames, computerPointer, conversationRows } from "../src/client/computer-activity.ts";
 import { Conversation } from "../src/client/Conversation.tsx";
+import { preferences } from "../src/client/preferences.ts";
 import type { ChatMessage, ToolCall } from "../src/client/types.ts";
 
 function tool(index: number, action = "screenshot", overrides: Partial<ToolCall> = {}): ToolCall {
@@ -63,12 +64,24 @@ describe("Computer use activity", () => {
 		const rows = conversationRows([mixed], calls, "run");
 		expect(rows).toHaveLength(2);
 		expect(rows[0]).toMatchObject({ kind: "message", message: mixed, tools: calls });
-		const html = renderToStaticMarkup(<Conversation messages={[mixed]} tools={calls} activeRunId="run" onFile={() => {}} followRequest={0} />);
-		expect(html).toContain("画面を確認します。");
-		expect(html).toContain("Review the window");
-		expect(html).toContain("Read file");
-		expect(html.match(/class="computer-activity"/g)).toHaveLength(1);
-		expect(html).not.toContain('tool-heading"><strong>Computer');
+		const conversation = <Conversation messages={[mixed]} tools={calls} activeRunId="run" onFile={() => {}} followRequest={0} />;
+		try {
+			preferences.setItem("pi-web-beta-turn-activity", "false");
+			const html = renderToStaticMarkup(conversation);
+			expect(html).toContain("画面を確認します。");
+			expect(html).toContain("Review the window");
+			expect(html).toContain("Read file");
+			expect(html.match(/class="computer-activity"/g)).toHaveLength(1);
+			expect(html).not.toContain('tool-heading"><strong>Computer');
+
+			preferences.setItem("pi-web-beta-turn-activity", "true");
+			const grouped = renderToStaticMarkup(conversation);
+			expect(grouped).toContain("turn-activity");
+			expect(grouped).toContain("画面を確認します。");
+			expect(grouped.match(/class="computer-activity"/g)).toHaveLength(1);
+		} finally {
+			preferences.removeItem("pi-web-beta-turn-activity");
+		}
 	});
 
 	it("does not turn imported or injected context into live activity", () => {

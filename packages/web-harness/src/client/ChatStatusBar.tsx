@@ -105,6 +105,7 @@ function todayContributions(github?: GithubDashboard): number | undefined {
 }
 
 export function ChatStatusBar({
+	inert = false,
 	session,
 	summaries,
 	workspaceId,
@@ -116,6 +117,7 @@ export function ChatStatusBar({
 	onOpenWorkOverview,
 	onOpenSettings,
 }: {
+	inert?: boolean;
 	session?: SessionDetail;
 	summaries: readonly SessionSummary[];
 	workspaceId?: string;
@@ -138,6 +140,11 @@ export function ChatStatusBar({
 	const githubTriggerRef = useRef<HTMLButtonElement>(null);
 	const githubPopoverRef = useRef<HTMLDivElement>(null);
 	const githubPopoverId = useId();
+	useEffect(() => {
+		const close = () => setGithubOpen(false);
+		window.addEventListener("hasilan:close-popovers", close);
+		return () => window.removeEventListener("hasilan:close-popovers", close);
+	}, []);
 
 	const [accountViews, setAccountViews] = useState<ProviderAccountUsageView[]>(() => cachedAccountUsage?.views ?? []);
 	const [nowMs, setNowMs] = useState(() => Date.now());
@@ -325,7 +332,7 @@ export function ChatStatusBar({
 	const todayCount = todayContributions(github);
 
 	return (
-		<footer className="chat-status-bar" aria-label="ステータスバー">
+		<footer inert={inert} className="chat-status-bar" aria-label="ステータスバー">
 			<div className="chat-status-group is-left">
 				{branch &&
 					(canOpenReview ? (
@@ -535,7 +542,7 @@ export function ChatStatusBar({
 						aria-label="GitHub ステータス"
 						style={githubPosition}
 						hidden={!githubOpen}
-						inert={!githubOpen}
+						inert={inert || !githubOpen}
 					>
 						<header className="chat-status-popover-head">
 							{github.login && github.profileUrl ? (

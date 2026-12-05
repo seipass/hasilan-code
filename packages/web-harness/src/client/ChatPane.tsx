@@ -103,8 +103,7 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 	const [caret, setCaret] = useState(0);
 	const [mentionDismissed, setMentionDismissed] = useState(false);
 	const [mentionIndex, setMentionIndex] = useState(0);
-	const [mentionEntries, setMentionEntries] = useState<MentionFileEntry[]>([]);
-	const [mentionLoading, setMentionLoading] = useState(false);
+	const [mentionResults, setMentionResults] = useState<{ key: string; entries: MentionFileEntry[] }>();
 	const [dismissedQuestionnaireId, setDismissedQuestionnaireId] = useState<string>();
 	const [workspaceCandidates, setWorkspaceCandidates] = useState<ConversationCandidate[]>();
 	const [workspaceIndex, setWorkspaceIndex] = useState(0);
@@ -125,40 +124,40 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 	const activeWorkspace = Math.min(workspaceIndex, Math.max(0, (workspaceCandidates?.length ?? 0) - 1));
 	const activeMention = !pickerOpen && !workspacePickerOpen && workspaceId ? findActiveMention(text, caret) : undefined;
 	const mentionOpen = !!activeMention && !mentionDismissed;
+	const mentionQuery = activeMention?.query.trim() ?? "";
+	const mentionKey = mentionOpen && workspaceId ? `${workspaceId}:${mentionQuery}` : undefined;
+	const currentMentionResults = mentionKey && mentionResults?.key === mentionKey ? mentionResults : undefined;
+	const mentionEntries = currentMentionResults?.entries ?? [];
+	const mentionLoading = !!mentionKey && !currentMentionResults;
 	const activeMentionIndex = Math.min(mentionIndex, Math.max(0, mentionEntries.length - 1));
 	useEffect(() => {
-		if (!mentionOpen || !workspaceId || !activeMention) {
-			setMentionEntries([]);
-			setMentionLoading(false);
+		if (!mentionKey || !workspaceId) {
+			setMentionResults(undefined);
 			return;
 		}
 		const controller = new AbortController();
-		const query = activeMention.query.trim();
-		const endpoint = query
-			? `/api/workspaces/${encodeURIComponent(workspaceId)}/file-search?q=${encodeURIComponent(query)}`
+		setMentionResults(undefined);
+		const endpoint = mentionQuery
+			? `/api/workspaces/${encodeURIComponent(workspaceId)}/file-search?q=${encodeURIComponent(mentionQuery)}`
 			: `/api/workspaces/${encodeURIComponent(workspaceId)}/files?path=`;
 		const timer = window.setTimeout(() => {
-			setMentionLoading(true);
 			void api<MentionFileEntry[]>(endpoint, { signal: controller.signal })
 				.then((entries) => {
 					if (controller.signal.aborted) return;
-					setMentionEntries(entries.slice(0, 14));
+					setMentionResults({ key: mentionKey, entries: entries.slice(0, 14) });
 					setMentionIndex(0);
 				})
 				.catch(() => {
-					if (!controller.signal.aborted) setMentionEntries([]);
-				})
-				.finally(() => {
-					if (!controller.signal.aborted) setMentionLoading(false);
+					if (!controller.signal.aborted) setMentionResults({ key: mentionKey, entries: [] });
 				});
-		}, query ? 120 : 0);
+		}, mentionQuery ? 120 : 0);
 		return () => {
 			window.clearTimeout(timer);
 			controller.abort();
 		};
-	}, [mentionOpen, workspaceId, activeMention?.query]);
+	}, [mentionKey, workspaceId, mentionQuery]);
 	function chooseMention(entry: MentionFileEntry) {
-		if (!activeMention) return;
+		if (!mentionOpen || !activeMention || !mentionEntries.includes(entry)) return;
 		const applied = applyMention(text, activeMention, entry.path);
 		setText(applied.text);
 		setCaret(applied.caret);
@@ -387,7 +386,7 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 		}
 	}
 	useLayoutMotion(pendingList, pendingInputs, true, true);
-	return <section ref={pane} className={`chat-pane ${surface ? "has-surface" : empty ? "is-empty" : "has-messages"}${dashboardVisible ? " has-home-dashboard" : ""}`} aria-label="会話" style={{ "--chat-content-width": `${shownWidth}px` } as CSSProperties}>
+	return <section ref={pane} className={`chat-pane ${surface ? "has-surface" : empty ? "is-empty" : "has-messages"}${dashboardVisible ? " has-home-dashboard" : ""}`} aria-label="会話" data-picker-open={canRouteWorkspace && (pickerOpen || mentionOpen || workspacePickerOpen) ? true : undefined} style={{ "--chat-content-width": `${shownWidth}px` } as CSSProperties}>
 {!surface && !empty && <div className="chat-width-handle" role="separator" tabIndex={0} aria-label="チャットの幅" aria-orientation="vertical" aria-valuemin={CHAT_MIN_WIDTH} aria-valuemax={clampWidth(CHAT_MAX_WIDTH)} aria-valuenow={shownWidth} title="ドラッグしてチャットの幅を変更" onPointerDown={(event) => {
 			if (event.button !== 0) return;
 			event.preventDefault();
@@ -521,8 +520,8 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 				if (!event.dataTransfer.types.includes("Files")) return;
 				event.preventDefault(); setDragging(false); void attach(Array.from(event.dataTransfer.files));
 			}}>
-				<Presence show={pickerOpen}><div className="motion-contents"><CommandPicker id={pickerId} commands={suggestions} activeIndex={activeCommand} onActive={setCommandIndex} onChoose={chooseCommand} below={dashboardVisible} /></div></Presence>
-				<Presence show={mentionOpen}><div className="motion-contents"><MentionPicker id={mentionPickerId} entries={mentionEntries} activeIndex={activeMentionIndex} loading={mentionLoading} query={activeMention?.query ?? ""} below={dashboardVisible} onActive={setMentionIndex} onChoose={chooseMention} /></div></Presence>
+				<Presence show={pickerOpen}><div className="motion-contents"><CommandPicker id={pickerId} commands={suggestions} activeIndex={activeCommand} onActive={setCommandIndex} onChoose={chooseCommand} below={canRouteWorkspace} /></div></Presence>
+				<Presence show={mentionOpen}><div className="motion-contents"><MentionPicker id={mentionPickerId} entries={mentionEntries} activeIndex={activeMentionIndex} loading={mentionLoading} query={activeMention?.query ?? ""} below={canRouteWorkspace} onActive={setMentionIndex} onChoose={chooseMention} /></div></Presence>
 				<Presence show={workspacePickerOpen}><div className="motion-contents"><CommandPicker id={workspacePickerId} label="送信先の会話" below commands={(workspaceCandidates ?? []).map((candidate) => ({ command: destinationKey(candidate), label: candidate.kind === "session" ? candidate.title : "＋ 新しい会話で開始", description: candidate.kind === "session" ? `${candidate.name}${candidate.updatedAt ? ` · ${new Date(candidate.updatedAt).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}` : ""} · ${candidate.path}` : `${candidate.name} · ${candidate.path}` }))} activeIndex={activeWorkspace} onActive={setWorkspaceIndex} disabled={sending || reading} onChoose={(key) => { const candidate = workspaceCandidates?.find((entry) => destinationKey(entry) === key); if (workspacePickerOpen && candidate) void submit(candidate); }} /></div></Presence>
 				<Presence show={attachments.length > 0} collapse><ComposerAttachments attachments={attachments} disabled={sending} onRemove={(id) => { setWorkspaceCandidates(undefined); remove([id]); }} /></Presence>
 				{browserAnnotations.length > 0 && <ul className="browser-annotation-list" aria-label="ブラウザ注釈">{browserAnnotations.map((annotation, index) => <li key={`${annotation.selection.url}:${index}`}><img src={annotation.image} alt="選択箇所のスクリーンショット" /><span><strong>{annotation.selection.title || annotation.selection.url}</strong><small>{annotation.note}</small></span><button type="button" aria-label={`注釈 ${index + 1} を削除`} disabled={sending} onClick={() => setBrowserAnnotations((current) => { const next = current.filter((_, itemIndex) => itemIndex !== index); if (next.length) annotationDrafts.set(draftKey, next); else annotationDrafts.delete(draftKey); return next; })}><Icon name="close" size="inline" /></button></li>)}</ul>}
@@ -552,6 +551,10 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 							if ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab") { event.preventDefault(); chooseCommand(suggestions[activeCommand].command); return; }
 						}
 						if (mentionOpen && event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setMentionDismissed(true); return; }
+						if (mentionLoading && event.key === "Enter" && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
+							event.preventDefault();
+							return;
+						}
 						if (mentionOpen && mentionEntries.length && !event.ctrlKey && !event.metaKey && !event.altKey) {
 							if (event.key === "ArrowDown" || event.key === "ArrowUp") {
 								event.preventDefault();

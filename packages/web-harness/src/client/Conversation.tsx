@@ -22,7 +22,7 @@ import { MessageActions, userText } from "./MessageActions.tsx";
 import { ToolCard } from "./ToolInspector.tsx";
 import { ThinkingTimeline, useThinkingDuration } from "./ThinkingTimeline.tsx";
 import { type TurnActivity, turnActivityLabel, turnActivityRows } from "./turn-activity.ts";
-import { preferences, usePreferenceState } from "./preferences.ts";
+import { usePreferenceString } from "./preferences.ts";
 import type { ChatMessage, ToolCall } from "./types.ts";
 import { Icon } from "./Icon.tsx";
 import { UserMessageContent } from "./UserMessageContent.tsx";
@@ -133,19 +133,27 @@ const Message = memo(function Message({ rowKey, grouped, message, tools, surface
 	previous.tools.length === next.tools.length &&
 	previous.tools.every((tool, index) => tool === next.tools[index]));
 
-function ActivityBlock({ block, onFile, expansions, opened }: {
+function ActivityBlock({ block, onFile, expansions, opened, revealMatch, findQuery }: {
 	block: TurnActivity;
 	onFile: MessageProps["onFile"];
 	expansions: MessageProps["expansions"];
 	opened: Map<string, { active: boolean; open: boolean }>;
+	revealMatch?: number;
+	findQuery?: string;
 }) {
 	const [, setVersion] = useState(0);
 	const duration = useThinkingDuration(block);
 	let state = opened.get(block.key);
-	if (!state || state.active !== block.active) {
+	const reset = !state || state.active !== block.active;
+	if (!state || reset) {
 		state = { active: block.active, open: block.active };
 		opened.set(block.key, state);
 	}
+	const lastReveal = useRef<number | undefined>(undefined);
+	if (revealMatch !== undefined && (lastReveal.current !== revealMatch || reset)) {
+		state.open = true;
+	}
+	lastReveal.current = revealMatch;
 	const open = state.open;
 	const label = turnActivityLabel(block);
 	return <div className="virtual-message" data-message-id={block.key}>
@@ -160,7 +168,7 @@ function ActivityBlock({ block, onFile, expansions, opened }: {
 				}
 			}}>
 				<summary><span className="turn-activity-label" role={block.active ? "status" : undefined}>{label}</span>{duration !== undefined && <span className="turn-activity-duration">{duration}s</span>}</summary>
-				{open && <ThinkingTimeline block={block} onFile={onFile} rawChildren={block.items.map((row) => row.kind === "computer"
+				{open && <ThinkingTimeline block={block} onFile={onFile} findQuery={findQuery} rawChildren={block.items.map((row) => row.kind === "computer"
 					? <ComputerActivity key={row.key} group={row.group} onFile={onFile} />
 					: <Message key={row.key} rowKey={row.key} grouped message={row.message} tools={row.tools} onFile={onFile} expansions={expansions} />,
 				)} />}
@@ -194,7 +202,7 @@ export const Conversation = memo(function Conversation({ messages: allMessages, 
 	const heights = useRef(new Map<string, number>());
 	const expansions = useRef(new Map<string, boolean[]>());
 	const openedActivity = useRef(new Map<string, { active: boolean; open: boolean }>());
-	const [activityBeta] = usePreferenceState("pi-web-beta-turn-activity", false);
+	const activityBeta = usePreferenceString("pi-web-beta-turn-activity");
 	const anchor = useRef<{ id: string; offset: number } | undefined>(undefined);
 	const following = useRef(true);
 	const lastScrollTop = useRef(0);
@@ -218,8 +226,7 @@ export const Conversation = memo(function Conversation({ messages: allMessages, 
 	const pendingRangeScroll = useRef(false);
 	const rows = useMemo(() => {
 		const items = conversationRows(allMessages, tools, activeRunId);
-		const explicitlyDisabled = preferences.getItem("pi-web-beta-turn-activity") === "false";
-		const useTimeline = activityBeta || (!explicitlyDisabled && tools.some((tool) => tool.name !== "action_plan"));
+		const useTimeline = activityBeta === "true" || (activityBeta !== "false" && tools.some((tool) => tool.name !== "action_plan"));
 		return useTimeline ? turnActivityRows(items, activeRunId) : items;
 	}, [allMessages, tools, activeRunId, activityBeta]);
 	const surfacesByCallId = useMemo(() => {
@@ -432,7 +439,7 @@ export const Conversation = memo(function Conversation({ messages: allMessages, 
 				<div ref={rowsStart} className="history-spacer" aria-hidden="true" style={{ height: offsets[start] }} />
 				{rows.slice(start, end).map((row) => row.kind === "computer"
 					? <div key={row.key} className="virtual-message" data-message-id={row.key}><ComputerActivity group={row.group} onFile={openFile} /></div>
-					: row.kind === "activity" ? <ActivityBlock key={row.key} block={row} onFile={openFile} expansions={expansions.current} opened={openedActivity.current} />
+					: row.kind === "activity" ? <ActivityBlock key={row.key} block={row} onFile={openFile} expansions={expansions.current} opened={openedActivity.current} revealMatch={activeFindMatch?.rowKey === row.key ? findJumpNonce : undefined} findQuery={activeFindMatch?.rowKey === row.key ? findQuery : undefined} />
 					: <Message key={row.key} rowKey={row.key} message={row.message} tools={row.tools} surfacesByCallId={surfacesByCallId} onSurfaceAction={onSurfaceAction} onFile={openFile} expansions={expansions.current} changes={changesByRow.get(row.key)}
 						onRetry={onRetry && row.key === lastAssistantKey ? retryMessage : undefined}
 						onEdit={onEdit ? editMessage : undefined} />)}

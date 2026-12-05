@@ -48,7 +48,11 @@ function statusBadge(status: NonNullable<UpdateController["state"]>["status"]): 
 export function UpdateSettings({ updater }: { updater: UpdateController }) {
 	const [copied, setCopied] = useState(false);
 	const state = updater.state;
-	const badge = state ? statusBadge(state.status) : { label: "読み込み中…", configured: undefined };
+	const badge = state
+		? statusBadge(state.status)
+		: updater.loading
+			? { label: "読み込み中…", configured: undefined }
+			: statusBadge("error");
 	const checkedAt = formatCheckedAt(state?.lastCheckedAt);
 	const percent = state?.progress ? Math.round(state.progress.percent) : 0;
 	const busy = state?.status === "checking" || state?.status === "downloading";
@@ -76,11 +80,18 @@ export function UpdateSettings({ updater }: { updater: UpdateController }) {
 							{checkedAt ? ` · 最終確認 ${checkedAt}` : ""}
 						</p>
 					</div>
-					<p className="credential-status" data-configured={badge.configured}>
+					<p
+						className="credential-status"
+						data-configured={badge.configured}
+						data-status={state?.status ?? (updater.loadError ? "error" : "loading")}
+					>
 						{badge.label}
 					</p>
 				</div>
 
+				{!state && !updater.loading && (
+					<p className="error" role="alert">更新情報を取得できませんでした{updater.loadError && `。詳細: ${updater.loadError}`}</p>
+				)}
 				{state?.status === "up-to-date" && <p>お使いの Hasilan Code は最新のバージョンです。</p>}
 				{state?.status === "checking" && <p role="status">新しいバージョンを確認しています…</p>}
 				{state?.status === "unsupported" && (
@@ -162,6 +173,9 @@ export function UpdateSettings({ updater }: { updater: UpdateController }) {
 						)}
 					</div>
 					<div className="settings-actions">
+						{!state && !updater.loading && (
+							<button type="button" onClick={() => { void updater.check(); }}>再試行</button>
+						)}
 						{state?.status === "downloaded" ? (
 							<button type="button" className="update-primary-button" onClick={updater.install}>
 								再起動して更新

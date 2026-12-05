@@ -1,11 +1,11 @@
-.detail-workspace { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+.detail-workspace { --detail-toolbar-height: 34px; display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
 .detail-views { display: grid; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
 .detail-views > * { grid-area: 1 / 1; }
-html body .detail-toolbar { display: flex; align-items: center; flex: none; min-width: 0; min-height: 34px; border-bottom: 0; box-shadow: inset 0 -1px 0 var(--stroke-tertiary); background: var(--surface-panel); height: 34px; }
-.detail-tab-strip { display: flex; align-items: stretch; flex: 0 1 auto; min-width: 0; height: 34px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; align-self: flex-start; }
+html body .detail-toolbar { display: flex; align-items: center; flex: none; min-width: 0; min-height: var(--detail-toolbar-height); border-bottom: 0; box-shadow: inset 0 -1px 0 var(--stroke-tertiary); background: var(--surface-panel); height: var(--detail-toolbar-height); }
+.detail-tab-strip { display: flex; align-items: stretch; flex: 0 1 auto; min-width: 0; height: var(--detail-toolbar-height); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; align-self: flex-start; }
 .detail-tab-strip::-webkit-scrollbar { display: none; }
 .detail-tabs { display: flex; align-items: stretch; flex: none; min-width: 0; gap: 0; }
-.detail-tab { position: relative; display: flex; align-items: center; flex: none; max-width: 240px; min-height: 34px; border: 0; border-right: 1px solid var(--stroke-tertiary); border-radius: 0; background: transparent; transition: background-color var(--motion-quick) ease; }
+.detail-tab { position: relative; display: flex; align-items: center; flex: none; max-width: 240px; min-height: var(--detail-toolbar-height); border: 0; border-right: 1px solid var(--stroke-tertiary); border-radius: 0; background: transparent; transition: background-color var(--motion-quick) ease; }
 .right-panel .detail-workspace .detail-tab { border-right-color: var(--stroke-tertiary); }
 .right-panel .detail-workspace .detail-tab[data-active="true"],
 .detail-tab[data-active="true"] { position: relative; z-index: 1; background: var(--surface); box-shadow: none; margin-bottom: 0; padding-bottom: 0; }

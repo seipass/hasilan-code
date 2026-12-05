@@ -10,7 +10,7 @@
 .layout-switcher-overlay__backdrop {
 	position: absolute;
 	inset: 0;
-	background: rgba(0, 0, 0, 0.36);
+	background: var(--dialog-scrim, rgba(0, 0, 0, 0.36));
 }
 .layout-switcher-overlay__container {
 	position: relative;
@@ -50,6 +50,10 @@
 	background: var(--cursor-bg-secondary, var(--surface-hover));
 	border-color: var(--stroke-primary, var(--border-strong));
 	color: var(--on-surface);
+}
+.layout-switcher-overlay__tile:focus-visible {
+	outline: 2px solid var(--focus-ring);
+	outline-offset: -2px;
 }
 .layout-switcher-overlay__label {
 	font-size: var(--text-xs);
