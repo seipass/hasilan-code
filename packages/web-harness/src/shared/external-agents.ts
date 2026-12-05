@@ -7,6 +7,9 @@ export const ACP_PROVIDER_PREFIX = "acp:";
 export type ExternalRuntimeKind = "codex-app-server" | "acp";
 export type ExternalApprovalMode = "ask" | "auto";
 export type CodexSandboxMode = "read-only" | "workspace-write" | "danger-full-access";
+export type AcpInstallMethod = "binary" | "npx" | "uvx";
+
+export const DEFAULT_ACP_REGISTRY_URL = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
 
 export const ACP_AGENT_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
@@ -68,6 +71,79 @@ export interface AcpAgentConfig {
 	defaultApprovalMode: ExternalApprovalMode;
 	models: ExternalModelConfig[];
 	lastProbedAt?: string;
+	version?: string;
+	description?: string;
+	icon?: string;
+	website?: string;
+	repository?: string;
+	authors?: string[];
+	license?: string;
+	installSource?: "registry" | "custom";
+	installMethod?: AcpInstallMethod | "custom";
+	installDir?: string;
+}
+
+export interface AcpBinaryDistributionTarget {
+	archive: string;
+	cmd: string;
+	args?: string[];
+	env?: Record<string, string>;
+	sha256?: string;
+}
+
+export interface AcpPackageDistributionSpec {
+	package: string;
+	args?: string[];
+	env?: Record<string, string>;
+}
+
+export interface AcpRegistryDistribution {
+	binary?: Record<string, AcpBinaryDistributionTarget>;
+	npx?: AcpPackageDistributionSpec;
+	uvx?: AcpPackageDistributionSpec;
+}
+
+export interface AcpRegistryEntry {
+	id: string;
+	name: string;
+	version: string;
+	description: string;
+	repository?: string;
+	website?: string;
+	authors?: string[];
+	license?: string;
+	license_url?: string;
+	icon?: string;
+	distribution: AcpRegistryDistribution;
+}
+
+export interface AcpStoreItem {
+	id: string;
+	name: string;
+	version: string;
+	description: string;
+	repository?: string;
+	website?: string;
+	authors?: string[];
+	license?: string;
+	hasIcon: boolean;
+	supportedMethods: AcpInstallMethod[];
+	preferredMethod?: AcpInstallMethod;
+	installed: boolean;
+	installedVersion?: string;
+	installedMethod?: AcpInstallMethod | "custom";
+	enabled?: boolean;
+	updateAvailable: boolean;
+}
+
+export interface AcpStoreCatalog {
+	sourceUrl: string;
+	fetchedAt: string;
+	version: string;
+	currentPlatform: string;
+	stale?: boolean;
+	error?: string;
+	agents: AcpStoreItem[];
 }
 
 export interface ExternalAgentsConfig {
@@ -243,3 +319,12 @@ export const externalProbeRequestSchema = Type.Union([
 		{ additionalProperties: false },
 	),
 ]);
+
+export const acpStoreInstallSchema = Type.Object(
+	{
+		agentId: Type.String({ minLength: 1, maxLength: 63, pattern: "^[a-z0-9][a-z0-9-]{0,62}$" }),
+		method: Type.Optional(Type.Union([Type.Literal("binary"), Type.Literal("npx"), Type.Literal("uvx")])),
+		defaultApprovalMode: Type.Optional(externalApprovalModeSchema),
+	},
+	{ additionalProperties: false },
+);

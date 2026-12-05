@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { ThinkingLevel } from "@hasilan-code/pi-agent-core";
 import {
 	ACP_AGENT_ID_PATTERN,
 	type AcpAgentConfig,
+	type AcpInstallMethod,
 	acpProviderId,
 	CODEX_APP_SERVER_PROVIDER,
 	type CodexAppServerConfig,
@@ -148,6 +149,25 @@ function normalizeStoredConfig(raw: unknown): ExternalAgentsConfig {
 				defaultApprovalMode: normalizeApprovalMode(agent?.defaultApprovalMode, "ask"),
 				models: normalizeModelList(agent?.models, defaultModels),
 				...(typeof agent?.lastProbedAt === "string" ? { lastProbedAt: agent.lastProbedAt } : {}),
+				...(typeof agent?.version === "string" ? { version: agent.version } : {}),
+				...(typeof agent?.description === "string" ? { description: agent.description } : {}),
+				...(typeof agent?.icon === "string" ? { icon: agent.icon } : {}),
+				...(typeof agent?.website === "string" ? { website: agent.website } : {}),
+				...(typeof agent?.repository === "string" ? { repository: agent.repository } : {}),
+				...(Array.isArray(agent?.authors)
+					? { authors: agent.authors.filter((item): item is string => typeof item === "string") }
+					: {}),
+				...(typeof agent?.license === "string" ? { license: agent.license } : {}),
+				...(agent?.installSource === "registry" || agent?.installSource === "custom"
+					? { installSource: agent.installSource }
+					: {}),
+				...(agent?.installMethod === "binary" ||
+				agent?.installMethod === "npx" ||
+				agent?.installMethod === "uvx" ||
+				agent?.installMethod === "custom"
+					? { installMethod: agent.installMethod }
+					: {}),
+				...(typeof agent?.installDir === "string" ? { installDir: agent.installDir } : {}),
 			});
 		}
 	}
@@ -286,6 +306,16 @@ export class ExternalAgentsService {
 		env?: Record<string, string>;
 		defaultApprovalMode: ExternalApprovalMode;
 		models?: ExternalModelConfig[];
+		version?: string;
+		description?: string;
+		icon?: string;
+		website?: string;
+		repository?: string;
+		authors?: string[];
+		license?: string;
+		installSource?: "registry" | "custom";
+		installMethod?: AcpInstallMethod | "custom";
+		installDir?: string;
 	}): Promise<ExternalAgentsConfig> {
 		return this.enqueue(async () => {
 			const id = input.id.trim();
@@ -302,6 +332,16 @@ export class ExternalAgentsService {
 			const defaultModels: ExternalModelConfig[] = [
 				{ id: "default", name, contextWindow: 200_000, thinkingLevels: ["off"] },
 			];
+			const version = input.version ?? existing?.version;
+			const description = input.description ?? existing?.description;
+			const icon = input.icon ?? existing?.icon;
+			const website = input.website ?? existing?.website;
+			const repository = input.repository ?? existing?.repository;
+			const authors = input.authors ?? existing?.authors;
+			const license = input.license ?? existing?.license;
+			const installSource = input.installSource ?? existing?.installSource;
+			const installMethod = input.installMethod ?? existing?.installMethod;
+			const installDir = input.installDir ?? existing?.installDir;
 			const nextAgent: AcpAgentConfig = {
 				id,
 				name,
@@ -315,6 +355,16 @@ export class ExternalAgentsService {
 						? normalizeModelList(input.models, defaultModels)
 						: (existing?.models ?? defaultModels),
 				...(existing?.lastProbedAt ? { lastProbedAt: existing.lastProbedAt } : {}),
+				...(version ? { version } : {}),
+				...(description ? { description } : {}),
+				...(icon ? { icon } : {}),
+				...(website ? { website } : {}),
+				...(repository ? { repository } : {}),
+				...(authors?.length ? { authors: [...authors] } : {}),
+				...(license ? { license } : {}),
+				...(installSource ? { installSource } : {}),
+				...(installMethod ? { installMethod } : {}),
+				...(installDir ? { installDir } : {}),
 			};
 			const nextAcp = existing
 				? this.config.acp.map((entry) => (entry.id === id ? nextAgent : entry))
@@ -329,7 +379,8 @@ export class ExternalAgentsService {
 	async deleteAcpAgent(id: string): Promise<ExternalAgentsConfig> {
 		return this.enqueue(async () => {
 			const trimmed = id.trim();
-			if (!this.config.acp.some((entry) => entry.id === trimmed)) {
+			const target = this.config.acp.find((entry) => entry.id === trimmed);
+			if (!target) {
 				throw new ExternalAgentsValidationError("指定された ACP エージェントが見つかりません。");
 			}
 			const nextConfig: ExternalAgentsConfig = {
@@ -338,6 +389,14 @@ export class ExternalAgentsService {
 			};
 			await writeAtomicJson(this.filePath, nextConfig);
 			this.config = nextConfig;
+			if (target.installDir) {
+				const managedRoot = resolve(dirname(this.filePath), "acp-agents");
+				const resolvedInstallDir = resolve(target.installDir);
+				const rel = relative(managedRoot, resolvedInstallDir);
+				if (rel && !rel.startsWith("..") && !isAbsolute(rel)) {
+					await rm(resolvedInstallDir, { recursive: true, force: true }).catch(() => undefined);
+				}
+			}
 			return this.getConfig();
 		});
 	}

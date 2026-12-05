@@ -1,0 +1,590 @@
+import { execFile } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { chmod, copyFile, mkdir, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { promisify } from "node:util";
+import {
+	ACP_AGENT_ID_PATTERN,
+	type AcpBinaryDistributionTarget,
+	type AcpInstallMethod,
+	type AcpPackageDistributionSpec,
+	type AcpRegistryDistribution,
+	type AcpRegistryEntry,
+	type AcpStoreCatalog,
+	type AcpStoreItem,
+	DEFAULT_ACP_REGISTRY_URL,
+	type ExternalAgentsConfig,
+	type ExternalApprovalMode,
+} from "../../shared/external-agents.ts";
+import { asRecord } from "./message-builder.ts";
+import { type ExternalAgentsService, ExternalAgentsValidationError } from "./store.ts";
+
+const execFileAsync = promisify(execFile);
+
+const CACHE_TTL_MS = 60 * 60 * 1000;
+const MAX_DOWNLOAD_BYTES = 256 * 1024 * 1024;
+const MAX_ICON_BYTES = 512 * 1024;
+
+interface RegistryCacheFile {
+	fetchedAt: string;
+	version: string;
+	agents: AcpRegistryEntry[];
+}
+
+export interface AcpRegistryServiceOptions {
+	agentDir: string;
+	store: ExternalAgentsService;
+	registryUrl?: string;
+}
+
+export function currentAcpPlatformCandidates(): string[] {
+	const platform = process.platform;
+	const arch = process.arch;
+	if (platform === "darwin" && arch === "arm64") return ["darwin-aarch64"];
+	if (platform === "darwin" && arch === "x64") return ["darwin-x86_64"];
+	if (platform === "linux" && arch === "x64") return ["linux-x86_64", "linux-x86_64-musl"];
+	if (platform === "linux" && arch === "arm64") return ["linux-aarch64", "linux-aarch64-musl"];
+	if (platform === "win32" && arch === "x64") return ["windows-x86_64"];
+	if (platform === "win32" && arch === "arm64") return ["windows-aarch64"];
+	return [`${platform}-${arch}`];
+}
+
+function assertSafeHttpUrl(rawUrl: string): URL {
+	let parsed: URL;
+	try {
+		parsed = new URL(rawUrl);
+	} catch {
+		throw new ExternalAgentsValidationError(`不正な URL です: ${rawUrl}`);
+	}
+	if (parsed.protocol === "https:") return parsed;
+	if (
+		parsed.protocol === "http:" &&
+		(parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost" || parsed.hostname === "::1")
+	) {
+		return parsed;
+	}
+	throw new ExternalAgentsValidationError(`許可されていないプロトコルです (${parsed.protocol}): ${rawUrl}`);
+}
+
+function parseBinaryTarget(raw: unknown): AcpBinaryDistributionTarget | undefined {
+	const rec = asRecord(raw);
+	if (!rec || typeof rec.archive !== "string" || typeof rec.cmd !== "string") return undefined;
+	if (!rec.archive.trim() || !rec.cmd.trim()) return undefined;
+	const args = Array.isArray(rec.args)
+		? rec.args.filter((item): item is string => typeof item === "string")
+		: undefined;
+	let env: Record<string, string> | undefined;
+	const rawEnv = asRecord(rec.env);
+	if (rawEnv) {
+		env = {};
+		for (const [k, v] of Object.entries(rawEnv)) {
+			if (k && typeof v === "string") env[k] = v;
+		}
+		if (Object.keys(env).length === 0) env = undefined;
+	}
+	return {
+		archive: rec.archive.trim(),
+		cmd: rec.cmd.trim(),
+		...(args?.length ? { args } : {}),
+		...(env ? { env } : {}),
+		...(typeof rec.sha256 === "string" && rec.sha256.trim() ? { sha256: rec.sha256.trim().toLowerCase() } : {}),
+	};
+}
+
+function parsePackageSpec(raw: unknown): AcpPackageDistributionSpec | undefined {
+	const rec = asRecord(raw);
+	if (!rec || typeof rec.package !== "string" || !rec.package.trim()) return undefined;
+	const args = Array.isArray(rec.args)
+		? rec.args.filter((item): item is string => typeof item === "string")
+		: undefined;
+	let env: Record<string, string> | undefined;
+	const rawEnv = asRecord(rec.env);
+	if (rawEnv) {
+		env = {};
+		for (const [k, v] of Object.entries(rawEnv)) {
+			if (k && typeof v === "string") env[k] = v;
+		}
+		if (Object.keys(env).length === 0) env = undefined;
+	}
+	return {
+		package: rec.package.trim(),
+		...(args?.length ? { args } : {}),
+		...(env ? { env } : {}),
+	};
+}
+
+function parseRegistryEntry(raw: unknown): AcpRegistryEntry | undefined {
+	const rec = asRecord(raw);
+	if (!rec) return undefined;
+	const id = typeof rec.id === "string" ? rec.id.trim() : "";
+	const name = typeof rec.name === "string" ? rec.name.trim() : "";
+	const version = typeof rec.version === "string" ? rec.version.trim() : "";
+	if (!id || !ACP_AGENT_ID_PATTERN.test(id) || !name || !version) return undefined;
+	const rawDist = asRecord(rec.distribution);
+	if (!rawDist) return undefined;
+
+	const distribution: AcpRegistryDistribution = {};
+	const rawBinary = asRecord(rawDist.binary);
+	if (rawBinary) {
+		const binary: Record<string, AcpBinaryDistributionTarget> = {};
+		for (const [platformKey, spec] of Object.entries(rawBinary)) {
+			const parsed = parseBinaryTarget(spec);
+			if (parsed) binary[platformKey] = parsed;
+		}
+		if (Object.keys(binary).length > 0) distribution.binary = binary;
+	}
+	const npx = parsePackageSpec(rawDist.npx);
+	if (npx) distribution.npx = npx;
+	const uvx = parsePackageSpec(rawDist.uvx);
+	if (uvx) distribution.uvx = uvx;
+	if (!distribution.binary && !distribution.npx && !distribution.uvx) return undefined;
+
+	const authors = Array.isArray(rec.authors)
+		? rec.authors.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+		: undefined;
+
+	return {
+		id,
+		name,
+		version,
+		description: typeof rec.description === "string" ? rec.description.trim() : "",
+		...(typeof rec.repository === "string" ? { repository: rec.repository } : {}),
+		...(typeof rec.website === "string" ? { website: rec.website } : {}),
+		...(authors?.length ? { authors } : {}),
+		...(typeof rec.license === "string" ? { license: rec.license } : {}),
+		...(typeof rec.license_url === "string" ? { license_url: rec.license_url } : {}),
+		...(typeof rec.icon === "string" ? { icon: rec.icon } : {}),
+		distribution,
+	};
+}
+
+function supportedMethodsFor(entry: AcpRegistryEntry, platformCandidates: readonly string[]): AcpInstallMethod[] {
+	const methods: AcpInstallMethod[] = [];
+	if (entry.distribution.binary && platformCandidates.some((plat) => entry.distribution.binary?.[plat])) {
+		methods.push("binary");
+	}
+	if (entry.distribution.npx) methods.push("npx");
+	if (entry.distribution.uvx) methods.push("uvx");
+	return methods;
+}
+
+function pickBinaryTarget(
+	binary: Record<string, AcpBinaryDistributionTarget> | undefined,
+	platformCandidates: readonly string[],
+): AcpBinaryDistributionTarget | undefined {
+	if (!binary) return undefined;
+	for (const key of platformCandidates) {
+		if (binary[key]) return binary[key];
+	}
+	return undefined;
+}
+
+async function readBoundedResponse(response: Response, maxBytes: number): Promise<Buffer> {
+	const contentLength = Number(response.headers.get("content-length") ?? "0");
+	if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+		throw new ExternalAgentsValidationError(`ファイルサイズが上限 (${maxBytes} bytes) を超えています。`);
+	}
+	const chunks: Uint8Array[] = [];
+	let total = 0;
+	const reader = response.body?.getReader();
+	if (!reader) {
+		const buf = Buffer.from(await response.arrayBuffer());
+		if (buf.length > maxBytes) {
+			throw new ExternalAgentsValidationError(`ファイルサイズが上限 (${maxBytes} bytes) を超えています。`);
+		}
+		return buf;
+	}
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		if (!value) continue;
+		total += value.byteLength;
+		if (total > maxBytes) {
+			await reader.cancel().catch(() => undefined);
+			throw new ExternalAgentsValidationError(`ファイルサイズが上限 (${maxBytes} bytes) を超えています。`);
+		}
+		chunks.push(value);
+	}
+	return Buffer.concat(chunks);
+}
+
+async function resolveConfinedBinary(installDir: string, cmdRelative: string): Promise<string> {
+	const rootReal = await realpath(installDir);
+	const normalizedRel = cmdRelative.replace(/^\.[\\/]/, "");
+	const candidates = [resolve(rootReal, normalizedRel)];
+
+	// Some release tarballs nest files under a single top-level directory even if cmd lacks it.
+	const entries = await readdir(rootReal, { withFileTypes: true });
+	const subdirs = entries.filter((entry) => entry.isDirectory());
+	if (subdirs.length === 1) {
+		candidates.push(resolve(rootReal, subdirs[0].name, normalizedRel));
+	}
+	const cmdBase = basename(normalizedRel);
+	if (cmdBase) {
+		candidates.push(resolve(rootReal, cmdBase));
+	}
+
+	for (const candidate of candidates) {
+		if (!existsSync(candidate)) continue;
+		const realCandidate = await realpath(candidate);
+		const rel = relative(rootReal, realCandidate);
+		if (rel.startsWith("..") || isAbsolute(rel)) {
+			throw new ExternalAgentsValidationError(
+				`バイナリパスがインストール先ディレクトリの外を参照しています: ${cmdRelative}`,
+			);
+		}
+		return realCandidate;
+	}
+	throw new ExternalAgentsValidationError(`展開後のコマンドが見つかりません: ${cmdRelative}`);
+}
+
+export class AcpRegistryService {
+	private readonly baseDir: string;
+	private readonly cachePath: string;
+	private readonly iconsDir: string;
+	private readonly agentsRootDir: string;
+	private readonly store: ExternalAgentsService;
+	private readonly registryUrl: string;
+	private memoryCache?: RegistryCacheFile;
+
+	constructor(options: AcpRegistryServiceOptions) {
+		this.baseDir = join(options.agentDir, "web-harness");
+		this.cachePath = join(this.baseDir, "acp-registry-cache.json");
+		this.iconsDir = join(this.baseDir, "acp-registry-icons");
+		this.agentsRootDir = join(this.baseDir, "acp-agents");
+		this.store = options.store;
+		this.registryUrl = options.registryUrl ?? process.env.HSC_ACP_REGISTRY_URL ?? DEFAULT_ACP_REGISTRY_URL;
+	}
+
+	private async readDiskCache(): Promise<RegistryCacheFile | undefined> {
+		if (this.memoryCache) return this.memoryCache;
+		try {
+			const raw = JSON.parse(await readFile(this.cachePath, "utf8")) as Partial<RegistryCacheFile>;
+			if (typeof raw.fetchedAt === "string" && typeof raw.version === "string" && Array.isArray(raw.agents)) {
+				const parsed: RegistryCacheFile = {
+					fetchedAt: raw.fetchedAt,
+					version: raw.version,
+					agents: raw.agents
+						.map((entry) => parseRegistryEntry(entry))
+						.filter((entry): entry is AcpRegistryEntry => entry !== undefined),
+				};
+				this.memoryCache = parsed;
+				return parsed;
+			}
+		} catch {
+			// Ignore missing or unreadable cache file.
+		}
+		return undefined;
+	}
+
+	private async fetchUpstream(): Promise<RegistryCacheFile> {
+		const url = assertSafeHttpUrl(this.registryUrl);
+		const response = await fetch(url.href, {
+			headers: { Accept: "application/json" },
+			signal: AbortSignal.timeout(12_000),
+		});
+		if (!response.ok) {
+			throw new Error(`HTTP ${response.status}`);
+		}
+		const payload = asRecord(JSON.parse((await readBoundedResponse(response, 8 * 1024 * 1024)).toString("utf8")));
+		const rawAgents = Array.isArray(payload?.agents) ? payload.agents : [];
+		const parsed: RegistryCacheFile = {
+			fetchedAt: new Date().toISOString(),
+			version: typeof payload?.version === "string" ? payload.version : "1.0.0",
+			agents: rawAgents
+				.map((entry) => parseRegistryEntry(entry))
+				.filter((entry): entry is AcpRegistryEntry => entry !== undefined),
+		};
+		await mkdir(this.baseDir, { recursive: true });
+		const tmp = `${this.cachePath}.${randomUUID()}.tmp`;
+		await writeFile(tmp, `${JSON.stringify(parsed)}\n`, { mode: 0o600 });
+		await rename(tmp, this.cachePath);
+		this.memoryCache = parsed;
+		return parsed;
+	}
+
+	private async loadRegistry(options?: { refresh?: boolean }): Promise<{
+		cache: RegistryCacheFile;
+		stale?: boolean;
+		error?: string;
+	}> {
+		const existing = await this.readDiskCache();
+		const isFresh =
+			!options?.refresh &&
+			existing &&
+			Date.now() - Date.parse(existing.fetchedAt) < CACHE_TTL_MS &&
+			existing.agents.length > 0;
+		if (isFresh && existing) {
+			return { cache: existing };
+		}
+		try {
+			const fresh = await this.fetchUpstream();
+			return { cache: fresh };
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			if (existing) {
+				return {
+					cache: existing,
+					stale: true,
+					error: `レジストリの最新取得に失敗したためキャッシュを表示しています: ${message}`,
+				};
+			}
+			return {
+				cache: { fetchedAt: new Date().toISOString(), version: "1.0.0", agents: [] },
+				stale: true,
+				error: `ACP レジストリを取得できませんでした: ${message}`,
+			};
+		}
+	}
+
+	async getStoreCatalog(options?: { refresh?: boolean }): Promise<AcpStoreCatalog> {
+		const { cache, stale, error } = await this.loadRegistry(options);
+		const platformCandidates = currentAcpPlatformCandidates();
+		const installedById = new Map(this.store.getConfig().acp.map((agent) => [agent.id, agent]));
+
+		const agents: AcpStoreItem[] = cache.agents.map((entry) => {
+			const supportedMethods = supportedMethodsFor(entry, platformCandidates);
+			const installed = installedById.get(entry.id);
+			const installedVersion = installed?.version;
+			return {
+				id: entry.id,
+				name: entry.name,
+				version: entry.version,
+				description: entry.description,
+				...(entry.repository ? { repository: entry.repository } : {}),
+				...(entry.website ? { website: entry.website } : {}),
+				...(entry.authors ? { authors: [...entry.authors] } : {}),
+				...(entry.license ? { license: entry.license } : {}),
+				hasIcon: Boolean(entry.icon),
+				supportedMethods,
+				...(supportedMethods[0] ? { preferredMethod: supportedMethods[0] } : {}),
+				installed: Boolean(installed),
+				...(installedVersion ? { installedVersion } : {}),
+				...(installed?.installMethod ? { installedMethod: installed.installMethod } : {}),
+				...(installed ? { enabled: installed.enabled } : {}),
+				updateAvailable: Boolean(
+					installed &&
+						installed.installSource === "registry" &&
+						installedVersion &&
+						installedVersion !== entry.version,
+				),
+			};
+		});
+
+		return {
+			sourceUrl: this.registryUrl,
+			fetchedAt: cache.fetchedAt,
+			version: cache.version,
+			currentPlatform: platformCandidates[0],
+			...(stale ? { stale: true } : {}),
+			...(error ? { error } : {}),
+			agents,
+		};
+	}
+
+	async getIcon(agentId: string): Promise<{ bytes: Buffer; contentType: string } | undefined> {
+		if (!ACP_AGENT_ID_PATTERN.test(agentId)) return undefined;
+		const svgPath = join(this.iconsDir, `${agentId}.svg`);
+		const pngPath = join(this.iconsDir, `${agentId}.png`);
+		if (existsSync(svgPath)) return { bytes: await readFile(svgPath), contentType: "image/svg+xml; charset=utf-8" };
+		if (existsSync(pngPath)) return { bytes: await readFile(pngPath), contentType: "image/png" };
+
+		const { cache } = await this.loadRegistry();
+		const entry = cache.agents.find((item) => item.id === agentId);
+		if (!entry?.icon) return undefined;
+
+		let url: URL;
+		try {
+			url = assertSafeHttpUrl(entry.icon);
+		} catch {
+			return undefined;
+		}
+		try {
+			const response = await fetch(url.href, { signal: AbortSignal.timeout(8_000) });
+			if (!response.ok) return undefined;
+			const bytes = await readBoundedResponse(response, MAX_ICON_BYTES);
+			const rawType = response.headers.get("content-type")?.toLowerCase() ?? "";
+			const isSvg = rawType.includes("svg") || entry.icon.toLowerCase().endsWith(".svg");
+			const ext = isSvg ? "svg" : "png";
+			const contentType = isSvg ? "image/svg+xml; charset=utf-8" : "image/png";
+			await mkdir(this.iconsDir, { recursive: true });
+			await writeFile(join(this.iconsDir, `${agentId}.${ext}`), bytes);
+			return { bytes, contentType };
+		} catch {
+			return undefined;
+		}
+	}
+
+	async installAgent(input: {
+		agentId: string;
+		method?: AcpInstallMethod;
+		defaultApprovalMode?: ExternalApprovalMode;
+	}): Promise<ExternalAgentsConfig> {
+		const { cache } = await this.loadRegistry();
+		let entry = cache.agents.find((item) => item.id === input.agentId);
+		if (!entry) {
+			const refreshed = await this.loadRegistry({ refresh: true });
+			entry = refreshed.cache.agents.find((item) => item.id === input.agentId);
+		}
+		if (!entry) {
+			throw new ExternalAgentsValidationError(`レジストリに ACP エージェントが見つかりません: ${input.agentId}`);
+		}
+
+		const platformCandidates = currentAcpPlatformCandidates();
+		const supported = supportedMethodsFor(entry, platformCandidates);
+		const method = input.method ?? supported[0];
+		if (!method || !supported.includes(method)) {
+			throw new ExternalAgentsValidationError(
+				`${entry.name} は現在のプラットフォーム (${platformCandidates[0]}) での自動インストールに対応していません。`,
+			);
+		}
+
+		const existing = this.store.getAcpAgent(entry.id);
+		const approvalMode = input.defaultApprovalMode ?? existing?.defaultApprovalMode ?? "ask";
+		let command: string;
+		let args: string[];
+		let env: Record<string, string> | undefined;
+		let installDir: string | undefined;
+
+		if (method === "binary") {
+			const target = pickBinaryTarget(entry.distribution.binary, platformCandidates);
+			if (!target) {
+				throw new ExternalAgentsValidationError(`${entry.name} のバイナリ配布情報が見つかりません。`);
+			}
+			const installed = await this.downloadAndExtractBinary(entry.id, entry.version, target);
+			command = installed.commandPath;
+			args = target.args ?? [];
+			env = target.env;
+			installDir = installed.installDir;
+		} else if (method === "npx") {
+			const spec = entry.distribution.npx;
+			if (!spec) throw new ExternalAgentsValidationError("npx 配布情報がありません。");
+			command = process.platform === "win32" ? "npx.cmd" : "npx";
+			args = ["-y", spec.package, ...(spec.args ?? [])];
+			env = spec.env;
+		} else {
+			const spec = entry.distribution.uvx;
+			if (!spec) throw new ExternalAgentsValidationError("uvx 配布情報がありません。");
+			command = "uvx";
+			args = [spec.package, ...(spec.args ?? [])];
+			env = spec.env;
+		}
+
+		const config = await this.store.upsertAcpAgent({
+			id: entry.id,
+			name: entry.name,
+			enabled: true,
+			command,
+			args,
+			...(env ? { env } : {}),
+			defaultApprovalMode: approvalMode,
+			version: entry.version,
+			description: entry.description,
+			...(entry.icon ? { icon: entry.icon } : {}),
+			...(entry.website ? { website: entry.website } : {}),
+			...(entry.repository ? { repository: entry.repository } : {}),
+			...(entry.authors ? { authors: entry.authors } : {}),
+			...(entry.license ? { license: entry.license } : {}),
+			installSource: "registry",
+			installMethod: method,
+			...(installDir ? { installDir } : {}),
+		});
+
+		if (existing?.installDir && installDir && existing.installDir !== installDir) {
+			const prevResolved = resolve(existing.installDir);
+			const rootResolved = resolve(this.agentsRootDir);
+			const rel = relative(rootResolved, prevResolved);
+			if (rel && !rel.startsWith("..") && !isAbsolute(rel)) {
+				await rm(prevResolved, { recursive: true, force: true }).catch(() => undefined);
+			}
+		}
+
+		return config;
+	}
+
+	private async downloadAndExtractBinary(
+		agentId: string,
+		version: string,
+		target: AcpBinaryDistributionTarget,
+	): Promise<{ installDir: string; commandPath: string }> {
+		const url = assertSafeHttpUrl(target.archive);
+		const safeVersion = version.replace(/[^a-zA-Z0-9._-]/g, "_") || "latest";
+		const installDir = join(this.agentsRootDir, agentId, safeVersion);
+		const stagingDir = join(this.agentsRootDir, `.staging-${agentId}-${randomUUID()}`);
+		const tempFile = join(this.agentsRootDir, `.download-${agentId}-${randomUUID()}`);
+
+		await mkdir(this.agentsRootDir, { recursive: true });
+		try {
+			const response = await fetch(url.href, { signal: AbortSignal.timeout(120_000) });
+			if (!response.ok) {
+				throw new ExternalAgentsValidationError(
+					`ダウンロードに失敗しました (HTTP ${response.status}): ${url.href}`,
+				);
+			}
+			const bytes = await readBoundedResponse(response, MAX_DOWNLOAD_BYTES);
+			if (target.sha256) {
+				const actual = createHash("sha256").update(bytes).digest("hex").toLowerCase();
+				if (actual !== target.sha256) {
+					throw new ExternalAgentsValidationError(
+						`SHA-256 チェックサムが一致しません (expected ${target.sha256}, got ${actual})`,
+					);
+				}
+			}
+
+			await mkdir(stagingDir, { recursive: true });
+			await writeFile(tempFile, bytes);
+
+			const lowerPath = url.pathname.toLowerCase();
+			const isGzip =
+				(bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) ||
+				lowerPath.endsWith(".tar.gz") ||
+				lowerPath.endsWith(".tgz");
+			const isBzip2 =
+				(bytes.length >= 3 && bytes[0] === 0x42 && bytes[1] === 0x5a && bytes[2] === 0x68) ||
+				lowerPath.endsWith(".tar.bz2") ||
+				lowerPath.endsWith(".tbz2");
+			const isXz =
+				(bytes.length >= 6 &&
+					bytes[0] === 0xfd &&
+					bytes[1] === 0x37 &&
+					bytes[2] === 0x7a &&
+					bytes[3] === 0x58 &&
+					bytes[4] === 0x5a &&
+					bytes[5] === 0x00) ||
+				lowerPath.endsWith(".tar.xz");
+			const isZip = (bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b) || lowerPath.endsWith(".zip");
+
+			if (isGzip) {
+				await execFileAsync("tar", ["-xzf", tempFile, "-C", stagingDir]);
+			} else if (isBzip2) {
+				await execFileAsync("tar", ["-xjf", tempFile, "-C", stagingDir]);
+			} else if (isXz) {
+				await execFileAsync("tar", ["-xJf", tempFile, "-C", stagingDir]);
+			} else if (isZip) {
+				try {
+					await execFileAsync("unzip", ["-oq", tempFile, "-d", stagingDir]);
+				} catch {
+					await execFileAsync("python3", ["-m", "zipfile", "-e", tempFile, stagingDir]);
+				}
+			} else {
+				const destName = basename(target.cmd.replace(/^\.[\\/]/, "")) || agentId;
+				await copyFile(tempFile, join(stagingDir, destName));
+			}
+
+			const stagedBinary = await resolveConfinedBinary(stagingDir, target.cmd);
+			if (process.platform !== "win32") {
+				await chmod(stagedBinary, 0o755);
+			}
+
+			await rm(installDir, { recursive: true, force: true });
+			await mkdir(dirname(installDir), { recursive: true });
+			await rename(stagingDir, installDir);
+			const commandPath = await resolveConfinedBinary(installDir, target.cmd);
+			return { installDir, commandPath };
+		} finally {
+			await rm(tempFile, { force: true }).catch(() => undefined);
+			await rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
+		}
+	}
+}

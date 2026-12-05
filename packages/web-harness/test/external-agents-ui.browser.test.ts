@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { ExternalApprovalSurface } from "../src/shared/surfaces.ts";
 
 describe("External agents UI components", () => {
-	it("configures Codex App Server & ACP agents in Settings and shows runtime badges in ModelPicker", async () => {
+	it("browses ACP Store, installs registry agent, configures Codex App Server, and shows badges in ModelPicker", async () => {
 		const bundle = await build({
 			stdin: {
 				resolveDir: fileURLToPath(new URL("../", import.meta.url)),
@@ -24,11 +24,11 @@ function Harness() {
     <button type="button" onClick={() => setCatalog({
       providers: [
         { id: "codex-app-server", name: "Codex App Server", configured: true, runtime: "codex-app-server" },
-        { id: "acp:gemini-cli", name: "Gemini CLI (ACP)", configured: true, runtime: "acp" }
+        { id: "acp:gemini", name: "Gemini CLI", configured: true, runtime: "acp" }
       ],
       models: [
         { provider: "codex-app-server", id: "gpt-5.3-codex", name: "GPT-5.3 Codex", contextWindow: 200000, thinkingLevels: ["low", "high"], runtime: "codex-app-server" },
-        { provider: "acp:gemini-cli", id: "default", name: "Gemini CLI (ACP)", contextWindow: 200000, thinkingLevels: ["off"], runtime: "acp" }
+        { provider: "acp:gemini", id: "default", name: "Gemini CLI", contextWindow: 200000, thinkingLevels: ["off"], runtime: "acp" }
       ]
     })}>Load Picker</button>
   </>;
@@ -52,7 +52,7 @@ createRoot(document.getElementById("root")).render(<Harness />);
 			codex: {
 				enabled: false,
 				command: "codex",
-				args: [],
+				args: [] as string[],
 				sandbox: "workspace-write",
 				defaultApprovalMode: "ask",
 				models: [
@@ -64,7 +64,28 @@ createRoot(document.getElementById("root")).render(<Harness />);
 					},
 				],
 			},
-			acp: [] as unknown[],
+			acp: [] as Array<Record<string, unknown>>,
+		};
+		let storeCatalog = {
+			sourceUrl: "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json",
+			fetchedAt: new Date().toISOString(),
+			version: "1.0.0",
+			currentPlatform: "linux-x86_64",
+			agents: [
+				{
+					id: "gemini",
+					name: "Gemini CLI",
+					version: "0.72.0",
+					description: "Google Gemini CLI ACP agent",
+					authors: ["Google LLC"],
+					license: "Apache-2.0",
+					hasIcon: false,
+					supportedMethods: ["npx"],
+					preferredMethod: "npx",
+					installed: false,
+					updateAvailable: false,
+				},
+			],
 		};
 		let catalog = {
 			providers: [
@@ -91,6 +112,35 @@ createRoot(document.getElementById("root")).render(<Harness />);
 					});
 				else if (path === "/api/external-agents" && req.method() === "GET") {
 					await route.fulfill({ json: config });
+				} else if (path === "/api/external-agents/acp/store" && req.method() === "GET") {
+					await route.fulfill({ json: storeCatalog });
+				} else if (path === "/api/external-agents/acp/store/install" && req.method() === "POST") {
+					config = {
+						...config,
+						acp: [
+							{
+								id: "gemini",
+								name: "Gemini CLI",
+								version: "0.72.0",
+								enabled: true,
+								command: "npx",
+								args: ["-y", "@google/gemini-cli", "--experimental-acp"],
+								defaultApprovalMode: "ask",
+								installSource: "registry",
+								installMethod: "npx",
+								models: [{ id: "default", name: "Gemini CLI" }],
+							},
+						],
+					};
+					storeCatalog = {
+						...storeCatalog,
+						agents: storeCatalog.agents.map((a) =>
+							a.id === "gemini"
+								? { ...a, installed: true, installedVersion: "0.72.0", installedMethod: "npx", enabled: true }
+								: a,
+						),
+					};
+					await route.fulfill({ status: 201, json: { config, catalog, store: storeCatalog } });
 				} else if (path === "/api/external-agents/codex" && req.method() === "PATCH") {
 					const patch = req.postDataJSON() as Record<string, unknown>;
 					config = { ...config, codex: { ...config.codex, ...patch } };
@@ -132,14 +182,21 @@ createRoot(document.getElementById("root")).render(<Harness />);
 			await page.goto("http://fixture.test/");
 			await page.addScriptTag({ content: bundle.outputFiles[0].text });
 
-			await page.getByLabel("Codex App Server を有効化").check();
-			await page.getByRole("button", { name: "保存" }).first().click();
-			await page.getByText("Codex App Server の設定を保存しました。").waitFor();
+			// Default tab is ACP Store: verify Gemini CLI shows up and 1-click install works
+			await page.getByText("Google Gemini CLI ACP agent").waitFor();
+			await page.getByRole("button", { name: "インストール" }).click();
+			await page.getByText("Gemini CLI (0.72.0) をインストールしました。").waitFor();
+			await page.getByText("導入済み v0.72.0").waitFor();
 
-			await page.getByRole("button", { name: "ACP エージェントを追加" }).click();
-			await page.getByRole("button", { name: "Gemini CLI (ACP)" }).click();
-			await page.getByRole("button", { name: "保存" }).nth(1).click();
-			await page.getByText("Gemini CLI (ACP)").first().waitFor();
+			// Installed tab shows registered entry & allows custom add
+			await page.getByRole("tab", { name: /インストール済み/ }).click();
+			await page.getByText("@google/gemini-cli").waitFor();
+
+			// Codex subtab enables Codex App Server cleanly
+			await page.getByRole("tab", { name: /Codex App Server/ }).click();
+			await page.getByLabel("Codex App Server を有効化").check();
+			await page.getByRole("button", { name: "保存" }).click();
+			await page.getByText("Codex App Server の設定を保存しました。").waitFor();
 
 			await page.getByRole("button", { name: "Load Picker" }).click();
 			expect(await page.locator(".model-runtime-badge").allTextContents()).toEqual(["ACP", "Codex"]);

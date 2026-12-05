@@ -25,7 +25,12 @@ import {
 	workspaceCreateSchema,
 	workspacePickerSchema,
 } from "../shared/contracts.ts";
-import { acpAgentInputSchema, codexConfigPatchSchema, externalProbeRequestSchema } from "../shared/external-agents.ts";
+import {
+	acpAgentInputSchema,
+	acpStoreInstallSchema,
+	codexConfigPatchSchema,
+	externalProbeRequestSchema,
+} from "../shared/external-agents.ts";
 import {
 	ACCOUNT_USAGE_ID,
 	BROWSER_ADJUSTMENTS_ID,
@@ -53,6 +58,7 @@ import { CLI_HELP, type CliOptions, openBrowser, parseCliArgs, resolveCliWorkspa
 import { createHarnessSettings, getHarnessAgentDir } from "./config.ts";
 import { CustomProviderError, CustomProviders, customProviderCreateSchema } from "./custom-providers.ts";
 import { EventHub } from "./events.ts";
+import { AcpRegistryService } from "./external-agents/registry.ts";
 import { ExternalAgentsService, ExternalAgentsValidationError } from "./external-agents/store.ts";
 import { pickWorkspaceFolder } from "./folder-picker.ts";
 import { createHttpHost, HttpError, readJson, sendJson } from "./http-host.ts";
@@ -270,6 +276,7 @@ async function createHarness(
 	}
 	const customProviders = await CustomProviders.open(agentDir, modelRuntime);
 	const externalAgents = await ExternalAgentsService.open(agentDir);
+	const acpRegistry = new AcpRegistryService({ agentDir, store: externalAgents });
 	const settings = await SettingsService.open(agentDir, modelRuntime, externalAgents);
 	const uiPreferences = await UiPreferencesStore.open(agentDir);
 	const updateChecker = new UpdateChecker({
@@ -666,6 +673,34 @@ async function createHarness(
 						await readJson(request, acpAgentInputSchema, 64 * 1024),
 					);
 					return reply({ config, catalog: settings.getModels() }, 201);
+				}
+				if (url.pathname === "/api/external-agents/acp/store" && method === "GET") {
+					const refresh = url.searchParams.get("refresh") === "1";
+					return reply(await acpRegistry.getStoreCatalog({ refresh }));
+				}
+				if (url.pathname === "/api/external-agents/acp/store/install" && method === "POST") {
+					const body = await readJson(request, acpStoreInstallSchema, 64 * 1024);
+					const config = await acpRegistry.installAgent(body);
+					return reply({ config, catalog: settings.getModels(), store: await acpRegistry.getStoreCatalog() }, 201);
+				}
+				if (
+					parts[1] === "external-agents" &&
+					parts[2] === "acp" &&
+					parts[3] === "icon" &&
+					parts[4] &&
+					parts.length === 5 &&
+					(method === "GET" || method === "HEAD")
+				) {
+					const icon = await acpRegistry.getIcon(decodeURIComponent(parts[4]));
+					if (!icon) throw new HttpError(404, "Icon not found");
+					response.writeHead(200, {
+						"Content-Type": icon.contentType,
+						"Content-Length": icon.bytes.length,
+						"X-Content-Type-Options": "nosniff",
+						"Cache-Control": "public, max-age=86400",
+					});
+					response.end(method === "HEAD" ? undefined : icon.bytes);
+					return true;
 				}
 				if (
 					parts[1] === "external-agents" &&
