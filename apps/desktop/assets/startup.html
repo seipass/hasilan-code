@@ -50,18 +50,28 @@
     <p id="loading" role="status">読み込み中…</p>
     <section id="error" class="status-panel" hidden>
       <div role="status">
-        <div class="status-label">起動エラー</div>
+        <div class="status-label" id="error-label">起動エラー</div>
         <p id="message"></p>
       </div>
-      <a href="hasilan-desktop:retry">もう一度起動</a>
+      <a id="recovery" href="hasilan-desktop:retry">サーバーを再起動</a>
     </section>
   </main>
   <script>
 const query = new URLSearchParams(location.search);
+const message = query.get("message");
+const loading = document.getElementById("loading");
 if (query.get("failed") === "true") {
-  document.getElementById("message").textContent = query.get("message") || "起動に失敗しました。";
-  document.getElementById("loading").hidden = true;
+  document.getElementById("message").textContent = message || "起動に失敗しました。";
+  loading.hidden = true;
   document.getElementById("error").hidden = false;
+  if (query.get("action") === "reload") {
+    const recovery = document.getElementById("recovery");
+    recovery.href = "hasilan-desktop:reload";
+    recovery.textContent = "画面を再読み込み";
+    document.getElementById("error-label").textContent = "画面エラー";
+  }
+} else if (message) {
+  loading.textContent = message;
 }
   </script>
 </body>

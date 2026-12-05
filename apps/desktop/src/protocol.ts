@@ -12,6 +12,22 @@ export interface DesktopWindowState {
 	canGoForward: boolean;
 }
 
+type WindowBounds = { x: number; y: number; width: number; height: number };
+
+export const MIN_WINDOW_WIDTH = 640;
+export const MIN_WINDOW_HEIGHT = 480;
+
+export function clampWindowBounds(bounds: WindowBounds, workArea: WindowBounds): WindowBounds {
+	const width = Math.max(MIN_WINDOW_WIDTH, Math.min(bounds.width, workArea.width));
+	const height = Math.max(MIN_WINDOW_HEIGHT, Math.min(bounds.height, workArea.height));
+	return {
+		width,
+		height,
+		x: Math.max(workArea.x, Math.min(bounds.x, workArea.x + workArea.width - width)),
+		y: Math.max(workArea.y, Math.min(bounds.y, workArea.y + workArea.height - height)),
+	};
+}
+
 export type DesktopUpdateStatus =
 	| "idle"
 	| "checking"

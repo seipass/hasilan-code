@@ -28,6 +28,7 @@ if (process.isMainFrame) {
 	window.addEventListener("DOMContentLoaded", () => {
 		const root = document.documentElement;
 		root.dataset.desktopPlatform = process.platform;
+		if (location.protocol === "file:") root.dataset.desktopFallback = "true";
 		let linkMenu: HTMLDivElement | undefined;
 		const closeLinkMenu = () => {
 			linkMenu?.remove();
@@ -180,6 +181,7 @@ if (process.isMainFrame) {
 		let fullscreen = false;
 		const updateGeometry = (nextFullscreen = fullscreen) => {
 			fullscreen = nextFullscreen;
+			root.toggleAttribute("data-desktop-fullscreen", fullscreen);
 			const zoom = webFrame.getZoomFactor();
 			root.style.setProperty("--desktop-zoom", String(zoom));
 			root.style.setProperty("--desktop-titlebar-height", `${fullscreen ? 0 : 35 / zoom}px`);

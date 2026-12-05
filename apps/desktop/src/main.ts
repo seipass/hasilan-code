@@ -19,10 +19,13 @@ import { autoUpdater } from "electron-updater";
 import { installContextMenu } from "./context-menu.ts";
 import { DesktopHost } from "./host.ts";
 import {
+	clampWindowBounds,
 	type DesktopUpdateState,
 	type DesktopWindowState,
 	describeActivity,
 	externalLink,
+	MIN_WINDOW_HEIGHT,
+	MIN_WINDOW_WIDTH,
 	parseDesktopUpdateAction,
 	readBrowserHistory,
 } from "./protocol.ts";
@@ -55,6 +58,7 @@ let tray: Tray | undefined;
 let host: DesktopHost | undefined;
 let updater: DesktopUpdater | undefined;
 let quitting = false;
+let installingUpdate = false;
 let checkingQuit = false;
 let starting = false;
 const shellAssets = join(app.getAppPath(), "dist");
@@ -69,12 +73,30 @@ function showWindow(): void {
 	window.focus();
 }
 
-async function status(message: string, failed = false): Promise<void> {
-	await window.loadFile(fallbackPage, { query: { message, failed: String(failed) } });
+async function status(message: string, failed = false, action: "retry" | "reload" = "retry"): Promise<void> {
+	if (!window || window.isDestroyed()) return;
+	try {
+		await window.loadFile(fallbackPage, { query: { message, failed: String(failed), action } });
+	} catch (error) {
+		console.error("Could not load the desktop status page", error);
+	}
+}
+
+async function reloadWorkbench(): Promise<void> {
+	try {
+		await flushPreferences();
+		if (host?.url) await window.loadURL(host.url);
+		else await launchHost();
+	} catch (error) {
+		dialog.showErrorBox(
+			"再読み込みできませんでした",
+			error instanceof Error ? error.message : "設定を保存できませんでした",
+		);
+	}
 }
 
 async function launchHost(): Promise<void> {
-	if (starting) return;
+	if (starting || quitting || installingUpdate) return;
 	starting = true;
 	try {
 		await flushPreferences();
@@ -82,7 +104,8 @@ async function launchHost(): Promise<void> {
 		await host?.stop();
 		host = new DesktopHost();
 		host.on("crashed", () => {
-			if (!starting && !quitting) void status("サーバーが終了しました。再起動して作業を再開できます。", true);
+			if (!starting && !quitting && !installingUpdate)
+				void status("サーバーが終了しました。再起動して作業を再開できます。", true);
 		});
 		const root = app.isPackaged
 			? join(process.resourcesPath, "harness/node_modules/hasilan-code")
@@ -101,16 +124,22 @@ async function launchHost(): Promise<void> {
 				return result.canceled ? undefined : result.filePaths[0];
 			},
 		});
-		if (!quitting) await window.loadURL(launchUrl);
+		if (!quitting && !installingUpdate) await window.loadURL(launchUrl);
 	} catch (error) {
-		if (!quitting) await status(error instanceof Error ? error.message : "サーバーを起動できませんでした。", true);
+		if (!quitting && !installingUpdate) {
+			await status(
+				error instanceof Error ? error.message : "サーバーを起動できませんでした。",
+				true,
+				host?.url ? "reload" : "retry",
+			);
+		}
 	} finally {
 		starting = false;
 	}
 }
 
 async function requestQuit(install = false): Promise<void> {
-	if (checkingQuit || quitting) return;
+	if (checkingQuit || quitting || installingUpdate) return;
 	checkingQuit = true;
 	try {
 		if (host?.url) {
@@ -139,12 +168,29 @@ async function requestQuit(install = false): Promise<void> {
 				if (result.response !== 1) return;
 			}
 		}
-		await flushPreferences();
+		try {
+			await flushPreferences();
+		} catch {
+			showWindow();
+			const result = await dialog.showMessageBox(window, {
+				type: "warning",
+				message: "設定を保存できませんでした。",
+				buttons: ["戻る", install ? "保存せずに更新" : "保存せずに終了"],
+				defaultId: 0,
+				cancelId: 0,
+			});
+			if (result.response !== 1) return;
+		}
 		await host?.stop();
-		quitting = true;
-		if (install) autoUpdater.quitAndInstall(false, true);
-		else app.quit();
+		if (install) {
+			installingUpdate = true;
+			autoUpdater.quitAndInstall(false, true);
+		} else {
+			quitting = true;
+			app.quit();
+		}
 	} catch (error) {
+		if (installingUpdate) recoverFromInstallError();
 		dialog.showErrorBox(
 			"終了を完了できませんでした",
 			error instanceof Error ? error.message : "終了処理に失敗しました",
@@ -154,10 +200,26 @@ async function requestQuit(install = false): Promise<void> {
 	}
 }
 
+function recoverFromInstallError(): void {
+	if (!installingUpdate) return;
+	installingUpdate = false;
+	showWindow();
+	void status("更新を適用できませんでした。サーバーを再起動して作業を再開できます。", true);
+}
+
 async function flushPreferences(): Promise<void> {
 	if (!window || window.isDestroyed() || !host?.origin || !window.webContents.getURL().startsWith(`${host.origin}/`))
 		return;
-	await window.webContents.executeJavaScript("window.hasilanFlushPreferences?.()");
+	const deadline = Promise.withResolvers<never>();
+	const timeout = setTimeout(() => deadline.reject(new Error("設定の保存がタイムアウトしました。")), 3_000);
+	try {
+		await Promise.race([
+			window.webContents.executeJavaScript("window.hasilanFlushPreferences?.()"),
+			deadline.promise,
+		]);
+	} finally {
+		clearTimeout(timeout);
+	}
 }
 
 function openUpdateSettings(): void {
@@ -172,7 +234,7 @@ async function start(): Promise<void> {
 		const stored = JSON.parse(readFileSync(boundsPath, "utf8")) as Record<string, unknown>;
 		if (
 			[stored.width, stored.height, stored.x, stored.y].every(
-				(value) => typeof value === "number" && Number.isFinite(value),
+				(value) => typeof value === "number" && Number.isSafeInteger(value),
 			)
 		) {
 			const rectangle = {
@@ -181,20 +243,9 @@ async function start(): Promise<void> {
 				x: stored.x as number,
 				y: stored.y as number,
 			};
-			if (
-				rectangle.width >= 640 &&
-				rectangle.height >= 480 &&
-				screen
-					.getAllDisplays()
-					.some(
-						({ workArea }) =>
-							rectangle.x < workArea.x + workArea.width - 64 &&
-							rectangle.x + rectangle.width > workArea.x + 64 &&
-							rectangle.y >= workArea.y &&
-							rectangle.y < workArea.y + workArea.height - 64,
-					)
-			)
-				bounds = rectangle;
+			if (rectangle.width > 0 && rectangle.height > 0) {
+				bounds = clampWindowBounds(rectangle, screen.getDisplayMatching(rectangle).workArea);
+			}
 		}
 	} catch {
 		/* First launch uses the centered default. */
@@ -202,8 +253,8 @@ async function start(): Promise<void> {
 	const icon = nativeImage.createFromPath(join(shellAssets, "icon.png"));
 	window = new BrowserWindow({
 		...bounds,
-		minWidth: 640,
-		minHeight: 480,
+		minWidth: MIN_WINDOW_WIDTH,
+		minHeight: MIN_WINDOW_HEIGHT,
 		show: false,
 		title: "Hasilan Code",
 		backgroundColor: "#141414",
@@ -282,7 +333,7 @@ async function start(): Promise<void> {
 	window.on("focus", publishWindowState);
 	window.on("blur", publishWindowState);
 	window.on("close", (event) => {
-		if (quitting) return;
+		if (quitting || installingUpdate) return;
 		event.preventDefault();
 		if (tray) window.hide();
 		else void requestQuit();
@@ -293,9 +344,9 @@ async function start(): Promise<void> {
 	function saveBounds(): void {
 		clearTimeout(boundsTimer);
 		boundsTimer = setTimeout(() => {
-			if (window.isDestroyed() || window.isMaximized() || window.isMinimized()) return;
+			if (window.isDestroyed() || window.isMaximized() || window.isMinimized() || window.isFullScreen()) return;
 			try {
-				writeFileSync(boundsPath, JSON.stringify(window.getBounds()));
+				writeFileSync(boundsPath, JSON.stringify(window.getNormalBounds()));
 			} catch {
 				/* Window placement must not prevent normal use when the disk is unavailable. */
 			}
@@ -312,7 +363,7 @@ async function start(): Promise<void> {
 		const pending = /^\((\d+)\)/.exec(label)?.[1];
 		app.setBadgeCount(pending ? Number(pending) : 0);
 	});
-	const navigate = (event: Electron.Event, url: string) => {
+	const navigate = (event: Electron.Event, url: string, isMainFrame = true) => {
 		try {
 			if (host?.origin && new URL(url).origin === host.origin) return;
 		} catch {
@@ -320,16 +371,21 @@ async function start(): Promise<void> {
 		}
 		event.preventDefault();
 		const external = externalLink(url);
-		if (external) void shell.openExternal(external);
+		if (external && isMainFrame) void shell.openExternal(external).catch(console.error);
 	};
 	window.webContents.on("will-navigate", (event, url) => {
-		if (url === "hasilan-desktop:retry") {
+		if (
+			(url === "hasilan-desktop:retry" || url === "hasilan-desktop:reload") &&
+			window.webContents.getURL().split("?")[0] === fallbackUrl
+		) {
 			event.preventDefault();
-			void launchHost();
+			if (url === "hasilan-desktop:retry") void launchHost();
+			else void reloadWorkbench();
 			return;
 		}
 		navigate(event, url);
 	});
+	window.webContents.on("will-redirect", (event) => navigate(event, event.url, event.isMainFrame));
 	const pendingBrowserRestores = new WeakMap<
 		Electron.WebContents,
 		NonNullable<ReturnType<typeof readBrowserHistory>>
@@ -376,10 +432,12 @@ async function start(): Promise<void> {
 			if (target && (target.startsWith("https:") || target.startsWith("http:"))) void contents.loadURL(target);
 			return { action: "deny" };
 		});
-		contents.on("will-navigate", (event, url) => {
+		const navigateGuest = (event: Electron.Event, url: string) => {
 			const target = externalLink(url);
 			if (!target || !(target.startsWith("https:") || target.startsWith("http:"))) event.preventDefault();
-		});
+		};
+		contents.on("will-navigate", navigateGuest);
+		contents.on("will-redirect", (event) => navigateGuest(event, event.url));
 	});
 	const ownsBrowser = (event: Electron.IpcMainInvokeEvent) =>
 		event.sender.getType() === "webview" &&
@@ -411,18 +469,30 @@ async function start(): Promise<void> {
 		return { action: "deny" };
 	});
 	window.webContents.on("render-process-gone", () => {
-		if (!quitting) void status("画面が終了しました。メニューから再読み込みできます。", true);
+		if (!quitting && !installingUpdate)
+			void status("画面が終了しました。再読み込みして作業を再開できます。", true, "reload");
 	});
-	session.fromPartition("persist:hasilan-desktop").setPermissionRequestHandler((contents, permission, callback) => {
+	const desktopSession = window.webContents.session;
+	const allowsClipboardWrite = (contents: Electron.WebContents | null, permission: string) =>
+		permission === "clipboard-sanitized-write" &&
+		contents === window.webContents &&
+		!contents.isDestroyed() &&
+		!!host?.origin &&
+		contents.getURL().startsWith(`${host.origin}/`);
+	desktopSession.setPermissionCheckHandler(
+		(contents, permission, requestingOrigin, details) =>
+			details.isMainFrame && requestingOrigin === host?.origin && allowsClipboardWrite(contents, permission),
+	);
+	desktopSession.setPermissionRequestHandler((contents, permission, callback, details) =>
 		callback(
-			permission === "clipboard-sanitized-write" &&
-				!!host?.origin &&
-				contents.getURL().startsWith(`${host.origin}/`),
-		);
-	});
-	session
-		.fromPartition("persist:hasilan-browser")
-		.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+			details.isMainFrame &&
+				allowsClipboardWrite(contents, permission) &&
+				details.requestingUrl.startsWith(`${host?.origin}/`),
+		),
+	);
+	const browserSession = session.fromPartition("persist:hasilan-browser");
+	browserSession.setPermissionCheckHandler(() => false);
+	browserSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
 	const buildUpdateMenuItem = (state: DesktopUpdateState): Electron.MenuItemConstructorOptions => {
 		if (state.status === "downloaded") {
 			return {
@@ -450,17 +520,7 @@ async function start(): Promise<void> {
 		{
 			label: "再読み込み",
 			accelerator: "CmdOrCtrl+R",
-			click: async () => {
-				try {
-					await flushPreferences();
-					if (host?.url) await window.loadURL(host.url);
-				} catch (error) {
-					dialog.showErrorBox(
-						"再読み込みできませんでした",
-						error instanceof Error ? error.message : "設定を保存できませんでした",
-					);
-				}
-			},
+			click: reloadWorkbench,
 		},
 		{
 			label: "サーバーを再起動",
@@ -549,23 +609,22 @@ async function start(): Promise<void> {
 	const publishUpdateState = (state: DesktopUpdateState) => {
 		if (!window.isDestroyed()) window.webContents.send("hasilan:update-state", state);
 	};
+	const unsupportedLinuxPackage = app.isPackaged && process.platform === "linux" && !process.env.APPIMAGE;
 	updater = new DesktopUpdater({
 		autoUpdater,
 		dataDir: app.getPath("userData"),
 		currentVersion: app.getVersion(),
 		isPackaged: app.isPackaged,
+		autoInstallSupported: !unsupportedLinuxPackage,
+		unsupportedReason: unsupportedLinuxPackage
+			? "AppImage 以外の Linux 配布ではアプリ内自動更新に対応していません。パッケージを更新してください。"
+			: undefined,
 		onStateChange: (state) => {
 			publishUpdateState(state);
 			refreshMenus(state);
 		},
 		onInstallRequested: () => requestQuit(true),
-		onInstallError: () => {
-			if (quitting) {
-				quitting = false;
-				showWindow();
-				void status("更新を適用できませんでした。もう一度起動して作業を再開できます。", true);
-			}
-		},
+		onInstallError: recoverFromInstallError,
 	});
 	ipcMain.handle("hasilan:update-state", (event) => {
 		if (!trustedWindowRequest(event)) throw new Error("Update request is unavailable");
@@ -591,7 +650,7 @@ app.on("window-all-closed", () => {
 	/* The tray owns the host lifetime. */
 });
 app.on("before-quit", (event) => {
-	if (!quitting) {
+	if (!quitting && !installingUpdate) {
 		event.preventDefault();
 		void requestQuit();
 	}

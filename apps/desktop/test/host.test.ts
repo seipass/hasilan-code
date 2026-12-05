@@ -4,7 +4,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { DesktopHost } from "../src/host.ts";
-import { externalLink, localOrigin, readActivity } from "../src/protocol.ts";
+import { clampWindowBounds, externalLink, localOrigin, readActivity } from "../src/protocol.ts";
+
+test("restored bounds fit the display work area and respect the window minimums", () => {
+	const workArea = { x: -1280, y: 40, width: 1280, height: 760 };
+	assert.deepEqual(clampWindowBounds({ x: -1400, y: 0, width: 1600, height: 900 }, workArea), workArea);
+	assert.deepEqual(clampWindowBounds({ x: -100, y: 700, width: 400, height: 300 }, workArea), {
+		x: -640,
+		y: 320,
+		width: 640,
+		height: 480,
+	});
+	assert.deepEqual(
+		clampWindowBounds({ x: 100, y: 100, width: 800, height: 600 }, { x: 0, y: 24, width: 600, height: 400 }),
+		{ x: 0, y: 24, width: 640, height: 480 },
+	);
+});
 
 test("only an authenticated loopback host and ordinary external links are accepted", () => {
 	assert.equal(localOrigin("http://127.0.0.1:3081/?token=private"), "http://127.0.0.1:3081");

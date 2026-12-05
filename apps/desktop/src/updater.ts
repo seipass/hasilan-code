@@ -45,6 +45,8 @@ export interface DesktopUpdaterOptions {
 	dataDir: string;
 	currentVersion: string;
 	isPackaged: boolean;
+	autoInstallSupported?: boolean;
+	unsupportedReason?: string;
 	initialDelayMs?: number;
 	pollIntervalMs?: number;
 	onStateChange?: (state: DesktopUpdateState) => void;
@@ -77,7 +79,6 @@ export class DesktopUpdater {
 	private readonly autoUpdater: AutoUpdaterLike;
 	private readonly settingsPath: string;
 	private readonly logPath: string;
-	private readonly isPackaged: boolean;
 	private readonly initialDelayMs: number;
 	private readonly pollIntervalMs: number;
 	private readonly onStateChange?: (state: DesktopUpdateState) => void;
@@ -95,29 +96,33 @@ export class DesktopUpdater {
 		this.autoUpdater = options.autoUpdater;
 		this.settingsPath = join(options.dataDir, "update-settings.json");
 		this.logPath = join(options.dataDir, "updater.log");
-		this.isPackaged = options.isPackaged;
 		this.initialDelayMs = options.initialDelayMs ?? INITIAL_CHECK_DELAY_MS;
 		this.pollIntervalMs = options.pollIntervalMs ?? PERIODIC_CHECK_INTERVAL_MS;
 		this.onStateChange = options.onStateChange;
 		this.onInstallRequested = options.onInstallRequested;
 		this.onInstallError = options.onInstallError;
 		const autoUpdate = this.loadAutoUpdatePreference();
-		this.state = options.isPackaged
-			? {
-					runtime: "desktop",
-					currentVersion: options.currentVersion,
-					status: "idle",
-					autoUpdate,
-					canAutoInstall: true,
-				}
-			: {
-					runtime: "desktop",
-					currentVersion: options.currentVersion,
-					status: "unsupported",
-					autoUpdate,
-					canAutoInstall: false,
-					unsupportedReason: "開発実行では自動更新を使用できません。配布版アプリで利用できます。",
-				};
+		this.state =
+			options.isPackaged && options.autoInstallSupported !== false
+				? {
+						runtime: "desktop",
+						currentVersion: options.currentVersion,
+						status: "idle",
+						autoUpdate,
+						canAutoInstall: true,
+					}
+				: {
+						runtime: "desktop",
+						currentVersion: options.currentVersion,
+						status: "unsupported",
+						autoUpdate,
+						canAutoInstall: false,
+						unsupportedReason:
+							options.unsupportedReason ??
+							(options.isPackaged
+								? "この配布版ではアプリ内自動更新に対応していません。"
+								: "開発実行では自動更新を使用できません。配布版アプリで利用できます。"),
+					};
 	}
 
 	getState(): DesktopUpdateState {
@@ -130,7 +135,7 @@ export class DesktopUpdater {
 	start(): void {
 		if (this.started) return;
 		this.started = true;
-		if (!this.isPackaged) {
+		if (!this.state.canAutoInstall) {
 			this.emit();
 			return;
 		}
@@ -235,14 +240,22 @@ export class DesktopUpdater {
 	}
 
 	async checkForUpdates(): Promise<DesktopUpdateState> {
-		if (!this.isPackaged) return this.getState();
+		if (!this.state.canAutoInstall) return this.getState();
 		if (this.checking || this.downloading || this.state.status === "downloaded") {
 			return this.getState();
 		}
 		this.checking = true;
 		this.setState({ status: "checking", error: undefined });
 		try {
-			await this.autoUpdater.checkForUpdates();
+			const result = await this.autoUpdater.checkForUpdates();
+			if (result == null && this.state.status === "checking") {
+				this.stop();
+				this.setState({
+					status: "unsupported",
+					canAutoInstall: false,
+					unsupportedReason: "この実行環境ではアプリ内自動更新に対応していません。",
+				});
+			}
 		} catch (error) {
 			if (this.state.status !== "error") {
 				this.writeLog("ERROR", error instanceof Error ? (error.stack ?? error.message) : String(error));
@@ -260,7 +273,7 @@ export class DesktopUpdater {
 	}
 
 	async downloadUpdate(): Promise<DesktopUpdateState> {
-		if (!this.isPackaged) return this.getState();
+		if (!this.state.canAutoInstall) return this.getState();
 		if (this.downloading || this.state.status === "downloaded") return this.getState();
 		if (this.state.status !== "available" && this.state.status !== "error") return this.getState();
 		this.downloading = true;
@@ -288,7 +301,7 @@ export class DesktopUpdater {
 	}
 
 	async installUpdate(): Promise<void> {
-		if (!this.isPackaged || this.state.status !== "downloaded") return;
+		if (!this.state.canAutoInstall || this.state.status !== "downloaded") return;
 		await this.onInstallRequested?.();
 	}
 
@@ -296,7 +309,7 @@ export class DesktopUpdater {
 		if (this.state.autoUpdate === enabled) return this.getState();
 		this.saveAutoUpdatePreference(enabled);
 		this.setState({ autoUpdate: enabled });
-		if (this.isPackaged && this.started) {
+		if (this.state.canAutoInstall && this.started) {
 			this.rescheduleTimers();
 			if (enabled && this.state.status === "available") {
 				void this.downloadUpdate();
@@ -307,7 +320,7 @@ export class DesktopUpdater {
 
 	private rescheduleTimers(): void {
 		this.stop();
-		if (!this.isPackaged || !this.state.autoUpdate) return;
+		if (!this.state.canAutoInstall || !this.state.autoUpdate) return;
 		this.initialTimer = setTimeout(() => {
 			this.initialTimer = undefined;
 			if (this.state.autoUpdate && this.state.status === "idle") {

@@ -14,13 +14,14 @@ class FakeAutoUpdater extends EventEmitter implements AutoUpdaterLike {
 	checkCalls = 0;
 	downloadCalls = 0;
 	onCheck?: () => Promise<void> | void;
+	checkResult: unknown = null;
 	onDownload?: () => Promise<void> | void;
 
 	async checkForUpdates(): Promise<unknown> {
 		this.checkCalls++;
 		this.emit("checking-for-update");
 		await this.onCheck?.();
-		return null;
+		return this.checkResult;
 	}
 
 	async downloadUpdate(): Promise<unknown> {
@@ -63,6 +64,60 @@ test("DesktopUpdater reports unsupported in development builds", async () => {
 		assert.equal(fake.checkCalls, 0);
 		assert.equal(states.at(-1)?.status, "unsupported");
 		updater.stop();
+	} finally {
+		await rm(dataDir, { recursive: true, force: true });
+	}
+});
+
+test("DesktopUpdater skips the updater on unsupported packaged distributions", async () => {
+	const dataDir = await mkdtemp(join(tmpdir(), "hasilan-updater-platform-"));
+	const fake = new FakeAutoUpdater();
+	const unsupportedReason = "AppImage が必要です。";
+	const updater = new DesktopUpdater({
+		autoUpdater: fake,
+		dataDir,
+		currentVersion: "0.3.0",
+		isPackaged: true,
+		autoInstallSupported: false,
+		unsupportedReason,
+	});
+	try {
+		updater.start();
+		const state = await updater.checkForUpdates();
+		assert.equal(state.status, "unsupported");
+		assert.equal(state.canAutoInstall, false);
+		assert.equal(state.unsupportedReason, unsupportedReason);
+		assert.equal(fake.checkCalls, 0);
+	} finally {
+		updater.stop();
+		await rm(dataDir, { recursive: true, force: true });
+	}
+});
+
+test("DesktopUpdater reports unsupported when electron-updater skips a check", async () => {
+	const dataDir = await mkdtemp(join(tmpdir(), "hasilan-updater-skipped-"));
+	try {
+		for (const checkResult of [null, undefined]) {
+			const fake = new FakeAutoUpdater();
+			fake.checkResult = checkResult;
+			const updater = new DesktopUpdater({
+				autoUpdater: fake,
+				dataDir,
+				currentVersion: "0.3.0",
+				isPackaged: true,
+			});
+			updater.start();
+			try {
+				const state = await updater.checkForUpdates();
+				assert.equal(state.status, "unsupported");
+				assert.equal(state.canAutoInstall, false);
+				assert.ok(state.unsupportedReason);
+				await updater.checkForUpdates();
+				assert.equal(fake.checkCalls, 1);
+			} finally {
+				updater.stop();
+			}
+		}
 	} finally {
 		await rm(dataDir, { recursive: true, force: true });
 	}

@@ -3,6 +3,8 @@ import { browserPreviewStyles } from "../../../packages/web-harness/src/shared/b
 
 type Mode = "element" | "text" | "region";
 type MarkerRect = { x: number; y: number; width: number; height: number };
+type InlineStyle = { value: string; priority: string };
+type PreviewStyle = { property: string; original: InlineStyle; applied: InlineStyle };
 let mode: Mode | undefined;
 let start: { x: number; y: number } | undefined;
 let marker: HTMLDivElement | undefined;
@@ -11,16 +13,22 @@ let markerFrame: number | undefined;
 let suppressClick = false;
 let inspecting = false;
 let textAnchor: Range | null = null;
-let selected:
-	| { element: HTMLElement | SVGElement; id: number; url: string; originalStyle: string | null; previewing: boolean }
-	| undefined;
+let selected: { element: HTMLElement | SVGElement; id: number; url: string; preview: PreviewStyle[] } | undefined;
 let selectionId = 0;
 function resetStyles(): void {
-	if (!selected?.previewing) return;
-	const { element, originalStyle } = selected;
-	if (originalStyle === null) element.removeAttribute("style");
-	else element.setAttribute("style", originalStyle);
-	selected.previewing = false;
+	if (!selected) return;
+	const {
+		element: { style },
+		preview,
+	} = selected;
+	for (const { property, original, applied } of preview) {
+		if (
+			style.getPropertyValue(property) === applied.value &&
+			style.getPropertyPriority(property) === applied.priority
+		)
+			style.setProperty(property, original.value, original.priority);
+	}
+	selected.preview = [];
 }
 
 function clear(): void {
@@ -134,7 +142,7 @@ function finish(rect: MarkerRect, element?: Element, range?: Range, text?: strin
 	box(rect);
 	selectionId++;
 	if (mode === "element" && (element instanceof HTMLElement || element instanceof SVGElement))
-		selected = { element, id: selectionId, url: location.href, originalStyle: null, previewing: false };
+		selected = { element, id: selectionId, url: location.href, preview: [] };
 	const style = selected && getComputedStyle(selected.element);
 	const inline = selected?.element.style;
 	const parent = selected?.element.parentElement;
@@ -185,12 +193,22 @@ ipcRenderer.on("hasilan:browser-adjustment", (_event, id: unknown, input: unknow
 		return;
 	resetStyles();
 	if (Object.keys(declarations).length) {
-		const { element } = selected;
-		selected.originalStyle = element.getAttribute("style");
-		selected.previewing = true;
+		const { style } = selected.element;
+		const readStyle = (property: string): InlineStyle => ({
+			value: style.getPropertyValue(property),
+			priority: style.getPropertyPriority(property),
+		});
+		// CSSOM exposes shorthand changes through their individual declarations.
+		const originals = new Map(Array.from(style, (property) => [property, readStyle(property)] as const));
 		for (const [property, value] of Object.entries(declarations)) {
-			if (value === null) element.style.removeProperty(property);
-			else element.style.setProperty(property, value, "important");
+			if (value === null) style.removeProperty(property);
+			else style.setProperty(property, value, "important");
+		}
+		for (const property of new Set([...originals.keys(), ...Array.from(style)])) {
+			const original = originals.get(property) ?? { value: "", priority: "" };
+			const applied = readStyle(property);
+			if (original.value !== applied.value || original.priority !== applied.priority)
+				selected.preview.push({ property, original, applied });
 		}
 	}
 	scheduleMarkerUpdate();
