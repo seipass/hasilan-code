@@ -87,7 +87,57 @@ export interface SplitNoticeSurface {
 	updatedAt: string;
 }
 
-export type SessionSurface = ActionPlanSurface | SplitProposalSurface | SplitNoticeSurface | PrLifecycleSurface;
+export interface ExternalApprovalChoice {
+	id: string;
+	label: string;
+	description?: string;
+	kind?: "allow_once" | "allow_always" | "reject_once" | "reject_always";
+}
+
+export interface ExternalApprovalQuestionOption {
+	label: string;
+	description?: string;
+}
+
+export interface ExternalApprovalQuestion {
+	id: string;
+	header: string;
+	question: string;
+	isSecret?: boolean;
+	isOther?: boolean;
+	options?: ExternalApprovalQuestionOption[];
+}
+
+export interface ExternalApprovalSurface {
+	kind: "external_approval";
+	surfaceId: string;
+	sessionId: string;
+	runId?: string;
+	runtime: "codex-app-server" | "acp";
+	requestKind: "command" | "file_change" | "permission" | "user_input";
+	title: string;
+	reason?: string;
+	command?: string;
+	cwd?: string;
+	paths?: string[];
+	diffPreview?: string;
+	status: "pending" | "resolved" | "cancelled";
+	choices?: ExternalApprovalChoice[];
+	selectedChoiceId?: string;
+	selectedChoiceLabel?: string;
+	questions?: ExternalApprovalQuestion[];
+	answers?: Record<string, string[]>;
+	createdAt: string;
+	updatedAt: string;
+	completedAt?: string;
+}
+
+export type SessionSurface =
+	| ActionPlanSurface
+	| SplitProposalSurface
+	| SplitNoticeSurface
+	| PrLifecycleSurface
+	| ExternalApprovalSurface;
 
 export const surfaceActionSchema = Type.Union([
 	Type.Object(
@@ -142,6 +192,23 @@ export const surfaceActionSchema = Type.Union([
 		},
 		{ additionalProperties: false },
 	),
+	Type.Object(
+		{
+			type: Type.Literal("respond_external_approval"),
+			choiceId: Type.String({ minLength: 1, maxLength: 200 }),
+		},
+		{ additionalProperties: false },
+	),
+	Type.Object(
+		{
+			type: Type.Literal("submit_external_input"),
+			answers: Type.Record(
+				Type.String({ minLength: 1, maxLength: 200 }),
+				Type.Array(Type.String({ maxLength: 16_384 }), { maxItems: 32 }),
+			),
+		},
+		{ additionalProperties: false },
+	),
 ]);
 
 export type SurfaceAction = Static<typeof surfaceActionSchema>;
@@ -155,5 +222,10 @@ export function isSessionSurface(value: unknown): value is SessionSurface {
 	if (candidate.kind === "split_notice") return typeof candidate.childSessionId === "string";
 	if (candidate.kind === "pr_lifecycle")
 		return typeof candidate.headBranch === "string" && Array.isArray(candidate.commits);
+	if (candidate.kind === "external_approval")
+		return (
+			typeof candidate.title === "string" &&
+			(candidate.runtime === "codex-app-server" || candidate.runtime === "acp")
+		);
 	return false;
 }

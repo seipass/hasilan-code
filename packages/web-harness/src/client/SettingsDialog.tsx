@@ -5,6 +5,7 @@ import { SESSION_ARCHIVE_ID, STORAGE_USAGE_ID } from "../shared/plugin-profile.t
 import { SessionArchivePanel } from "./SessionArchivePanel.tsx";
 import { AccountUsagePanel } from "./AccountUsagePanel.tsx";
 import { CustomProviderForm } from "./CustomProviderForm.tsx";
+import { ExternalAgentSettings } from "./ExternalAgentSettings.tsx";
 import { api, command, errorMessage } from "./api.ts";
 import { HomeAppearance } from "./HomeAppearance.tsx";
 import { KeybindingSettings } from "./KeybindingSettings.tsx";
@@ -25,6 +26,7 @@ import type { ModelCatalog, Settings } from "./types.ts";
 
 const TABS = [
 	{ id: "providers", label: "プロバイダー", icon: "graph" },
+	{ id: "external", label: "外部エージェント", icon: "external" },
 	{ id: "usage", label: "使用量", icon: "gauge" },
 	{ id: "archive", label: "アーカイブ", icon: "folder" },
 	{ id: "search", label: "検索", icon: "search" },
@@ -146,17 +148,22 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 				setSettings(value);
 				setSavedSettings(value);
 				setCatalog(models);
-				setLlmProvider(models.providers.find((provider) => provider.configured)?.id ?? models.providers[0]?.id ?? "");
+				const nativeProviders = models.providers.filter(
+					(provider) => provider.runtime !== "codex-app-server" && provider.runtime !== "acp",
+				);
+				setLlmProvider(nativeProviders.find((provider) => provider.configured)?.id ?? nativeProviders[0]?.id ?? "");
 			})
 			.catch((reason: unknown) => {
 				if (!controller.signal.aborted) setError(`設定を読み込めませんでした。詳細: ${errorMessage(reason)}`);
 			});
 		return () => controller.abort();
 	}, [loadAttempt]);
-	const selectedProvider = catalog?.providers.find((provider) => provider.id === llmProvider);
+	const nativeProviders =
+		catalog?.providers.filter((provider) => provider.runtime !== "codex-app-server" && provider.runtime !== "acp") ?? [];
+	const selectedProvider = nativeProviders.find((provider) => provider.id === llmProvider);
 	const llmKey = llmKeys[llmProvider] ?? "";
 	const hasLlmKey = !!selectedProvider?.apiKey && !!llmKey.trim();
-	const matchingProviders = catalog?.providers.filter((provider) => `${provider.name} ${provider.id}`.toLocaleLowerCase().includes(providerQuery.trim().toLocaleLowerCase())) ?? [];
+	const matchingProviders = nativeProviders.filter((provider) => `${provider.name} ${provider.id}`.toLocaleLowerCase().includes(providerQuery.trim().toLocaleLowerCase()));
 	const searchChanged = settings?.search.defaultProvider !== savedSettings?.search.defaultProvider || (settings?.search.defaultProvider === "rustxng" && settings.search.rustxngUrl !== savedSettings?.search.rustxngUrl);
 	const teamsChanged = settings?.teams.maxConcurrentAgents !== savedSettings?.teams.maxConcurrentAgents || settings?.teams.maxDepth !== savedSettings?.teams.maxDepth;
 	const selectedJev = settings?.jev?.model;
@@ -270,8 +277,25 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 			<div className="settings-main">
 			<Presence show={!!error} collapse><div className="error" role="alert"><p>{error}</p>{!settings && <button type="button" onClick={() => setLoadAttempt((value) => value + 1)}>再読み込み</button>}</div></Presence>
 			<Presence show={!!notice} collapse><p className="settings-notice" role="status">{notice}</p></Presence>
-			<Presence show={!settings && !error && tab !== "updates" && tab !== "beta" && tab !== "appearance" && tab !== "archive"} collapse><p role="status">設定を読み込み中…</p></Presence>
+			<Presence show={!settings && !error && tab !== "updates" && tab !== "beta" && tab !== "appearance" && tab !== "archive" && tab !== "external"} collapse><p role="status">設定を読み込み中…</p></Presence>
 			<div className="settings-panels">
+			<Presence show={tab === "external"}><section className="settings-content" role="tabpanel" id={`${tabsId}-external-panel`} aria-labelledby={`${tabsId}-external-tab`}>
+				<ExternalAgentSettings
+					busy={busy}
+					onCatalogUpdated={(nextCatalog) => {
+						setCatalog(nextCatalog);
+						onSaved();
+					}}
+					onNotice={(message) => {
+						setError(undefined);
+						setNotice(message);
+					}}
+					onError={(message) => {
+						setNotice(undefined);
+						setError(message);
+					}}
+				/>
+			</section></Presence>
 			<Presence show={tab === "updates"}><section className="settings-content" role="tabpanel" id={`${tabsId}-updates-panel`} aria-labelledby={`${tabsId}-updates-tab`}>
 				{updater && <UpdateSettings updater={updater} />}
 			</section></Presence>
@@ -314,10 +338,10 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 							<div className="settings-field-grid">
 								<label>母国語<input required maxLength={80} value={settings.translation.language} onChange={(event) => { setSettings({ ...settings, translation: { ...settings.translation, language: event.target.value } }); setNotice(undefined); }} /></label>
 								<label>翻訳・要約モデル<Select value={translationModelAvailable && translationModel ? JSON.stringify([translationModel.provider, translationModel.id]) : ""} onChange={(value) => {
-									const model = catalog?.models.find((entry) => catalog.providers.some((provider) => provider.id === entry.provider && provider.configured === true) && JSON.stringify([entry.provider, entry.id]) === value);
+									const model = catalog?.models.find((entry) => nativeProviders.some((provider) => provider.id === entry.provider && provider.configured === true) && JSON.stringify([entry.provider, entry.id]) === value);
 									setSettings({ ...settings, translation: { ...settings.translation, model: model ? { provider: model.provider, id: model.id } : undefined } }); setNotice(undefined);
-								}}><option value="">選択してください</option>{catalog?.providers.filter((provider) => provider.configured === true).map((provider) => {
-									const models = catalog.models.filter((model) => model.provider === provider.id);
+								}}><option value="">選択してください</option>{nativeProviders.filter((provider) => provider.configured === true).map((provider) => {
+									const models = catalog?.models.filter((model) => model.provider === provider.id) ?? [];
 									return models.length ? <optgroup key={provider.id} label={provider.name}>{models.map((model) => <option key={`${model.provider}/${model.id}`} value={JSON.stringify([model.provider, model.id])}>{model.name ?? model.id}</option>)}</optgroup> : null;
 								})}</Select></label>
 							</div>
@@ -453,8 +477,8 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 								const selected = catalog?.models.find((model) => JSON.stringify([model.provider, model.id]) === value);
 								setSettings((current) => current && ({ ...current, jevComputer: selected ? { textModel: { provider: selected.provider, id: selected.id } } : undefined }));
 								setNotice(undefined);
-							}}><option value="">選択してください</option>{textModel && !catalog?.models.some((model) => model.provider === textModel.provider && model.id === textModel.id) && <option value={JSON.stringify([textModel.provider, textModel.id])}>{textModel.provider} / {textModel.id}（利用不可）</option>}{catalog?.providers.map((provider) => {
-								const models = catalog.models.filter((model) => model.provider === provider.id);
+							}}><option value="">選択してください</option>{textModel && !catalog?.models.some((model) => model.provider === textModel.provider && model.id === textModel.id) && <option value={JSON.stringify([textModel.provider, textModel.id])}>{textModel.provider} / {textModel.id}（利用不可）</option>}{nativeProviders.map((provider) => {
+								const models = catalog?.models.filter((model) => model.provider === provider.id) ?? [];
 								return models.length ? <optgroup key={provider.id} label={provider.name}>{models.map((model) => <option key={`${model.provider}/${model.id}`} value={JSON.stringify([model.provider, model.id])}>{model.name ?? model.id}</option>)}</optgroup> : null;
 							})}</Select></label>
 							<div className="settings-form-footer">

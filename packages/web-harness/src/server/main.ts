@@ -15,6 +15,7 @@ import {
 	prCreateSchema,
 	promptSchema,
 	responsibilitySchema,
+	sessionApprovalModeSchema,
 	sessionCompactSchema,
 	sessionCreateSchema,
 	sessionRenameSchema,
@@ -24,6 +25,7 @@ import {
 	workspaceCreateSchema,
 	workspacePickerSchema,
 } from "../shared/contracts.ts";
+import { acpAgentInputSchema, codexConfigPatchSchema, externalProbeRequestSchema } from "../shared/external-agents.ts";
 import {
 	ACCOUNT_USAGE_ID,
 	BROWSER_ADJUSTMENTS_ID,
@@ -51,6 +53,7 @@ import { CLI_HELP, type CliOptions, openBrowser, parseCliArgs, resolveCliWorkspa
 import { createHarnessSettings, getHarnessAgentDir } from "./config.ts";
 import { CustomProviderError, CustomProviders, customProviderCreateSchema } from "./custom-providers.ts";
 import { EventHub } from "./events.ts";
+import { ExternalAgentsService, ExternalAgentsValidationError } from "./external-agents/store.ts";
 import { pickWorkspaceFolder } from "./folder-picker.ts";
 import { createHttpHost, HttpError, readJson, sendJson } from "./http-host.ts";
 import { serveWorkspaceImage } from "./image-content.ts";
@@ -266,7 +269,8 @@ async function createHarness(
 		for (const provider of plugins.providers) modelRuntime.registerNativeProvider(provider);
 	}
 	const customProviders = await CustomProviders.open(agentDir, modelRuntime);
-	const settings = await SettingsService.open(agentDir, modelRuntime);
+	const externalAgents = await ExternalAgentsService.open(agentDir);
+	const settings = await SettingsService.open(agentDir, modelRuntime, externalAgents);
 	const uiPreferences = await UiPreferencesStore.open(agentDir);
 	const updateChecker = new UpdateChecker({
 		getAutoUpdate: () => uiPreferences.get("pi-web-auto-update-check") !== "false",
@@ -281,6 +285,7 @@ async function createHarness(
 		isolatedFiles,
 		agentDir,
 		modelRuntime,
+		externalAgents,
 		workspaceFiles: files,
 		persistence: plugins.takePersistence(),
 		goalEnabled: plugins.isBuiltinActive("goal"),
@@ -550,6 +555,11 @@ async function createHarness(
 						await registry.setThinkingLevel(id, level);
 						return reply(registry.page(id));
 					}
+					if (parts[3] === "approval-mode" && parts.length === 4 && method === "PATCH") {
+						const { approvalMode } = await readJson(request, sessionApprovalModeSchema);
+						await registry.setApprovalMode(id, approvalMode);
+						return reply(registry.page(id));
+					}
 					if (parts[3] === "compact" && parts.length === 4 && method === "POST") {
 						const { instructions } = await readJson(request, sessionCompactSchema);
 						return reply(await registry.compact(id, instructions));
@@ -642,6 +652,36 @@ async function createHarness(
 					const force = url.searchParams.get("force") === "1";
 					return reply(await updateChecker.check({ force }));
 				}
+				if (url.pathname === "/api/external-agents" && method === "GET") {
+					return reply(externalAgents.getConfig());
+				}
+				if (url.pathname === "/api/external-agents/codex" && method === "PATCH") {
+					const config = await externalAgents.updateCodex(
+						await readJson(request, codexConfigPatchSchema, 64 * 1024),
+					);
+					return reply({ config, catalog: settings.getModels() });
+				}
+				if (url.pathname === "/api/external-agents/acp" && method === "POST") {
+					const config = await externalAgents.upsertAcpAgent(
+						await readJson(request, acpAgentInputSchema, 64 * 1024),
+					);
+					return reply({ config, catalog: settings.getModels() }, 201);
+				}
+				if (
+					parts[1] === "external-agents" &&
+					parts[2] === "acp" &&
+					parts[3] &&
+					parts.length === 4 &&
+					method === "DELETE"
+				) {
+					const config = await externalAgents.deleteAcpAgent(decodeURIComponent(parts[3]));
+					return reply({ config, catalog: settings.getModels() });
+				}
+				if (url.pathname === "/api/external-agents/probe" && method === "POST") {
+					const body = await readJson(request, externalProbeRequestSchema, 64 * 1024);
+					const result = await externalAgents.probe(body, cwd);
+					return reply({ result, config: externalAgents.getConfig(), catalog: settings.getModels() });
+				}
 				if (url.pathname === "/api/models" && method === "GET") {
 					await settings.refreshModelsIfStale();
 					return reply(settings.getModels());
@@ -716,7 +756,11 @@ async function createHarness(
 				return await plugins.handleApi(request, response, url, parts);
 			} catch (error) {
 				if (error instanceof HarnessError) throw new HttpError(error.statusCode, error.message);
-				if (error instanceof CustomProviderError || error instanceof SettingsValidationError)
+				if (
+					error instanceof CustomProviderError ||
+					error instanceof SettingsValidationError ||
+					error instanceof ExternalAgentsValidationError
+				)
 					throw new HttpError(400, error.message);
 				throw error;
 			}

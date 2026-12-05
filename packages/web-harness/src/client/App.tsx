@@ -1,6 +1,7 @@
 import type { ThinkingLevel } from "@hasilan-code/pi-agent-core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AttachmentUpload } from "../shared/attachments.ts";
+import { type ExternalApprovalMode, isCodexAppServerProvider, isExternalProvider } from "../shared/external-agents.ts";
 import type { Goal, GoalAction } from "../shared/goals.ts";
 import { GIT_REVIEW_ID, SESSION_IMPORT_ID, SESSION_SEARCH_ID, TERMINAL_ID, WORKSPACE_FILES_ID } from "../shared/plugin-profile.ts";
 import type { WorkspaceGitSummary } from "../shared/pr-lifecycle.ts";
@@ -107,11 +108,13 @@ export function App() {
 	const [error, setError] = useState<string>();
 	const [catalog, setCatalog] = useState<ModelCatalog>();
 	const [catalogVersion, setCatalogVersion] = useState(0);
-	const [draftSelection, setDraftSelection] = usePreferenceState<{ model?: Model; thinkingLevel?: ThinkingLevel }>("pi-web-model-selection", {});
+	const [draftSelection, setDraftSelection] = usePreferenceState<{ model?: Model; thinkingLevel?: ThinkingLevel; approvalMode?: ExternalApprovalMode }>("pi-web-model-selection", {});
 	const draftModel = draftSelection.model;
 	const draftThinking = draftSelection.thinkingLevel;
+	const draftApprovalMode = draftSelection.approvalMode;
 	function setDraftModel(model: Model | undefined) { setDraftSelection((previous) => ({ ...previous, model: model ? { provider: model.provider, id: model.id } : undefined })); }
 	function setDraftThinking(thinkingLevel: ThinkingLevel | undefined) { setDraftSelection((previous) => ({ ...previous, thinkingLevel })); }
+	function setDraftApprovalMode(approvalMode: ExternalApprovalMode | undefined) { setDraftSelection((previous) => ({ ...previous, approvalMode })); }
 	const updater = useUpdateState();
 	const [settingsOpen, setSettingsOpen] = useState(false);
 	const navRevision = useRef(0);
@@ -504,10 +507,10 @@ export function App() {
 	}
 	async function inputSession(revision = navRevision.current): Promise<string> {
 		if (!workspaceId) throw new Error("作業フォルダーを準備できません。フォルダーを選択してください。");
-		if (modelNeedsAuthentication) { setSettingsOpen(true); throw new Error("プロバイダーの認証を設定してください。"); }
+		if (modelNeedsAuthentication) { openSettings(isExternalProvider(model?.provider) ? "external" : "providers"); throw new Error("プロバイダーの認証を設定してください。"); }
 		if (!model) { setModelOpen(true); throw new Error("送信するモデルを選択してください。"); }
 		let target = sessionId ?? draftSession.current;
-		if (!target) { const created = await command<SessionSummary>("/api/sessions", { workspaceId, model: { provider: model.provider, id: model.id }, ...(draftThinking ? { thinkingLevel: draftThinking } : {}) }); target = created.sessionId; if (navRevision.current === revision) draftSession.current = target; }
+		if (!target) { const created = await command<SessionSummary>("/api/sessions", { workspaceId, model: { provider: model.provider, id: model.id }, ...(draftThinking ? { thinkingLevel: draftThinking } : {}), ...(isExternalProvider(model.provider) && draftApprovalMode ? { approvalMode: draftApprovalMode } : {}) }); target = created.sessionId; if (navRevision.current === revision) draftSession.current = target; }
 		return target;
 	}
 	async function send(text: string, executionMode: "prompt" | "steer" | "followUp", attachments: AttachmentUpload[], destination?: ComposerDestination): Promise<ComposerSendResult> {
@@ -540,10 +543,10 @@ export function App() {
 			let result: ComposerSendResult;
 			if (destination && parsed.kind === "prompt") {
 				const routed = await sendWorkspacePrompt({
-					text: parsed.text, attachments, destination, workspaces, model, thinkingLevel: draftThinking,
+					text: parsed.text, attachments, destination, workspaces, model, thinkingLevel: draftThinking, approvalMode: draftApprovalMode,
 					beforeStart: (folder, target) => {
 						if (target.kind === "new") {
-							if (modelNeedsAuthentication) { setSettingsOpen(true); throw new Error("プロバイダーの認証を設定してください。"); }
+							if (modelNeedsAuthentication) { openSettings(isExternalProvider(model?.provider) ? "external" : "providers"); throw new Error("プロバイダーの認証を設定してください。"); }
 							if (!model) { setModelOpen(true); throw new Error("送信するモデルを選択してください。"); }
 						}
 						if (folder.workspaceId !== workspaceId && dirtyPanels.length > 0 && !window.confirm("プラグイン画面の未保存の変更を破棄して移動しますか？")) throw new Error("送信をキャンセルしました。");
@@ -723,15 +726,38 @@ export function App() {
 		if (session?.model) setDraftModel(session.model);
 		draftSession.current = undefined;
 	}
+	async function changeApprovalMode(next: ExternalApprovalMode) {
+		setDraftApprovalMode(next);
+		if (sessionId) {
+			await command<SessionDetail>(`/api/sessions/${encodeURIComponent(sessionId)}/approval-mode`, { approvalMode: next }, "PATCH");
+		}
+	}
 	const thinking = session?.thinkingLevel ?? draftThinking;
 	const thinkingLabel = thinking ?? "自動";
+	const externalModelSelected = isExternalProvider(model?.provider);
+	const effectiveApprovalMode: ExternalApprovalMode = session?.approvalMode ?? draftApprovalMode ?? "ask";
+	const supportsThinkingControl = (catalogModel?.thinkingLevels?.length ?? 0) > 1 || (!externalModelSelected && !catalogModel);
+	const runtimeTag = externalModelSelected ? (isCodexAppServerProvider(model?.provider) ? "Codex" : "ACP") : undefined;
 	const modelControl = <div className="model-control">
 		<button className="composer-chip model-trigger" type="button" aria-haspopup="dialog" aria-expanded={modelOpen} disabled={!!session?.currentRun} data-unselected={!selectedModel ? "true" : undefined} aria-label={`モデル・Thinkingを選択: ${selectedModel?.name ?? selectedModel?.id ?? "未選択"} · ${thinkingLabel}`} title={`${selectedModel?.name ?? selectedModel?.id ?? "モデルを選択"} · ${thinkingLabel}`} onClick={() => setModelOpen((value) => !value)}>
 			<Icon name="sparkles" size="inline" className="model-trigger-leading" />
 			<span className="model-trigger-name">{selectedModel?.name ?? selectedModel?.id ?? "モデルを選択"}</span>
-			<span className="model-trigger-thinking" data-custom={thinking ? "true" : undefined}>{thinkingLabel}</span>
+			{runtimeTag && <span className="model-runtime-badge">{runtimeTag}</span>}
+			{supportsThinkingControl && <span className="model-trigger-thinking" data-custom={thinking ? "true" : undefined}>{thinkingLabel}</span>}
 			<Icon name="chevronDown" className="model-trigger-chevron" size="inline" />
 		</button>
+		{externalModelSelected && (
+			<Tooltip label={effectiveApprovalMode === "auto" ? "自動承認中（クリックで確認ありへ切替）" : "毎回確認（クリックで自動承認へ切替）"} placement="top">
+				<button
+					type="button"
+					className={`composer-chip ext-approval-mode-chip is-${effectiveApprovalMode}`}
+					aria-pressed={effectiveApprovalMode === "auto"}
+					onClick={() => { void changeApprovalMode(effectiveApprovalMode === "auto" ? "ask" : "auto"); }}
+				>
+					<span>{effectiveApprovalMode === "auto" ? "自動承認" : "確認あり"}</span>
+				</button>
+			</Tooltip>
+		)}
 	</div>;
 	const workspaceControl = workspace && <div className="composer-workspace" title={workspace.path}>
 		<Select aria-label="作業フォルダー" leading={<Icon name="folder" size="inline" className="composer-env-icon" />} value={workspace.workspaceId} onChange={selectWorkspace}>
@@ -891,7 +917,7 @@ export function App() {
 				{activePanels?.map(({ id, View }) => <Presence key={id} show={mode === id} keepMounted><div className="mode-page" inert={mode !== id}>
 					<View workspaceId={workspaceId} opened={openedPanels.includes(id)} onDraft={insertPanelDraft} onDirtyChange={(dirty) => setDirtyPanels((previous) => dirty === previous.includes(id) ? previous : dirty ? [...previous, id] : previous.filter((entry) => entry !== id))} />
 				</div></Presence>)}
-				<MotionSwap identity={`${workspaceId}:${sessionId ?? "new"}:${mode}`} ready={!sessionId || !!session} hidden={hideComposer} className={`chat-page-transition${activePanel ? " is-surface" : ""}`}><ChatPane commands={commands} loading={!!sessionId && !session} key={sessionId ?? `new:${workspaceId ?? "loading"}`} draftKey={sessionId ?? `new:${workspaceId ?? "loading"}`} workspaceId={workspaceId} workspacePath={workspace?.path} workspaceControl={workspaceControl} session={session} parentSessionTitle={session?.parentSessionId ? summaries.find((entry) => entry.sessionId === session.parentSessionId)?.title : undefined} team={team} surface={mode !== "chat"} gitRefreshToken={filesVersion} gitSummary={gitSummary} gitSummaryManaged draftInsertion={draftInsertion} onDraftInserted={clearDraftInsertion} contextWindow={catalog?.models.find((entry) => entry.provider === model?.provider && entry.id === model.id)?.contextWindow} connected={sessionId ? sessionChannel.connection === "connected" : workspaceChannel.connection === "connected"} modelSetup={modelSetup} modelControl={modelControl} composerDock={composerDock} homeDashboard={homeDashboardEnabled && !sessionId && mode === "chat" ? <HomeDashboard sessions={summaries} workspaces={workspaces} onSession={selectSession} /> : undefined} goalControl={goalEnabled && session?.goal && !session.parentSessionId && <GoalControl session={session} connected={sessionChannel.connection === "connected"} onAction={async (action) => { await goalAction(action); }} />} swarmControl={swarmEnabled && session?.swarm && !session.parentSessionId && <HyakkiControl session={session} team={team} connected={sessionChannel.connection === "connected"} onPause={() => pauseSwarm(session.sessionId)} onContinue={() => continueSwarm(session.sessionId)} onOpenBoard={() => { setRightTab("team"); setRightOpen(true); setTeamBoardRequest((value) => value + 1); }} />} onSend={send} onPendingInputAction={mutatePendingInput} onSurfaceAction={actOnSurface} onCreatePr={createPr} onFile={openFile} onStop={() => { if (sessionId) void stop(sessionId); }} onParent={selectSession} onModelSelect={() => setModelOpen(true)} onProviderSettings={() => setSettingsOpen(true)} onLoadOlder={sessionChannel.loadOlder} historyLoading={sessionChannel.historyLoading} historyError={sessionChannel.historyError} onRetry={() => { void retryLast().catch((reason: unknown) => setError(errorMessage(reason))); }} /></MotionSwap>
+				<MotionSwap identity={`${workspaceId}:${sessionId ?? "new"}:${mode}`} ready={!sessionId || !!session} hidden={hideComposer} className={`chat-page-transition${activePanel ? " is-surface" : ""}`}><ChatPane commands={commands} loading={!!sessionId && !session} key={sessionId ?? `new:${workspaceId ?? "loading"}`} draftKey={sessionId ?? `new:${workspaceId ?? "loading"}`} workspaceId={workspaceId} workspacePath={workspace?.path} workspaceControl={workspaceControl} session={session} parentSessionTitle={session?.parentSessionId ? summaries.find((entry) => entry.sessionId === session.parentSessionId)?.title : undefined} team={team} surface={mode !== "chat"} gitRefreshToken={filesVersion} gitSummary={gitSummary} gitSummaryManaged draftInsertion={draftInsertion} onDraftInserted={clearDraftInsertion} contextWindow={catalog?.models.find((entry) => entry.provider === model?.provider && entry.id === model.id)?.contextWindow} connected={sessionId ? sessionChannel.connection === "connected" : workspaceChannel.connection === "connected"} modelSetup={modelSetup} modelControl={modelControl} composerDock={composerDock} homeDashboard={homeDashboardEnabled && !sessionId && mode === "chat" ? <HomeDashboard sessions={summaries} workspaces={workspaces} onSession={selectSession} /> : undefined} goalControl={goalEnabled && session?.goal && !session.parentSessionId && <GoalControl session={session} connected={sessionChannel.connection === "connected"} onAction={async (action) => { await goalAction(action); }} />} swarmControl={swarmEnabled && session?.swarm && !session.parentSessionId && <HyakkiControl session={session} team={team} connected={sessionChannel.connection === "connected"} onPause={() => pauseSwarm(session.sessionId)} onContinue={() => continueSwarm(session.sessionId)} onOpenBoard={() => { setRightTab("team"); setRightOpen(true); setTeamBoardRequest((value) => value + 1); }} />} onSend={send} onPendingInputAction={mutatePendingInput} onSurfaceAction={actOnSurface} onCreatePr={createPr} onFile={openFile} onStop={() => { if (sessionId) void stop(sessionId); }} onParent={selectSession} onModelSelect={() => setModelOpen(true)} onProviderSettings={() => openSettings(isExternalProvider(model?.provider) ? "external" : "providers")} onLoadOlder={sessionChannel.loadOlder} historyLoading={sessionChannel.historyLoading} historyError={sessionChannel.historyError} onRetry={() => { void retryLast().catch((reason: unknown) => setError(errorMessage(reason))); }} /></MotionSwap>
 				<Presence show={!hideComposer && modelOpen}><div className="motion-contents"><ModelMenu catalog={catalog} value={model} thinkingLevel={session?.thinkingLevel ?? draftThinking} onChange={changeModel} onThinkingChange={changeThinking} onSettings={() => { setModelOpen(false); setSettingsOpen(true); }} onClose={() => setModelOpen(false)} disabled={!!session?.currentRun} /></div></Presence>
 			</main><div className="detail-resize-slot" aria-hidden={!rightOpen} inert={!rightOpen}><PanelResize value={actualRightWidth} minimum={480} maximum={rightMaximum} label="詳細パネルの幅" onChange={setRightWidth} onResizingChange={setRightResizing} /></div>
 				<aside ref={rightPanelRef} id="detail-sidebar" className="right-panel" aria-hidden={!rightOpen} inert={!rightOpen} data-resizing={rightResizing || undefined} data-settled-closed={(!rightOpen && rightSettledClosed) || undefined} style={{ width: viewport.width > 900 ? panelWidth : undefined, marginRight: viewport.width > 900 ? rightOpen ? 0 : `calc(-1 * ${panelWidth})` : undefined }}>

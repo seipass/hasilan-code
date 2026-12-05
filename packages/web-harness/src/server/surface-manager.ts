@@ -10,6 +10,9 @@ import {
 	type ActionPlanTestCase,
 	type ActionPlanTestSummary,
 	type ActionPlanToolTrace,
+	type ExternalApprovalChoice,
+	type ExternalApprovalQuestion,
+	type ExternalApprovalSurface,
 	isSessionSurface,
 	type SessionSurface,
 	type SplitNoticeSurface,
@@ -21,6 +24,28 @@ import { HarnessError } from "./session-registry.ts";
 
 interface PlanWaiter {
 	resolve: (result: { approved: boolean; steps: { id: string; title: string }[]; reason?: string }) => void;
+}
+
+export interface ExternalApprovalDraft {
+	runtime: "codex-app-server" | "acp";
+	requestKind: "command" | "file_change" | "permission" | "user_input";
+	title: string;
+	reason?: string;
+	command?: string;
+	cwd?: string;
+	paths?: string[];
+	diffPreview?: string;
+	choices?: ExternalApprovalChoice[];
+	questions?: ExternalApprovalQuestion[];
+}
+
+export type ExternalApprovalOutcome =
+	| { status: "choice"; choiceId: string }
+	| { status: "answers"; answers: Record<string, string[]> }
+	| { status: "cancelled"; reason?: string };
+
+interface ExternalWaiter {
+	resolve: (outcome: ExternalApprovalOutcome) => void;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -245,6 +270,7 @@ export class SurfaceManager {
 	private readonly hooks: SurfaceManagerHooks;
 	private readonly sessions = new Map<string, Map<string, SessionSurface>>();
 	private readonly waiters = new Map<string, PlanWaiter>();
+	private readonly externalWaiters = new Map<string, ExternalWaiter>();
 	private readonly toolArgs = new Map<string, { name: string; args: unknown }>();
 
 	constructor(hooks: SurfaceManagerHooks) {
@@ -255,7 +281,11 @@ export class SurfaceManager {
 		const map = new Map<string, SessionSurface>();
 		for (const entry of manager.getEntries()) {
 			if (entry.type === "custom" && entry.customType === SURFACE_CUSTOM_TYPE && isSessionSurface(entry.data)) {
-				map.set(entry.data.surfaceId, structuredClone(entry.data));
+				const copy = structuredClone(entry.data);
+				if (copy.kind === "external_approval" && copy.status === "pending") {
+					copy.status = "cancelled";
+				}
+				map.set(copy.surfaceId, copy);
 			}
 		}
 		if (map.size > 0) this.sessions.set(sessionId, map);
@@ -396,15 +426,107 @@ export class SurfaceManager {
 		return latest ? structuredClone(latest) : undefined;
 	}
 
+	requestExternalDecision(
+		sessionId: string,
+		draft: ExternalApprovalDraft,
+		signal?: AbortSignal,
+	): Promise<ExternalApprovalOutcome> {
+		const surfaceId = `ext-${randomUUID()}`;
+		const now = new Date().toISOString();
+		const surface: ExternalApprovalSurface = {
+			kind: "external_approval",
+			surfaceId,
+			sessionId,
+			runId: this.hooks.getRunId(sessionId),
+			runtime: draft.runtime,
+			requestKind: draft.requestKind,
+			title: draft.title,
+			...(draft.reason ? { reason: draft.reason } : {}),
+			...(draft.command ? { command: draft.command } : {}),
+			...(draft.cwd ? { cwd: draft.cwd } : {}),
+			...(draft.paths?.length ? { paths: [...draft.paths] } : {}),
+			...(draft.diffPreview ? { diffPreview: draft.diffPreview } : {}),
+			status: "pending",
+			...(draft.choices?.length ? { choices: structuredClone(draft.choices) } : {}),
+			...(draft.questions?.length ? { questions: structuredClone(draft.questions) } : {}),
+			createdAt: now,
+			updatedAt: now,
+		};
+		this.upsert(sessionId, surface, false);
+
+		const key = `${sessionId}:${surfaceId}`;
+		return new Promise<ExternalApprovalOutcome>((resolve) => {
+			const onAbort = () => {
+				if (!this.externalWaiters.has(key)) return;
+				this.externalWaiters.delete(key);
+				surface.status = "cancelled";
+				surface.completedAt = new Date().toISOString();
+				this.upsert(sessionId, surface, true);
+				resolve({ status: "cancelled", reason: "Aborted" });
+			};
+			if (signal?.aborted) {
+				onAbort();
+				return;
+			}
+			signal?.addEventListener("abort", onAbort, { once: true });
+			this.externalWaiters.set(key, {
+				resolve: (outcome) => {
+					signal?.removeEventListener("abort", onAbort);
+					resolve(outcome);
+				},
+			});
+		});
+	}
+
 	handleAction(sessionId: string, surfaceId: string, action: SurfaceAction): SessionSurface {
 		const existing = this.sessions.get(sessionId)?.get(surfaceId);
 		if (!existing) throw new HarnessError("対象のカードが見つかりません。", 404);
+		const waiterKey = `${sessionId}:${surfaceId}`;
+
+		if (existing.kind === "external_approval") {
+			if (existing.status !== "pending") throw new HarnessError("この確認はすでに処理されています。", 409);
+			const externalWaiter = this.externalWaiters.get(waiterKey);
+			if (action.type === "respond_external_approval") {
+				if (existing.requestKind === "user_input") throw new HarnessError("この確認は回答の送信が必要です。", 400);
+				const choice = existing.choices?.find((entry) => entry.id === action.choiceId);
+				if (!choice) throw new HarnessError("選択された応答オプションが見つかりません。", 400);
+				existing.status = "resolved";
+				existing.selectedChoiceId = choice.id;
+				existing.selectedChoiceLabel = choice.label;
+				existing.completedAt = new Date().toISOString();
+				this.upsert(sessionId, existing, true);
+				if (externalWaiter) {
+					this.externalWaiters.delete(waiterKey);
+					externalWaiter.resolve({ status: "choice", choiceId: choice.id });
+				}
+				return structuredClone(existing);
+			}
+			if (action.type === "submit_external_input") {
+				if (existing.requestKind !== "user_input")
+					throw new HarnessError("この確認は承認操作のみに対応しています。", 400);
+				const secretIds = new Set((existing.questions ?? []).filter((q) => q.isSecret).map((q) => q.id));
+				const sanitized: Record<string, string[]> = {};
+				for (const [qId, vals] of Object.entries(action.answers)) {
+					sanitized[qId] = secretIds.has(qId) ? ["***"] : vals.map((v) => String(v));
+				}
+				existing.status = "resolved";
+				existing.answers = sanitized;
+				existing.completedAt = new Date().toISOString();
+				this.upsert(sessionId, existing, true);
+				if (externalWaiter) {
+					this.externalWaiters.delete(waiterKey);
+					externalWaiter.resolve({ status: "answers", answers: structuredClone(action.answers) });
+				}
+				return structuredClone(existing);
+			}
+			throw new HarnessError("この操作には対応していません。", 400);
+		}
+
 		if (existing.kind !== "action_plan") throw new HarnessError("この操作には対応していません。", 400);
 		if (action.type !== "approve_plan" && action.type !== "cancel_plan")
 			throw new HarnessError("この操作には対応していません。", 400);
 		if (existing.phase !== "draft") throw new HarnessError("このプランはすでに確定しています。", 409);
 
-		const waiterKey = `${sessionId}:${surfaceId}`;
 		const waiter = this.waiters.get(waiterKey);
 
 		if (action.type === "cancel_plan") {
@@ -539,8 +661,8 @@ export class SurfaceManager {
 		const map = this.sessions.get(sessionId);
 		if (!map) return;
 		for (const surface of map.values()) {
+			const key = `${sessionId}:${surface.surfaceId}`;
 			if (surface.kind === "action_plan" && surface.phase === "draft") {
-				const key = `${sessionId}:${surface.surfaceId}`;
 				const waiter = this.waiters.get(key);
 				if (waiter) {
 					this.waiters.delete(key);
@@ -548,6 +670,15 @@ export class SurfaceManager {
 					surface.completedAt = new Date().toISOString();
 					this.upsert(sessionId, surface, true);
 					waiter.resolve({ approved: false, steps: [], reason: "Execution stopped" });
+				}
+			} else if (surface.kind === "external_approval" && surface.status === "pending") {
+				const externalWaiter = this.externalWaiters.get(key);
+				surface.status = "cancelled";
+				surface.completedAt = new Date().toISOString();
+				this.upsert(sessionId, surface, true);
+				if (externalWaiter) {
+					this.externalWaiters.delete(key);
+					externalWaiter.resolve({ status: "cancelled", reason: "Execution stopped" });
 				}
 			}
 		}

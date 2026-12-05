@@ -1,0 +1,245 @@
+import type { ThinkingLevel } from "@hasilan-code/pi-agent-core";
+import { Type } from "typebox";
+
+export const CODEX_APP_SERVER_PROVIDER = "codex-app-server";
+export const ACP_PROVIDER_PREFIX = "acp:";
+
+export type ExternalRuntimeKind = "codex-app-server" | "acp";
+export type ExternalApprovalMode = "ask" | "auto";
+export type CodexSandboxMode = "read-only" | "workspace-write" | "danger-full-access";
+
+export const ACP_AGENT_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
+
+export function acpProviderId(agentId: string): string {
+	return `${ACP_PROVIDER_PREFIX}${agentId}`;
+}
+
+export function parseAcpProviderId(provider: string | undefined): string | undefined {
+	if (!provider || !provider.startsWith(ACP_PROVIDER_PREFIX)) return undefined;
+	const id = provider.slice(ACP_PROVIDER_PREFIX.length);
+	return ACP_AGENT_ID_PATTERN.test(id) ? id : undefined;
+}
+
+export function isCodexAppServerProvider(provider: string | undefined): boolean {
+	return provider === CODEX_APP_SERVER_PROVIDER;
+}
+
+export function isAcpProvider(provider: string | undefined): boolean {
+	return parseAcpProviderId(provider) !== undefined;
+}
+
+export function isExternalProvider(provider: string | undefined): boolean {
+	return isCodexAppServerProvider(provider) || isAcpProvider(provider);
+}
+
+export function getExternalRuntimeKind(provider: string | undefined): ExternalRuntimeKind | undefined {
+	if (isCodexAppServerProvider(provider)) return "codex-app-server";
+	if (isAcpProvider(provider)) return "acp";
+	return undefined;
+}
+
+export interface ExternalModelConfig {
+	id: string;
+	name?: string;
+	description?: string;
+	thinkingLevels?: ThinkingLevel[];
+	defaultThinkingLevel?: ThinkingLevel;
+	contextWindow?: number;
+	input?: ("text" | "image")[];
+}
+
+export interface CodexAppServerConfig {
+	enabled: boolean;
+	command: string;
+	args: string[];
+	sandbox: CodexSandboxMode;
+	defaultApprovalMode: ExternalApprovalMode;
+	models: ExternalModelConfig[];
+	lastProbedAt?: string;
+}
+
+export interface AcpAgentConfig {
+	id: string;
+	name: string;
+	enabled: boolean;
+	command: string;
+	args: string[];
+	env?: Record<string, string>;
+	defaultApprovalMode: ExternalApprovalMode;
+	models: ExternalModelConfig[];
+	lastProbedAt?: string;
+}
+
+export interface ExternalAgentsConfig {
+	version: 1;
+	codex: CodexAppServerConfig;
+	acp: AcpAgentConfig[];
+}
+
+export interface ExternalProbeResult {
+	ok: boolean;
+	runtime: ExternalRuntimeKind;
+	agentName?: string;
+	version?: string;
+	capabilities?: string[];
+	models?: ExternalModelConfig[];
+	error?: string;
+}
+
+export interface AcpPreset {
+	id: string;
+	name: string;
+	command: string;
+	args: string[];
+	description: string;
+}
+
+export const ACP_PRESETS: readonly AcpPreset[] = [
+	{
+		id: "claude-code",
+		name: "Claude Code (ACP)",
+		command: "npx",
+		args: ["-y", "@zed-industries/claude-code-acp"],
+		description: "Claude Code ACP adapter over stdio",
+	},
+	{
+		id: "gemini-cli",
+		name: "Gemini CLI (ACP)",
+		command: "gemini",
+		args: ["--experimental-acp"],
+		description: "Gemini CLI in ACP server mode",
+	},
+	{
+		id: "opencode",
+		name: "OpenCode (ACP)",
+		command: "opencode",
+		args: ["acp"],
+		description: "OpenCode ACP server mode",
+	},
+];
+
+export const DEFAULT_CODEX_MODELS: readonly ExternalModelConfig[] = [
+	{
+		id: "default",
+		name: "Codex Default",
+		description: "Default model configured by local codex CLI",
+		thinkingLevels: ["low", "medium", "high", "xhigh"],
+		defaultThinkingLevel: "medium",
+		contextWindow: 200_000,
+		input: ["text", "image"],
+	},
+];
+
+export function defaultExternalAgentsConfig(): ExternalAgentsConfig {
+	return {
+		version: 1,
+		codex: {
+			enabled: false,
+			command: "codex",
+			args: [],
+			sandbox: "workspace-write",
+			defaultApprovalMode: "ask",
+			models: DEFAULT_CODEX_MODELS.map((entry) => ({
+				...entry,
+				thinkingLevels: entry.thinkingLevels ? [...entry.thinkingLevels] : undefined,
+				input: entry.input ? [...entry.input] : undefined,
+			})),
+		},
+		acp: [],
+	};
+}
+
+export const externalApprovalModeSchema = Type.Union([Type.Literal("ask"), Type.Literal("auto")]);
+
+export const codexSandboxSchema = Type.Union([
+	Type.Literal("read-only"),
+	Type.Literal("workspace-write"),
+	Type.Literal("danger-full-access"),
+]);
+
+export const externalModelSchema = Type.Object(
+	{
+		id: Type.String({ minLength: 1, maxLength: 200 }),
+		name: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
+		description: Type.Optional(Type.String({ maxLength: 1000 })),
+		thinkingLevels: Type.Optional(
+			Type.Array(
+				Type.Union([
+					Type.Literal("off"),
+					Type.Literal("minimal"),
+					Type.Literal("low"),
+					Type.Literal("medium"),
+					Type.Literal("high"),
+					Type.Literal("xhigh"),
+					Type.Literal("max"),
+				]),
+				{ maxItems: 16 },
+			),
+		),
+		defaultThinkingLevel: Type.Optional(
+			Type.Union([
+				Type.Literal("off"),
+				Type.Literal("minimal"),
+				Type.Literal("low"),
+				Type.Literal("medium"),
+				Type.Literal("high"),
+				Type.Literal("xhigh"),
+				Type.Literal("max"),
+			]),
+		),
+		contextWindow: Type.Optional(Type.Integer({ minimum: 1024, maximum: 10_000_000 })),
+		input: Type.Optional(Type.Array(Type.Union([Type.Literal("text"), Type.Literal("image")]), { maxItems: 4 })),
+	},
+	{ additionalProperties: false },
+);
+
+export const codexConfigPatchSchema = Type.Object(
+	{
+		enabled: Type.Optional(Type.Boolean()),
+		command: Type.Optional(Type.String({ minLength: 1, maxLength: 500 })),
+		args: Type.Optional(Type.Array(Type.String({ maxLength: 500 }), { maxItems: 64 })),
+		sandbox: Type.Optional(codexSandboxSchema),
+		defaultApprovalMode: Type.Optional(externalApprovalModeSchema),
+		models: Type.Optional(Type.Array(externalModelSchema, { maxItems: 100 })),
+	},
+	{ additionalProperties: false },
+);
+
+export const acpAgentInputSchema = Type.Object(
+	{
+		id: Type.String({ minLength: 1, maxLength: 63, pattern: "^[a-z0-9][a-z0-9-]{0,62}$" }),
+		name: Type.String({ minLength: 1, maxLength: 120 }),
+		enabled: Type.Boolean(),
+		command: Type.String({ minLength: 1, maxLength: 500 }),
+		args: Type.Array(Type.String({ maxLength: 500 }), { maxItems: 64 }),
+		env: Type.Optional(Type.Record(Type.String({ minLength: 1, maxLength: 128 }), Type.String({ maxLength: 4096 }))),
+		defaultApprovalMode: externalApprovalModeSchema,
+		models: Type.Optional(Type.Array(externalModelSchema, { maxItems: 100 })),
+	},
+	{ additionalProperties: false },
+);
+
+export const externalProbeRequestSchema = Type.Union([
+	Type.Object(
+		{
+			runtime: Type.Literal("codex-app-server"),
+			command: Type.Optional(Type.String({ minLength: 1, maxLength: 500 })),
+			args: Type.Optional(Type.Array(Type.String({ maxLength: 500 }), { maxItems: 64 })),
+			save: Type.Optional(Type.Boolean()),
+		},
+		{ additionalProperties: false },
+	),
+	Type.Object(
+		{
+			runtime: Type.Literal("acp"),
+			id: Type.Optional(Type.String({ minLength: 1, maxLength: 63, pattern: "^[a-z0-9][a-z0-9-]{0,62}$" })),
+			command: Type.Optional(Type.String({ minLength: 1, maxLength: 500 })),
+			args: Type.Optional(Type.Array(Type.String({ maxLength: 500 }), { maxItems: 64 })),
+			env: Type.Optional(
+				Type.Record(Type.String({ minLength: 1, maxLength: 128 }), Type.String({ maxLength: 4096 })),
+			),
+			save: Type.Optional(Type.Boolean()),
+		},
+		{ additionalProperties: false },
+	),
+]);

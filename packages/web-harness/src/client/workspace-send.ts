@@ -1,5 +1,6 @@
 import type { ThinkingLevel } from "@hasilan-code/pi-agent-core";
 import type { AttachmentUpload } from "../shared/attachments.ts";
+import { type ExternalApprovalMode, isExternalProvider } from "../shared/external-agents.ts";
 import {
 	type ComposerDestination,
 	type ConversationDestination,
@@ -17,6 +18,7 @@ export async function sendWorkspacePrompt(input: {
 	workspaces: Workspace[];
 	model?: Model;
 	thinkingLevel?: ThinkingLevel;
+	approvalMode?: ExternalApprovalMode;
 	beforeStart: (workspace: Workspace, destination: ConversationDestination) => void;
 }): Promise<
 	| Extract<WorkspaceRouteResult, { kind: "candidates" }>
@@ -57,6 +59,9 @@ export async function sendWorkspacePrompt(input: {
 			workspaceId: workspace.workspaceId,
 			model: { provider: input.model.provider, id: input.model.id },
 			...(input.thinkingLevel ? { thinkingLevel: input.thinkingLevel } : {}),
+			...(isExternalProvider(input.model.provider) && input.approvalMode
+				? { approvalMode: input.approvalMode }
+				: {}),
 		});
 		sessionId = created.sessionId;
 	}

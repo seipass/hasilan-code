@@ -38,6 +38,7 @@ export function ModelPicker({ catalog, value, onChange, disabled = false, autoFo
 			searchText: `${model.name ?? ""} ${model.id} ${model.provider}`.toLocaleLowerCase(),
 			providerName: providers.get(model.provider)?.name ?? model.provider,
 			configured: providers.get(model.provider)?.configured,
+			runtime: model.runtime ?? providers.get(model.provider)?.runtime,
 		})).sort((a, b) => {
 			return (compact ? 0 : Number(value?.provider === b.provider && value.id === b.id) - Number(value?.provider === a.provider && value.id === a.id) || Number(b.configured === true) - Number(a.configured === true)) || a.provider.localeCompare(b.provider) || (a.name ?? a.id).localeCompare(b.name ?? b.id);
 		});
@@ -100,14 +101,18 @@ export function ModelPicker({ catalog, value, onChange, disabled = false, autoFo
 			else if (event.key === "Enter" && matches[activeIndex]) { event.preventDefault(); onChange({ provider: matches[activeIndex].provider, id: matches[activeIndex].id }); }
 		}} /></label>}
 		{!catalog ? <p role="status">モデル一覧を読み込み中…</p> : <>{filteredModels.length === 0 && <p role="status">{catalog.models.length === 0 ? "利用できるモデルがありません。" : "一致するモデルはありません。"}</p>}<ul ref={results} id={resultsId} className="model-picker-results" role="listbox" aria-label="モデル">
-			{groups.map(([providerId, models]) => <li role="presentation" key={providerId}>
-				<button type="button" className="model-group-heading" disabled={disabled} aria-expanded={!collapsedProviders.has(providerId)} onClick={() => setCollapsedProviders((current) => { const next = new Set(current); if (next.has(providerId)) next.delete(providerId); else next.add(providerId); return next; })}><Icon name="chevronRight" size="inline" className="model-group-chevron" /><span className="model-group-name">{models[0].providerName}</span><span className="model-group-count">{models.length}</span></button>
+			{groups.map(([providerId, models]) => {
+				const runtime = models[0].runtime;
+				const runtimeBadge = runtime === "codex-app-server" ? "Codex" : runtime === "acp" ? "ACP" : undefined;
+				return <li role="presentation" key={providerId}>
+				<button type="button" className="model-group-heading" disabled={disabled} aria-expanded={!collapsedProviders.has(providerId)} onClick={() => setCollapsedProviders((current) => { const next = new Set(current); if (next.has(providerId)) next.delete(providerId); else next.add(providerId); return next; })}><Icon name="chevronRight" size="inline" className="model-group-chevron" /><span className="model-group-name">{models[0].providerName}</span>{runtimeBadge && <span className="model-runtime-badge">{runtimeBadge}</span>}<span className="model-group-count">{models.length}</span></button>
 				{!collapsedProviders.has(providerId) && models.map((model) => {
 				const index = matchIndices.get(`${model.provider}/${model.id}`) ?? 0;
 				const selected = value?.provider === model.provider && value.id === model.id;
 				const supportsThinking = (model.thinkingLevels?.length ?? 0) > 1;
 				return <button key={`${model.provider}/${model.id}`} id={`${resultsId}-${index}`} type="button" role="option" className="model-picker-option" disabled={disabled} aria-selected={selected} data-highlighted={activeIndex === index} onClick={() => onChange({ provider: model.provider, id: model.id })}><span className="model-option-name">{model.name ?? model.id}</span><span className="model-option-meta">{supportsThinking && <Icon name="brain" size="inline" className="model-option-thinking-icon" aria-hidden="true" />}{selected && <span className="model-selected-mark motion-label" aria-label="選択中"><Icon name="check" size="inline" /></span>}</span></button>;
-			})}</li>)}
+			})}</li>;
+			})}
 		</ul></>}
 	</div>;
 	return <fieldset className="model-picker" disabled={disabled} aria-labelledby={labelId}>

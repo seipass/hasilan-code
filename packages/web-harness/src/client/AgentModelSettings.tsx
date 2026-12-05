@@ -13,7 +13,7 @@ export function AgentModelSettings({ models, catalog, busy, onChange, onSave, ch
 }) {
 	const [category, setCategory] = useState<AgentCategory>("coding");
 	const selection = models[category];
-	const providers = catalog?.providers.filter((provider) => provider.configured && catalog.models.some((model) => model.provider === provider.id)) ?? [];
+	const providers = catalog?.providers.filter((provider) => provider.configured && provider.runtime !== "codex-app-server" && provider.runtime !== "acp" && catalog.models.some((model) => model.provider === provider.id)) ?? [];
 	const available = catalog?.models.filter((model) => model.provider === selection?.provider) ?? [];
 	const levels = available.find((model) => model.id === selection?.id)?.thinkingLevels ?? ["off"];
 	return <form onSubmit={(event) => { event.preventDefault(); onSave(); }}>

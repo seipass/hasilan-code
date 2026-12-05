@@ -1,0 +1,142 @@
+.ext-settings-stack {
+	display: grid;
+	gap: 14px;
+}
+
+.ext-fieldset {
+	border: 0;
+	padding: 0;
+	margin: 0;
+	display: grid;
+	gap: 12px;
+	min-width: 0;
+}
+
+.ext-section-head {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 12px;
+	flex-wrap: wrap;
+	margin-top: 8px;
+}
+
+.ext-preset-row {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+
+.ext-preset-label {
+	font-size: var(--text-xs);
+	color: var(--on-surface-muted);
+}
+
+.ext-preset-btn {
+	padding: 3px 9px;
+	border-radius: 999px;
+	border: 1px solid var(--stroke-tertiary);
+	background: var(--surface);
+	font-size: var(--text-xs);
+	color: var(--on-surface-secondary);
+}
+
+.ext-preset-btn:hover:not(:disabled) {
+	border-color: var(--stroke-secondary);
+	color: var(--on-surface);
+}
+
+.ext-model-chips,
+.ext-acp-meta {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+
+.ext-chip {
+	display: inline-flex;
+	align-items: center;
+	padding: 2px 8px;
+	border-radius: 999px;
+	border: 1px solid var(--stroke-quaternary);
+	background: var(--surface);
+	color: var(--on-surface-secondary);
+	font-size: var(--text-2xs);
+}
+
+.ext-chip.is-ok {
+	border-color: color-mix(in srgb, #22c55e 40%, var(--stroke-tertiary));
+	color: #16a34a;
+}
+
+[data-theme="dark"] .ext-chip.is-ok {
+	color: #4ade80;
+}
+
+.ext-chip.is-error {
+	border-color: color-mix(in srgb, var(--danger) 40%, var(--stroke-tertiary));
+	color: var(--danger);
+}
+
+.ext-probe-banner {
+	margin: 0;
+	padding: 8px 10px;
+	border-radius: 7px;
+	font-size: var(--text-xs);
+	border: 1px solid var(--stroke-tertiary);
+	background: var(--surface);
+}
+
+.ext-probe-banner.is-ok {
+	border-color: color-mix(in srgb, #22c55e 40%, var(--stroke-tertiary));
+}
+
+.ext-probe-banner.is-error {
+	border-color: color-mix(in srgb, var(--danger) 45%, var(--stroke-tertiary));
+	color: var(--danger);
+}
+
+.ext-acp-list {
+	display: grid;
+	gap: 10px;
+}
+
+.ext-acp-card {
+	display: grid;
+	gap: 8px;
+}
+
+.ext-acp-card-top {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 12px;
+	flex-wrap: wrap;
+}
+
+.ext-acp-cmd {
+	margin-top: 2px;
+	font-size: var(--text-xs);
+	color: var(--on-surface-muted);
+}
+
+.ext-acp-controls {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: wrap;
+}
+
+.ext-acp-toggle {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	font-size: var(--text-xs);
+	margin-right: 4px;
+}
+
+.ext-empty {
+	color: var(--on-surface-muted);
+	font-size: var(--text-sm);
+}

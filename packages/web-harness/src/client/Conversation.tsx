@@ -4,6 +4,7 @@ import type { SessionSurface, SurfaceAction } from "../shared/surfaces.ts";
 import { ActionPlanCard } from "./ActionPlanCard.tsx";
 import { ComputerActivity } from "./ComputerActivity.tsx";
 import { ConversationFindBar } from "./ConversationFindBar.tsx";
+import { ExternalApprovalCard } from "./ExternalApprovalCard.tsx";
 import {
 	applyConversationHighlights,
 	clearConversationHighlights,
@@ -453,6 +454,8 @@ export const Conversation = memo(function Conversation({ messages: allMessages, 
 						return <SplitNoticeCard key={surface.surfaceId} surface={surface} onSelectSession={onSelectSession} />;
 					if (surface.kind === "pr_lifecycle" && onSurfaceAction)
 						return <PrLifecycleCard key={surface.surfaceId} surface={surface} onAction={onSurfaceAction} onFile={openFile} />;
+					if (surface.kind === "external_approval" && onSurfaceAction)
+						return <ExternalApprovalCard key={surface.surfaceId} surface={surface} onAction={onSurfaceAction} onFile={openFile} />;
 					return null;
 				})}
 				<Presence show={!!latestError} collapse><div className="run-error" role="alert"><strong>応答を取得できませんでした</strong><details><summary>エラーの詳細</summary><pre>{latestError}</pre></details></div></Presence>

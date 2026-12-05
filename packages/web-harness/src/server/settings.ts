@@ -1,12 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { ThinkingLevel } from "@hasilan-code/pi-agent-core";
 import { getSupportedThinkingLevels } from "@hasilan-code/pi-ai";
 import type { ModelRuntime } from "@hasilan-code/pi-coding-agent";
 import { type Static, Type } from "typebox";
 import { Check } from "typebox/value";
 import { type AgentModels, agentModelsSchema } from "../shared/agent-categories.ts";
+import type { ExternalRuntimeKind } from "../shared/external-agents.ts";
 import { type JevSelection, type JevStatus, jevSelectionSchema } from "../shared/workspace-routing.ts";
+import type { ExternalAgentsService } from "./external-agents/store.ts";
 
 export const searchProviderSchema = Type.Union([
 	Type.Literal("brave"),
@@ -90,8 +93,24 @@ export interface SettingsSnapshot extends HarnessSettings {
 }
 export interface ModelCatalog {
 	classifiers: { provider: string; id: string; name: string }[];
-	providers: { id: string; name: string; configured: boolean; apiKey?: boolean; oauth?: { label: string } }[];
-	models: { provider: string; id: string; name: string; contextWindow: number; input: string[] }[];
+	providers: {
+		id: string;
+		name: string;
+		configured: boolean;
+		apiKey?: boolean;
+		oauth?: { label: string };
+		runtime?: "native" | ExternalRuntimeKind;
+		description?: string;
+	}[];
+	models: {
+		provider: string;
+		id: string;
+		name: string;
+		contextWindow: number;
+		thinkingLevels?: ThinkingLevel[];
+		input: string[];
+		runtime?: "native" | ExternalRuntimeKind;
+	}[];
 }
 /** Exposes catalogue and credential writes without access to saved secrets. */
 export type SettingsModelRuntime = Pick<
@@ -175,6 +194,7 @@ async function saveJson(path: string, data: unknown): Promise<void> {
 export class SettingsService {
 	private readonly directory: string;
 	private readonly modelRuntime: SettingsModelRuntime;
+	private readonly externalAgents?: ExternalAgentsService;
 	private settings: HarnessSettings;
 	private readonly extraFields: Record<string, unknown>;
 	private credentials: Partial<Record<SearchProviderId, string>>;
@@ -186,15 +206,21 @@ export class SettingsService {
 		settings: HarnessSettings,
 		credentials: Partial<Record<SearchProviderId, string>>,
 		extraFields: Record<string, unknown>,
+		externalAgents?: ExternalAgentsService,
 	) {
 		this.directory = directory;
 		this.modelRuntime = modelRuntime;
+		this.externalAgents = externalAgents;
 		this.settings = settings;
 		this.credentials = credentials;
 		this.extraFields = extraFields;
 	}
 
-	static async open(agentDir: string, modelRuntime: SettingsModelRuntime): Promise<SettingsService> {
+	static async open(
+		agentDir: string,
+		modelRuntime: SettingsModelRuntime,
+		externalAgents?: ExternalAgentsService,
+	): Promise<SettingsService> {
 		const directory = join(agentDir, "web-harness");
 		// Windows inherits the private application's directory ACL.
 		await mkdir(directory, { recursive: true, mode: 0o700 });
@@ -239,7 +265,14 @@ export class SettingsService {
 			await chmod(join(directory, "credentials.json"), 0o600);
 		if (savedSettings !== storedSettings)
 			await saveJson(join(directory, "settings.json"), { ...extraFields, schemaVersion: 1, ...settings });
-		return new SettingsService(directory, modelRuntime, settings, savedCredentials?.search ?? {}, extraFields);
+		return new SettingsService(
+			directory,
+			modelRuntime,
+			settings,
+			savedCredentials?.search ?? {},
+			extraFields,
+			externalAgents,
+		);
 	}
 
 	get(): SettingsSnapshot {
@@ -401,27 +434,36 @@ export class SettingsService {
 	}
 
 	getModels(): ModelCatalog {
+		const external = this.externalAgents?.toCatalogEntries();
 		return {
 			classifiers: this.modelRuntime
 				.getModelsOfType("classifier")
 				.map(({ provider, id, name }) => ({ provider, id, name })),
-			providers: this.modelRuntime.getProviders().map((provider) => ({
-				id: provider.id,
-				name: provider.name,
-				configured: this.modelRuntime.hasConfiguredAuth(provider.id),
-				apiKey: Boolean(provider.auth.apiKey),
-				...(provider.auth.oauth
-					? { oauth: { label: provider.auth.oauth.loginLabel ?? provider.auth.oauth.name } }
-					: {}),
-			})),
-			models: this.modelRuntime.getModels().map((model) => ({
-				provider: model.provider,
-				id: model.id,
-				name: model.name,
-				contextWindow: model.contextWindow,
-				thinkingLevels: getSupportedThinkingLevels(model),
-				input: [...model.input],
-			})),
+			providers: [
+				...this.modelRuntime.getProviders().map((provider) => ({
+					id: provider.id,
+					name: provider.name,
+					configured: this.modelRuntime.hasConfiguredAuth(provider.id),
+					apiKey: Boolean(provider.auth.apiKey),
+					...(provider.auth.oauth
+						? { oauth: { label: provider.auth.oauth.loginLabel ?? provider.auth.oauth.name } }
+						: {}),
+					runtime: "native" as const,
+				})),
+				...(external?.providers ?? []),
+			],
+			models: [
+				...this.modelRuntime.getModels().map((model) => ({
+					provider: model.provider,
+					id: model.id,
+					name: model.name,
+					contextWindow: model.contextWindow,
+					thinkingLevels: getSupportedThinkingLevels(model),
+					input: [...model.input],
+					runtime: "native" as const,
+				})),
+				...(external?.models ?? []),
+			],
 		};
 	}
 

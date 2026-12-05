@@ -3,6 +3,7 @@ import type { AgentCategory, AgentModels } from "../shared/agent-categories.ts";
 import type { PromptAttachment } from "../shared/attachments.ts";
 import type { ComputerStatus } from "../shared/computer.ts";
 import type { ContextBreakdown } from "../shared/context-window.ts";
+import type { ExternalApprovalMode, ExternalRuntimeKind } from "../shared/external-agents.ts";
 import type { Goal } from "../shared/goals.ts";
 import type { HistoryMessage, HistoryPosition, HistoryTool } from "../shared/session-history.ts";
 import type { SessionSurface } from "../shared/surfaces.ts";
@@ -75,6 +76,8 @@ export interface SessionSummary {
 	role?: string;
 	model?: Model;
 	thinkingLevel?: ThinkingLevel;
+	approvalMode?: ExternalApprovalMode;
+	externalThreadId?: string;
 	materialized: boolean;
 	availability: "ready" | "missing";
 	currentRun?: Run;
@@ -133,6 +136,18 @@ export interface Settings {
 }
 export interface ModelCatalog {
 	classifiers?: Model[];
-	providers: { id: string; name: string; configured?: boolean; oauth?: { label: string }; apiKey?: boolean }[];
-	models: (Model & { contextWindow: number; thinkingLevels?: ThinkingLevel[] })[];
+	providers: {
+		id: string;
+		name: string;
+		configured?: boolean;
+		oauth?: { label: string };
+		apiKey?: boolean;
+		runtime?: "native" | ExternalRuntimeKind;
+		description?: string;
+	}[];
+	models: (Model & {
+		contextWindow: number;
+		thinkingLevels?: ThinkingLevel[];
+		runtime?: "native" | ExternalRuntimeKind;
+	})[];
 }

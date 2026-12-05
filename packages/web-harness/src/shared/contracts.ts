@@ -1,5 +1,6 @@
 import { type Static, Type } from "typebox";
 import { ATTACHMENT_LIMITS, attachmentUploadSchema } from "./attachments.ts";
+import { externalApprovalModeSchema } from "./external-agents.ts";
 
 export const workspaceCreateSchema = Type.Object(
 	{ path: Type.String({ minLength: 1 }) },
@@ -29,6 +30,7 @@ export const sessionCreateSchema = Type.Object(
 		workspaceId: Type.String({ minLength: 1 }),
 		model: Type.Optional(modelSchema),
 		thinkingLevel: Type.Optional(thinkingSchema.properties.level),
+		approvalMode: Type.Optional(externalApprovalModeSchema),
 	},
 	{ additionalProperties: false },
 );
@@ -96,6 +98,12 @@ export const terminalCreateSchema = Type.Object(
 		workspaceId: Type.String({ minLength: 1 }),
 		cols: Type.Integer({ minimum: 1, maximum: 500 }),
 		rows: Type.Integer({ minimum: 1, maximum: 200 }),
+	},
+	{ additionalProperties: false },
+);
+export const sessionApprovalModeSchema = Type.Object(
+	{
+		approvalMode: externalApprovalModeSchema,
 	},
 	{ additionalProperties: false },
 );
