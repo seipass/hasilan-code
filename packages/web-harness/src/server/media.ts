@@ -40,7 +40,7 @@ async function openMedia(files: WorkspaceFiles, workspaceId: string, path: strin
 	if (!audioMime && ![".mp4", ".m4v", ".mov", ".webm", ".ogv"].includes(extension)) return undefined;
 	const opened = await files.openRead(workspaceId, path);
 	try {
-		const info = await opened.handle.stat({ bigint: true });
+		const { info } = opened;
 		const header = Buffer.alloc(4096);
 		const { bytesRead } = await opened.handle.read(header, 0, header.length, 0);
 		const bytes = header.subarray(0, bytesRead);

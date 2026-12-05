@@ -39,6 +39,13 @@ describe("channel subscriptions", () => {
 		hub.attach(socket as unknown as WebSocket);
 		for (const id of ["a", "b", "missing"])
 			socket.command({ type: "subscribe", subscriptionId: "selected", channel: "session", id });
+		expect(socket.messages.at(-1)).toMatchObject({
+			type: "error",
+			subscriptionId: "selected",
+			channel: "session",
+			id: "missing",
+			message: "Invalid or unavailable subscription",
+		});
 		expect([...readers]).toEqual([
 			["a", 0],
 			["b", 1],
@@ -50,6 +57,31 @@ describe("channel subscriptions", () => {
 		socket.close(1000);
 		expect(readers.get("a")).toBe(0);
 		hub.close();
+	});
+	it("retains each channel once and caps distinct subscriptions per socket", () => {
+		const retain = vi.fn(() => () => {});
+		const hub = new EventHub(() => ({}), retain);
+		const socket = new Socket();
+		hub.attach(socket as unknown as WebSocket);
+		const subscribe = (subscriptionId: string, id: string) =>
+			socket.command({ type: "subscribe", subscriptionId, channel: "workspace", id });
+		try {
+			subscribe("original", "workspace");
+			subscribe("original", "workspace");
+			subscribe("duplicate", "workspace");
+			expect(socket.messages.at(-1)).toMatchObject({ type: "error", subscriptionId: "duplicate" });
+			hub.publish("workspace", "workspace", { type: "changed" });
+			expect(socket.messages.filter((message) => message.type === "event")).toHaveLength(1);
+			for (let i = 1; i < 64; i++) subscribe(String(i), String(i));
+			subscribe("overflow", "overflow");
+			expect(socket.messages.at(-1)).toMatchObject({ type: "error", message: "Subscription limit reached" });
+			expect(retain).toHaveBeenCalledTimes(64);
+			socket.command({ type: "unsubscribe", subscriptionId: "original" });
+			subscribe("overflow", "overflow");
+			expect(socket.messages.at(-1)).toMatchObject({ type: "snapshot", subscriptionId: "overflow" });
+		} finally {
+			hub.close();
+		}
 	});
 	it("cancels pending updates and notifies subscribers when a session is deleted", async () => {
 		vi.useFakeTimers();

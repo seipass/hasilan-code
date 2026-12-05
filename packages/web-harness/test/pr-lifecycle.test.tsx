@@ -1,10 +1,10 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { computeDiffSquares, computeWaterfallBars, PrDockTray } from "../src/client/PrDockTray.tsx";
 import { PrLifecycleCard } from "../src/client/PrLifecycleCard.tsx";
 import {
@@ -75,10 +75,100 @@ async function createDivergingRepo(): Promise<string> {
 }
 
 afterEach(async () => {
+	vi.unstubAllEnvs();
 	while (tempDirs.length > 0) {
 		const dir = tempDirs.pop();
 		if (dir) await rm(dir, { recursive: true, force: true });
 	}
+});
+
+describe("PR lifecycle remote safety", () => {
+	async function fixture(ghScript: string) {
+		const cwd = await createDivergingRepo();
+		const tools = await mkdtemp(join(tmpdir(), "hasilan-pr-tools-"));
+		tempDirs.push(tools);
+		const bin = join(tools, "bin");
+		await mkdir(bin);
+		await writeFile(join(bin, "gh"), `#!/bin/sh\n${ghScript}\n`, { mode: 0o755 });
+		vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
+		const remote = join(tools, "origin.git");
+		await git(cwd, ["init", "--bare", remote]);
+		await git(cwd, ["remote", "add", "origin", remote]);
+		await git(cwd, ["push", "origin", "main"]);
+		const surfaces = new SurfaceManager({
+			getManager: () => undefined,
+			getRunId: () => undefined,
+			onChanged: () => undefined,
+		});
+		return { cwd, manager: new PrLifecycleManager(surfaces) };
+	}
+
+	it("rejects a branch switch before refresh and clears the previous PR binding on refresh", async () => {
+		const { cwd, manager } = await fixture(`
+if [ "$1 $2" = "pr view" ] && [ "$(git branch --show-current)" = "feat/checkout-promo" ]; then
+  printf '{"number":128,"title":"Promo PR","url":"https://github.com/org/repo/pull/128","state":"OPEN","headRefName":"feat/checkout-promo","headRefOid":"%s"}' "$(git rev-parse HEAD)"
+else
+  exit 1
+fi`);
+		const card = await manager.createOrAttach("session", cwd, { waitForReady: true });
+		expect(card.prNumber).toBe(128);
+		await git(cwd, ["checkout", "main"]);
+		await expect(manager.merge("session", card.surfaceId, cwd)).rejects.toThrow("変更されました");
+		const refreshed = await manager.refresh("session", card.surfaceId, cwd);
+		expect(refreshed.headBranch).toBe("main");
+		expect(refreshed.prNumber).toBeUndefined();
+		expect(refreshed.prUrl).toBeUndefined();
+		expect(refreshed.title).toBe("adjust regional tax rate");
+		expect(refreshed.conflicts).toEqual([]);
+		await expect(manager.merge("session", card.surfaceId, cwd)).rejects.toThrow("PR が作成されていない");
+	});
+
+	it("rejects moved local and remote heads and pins the commit on merge", async () => {
+		const { cwd, manager } = await fixture(`
+case "$1 $2" in
+  "pr view")
+    printf '{"number":128,"title":"Promo PR","url":"https://github.com/org/repo/pull/128","state":"OPEN","headRefName":"feat/checkout-promo","headRefOid":"%s"}' "$TEST_PR_HEAD"
+    ;;
+  "pr merge")
+    [ "$3" = "https://github.com/org/repo/pull/128" ] && [ "$5" = "--match-head-commit" ] && [ "$6" = "$TEST_PR_HEAD" ]
+    ;;
+  *) exit 1 ;;
+esac`);
+		await git(cwd, ["checkout", "-B", "feat/checkout-promo", "main"]);
+		const sha = await git(cwd, ["rev-parse", "HEAD"]);
+		vi.stubEnv("TEST_PR_HEAD", sha);
+		const card = await manager.createOrAttach("session", cwd, { waitForReady: true });
+		expect(card.prNumber).toBe(128);
+		await git(cwd, ["commit", "--allow-empty", "-m", "advance head"]);
+		await expect(manager.merge("session", card.surfaceId, cwd)).rejects.toThrow("変更されました");
+		const newSha = await git(cwd, ["rev-parse", "HEAD"]);
+		await manager.refresh("session", card.surfaceId, cwd);
+		await expect(manager.merge("session", card.surfaceId, cwd)).rejects.toThrow("変更されました");
+		vi.stubEnv("TEST_PR_HEAD", newSha);
+		await expect(manager.merge("session", card.surfaceId, cwd)).rejects.toThrow("変更されました");
+		await manager.refresh("session", card.surfaceId, cwd);
+		vi.stubEnv("TEST_PR_HEAD", sha);
+		await expect(manager.merge("session", card.surfaceId, cwd)).rejects.toThrow("変更されました");
+		vi.stubEnv("TEST_PR_HEAD", newSha);
+		expect((await manager.merge("session", card.surfaceId, cwd)).phase).toBe("merged");
+	});
+
+	it("preserves the create diagnostic after a successful fetch", async () => {
+		const { cwd, manager } = await fixture('if [ "$1 $2" = "pr create" ]; then echo "creation denied" >&2; fi; exit 1');
+		const card = await manager.createOrAttach("session", cwd, { waitForReady: true });
+		expect(card.phase).toBe("conflicts");
+		expect(card.error).toContain("creation denied");
+	});
+
+	it("preserves the push diagnostic and surfaces a failed base fetch", async () => {
+		const { cwd, manager } = await fixture("exit 1");
+		await git(cwd, ["remote", "set-url", "--push", "origin", join(cwd, "missing-push.git")]);
+		const card = await manager.createOrAttach("session", cwd, { waitForReady: true, baseBranch: "missing-base" });
+		expect(card.phase).toBe("error");
+		expect(card.error).toContain("missing-push.git");
+		expect(card.error).toContain("missing-base の取得に失敗しました");
+		expect(card.conflicts).toEqual([]);
+	});
 });
 
 describe("PR lifecycle git inspection, 3-lane DAG, and conflict detection", () => {

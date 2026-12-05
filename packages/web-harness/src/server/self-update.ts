@@ -4,12 +4,53 @@ import { createWriteStream } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, posix, win32 } from "node:path";
-import { Readable, Transform } from "node:stream";
+import { Readable, Transform, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { isNewerVersion } from "../shared/updates.ts";
 import { fetchLatestRelease } from "./updates.ts";
 
 const VERSION_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+const MIB = 1024 * 1024;
+const MINUTE = 60_000;
+
+async function downloadAsset(
+	fetchImpl: typeof fetch,
+	url: string,
+	label: string,
+	maxBytes: number,
+	timeout: number,
+	destination: () => Writable,
+	onChunk?: (chunk: Buffer) => void,
+): Promise<void> {
+	const signal = AbortSignal.timeout(timeout);
+	const response = await fetchImpl(url, { signal });
+	if (!response.ok || !response.body) {
+		await response.body?.cancel();
+		throw new Error(`${label} download failed: HTTP ${response.status}`);
+	}
+	const tooLarge = `${label} download exceeds the ${maxBytes / MIB} MiB limit`;
+	if (Number(response.headers.get("content-length")) > maxBytes) {
+		await response.body.cancel();
+		throw new Error(tooLarge);
+	}
+	let bytes = 0;
+	await pipeline(
+		Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]),
+		new Transform({
+			transform(chunk: Buffer, _encoding, callback) {
+				bytes += chunk.length;
+				if (bytes > maxBytes) {
+					callback(new Error(tooLarge));
+					return;
+				}
+				onChunk?.(chunk);
+				callback(null, chunk);
+			},
+		}),
+		destination(),
+		{ signal },
+	);
+}
 
 export interface UpdateCliOptions {
 	checkOnly: boolean;
@@ -180,9 +221,23 @@ export async function runSelfUpdate(options: RunSelfUpdateOptions): Promise<void
 	const tarballUrl = assets.get(filename);
 	if (!checksumsUrl || !tarballUrl) throw new Error("Release asset URLs missing");
 
-	const checksumsResponse = await fetchImpl(checksumsUrl);
-	if (!checksumsResponse.ok) throw new Error(`Checksum download failed: HTTP ${checksumsResponse.status}`);
-	const expected = (await checksumsResponse.text())
+	const checksums: Buffer[] = [];
+	await downloadAsset(
+		fetchImpl,
+		checksumsUrl,
+		"Checksum",
+		MIB,
+		15_000,
+		() =>
+			new Writable({
+				write(chunk: Buffer, _encoding, callback) {
+					checksums.push(chunk);
+					callback();
+				},
+			}),
+	);
+	const expected = Buffer.concat(checksums)
+		.toString("utf8")
 		.split(/\r?\n/)
 		.map((line) => /^([a-f0-9]{64}) {2}(.+)$/.exec(line))
 		.find((entry) => entry?.[2] === filename)?.[1];
@@ -191,18 +246,15 @@ export async function runSelfUpdate(options: RunSelfUpdateOptions): Promise<void
 	const temporary = await mkdtemp(join(tmpdir(), "hasilan-update-"));
 	try {
 		const artifact = join(temporary, filename);
-		const download = await fetchImpl(tarballUrl);
-		if (!download.ok || !download.body) throw new Error(`Package download failed: HTTP ${download.status}`);
 		const hash = createHash("sha256");
-		await pipeline(
-			Readable.fromWeb(download.body as Parameters<typeof Readable.fromWeb>[0]),
-			new Transform({
-				transform(chunk, _encoding, callback) {
-					hash.update(chunk);
-					callback(null, chunk);
-				},
-			}),
-			createWriteStream(artifact),
+		await downloadAsset(
+			fetchImpl,
+			tarballUrl,
+			"Package",
+			250 * MIB,
+			5 * MINUTE,
+			() => createWriteStream(artifact),
+			(chunk) => hash.update(chunk),
 		);
 		if (hash.digest("hex") !== expected) {
 			throw new Error("Package checksum mismatch; update cancelled");
@@ -225,7 +277,7 @@ export async function runSelfUpdate(options: RunSelfUpdateOptions): Promise<void
 				prefix,
 				artifact,
 			],
-			{ stdio: "inherit" },
+			{ stdio: "inherit", timeout: 5 * MINUTE, killSignal: "SIGKILL" },
 		);
 		if (install.error) throw install.error;
 		if (install.status !== 0) {
@@ -238,13 +290,19 @@ export async function runSelfUpdate(options: RunSelfUpdateOptions): Promise<void
 				? join(prefix, "node_modules/hasilan-code")
 				: join(prefix, "lib/node_modules/hasilan-code");
 		const cli = join(directory, "bin/hasilan-code.mjs");
-		const check = spawnSync(process.execPath, [cli, "--version"], { encoding: "utf8" });
+		const check = spawnSync(process.execPath, [cli, "--version"], {
+			encoding: "utf8",
+			timeout: 15_000,
+			killSignal: "SIGKILL",
+		});
 		if (check.status !== 0 || !check.stdout.startsWith(`Hasilan Code ${release.version} `)) {
 			throw new Error("Updated command verification failed");
 		}
 		if (parsed.setup) {
 			const result = spawnSync(process.execPath, [cli, "setup", ...(parsed.buildPty ? ["--build-pty"] : [])], {
 				stdio: "inherit",
+				timeout: 10 * MINUTE,
+				killSignal: "SIGKILL",
 			});
 			if (result.error) throw result.error;
 			if (result.status !== 0) {
@@ -261,7 +319,7 @@ export async function runSelfUpdate(options: RunSelfUpdateOptions): Promise<void
 					"import { createRequire } from 'node:module'; createRequire(process.argv[1])('node-pty');",
 					join(directory, "package.json"),
 				],
-				{ stdio: "ignore" },
+				{ stdio: "ignore", timeout: 15_000, killSignal: "SIGKILL" },
 			);
 			if (ptyCheck.status !== 0) {
 				log("Terminal support needs a native rebuild on Linux. Run: hsc setup --build-pty");

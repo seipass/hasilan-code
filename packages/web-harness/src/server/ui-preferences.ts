@@ -35,25 +35,28 @@ export class UiPreferencesStore {
 		await mkdir(store.directory, { recursive: true, mode: 0o700 });
 		for (const file of await readdir(store.directory)) {
 			if (!/^[a-f0-9]{64}\.json$/.test(file)) continue;
-			const entry: unknown = JSON.parse(await readFile(join(store.directory, file), "utf8"));
-			if (
-				!entry ||
-				typeof entry !== "object" ||
-				!("key" in entry) ||
-				typeof entry.key !== "string" ||
-				!("value" in entry)
-			)
-				throw new Error(`Invalid UI preference file: ${file}`);
-			if (file !== `${createHash("sha256").update(entry.key).digest("hex")}.json`)
-				throw new Error(`Invalid UI preference filename: ${file}`);
-			// Ignore preferences written by newer or older versions without deleting their files on disk.
-			if (uiPreferenceLimit(entry.key) === undefined) continue;
-			if (!validUiPreference(entry.key, entry.value)) throw new Error(`Invalid UI preference file: ${file}`);
-			store.values.set(entry.key, entry.value);
-			if (entry.key.startsWith("pi-web-attachments:")) store.attachmentVersions.set(entry.key, randomUUID());
-			// Oversized values (home background images) load on demand instead of every startup.
-			if (entry.key.startsWith("pi-web-attachments:") || entry.key === DEFERRED_HOME_BACKGROUND)
-				store.attachmentVersions.set(entry.key, randomUUID());
+			try {
+				const entry: unknown = JSON.parse(await readFile(join(store.directory, file), "utf8"));
+				if (
+					!entry ||
+					typeof entry !== "object" ||
+					!("key" in entry) ||
+					typeof entry.key !== "string" ||
+					!("value" in entry)
+				)
+					throw new Error(`Invalid UI preference file: ${file}`);
+				if (file !== `${createHash("sha256").update(entry.key).digest("hex")}.json`)
+					throw new Error(`Invalid UI preference filename: ${file}`);
+				// Ignore preferences written by newer or older versions without deleting their files on disk.
+				if (uiPreferenceLimit(entry.key) === undefined) continue;
+				if (!validUiPreference(entry.key, entry.value)) throw new Error(`Invalid UI preference file: ${file}`);
+				store.values.set(entry.key, entry.value);
+				// Oversized values (home background images) load on demand instead of every startup.
+				if (entry.key.startsWith("pi-web-attachments:") || entry.key === DEFERRED_HOME_BACKGROUND)
+					store.attachmentVersions.set(entry.key, randomUUID());
+			} catch (error) {
+				console.warn(`Skipping UI preference file ${file}`, error);
+			}
 		}
 		return store;
 	}

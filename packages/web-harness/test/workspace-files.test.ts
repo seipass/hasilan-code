@@ -1,14 +1,25 @@
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { type FileHandle, mkdir, mkdtemp, readFile, rm, symlink, truncate, writeFile } from "node:fs/promises";
+import { IncomingMessage, ServerResponse } from "node:http";
+import { Socket } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { workspaceFilesPlugin } from "../src/server/plugins/workspace-files.ts";
 import { type FileChange, type FilesChanged, WorkspaceFiles } from "../src/server/workspace-files.ts";
 
-const failure = vi.hoisted(() => ({ destination: "" }));
+const failure = vi.hoisted(() => ({
+	destination: "",
+	open: vi.fn<(filename: string, flags: string | number) => FileHandle | undefined>(),
+}));
 vi.mock("node:fs/promises", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("node:fs/promises")>();
 	return {
 		...actual,
+		open: (...args: Parameters<typeof actual.open>) =>
+			typeof args[0] === "string" && args[1] !== undefined
+				? Promise.resolve(failure.open(args[0], args[1]) ?? actual.open(...args))
+				: actual.open(...args),
 		rename: async (...args: Parameters<typeof actual.rename>) => {
 			if (String(args[1]) === failure.destination) throw new Error("Injected rename I/O failure");
 			return actual.rename(...args);
@@ -18,6 +29,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 const temporary: string[] = [];
 afterEach(async () => {
 	failure.destination = "";
+	failure.open.mockReset();
 	await Promise.all(temporary.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 async function fixture(): Promise<{ root: string; id: string; files: WorkspaceFiles; events: FilesChanged[] }> {
@@ -40,6 +52,58 @@ async function update(files: WorkspaceFiles, id: string, name: string, text: str
 }
 
 describe("WorkspaceFiles", () => {
+	it.skipIf(process.platform === "win32")("rejects a FIFO without waiting for a writer", async () => {
+		const { root, id, files } = await fixture();
+		const target = path.join(root, "pipe");
+		await writeFile(target, "");
+		const close = vi.fn(async () => {});
+		const stat = vi.fn(async () => ({ isFile: () => false, isFIFO: () => true }));
+		failure.open.mockImplementation((filename, flags) => {
+			if (filename !== target) return undefined;
+			expect(flags).toBe(constants.O_RDONLY | constants.O_NONBLOCK);
+			return { close, stat } as unknown as FileHandle;
+		});
+		await expect(files.read(id, "pipe")).rejects.toMatchObject({ status: 415 });
+		await expect(files.openRead(id, "pipe")).rejects.toMatchObject({ status: 415 });
+		expect(stat).toHaveBeenCalledTimes(2);
+		expect(close).toHaveBeenCalledTimes(2);
+	});
+
+	it("detects growth beyond the read limit after fstat and closes the descriptor", async () => {
+		const { root, id, files } = await fixture();
+		const target = path.join(root, "growing.txt");
+		await writeFile(target, "1234");
+		const opened = await files.openRead(id, "growing.txt");
+		const close = vi.spyOn(opened.handle, "close");
+		vi.spyOn(files, "openRead").mockResolvedValueOnce(opened);
+		await truncate(target, 5);
+		await expect(files.read(id, "growing.txt", { bytes: 4, message: "Too large" })).rejects.toMatchObject({
+			status: 413,
+			message: "Too large",
+		});
+		expect(close).toHaveBeenCalledOnce();
+	});
+
+	it("rejects oversized previews and image content through their route handlers", async () => {
+		const { root, id, files } = await fixture();
+		const target = path.join(root, "large.png");
+		await writeFile(target, "");
+		await truncate(target, 10 * 1024 * 1024 + 1);
+		const plugin = workspaceFilesPlugin(files);
+		const socket = new Socket();
+		try {
+			for (const resource of ["file", "file-content"]) {
+				const request = new IncomingMessage(socket);
+				request.method = "GET";
+				const url = new URL(`http://localhost/api/workspaces/${id}/${resource}?path=large.png`);
+				await expect(
+					plugin.handleApi!(request, new ServerResponse(request), url, ["api", "workspaces", id, resource]),
+				).rejects.toMatchObject({ status: 413 });
+			}
+		} finally {
+			socket.destroy();
+		}
+	});
 	it("canonicalizes aliases, lists hidden files directories first, and preserves raw revisions", async () => {
 		const { root, id, files } = await fixture();
 		await mkdir(path.join(root, "folder"));

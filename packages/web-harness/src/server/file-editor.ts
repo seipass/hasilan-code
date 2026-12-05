@@ -4,14 +4,14 @@ import { HttpError } from "./http-host.ts";
 import type { WorkspaceFiles } from "./workspace-files.ts";
 
 const MAX_BYTES = 2 * 1024 * 1024;
+const READ_LIMIT = { bytes: MAX_BYTES, message: "2 MB を超えるファイルは編集できません。" };
 export const fileEditSchema = Type.Object(
 	{ revision: Type.String({ minLength: 64, maxLength: 64 }), text: Type.String({ maxLength: MAX_BYTES }) },
 	{ additionalProperties: false },
 );
 
 export async function readEditableFile(files: WorkspaceFiles, workspaceId: string, path: string) {
-	const snapshot = await files.read(workspaceId, path);
-	if (snapshot.bytes.length > MAX_BYTES) throw new HttpError(413, "2 MB を超えるファイルは編集できません。");
+	const snapshot = await files.read(workspaceId, path, READ_LIMIT);
 	let text: string;
 	try {
 		text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(snapshot.bytes);
@@ -32,7 +32,7 @@ export async function saveEditableFile(
 	const afterBytes = Buffer.from(text, "utf8");
 	if (afterBytes.length > MAX_BYTES || text.includes("\0"))
 		throw new HttpError(400, "テキストは 2 MB 以下にしてください。");
-	const snapshot = await files.read(workspaceId, path);
+	const snapshot = await files.read(workspaceId, path, READ_LIMIT);
 	if (snapshot.revision !== revision)
 		throw new HttpError(409, "ファイルが外部で変更されました。内容を確認してください。");
 	const result = await files.commit(workspaceId, [

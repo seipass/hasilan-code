@@ -10,6 +10,7 @@ import type {
 	TerminalStreamEvent,
 	TerminalSummary,
 } from "../shared/terminal-protocol.ts";
+import { HttpError } from "./http-host.ts";
 
 export type { TerminalSummary } from "../shared/terminal-protocol.ts";
 
@@ -71,6 +72,9 @@ const CLIENT_LIMIT = 1024 * 1024;
 const SOCKET_LIMIT = 2 * 1024 * 1024;
 const PAUSE_AT = 256 * 1024;
 const RESUME_AT = 64 * 1024;
+const MAX_RUNNING_PER_WORKSPACE = 16;
+const MAX_RUNNING_TOTAL = 32;
+const MAX_EXITED = 32;
 
 function validateGeometry(cols: number, rows: number): void {
 	if (!Number.isInteger(cols) || !Number.isInteger(rows) || cols < 1 || rows < 1 || cols > 500 || rows > 200) {
@@ -109,6 +113,7 @@ function parseCommand(data: unknown, isBinary: boolean): TerminalClientMessage {
 export class TerminalManager {
 	private readonly options: TerminalManagerOptions;
 	private readonly terminals = new Map<string, ManagedTerminal>();
+	private readonly exited = new Set<ManagedTerminal>();
 	private shuttingDown = false;
 
 	constructor(options: TerminalManagerOptions) {
@@ -118,8 +123,12 @@ export class TerminalManager {
 	async create(request: { workspaceId: string; cols: number; rows: number }): Promise<TerminalSummary> {
 		validateGeometry(request.cols, request.rows);
 		if (this.shuttingDown) throw new Error("Terminal manager is shutting down");
-		const cwd = await this.options.getWorkspaceRoot(request.workspaceId);
+		const root = this.options.getWorkspaceRoot(request.workspaceId);
+		const cwd = typeof root === "string" ? root : await root;
 		if (this.shuttingDown) throw new Error("Terminal manager is shutting down");
+		if (this.runningCount() >= MAX_RUNNING_TOTAL) throw new HttpError(429, "Host terminal limit reached (32)");
+		if (this.runningCount(request.workspaceId) >= MAX_RUNNING_PER_WORKSPACE)
+			throw new HttpError(429, "Workspace terminal limit reached (16)");
 		const windows = process.platform === "win32";
 		const shell = windows
 			? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
@@ -233,15 +242,23 @@ export class TerminalManager {
 					for (const listener of entry.listeners) listener.dispose();
 					entry.listeners = [];
 					entry.resolveExit();
+					this.exited.add(entry);
+					const oldest = this.exited.values().next().value;
+					if (oldest && this.exited.size > MAX_EXITED) this.evict(oldest);
 				}).catch(() => this.fail(entry));
 			}),
 		);
 		return { ...entry.summary };
 	}
 
-	runningCount(): number {
+	runningCount(workspaceId?: string): number {
 		let count = 0;
-		for (const terminal of this.terminals.values()) if (terminal.summary.status === "running") count++;
+		for (const terminal of this.terminals.values())
+			if (
+				terminal.summary.status === "running" &&
+				(workspaceId === undefined || terminal.summary.workspaceId === workspaceId)
+			)
+				count++;
 		return count;
 	}
 
@@ -253,7 +270,10 @@ export class TerminalManager {
 
 	async close(terminalId: string): Promise<void> {
 		const entry = this.get(terminalId);
-		if (entry.summary.status === "exited") return;
+		if (entry.summary.status === "exited") {
+			this.evict(entry);
+			return;
+		}
 		if (!entry.closing) {
 			entry.closing = true;
 			try {
@@ -267,6 +287,7 @@ export class TerminalManager {
 		const timeout = setTimeout(() => deadline.reject(new Error("PTY exit was not observed after kill")), 10_000);
 		try {
 			await Promise.race([entry.exit, deadline.promise]);
+			this.evict(entry);
 		} finally {
 			clearTimeout(timeout);
 		}
@@ -301,8 +322,8 @@ export class TerminalManager {
 		socket.on("close", attachment.onClose);
 		socket.on("error", attachment.onClose);
 		await this.enqueue(entry, () => {
-			if (socket.readyState !== 1 || this.shuttingDown) {
-				this.detach(entry, attachment);
+			if (socket.readyState !== 1 || this.shuttingDown || !this.terminals.has(terminalId)) {
+				this.detach(entry, attachment, true);
 				return;
 			}
 			entry.attachments.add(attachment);
@@ -334,6 +355,7 @@ export class TerminalManager {
 			entry.screen?.dispose();
 		}
 		this.terminals.clear();
+		this.exited.clear();
 		if (results.some((result) => result.status === "rejected"))
 			throw new Error("One or more PTY exits were not observed during shutdown");
 	}
@@ -342,6 +364,16 @@ export class TerminalManager {
 		const entry = this.terminals.get(id);
 		if (!entry) throw new Error("Terminal not found");
 		return entry;
+	}
+
+	private evict(entry: ManagedTerminal): void {
+		if (!this.terminals.delete(entry.summary.terminalId)) return;
+		this.exited.delete(entry);
+		for (const attachment of entry.attachments) this.detach(entry, attachment, true);
+		entry.screen?.dispose();
+		entry.screen = undefined;
+		entry.serializer = undefined;
+		entry.exitedSnapshot = undefined;
 	}
 
 	private enqueue(entry: ManagedTerminal, task: () => void | Promise<void>): Promise<void> {

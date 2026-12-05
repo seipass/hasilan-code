@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { InMemoryCredentialStore } from "@hasilan-code/pi-ai";
 import { ModelRuntime } from "@hasilan-code/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type SettingsModelRuntime, SettingsService } from "../src/server/settings.ts";
+import { type SettingsModelRuntime, SettingsService, SettingsValidationError } from "../src/server/settings.ts";
 
 describe("Web harness settings", () => {
 	let directory: string;
@@ -127,6 +127,7 @@ describe("Web harness settings", () => {
 		if (process.platform !== "win32")
 			expect((await stat(join(directory, "web-harness", "credentials.json"))).mode & 0o777).toBe(0o600);
 		await expect(restored.setSearchKey("tavily", " ")).rejects.toThrow("must not be empty");
+		await expect(restored.setSearchKey("tavily", " ")).rejects.toBeInstanceOf(SettingsValidationError);
 		expect(restored.getSearchKey("tavily")).toBe("private-tavily");
 		await restored.deleteSearchKey("exa");
 		expect((await SettingsService.open(directory, runtime)).get().search.configured).toEqual({
@@ -164,6 +165,7 @@ describe("Web harness settings", () => {
 	it("validates limits, rejects removed model settings, and returns independent snapshots", async () => {
 		const settings = await SettingsService.open(directory, runtime);
 		await expect(settings.patch({ teams: { maxDepth: 9 } })).rejects.toThrow("Invalid settings");
+		await expect(settings.patch({ teams: { maxDepth: 9 } })).rejects.toBeInstanceOf(SettingsValidationError);
 		await expect(settings.patch({ llm: { defaultModel: { provider: "missing", id: "none" } } })).rejects.toThrow(
 			"Invalid settings",
 		);
@@ -253,6 +255,7 @@ describe("Web harness settings", () => {
 		expect(JSON.stringify(settings.getModels())).not.toContain("saved-key");
 		await expect(settings.saveApiKey(provider, " ")).rejects.toThrow("must not be empty");
 		await expect(settings.saveApiKey("missing", "saved-key")).rejects.toThrow("supports API keys");
+		await expect(settings.saveApiKey("missing", "saved-key")).rejects.toBeInstanceOf(SettingsValidationError);
 		vi.mocked(runtime.saveApiKey).mockRejectedValueOnce(
 			Object.assign(new Error("secret-credential"), { credential: { key: "secret-credential" } }),
 		);

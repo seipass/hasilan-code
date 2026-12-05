@@ -21,6 +21,7 @@ export function terminalPlugin(getWorkspaceRoot: (id: string) => string): Server
 			if (url.pathname === "/api/terminals" && request.method === "GET") {
 				const id = url.searchParams.get("workspaceId");
 				if (!id) throw new HttpError(400, "workspaceId is required");
+				getWorkspaceRoot(id);
 				sendJson(response, 200, terminals.list(id));
 			} else if (url.pathname === "/api/terminals" && request.method === "POST") {
 				sendJson(response, 201, await terminals.create(await readJson(request, terminalCreateSchema)));

@@ -3,7 +3,7 @@ import { fileView } from "../file-view.ts";
 import { HttpError, readJson, sendJson } from "../http-host.ts";
 import { serveWorkspaceImage } from "../image-content.ts";
 import { mediaView, serveMedia } from "../media.ts";
-import type { WorkspaceFiles } from "../workspace-files.ts";
+import { FILE_PREVIEW_LIMIT, type WorkspaceFiles } from "../workspace-files.ts";
 import type { ServerPlugin } from "./server-profile.ts";
 
 export function workspaceFilesPlugin(files: WorkspaceFiles): ServerPlugin {
@@ -29,7 +29,7 @@ export function workspaceFilesPlugin(files: WorkspaceFiles): ServerPlugin {
 				const view =
 					(await mediaView(files, id, path)) ??
 					fileView(
-						await files.read(id, path),
+						await files.read(id, path, FILE_PREVIEW_LIMIT),
 						Number(url.searchParams.get("offset") ?? 1),
 						Number(url.searchParams.get("limit") ?? 200),
 					);
@@ -37,7 +37,14 @@ export function workspaceFilesPlugin(files: WorkspaceFiles): ServerPlugin {
 			} else if (resource === "file-content" && (method === "GET" || method === "HEAD")) {
 				const revision = url.searchParams.get("revision");
 				if (!(await serveMedia(files, id, path, revision, request, response)))
-					await serveWorkspaceImage(files, id, path, revision, request, response);
+					await serveWorkspaceImage(
+						{ read: (id, path) => files.read(id, path, FILE_PREVIEW_LIMIT) },
+						id,
+						path,
+						revision,
+						request,
+						response,
+					);
 			} else return false;
 			return true;
 		},

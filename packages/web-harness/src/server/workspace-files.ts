@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { Dirent, Stats } from "node:fs";
+import { constants, type Dirent, type Stats } from "node:fs";
 import {
 	type FileHandle,
 	lstat,
@@ -15,6 +15,7 @@ import {
 	writeFile,
 } from "node:fs/promises";
 import path from "node:path";
+import { HttpError } from "./http-host.ts";
 
 export interface Workspace {
 	id: string;
@@ -58,6 +59,7 @@ export interface FilesChanged {
 export interface WorkspaceFilesOptions {
 	onChanged?: (event: FilesChanged) => void;
 }
+export const FILE_PREVIEW_LIMIT = { bytes: 10 * 1024 * 1024, message: "File exceeds the 10 MiB preview limit" };
 
 // One gate across all instances and overlapping roots, not a queue per workspace.
 let mutationTail: Promise<void> = Promise.resolve();
@@ -123,6 +125,9 @@ export class WorkspaceFiles {
 	getWorkspaces(): Workspace[] {
 		return [...this.workspaces.values()].map((item) => ({ ...item }));
 	}
+	unregisterWorkspace(id: string): void {
+		this.workspaces.delete(id);
+	}
 	/**
 	 * Harness artifacts (attachments, canvas dumps) live inside the workspace, so keep them out of
 	 * git status. `.git/info/exclude` avoids editing a tracked .gitignore the user owns.
@@ -152,7 +157,7 @@ export class WorkspaceFiles {
 	}
 	getWorkspaceRoot(id: string): string {
 		const workspace = this.workspaces.get(id);
-		if (!workspace) throw new Error("Unknown workspace");
+		if (!workspace) throw new HttpError(404, "Unknown workspace");
 		return workspace.path;
 	}
 	normalizePath(input: string): string {
@@ -261,19 +266,42 @@ export class WorkspaceFiles {
 		await walk(root, 0);
 		return found.sort((a, b) => a.path.length - b.path.length || a.path.localeCompare(b.path));
 	}
-	async read(id: string, input: string): Promise<FileSnapshot> {
-		const resolved = await this.resolve(id, input);
-		if (!(await stat(resolved.absolute)).isFile()) throw new Error("Path is not a regular file");
-		const bytes = await readFile(resolved.absolute);
-		return { path: resolved.relative, bytes, revision: fileRevision(bytes) };
+	async read(id: string, input: string, limit?: { bytes: number; message: string }): Promise<FileSnapshot> {
+		const { path, handle, info } = await this.openRead(id, input);
+		try {
+			let bytes: Buffer;
+			if (limit) {
+				if (info.size > limit.bytes) throw new HttpError(413, limit.message);
+				const chunks: Buffer[] = [];
+				let total = 0;
+				while (true) {
+					const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, limit.bytes - total + 1));
+					const { bytesRead } = await handle.read(chunk);
+					if (!bytesRead) break;
+					total += bytesRead;
+					if (total > limit.bytes) throw new HttpError(413, limit.message);
+					chunks.push(chunk.subarray(0, bytesRead));
+				}
+				bytes = Buffer.concat(chunks, total);
+			} else {
+				bytes = await handle.readFile();
+			}
+			return { path, bytes, revision: fileRevision(bytes) };
+		} finally {
+			await handle.close();
+		}
 	}
 	/** Caller owns the handle; resolving here preserves the workspace/symlink boundary for streaming. */
-	async openRead(id: string, input: string): Promise<{ path: string; handle: FileHandle }> {
+	async openRead(id: string, input: string) {
 		const resolved = await this.resolve(id, input);
-		const handle = await open(resolved.absolute, "r");
+		const handle = await open(
+			resolved.absolute,
+			constants.O_RDONLY | (process.platform === "win32" ? 0 : constants.O_NONBLOCK),
+		);
 		try {
-			if (!(await handle.stat()).isFile()) throw new Error("Path is not a regular file");
-			return { path: resolved.relative, handle };
+			const info = await handle.stat({ bigint: true });
+			if (!info.isFile()) throw new HttpError(415, "Path is not a regular file");
+			return { path: resolved.relative, handle, info };
 		} catch (error) {
 			await handle.close();
 			throw error;
@@ -313,7 +341,10 @@ export class WorkspaceFiles {
 			const validateSource = async (change: FileChange): Promise<string> => {
 				const resolved = await this.resolve(id, change.path);
 				if (!resolved.relative) throw new Error("Cannot delete or move workspace root");
-				const current = await this.read(id, change.path);
+				const current = await this.read(id, change.path, {
+					bytes: change.beforeBytes.length,
+					message: "Stale snapshot; read the file again",
+				});
 				if (current.revision !== change.expectedRevision || !current.bytes.equals(change.beforeBytes))
 					throw new Error("Stale snapshot; read the file again");
 				return resolved.absolute;

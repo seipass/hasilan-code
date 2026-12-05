@@ -1,12 +1,36 @@
-import { describe, expect, it } from "vitest";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { describe, expect, it, vi } from "vitest";
 import { detectInstallPrefix, parseUpdateArgs, runSelfUpdate } from "../src/server/self-update.ts";
 import { UpdateChecker } from "../src/server/updates.ts";
 import { compareVersions, isNewerVersion, parseUpdateState, releaseUrlForVersion } from "../src/shared/updates.ts";
+
+vi.mock("node:child_process", () => ({ spawnSync: vi.fn() }));
 
 function jsonResponse(body: unknown, status = 200): Response {
 	return new Response(JSON.stringify(body), {
 		status,
 		headers: { "content-type": "application/json" },
+	});
+}
+
+const tarball = "hasilan-code-0.4.0.tgz";
+const checksum = `${"a".repeat(64)}  ${tarball}\n`;
+function updateWithAssets(asset: typeof fetch, args: string[] = []) {
+	const base = "https://github.com/seipass/hasilan-code/releases/download/hasilan-v0.4.0/";
+	return runSelfUpdate({
+		packageRoot: "/temporary/lib/node_modules/hasilan-code",
+		currentVersion: "0.3.0",
+		args,
+		platform: "linux",
+		log: () => {},
+		fetchImpl: async (input, init) =>
+			String(input).startsWith("https://api.github.com/")
+				? jsonResponse({
+						tag_name: "hasilan-v0.4.0",
+						assets: [tarball, "SHA256SUMS"].map((name) => ({ name, browser_download_url: base + name })),
+					})
+				: asset(input, init),
 	});
 }
 
@@ -162,5 +186,78 @@ describe("CLI self-update helpers", () => {
 				log: () => undefined,
 			}),
 		).rejects.toThrow("Source checkout detected");
+	});
+
+	it("caps streamed checksums and rejects an oversized tarball before reading it", async () => {
+		await expect(updateWithAssets(async () => new Response("x".repeat(1024 * 1024 + 1)))).rejects.toThrow(
+			"Checksum download exceeds the 1 MiB limit",
+		);
+		await expect(
+			updateWithAssets(async (input) =>
+				String(input).endsWith("SHA256SUMS")
+					? new Response(checksum)
+					: new Response("oversized", { headers: { "content-length": String(250 * 1024 * 1024 + 1) } }),
+			),
+		).rejects.toThrow("Package download exceeds the 250 MiB limit");
+	});
+
+	it.each([
+		["SHA256SUMS", [15_000]],
+		[tarball, [15_000, 300_000]],
+	] as const)("applies the download deadline to a stalled %s body", async (stalledAsset, deadlines) => {
+		const controller = new AbortController();
+		const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(controller.signal);
+		const started = Promise.withResolvers<void>();
+		const cancel = vi.fn();
+		try {
+			const update = updateWithAssets(async (input, init) => {
+				expect(init?.signal).toBe(controller.signal);
+				if (!String(input).endsWith(stalledAsset)) return new Response(checksum);
+				return new Response(new ReadableStream({ pull: () => started.resolve(), cancel }));
+			});
+			const failed = expect(update).rejects.toMatchObject({ name: "AbortError" });
+			await started.promise;
+			controller.abort();
+			await failed;
+			expect(timeout.mock.calls.map(([milliseconds]) => milliseconds)).toEqual(deadlines);
+			expect(cancel).toHaveBeenCalledOnce();
+		} finally {
+			timeout.mockRestore();
+		}
+	});
+
+	it("sets subprocess deadlines for npm install and setup", async () => {
+		const subprocess = vi.mocked(spawnSync);
+		subprocess.mockReturnValue({
+			pid: 1,
+			output: [],
+			stdout: "Hasilan Code 0.4.0 (pi)",
+			stderr: "",
+			status: 0,
+			signal: null,
+		});
+		const body = Buffer.from("package");
+		const digest = createHash("sha256").update(body).digest("hex");
+		try {
+			await updateWithAssets(
+				async (input) =>
+					String(input).endsWith("SHA256SUMS") ? new Response(`${digest}  ${tarball}\n`) : new Response(body),
+				["--build-pty"],
+			);
+			expect(subprocess).toHaveBeenNthCalledWith(
+				1,
+				"npm",
+				expect.arrayContaining(["install", "--global"]),
+				expect.objectContaining({ timeout: 300_000 }),
+			);
+			expect(subprocess).toHaveBeenNthCalledWith(
+				3,
+				process.execPath,
+				expect.arrayContaining(["setup", "--build-pty"]),
+				expect.objectContaining({ timeout: 600_000 }),
+			);
+		} finally {
+			subprocess.mockReset();
+		}
 	});
 });

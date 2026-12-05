@@ -84,7 +84,7 @@ import { acquireProfile } from "./profile-lock.ts";
 import { readAttachmentImages, savePromptAttachments } from "./prompt-attachments.ts";
 import { HarnessError, SessionRegistry } from "./session-registry.ts";
 import { classifyMidTurnSplit, deriveSplitMetadata } from "./session-splitter.ts";
-import { type SearchProviderId, SettingsService, settingsPatchSchema } from "./settings.ts";
+import { type SearchProviderId, SettingsService, SettingsValidationError, settingsPatchSchema } from "./settings.ts";
 import { TeamManager } from "./team-manager.ts";
 import { PythonDesktop } from "./tools/computer/backend.ts";
 import { ComputerManager } from "./tools/computer/index.ts";
@@ -92,7 +92,17 @@ import { JevComputer } from "./tools/computer/jev.ts";
 import { LazyBrowserManager } from "./tools/lazy-browser.ts";
 import { UiPreferencesStore } from "./ui-preferences.ts";
 import { UpdateChecker } from "./updates.ts";
-import { WorkspaceFiles } from "./workspace-files.ts";
+import { FILE_PREVIEW_LIMIT, WorkspaceFiles } from "./workspace-files.ts";
+
+async function closeWithinDeadline(operation: () => void | Promise<void>, name: string): Promise<void> {
+	const { promise, reject } = Promise.withResolvers<never>();
+	const timer = setTimeout(() => reject(new Error(`${name} shutdown timed out`)), 15_000);
+	try {
+		await Promise.race([Promise.resolve().then(operation), promise]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
 
 export interface HarnessHooks {
 	pickFolder?: (cwd: string, signal: AbortSignal) => Promise<string | undefined>;
@@ -691,7 +701,14 @@ async function createHarness(
 							attachment &&
 							attachment[1] === revision
 						) {
-							await serveWorkspaceImage(files, id, path, revision, request, response);
+							await serveWorkspaceImage(
+								{ read: (id, path) => files.read(id, path, FILE_PREVIEW_LIMIT) },
+								id,
+								path,
+								revision,
+								request,
+								response,
+							);
 							return true;
 						}
 					}
@@ -699,7 +716,8 @@ async function createHarness(
 				return await plugins.handleApi(request, response, url, parts);
 			} catch (error) {
 				if (error instanceof HarnessError) throw new HttpError(error.statusCode, error.message);
-				if (error instanceof CustomProviderError) throw new HttpError(400, error.message);
+				if (error instanceof CustomProviderError || error instanceof SettingsValidationError)
+					throw new HttpError(400, error.message);
 				throw error;
 			}
 		},
@@ -711,17 +729,27 @@ async function createHarness(
 	const shutdown = async () => {
 		if (shuttingDown) return;
 		shuttingDown = true;
-		folderPickerAbort.abort();
-		prLifecycle.close();
-		// Attempt every cleanup even when a device or PTY refuses to close.
-		const owners = await Promise.allSettled([authLogin.close(), teams.close()]);
-		const [registryResult] = await Promise.allSettled([registry.close()]);
-		await plugins.close();
-		const results = await Promise.allSettled([uiPreferences.close()]);
-		hub.close();
-		artifacts.close();
-		await host.close();
-		const failed = [...owners, registryResult, ...results].find((result) => result.status === "rejected");
+		const transport = Promise.allSettled([
+			closeWithinDeadline(() => host.close(), "HTTP host"),
+			closeWithinDeadline(() => hub.close(), "Event hub"),
+			closeWithinDeadline(() => {
+				folderPickerAbort.abort();
+				prLifecycle.close();
+			}, "Workspace picker and PR lifecycle"),
+		]);
+		const owners = await Promise.allSettled([
+			closeWithinDeadline(() => authLogin.close(), "Authentication login"),
+			closeWithinDeadline(() => teams.close(), "Teams"),
+		]);
+		const results = await Promise.allSettled([
+			closeWithinDeadline(() => registry.close(), "Session registry"),
+			closeWithinDeadline(() => plugins.close(), "Plugins"),
+			closeWithinDeadline(() => uiPreferences.close(), "UI preferences"),
+		]);
+		const [artifactsResult] = await Promise.allSettled([closeWithinDeadline(() => artifacts.close(), "Artifacts")]);
+		const failed = [...(await transport), ...owners, ...results, artifactsResult].find(
+			(result) => result.status === "rejected",
+		);
 		if (failed?.status === "rejected") throw failed.reason;
 	};
 	return {

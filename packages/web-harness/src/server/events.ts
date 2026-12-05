@@ -16,6 +16,7 @@ interface Subscription {
 }
 
 const PROJECTION_COALESCE_MS = 50;
+const MAX_SUBSCRIPTIONS = 64;
 export class EventHub {
 	readonly epoch = randomUUID();
 	private sequences = new Map<string, number>();
@@ -37,13 +38,14 @@ export class EventHub {
 		this.releases.delete(subscription);
 		this.histories.delete(subscription);
 	}
-	private send(socket: WebSocket, value: unknown) {
-		if (socket.readyState !== 1) return;
+	private send(socket: WebSocket, value: unknown): boolean {
+		if (socket.readyState !== 1) return false;
 		if (socket.bufferedAmount > 2 * 1024 * 1024) {
 			socket.close(1013, "Reconnect for a fresh snapshot");
-			return;
+			return false;
 		}
 		socket.send(JSON.stringify(value));
+		return true;
 	}
 	attach(socket: WebSocket) {
 		const subscriptions = new Map<string, Subscription>();
@@ -56,11 +58,16 @@ export class EventHub {
 		socket.on("close", disconnect);
 		socket.on("error", disconnect);
 		socket.on("message", (raw, binary) => {
+			let command: Record<string, unknown> | undefined;
+			let message = "Invalid or unavailable subscription";
 			try {
+				if (!this.clients.has(socket)) return;
 				if (binary) throw new Error("Invalid subscription");
 				const text = raw.toString();
 				if (Buffer.byteLength(text) > 16 * 1024) throw new Error("Invalid subscription");
-				const command = JSON.parse(text) as Record<string, unknown>;
+				const parsed: unknown = JSON.parse(text);
+				if (!parsed || typeof parsed !== "object") throw new Error("Invalid subscription");
+				command = parsed as Record<string, unknown>;
 				if (typeof command.subscriptionId !== "string" || command.subscriptionId.length > 128)
 					throw new Error("Invalid subscription ID");
 				if (command.type === "unsubscribe") {
@@ -80,26 +87,48 @@ export class EventHub {
 					channel: command.channel,
 					id: command.id,
 				};
-				const release = this.retain?.(subscription.channel, subscription.id);
-				const source = (() => {
-					try {
-						return this.snapshot(subscription.channel, subscription.id);
-					} catch (error) {
-						release?.();
-						throw error;
-					}
-				})();
-				const paged = subscription.channel === "session" && isHistorySource(source);
-				const data = paged ? historyPage(source) : source;
-				if (paged) this.histories.set(subscription, historyBaseline(source));
-				const seq = this.sequences.get(`${subscription.channel}:${subscription.id}`) ?? 0;
 				const previous = subscriptions.get(subscription.subscriptionId);
+				for (const active of subscriptions.values()) {
+					if (active.channel !== subscription.channel || active.id !== subscription.id) continue;
+					if (active === previous) return;
+					message = "Channel already subscribed";
+					throw new Error(message);
+				}
+				if (!previous && subscriptions.size >= MAX_SUBSCRIPTIONS) {
+					message = "Subscription limit reached";
+					throw new Error(message);
+				}
+				const release = this.retain?.(subscription.channel, subscription.id);
+				try {
+					const source = this.snapshot(subscription.channel, subscription.id);
+					if (source === undefined) throw new Error("Unavailable subscription");
+					let data = source;
+					if (subscription.channel === "session" && isHistorySource(source)) {
+						data = historyPage(source);
+						this.histories.set(subscription, historyBaseline(source));
+					}
+					const seq = this.sequences.get(`${subscription.channel}:${subscription.id}`) ?? 0;
+					if (!this.send(socket, { type: "snapshot", ...subscription, epoch: this.epoch, seq, data })) {
+						release?.();
+						return;
+					}
+				} catch (error) {
+					release?.();
+					throw error;
+				}
 				if (previous) this.release(previous);
 				if (release) this.releases.set(subscription, release);
 				subscriptions.set(subscription.subscriptionId, subscription);
-				this.send(socket, { type: "snapshot", ...subscription, epoch: this.epoch, seq, data });
 			} catch {
-				this.send(socket, { type: "error", error: "Invalid or unavailable subscription" });
+				this.send(socket, {
+					type: "error",
+					subscriptionId: typeof command?.subscriptionId === "string" ? command.subscriptionId : undefined,
+					channel:
+						command?.channel === "workspace" || command?.channel === "session" ? command.channel : undefined,
+					id: typeof command?.id === "string" ? command.id : undefined,
+					error: message,
+					message,
+				});
 			}
 		});
 	}

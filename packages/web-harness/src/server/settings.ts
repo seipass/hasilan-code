@@ -17,13 +17,14 @@ export const searchProviderSchema = Type.Union([
 ]);
 export type SearchProviderId = Static<typeof searchProviderSchema>;
 export const DEFAULT_RUSTXNG_URL = "http://127.0.0.1:8888";
+export class SettingsValidationError extends Error {}
 
 function normalizeRustxngUrl(value: string): string {
 	let url: URL;
 	try {
 		url = new URL(value.trim());
 	} catch {
-		throw new Error("RustXNGの接続先にはHTTPまたはHTTPSのURLを指定してください。");
+		throw new SettingsValidationError("RustXNGの接続先にはHTTPまたはHTTPSのURLを指定してください。");
 	}
 	if (
 		(url.protocol !== "http:" && url.protocol !== "https:") ||
@@ -32,7 +33,7 @@ function normalizeRustxngUrl(value: string): string {
 		url.search ||
 		url.hash
 	)
-		throw new Error("RustXNGの接続先には認証情報・クエリ・フラグメントを含めないでください。");
+		throw new SettingsValidationError("RustXNGの接続先には認証情報・クエリ・フラグメントを含めないでください。");
 	return url.href.replace(/\/$/, "");
 }
 export const settingsPatchSchema = Type.Object(
@@ -273,7 +274,9 @@ export class SettingsService {
 
 	patch(patch: unknown): Promise<SettingsSnapshot> {
 		if (!Check(settingsPatchSchema, patch))
-			return Promise.reject(new Error("Invalid settings; concurrency must be 1..32 and depth 1..8"));
+			return Promise.reject(
+				new SettingsValidationError("Invalid settings; concurrency must be 1..32 and depth 1..8"),
+			);
 		return this.enqueue(async () => {
 			for (const selection of Object.values(patch.agentModels ?? {})) {
 				const model = this.modelRuntime
@@ -284,12 +287,13 @@ export class SettingsService {
 					!this.modelRuntime.hasConfiguredAuth(model.provider) ||
 					!getSupportedThinkingLevels(model).includes(selection.thinkingLevel)
 				) {
-					throw new Error("認証済みのモデルと、対応するThinkingレベルを選択してください。");
+					throw new SettingsValidationError("認証済みのモデルと、対応するThinkingレベルを選択してください。");
 				}
 			}
 			const rustxngUrl =
 				patch.search?.rustxngUrl === undefined ? undefined : normalizeRustxngUrl(patch.search.rustxngUrl);
-			if (patch.translation && !patch.translation.language.trim()) throw new Error("母国語を入力してください。");
+			if (patch.translation && !patch.translation.language.trim())
+				throw new SettingsValidationError("母国語を入力してください。");
 			if (
 				patch.translation?.model &&
 				!this.modelRuntime
@@ -299,7 +303,7 @@ export class SettingsService {
 							model.provider === patch.translation?.model?.provider && model.id === patch.translation?.model?.id,
 					)
 			)
-				throw new Error("利用できる翻訳・要約モデルを選択してください。");
+				throw new SettingsValidationError("利用できる翻訳・要約モデルを選択してください。");
 			if (
 				patch.jevComputer?.textModel &&
 				!this.modelRuntime
@@ -310,14 +314,14 @@ export class SettingsService {
 							model.id === patch.jevComputer?.textModel?.id,
 					)
 			)
-				throw new Error("利用できる文章生成モデルを選択してください。");
+				throw new SettingsValidationError("利用できる文章生成モデルを選択してください。");
 			if (
 				patch.jev?.model &&
 				!this.modelRuntime
 					.getModelsOfType("classifier")
 					.some((model) => model.provider === patch.jev?.model?.provider && model.id === patch.jev?.model?.id)
 			)
-				throw new Error("利用できる判断モデルを選択してください。");
+				throw new SettingsValidationError("利用できる判断モデルを選択してください。");
 			const next: HarnessSettings = {
 				...(patch.agentModels
 					? { agentModels: patch.agentModels }
@@ -360,9 +364,11 @@ export class SettingsService {
 
 	setSearchKey(provider: SearchProviderId, key: string): Promise<void> {
 		if (provider !== "brave" && provider !== "tavily" && provider !== "exa" && provider !== "firecrawl")
-			return Promise.reject(new Error("Unknown search provider"));
+			return Promise.reject(new SettingsValidationError("Unknown search provider"));
 		if (typeof key !== "string" || !key.trim())
-			return Promise.reject(new Error("API key must not be empty; use Delete to remove a saved key"));
+			return Promise.reject(
+				new SettingsValidationError("API key must not be empty; use Delete to remove a saved key"),
+			);
 		return this.enqueue(async () => {
 			const next = { ...this.credentials, [provider]: key.trim() };
 			await saveJson(join(this.directory, "credentials.json"), { schemaVersion: 1, search: next });
@@ -421,8 +427,8 @@ export class SettingsService {
 
 	async saveApiKey(providerId: string, key: string): Promise<void> {
 		if (!this.modelRuntime.getProviders().some((provider) => provider.id === providerId && provider.auth.apiKey))
-			throw new Error("Select a model provider that supports API keys");
-		if (typeof key !== "string" || !key.trim()) throw new Error("API key must not be empty");
+			throw new SettingsValidationError("Select a model provider that supports API keys");
+		if (typeof key !== "string" || !key.trim()) throw new SettingsValidationError("API key must not be empty");
 		try {
 			await this.modelRuntime.saveApiKey(providerId, key.trim());
 		} catch {

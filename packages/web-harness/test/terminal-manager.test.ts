@@ -299,9 +299,38 @@ describe("TerminalManager", () => {
 		await manager.create({ workspaceId: "b", cols: 80, rows: 24 });
 		await manager.close(a.terminalId);
 		expect(processes[0].kill).toHaveBeenCalledExactlyOnceWith();
+		expect(manager.list("a")).toEqual([]);
+		await expect(manager.attach(a.terminalId, new TestSocket())).rejects.toThrow("Terminal not found");
 		await manager.shutdown();
 		expect(processes[1].kill).toHaveBeenCalledExactlyOnceWith();
 		await expect(manager.create({ workspaceId: "a", cols: 80, rows: 24 })).rejects.toThrow("shutting down");
+	});
+
+	it("caps concurrent PTYs per workspace and across the host", async () => {
+		const { manager, spawnPty } = setup();
+		const create = (workspaceId: string) => manager.create({ workspaceId, cols: 1, rows: 1 });
+		await Promise.all(Array.from({ length: 16 }, () => create("a")));
+		await expect(create("a")).rejects.toMatchObject({
+			status: 429,
+			message: "Workspace terminal limit reached (16)",
+		});
+		await Promise.all(Array.from({ length: 16 }, () => create("b")));
+		await expect(create("c")).rejects.toMatchObject({ status: 429, message: "Host terminal limit reached (32)" });
+		expect(spawnPty).toHaveBeenCalledTimes(32);
+	});
+
+	it("evicts the oldest natural exit while keeping the most recent 32 snapshots", async () => {
+		const { manager, processes } = setup();
+		const ids: string[] = [];
+		for (let i = 0; i < 33; i++) {
+			const terminal = await manager.create({ workspaceId: "a", cols: 1, rows: 1 });
+			ids.push(terminal.terminalId);
+			processes[i].emitExit(0);
+		}
+		await manager.attach(ids.at(-1)!, new TestSocket());
+		expect(manager.list("a").map((terminal) => terminal.terminalId)).toEqual(ids.slice(1));
+		await manager.close(ids[1]);
+		expect(manager.list("a")).toHaveLength(31);
 	});
 
 	it("rejects invalid geometry before spawning and surfaces native failures without fallback", async () => {

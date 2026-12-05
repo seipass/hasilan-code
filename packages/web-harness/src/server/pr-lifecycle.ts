@@ -33,6 +33,9 @@ interface ExecResult {
 	code: number | string | null;
 }
 
+type RemotePr = WorkspaceOpenPr & { headRefName?: string; headRefOid?: string };
+type PrCard = PrLifecycleSurface & { remoteHeadSha?: string };
+
 async function runCmd(
 	file: "git" | "gh",
 	args: string[],
@@ -101,11 +104,15 @@ function slugBranchName(title: string): string {
 	return `pr/${words || `changes-${Date.now().toString(36)}`}`;
 }
 
-async function readOpenPr(cwd: string): Promise<WorkspaceOpenPr | undefined> {
-	const res = await runGh(cwd, ["pr", "view", "--json", "number,title,url,state,isDraft"], 4_000);
+async function readOpenPr(cwd: string): Promise<RemotePr | undefined> {
+	const res = await runGh(
+		cwd,
+		["pr", "view", "--json", "number,title,url,state,isDraft,headRefName,headRefOid"],
+		4_000,
+	);
 	if (!res.ok || !res.stdout.trim()) return undefined;
 	try {
-		const data = JSON.parse(res.stdout) as Partial<WorkspaceOpenPr>;
+		const data = JSON.parse(res.stdout) as Partial<RemotePr>;
 		if (typeof data.number === "number" && typeof data.url === "string") {
 			return {
 				number: data.number,
@@ -113,6 +120,8 @@ async function readOpenPr(cwd: string): Promise<WorkspaceOpenPr | undefined> {
 				url: data.url,
 				state: typeof data.state === "string" ? data.state : "OPEN",
 				isDraft: Boolean(data.isDraft),
+				headRefName: data.headRefName,
+				headRefOid: data.headRefOid,
 			};
 		}
 	} catch {
@@ -121,7 +130,10 @@ async function readOpenPr(cwd: string): Promise<WorkspaceOpenPr | undefined> {
 	return undefined;
 }
 
-export async function inspectWorkspaceGit(cwd: string, includePr = true): Promise<WorkspaceGitSummary> {
+export async function inspectWorkspaceGit(
+	cwd: string,
+	includePr = true,
+): Promise<WorkspaceGitSummary & { openPr?: RemotePr }> {
 	const top = await runGit(cwd, ["rev-parse", "--show-toplevel"]);
 	if (!top.ok) {
 		return { isGitRepo: false, filesChanged: 0, additions: 0, deletions: 0, aheadCommits: 0, hasRemote: false };
@@ -180,7 +192,8 @@ export async function inspectWorkspaceGit(cwd: string, includePr = true): Promis
 	}
 
 	const hasRemote = remoteRes.ok && remoteRes.stdout.trim().length > 0;
-	const openPr = includePr && hasRemote ? await readOpenPr(cwd) : undefined;
+	const candidate = includePr && hasRemote ? await readOpenPr(cwd) : undefined;
+	const openPr = candidate?.headRefName === branch ? candidate : undefined;
 
 	return {
 		isGitRepo: true,
@@ -728,19 +741,21 @@ export class PrLifecycleManager {
 		const title =
 			options.title?.trim() || summary.openPr?.title || summary.headSubject || `${summary.branch ?? "changes"}`;
 
-		const surface: PrLifecycleSurface =
-			existing && existing.phase !== "merged"
+		const surface: PrCard =
+			existing && existing.phase !== "merged" && existing.headBranch === summary.branch
 				? {
 						...existing,
 						title,
 						baseBranch,
+						phase: summary.filesChanged > 0 ? "committing" : "fetching",
+						remoteHeadSha: undefined,
 						viewMode: "inline",
 						error: undefined,
 						updatedAt: now,
 					}
 				: {
 						kind: "pr_lifecycle",
-						surfaceId: `pr-${randomUUID()}`,
+						surfaceId: existing && existing.phase !== "merged" ? existing.surfaceId : `pr-${randomUUID()}`,
 						sessionId,
 						viewMode: "inline",
 						phase: summary.filesChanged > 0 ? "committing" : "fetching",
@@ -785,6 +800,7 @@ export class PrLifecycleManager {
 		try {
 			let branch = surface.headBranch;
 			const baseBranch = surface.baseBranch;
+			let diagnostic: string | undefined;
 
 			if (initial.filesChanged > 0) {
 				if (branch === baseBranch || !branch || branch === "HEAD") {
@@ -817,9 +833,10 @@ export class PrLifecycleManager {
 
 				const pushRes = await runGit(cwd, ["push", "-u", "origin", branch], 25_000);
 				if (!pushRes.ok) {
-					surface.statusNote = `プッシュをスキップしました: ${pushRes.stderr.trim().slice(0, 140)}`;
+					diagnostic = `プッシュに失敗しました: ${pushRes.stderr.trim() || pushRes.stdout.trim() || pushRes.code}`;
 				} else {
 					let openPr = await readOpenPr(cwd);
+					if (openPr?.headRefName !== branch) openPr = undefined;
 					if (!openPr) {
 						surface.phase = "opening";
 						surface.statusNote = "Pull Request を作成しています…";
@@ -839,6 +856,7 @@ export class PrLifecycleManager {
 						const createRes = await runGh(cwd, createArgs, 20_000);
 						if (createRes.ok) {
 							openPr = await readOpenPr(cwd);
+							if (openPr?.headRefName !== branch) openPr = undefined;
 							if (!openPr && createRes.stdout.trim().startsWith("http")) {
 								const prUrl = createRes.stdout.trim().split(/\r?\n/).at(-1);
 								const num = prUrl ? Number(/\/pull\/(\d+)/.exec(prUrl)?.[1]) : NaN;
@@ -847,9 +865,7 @@ export class PrLifecycleManager {
 								}
 							}
 						} else {
-							surface.statusNote =
-								createRes.stderr.trim().slice(0, 160) ||
-								"GitHub CLI (gh) で PR を作成できませんでした。ローカルの差分と競合を表示します。";
+							diagnostic = `GitHub CLI (gh) で PR を作成できませんでした: ${createRes.stderr.trim() || createRes.stdout.trim() || createRes.code}`;
 						}
 					}
 					if (openPr) {
@@ -862,10 +878,9 @@ export class PrLifecycleManager {
 				surface.phase = "fetching";
 				surface.statusNote = `${baseBranch} を取得して競合を確認しています…`;
 				this.surfaces.upsertPrSurface(sessionId, surface, false);
-				await runGit(cwd, ["fetch", "origin", baseBranch], 15_000);
 			}
 
-			return await this.refresh(sessionId, surfaceId, cwd);
+			return await this.refreshCard(sessionId, surfaceId, cwd, diagnostic);
 		} catch (error) {
 			surface = this.surfaces.getPrSurface(sessionId, surfaceId) ?? surface;
 			surface.phase = "error";
@@ -876,25 +891,44 @@ export class PrLifecycleManager {
 	}
 
 	async refresh(sessionId: string, surfaceId: string, cwd: string): Promise<PrLifecycleSurface> {
+		return this.refreshCard(sessionId, surfaceId, cwd);
+	}
+
+	private async refreshCard(
+		sessionId: string,
+		surfaceId: string,
+		cwd: string,
+		diagnostic?: string,
+	): Promise<PrLifecycleSurface> {
 		const existing = this.surfaces.getPrSurface(sessionId, surfaceId);
 		if (!existing) throw new HarnessError("対象の PR カードが見つかりません。", 404);
+		if (existing.phase === "merging") return existing;
 
 		const summary = await inspectWorkspaceGit(cwd);
-		const headBranch = summary.branch || existing.headBranch;
+		const headBranch = summary.branch || "HEAD";
 		const baseBranch = existing.baseBranch || summary.baseBranch || "main";
 		const openPr = summary.openPr;
+		const sameBranch = headBranch === existing.headBranch;
+		const samePr = sameBranch && (!openPr || (openPr.number === existing.prNumber && openPr.url === existing.prUrl));
+		const fetch = summary.hasRemote
+			? await runGit(cwd, ["fetch", "origin", `+refs/heads/${baseBranch}:refs/remotes/origin/${baseBranch}`], 15_000)
+			: undefined;
+		const fetchError =
+			fetch && !fetch.ok
+				? `${baseBranch} の取得に失敗しました: ${fetch.stderr.trim() || fetch.stdout.trim() || fetch.code}`
+				: undefined;
 
 		const [rawCommits, freshConflicts, checks] = await Promise.all([
 			collectCommitGraph(cwd, headBranch, baseBranch),
-			detectMergeConflicts(cwd, baseBranch),
+			fetchError ? Promise.resolve([]) : detectMergeConflicts(cwd, baseBranch),
 			summary.headSha && summary.hasRemote ? fetchCheckRuns(cwd, summary.headSha) : Promise.resolve([]),
 		]);
 
 		// Keep resolved markers visible once conflicts were cleared after a resolve loop.
 		const conflicts: PrConflictEntry[] =
-			freshConflicts.length > 0
+			fetchError || freshConflicts.length > 0
 				? freshConflicts
-				: existing.conflicts.length > 0
+				: sameBranch
 					? existing.conflicts.map((entry) => ({ ...entry, resolved: true }))
 					: [];
 
@@ -904,8 +938,10 @@ export class PrLifecycleManager {
 
 		let nextPhase: PrLifecyclePhase;
 		let statusNote: string | undefined;
-		if (openPr?.state === "MERGED" || existing.phase === "merged") {
+		if (openPr?.state === "MERGED" || (samePr && existing.phase === "merged")) {
 			nextPhase = "merged";
+		} else if (fetchError) {
+			nextPhase = "error";
 		} else if (unresolvedCount > 0) {
 			nextPhase = "conflicts";
 			statusNote = `${unresolvedCount} 件のマージ競合があります`;
@@ -917,10 +953,6 @@ export class PrLifecycleManager {
 			statusNote = undefined;
 		} else {
 			nextPhase = "ready";
-			statusNote =
-				existing.statusNote?.startsWith("プッシュをスキップ") || existing.statusNote?.startsWith("GitHub CLI")
-					? existing.statusNote
-					: undefined;
 		}
 
 		const earliestCheck = checks
@@ -928,27 +960,35 @@ export class PrLifecycleManager {
 			.filter((ts): ts is string => Boolean(ts))
 			.sort()[0];
 
-		const updated: PrLifecycleSurface = {
+		const updated: PrCard = {
 			...existing,
 			headBranch,
 			baseBranch,
-			headSha: summary.headSha ?? existing.headSha,
-			headSubject: summary.headSubject ?? existing.headSubject,
-			prNumber: openPr?.number ?? existing.prNumber,
-			prUrl: openPr?.url ?? existing.prUrl,
+			headSha: summary.headSha,
+			remoteHeadSha: openPr?.headRefOid,
+			headSubject: summary.headSubject,
+			title: openPr?.title ?? (samePr ? existing.title : summary.headSubject || headBranch),
+			prNumber: openPr?.number ?? (sameBranch ? existing.prNumber : undefined),
+			prUrl: openPr?.url ?? (sameBranch ? existing.prUrl : undefined),
+			mergedAt: samePr ? existing.mergedAt : undefined,
 			filesChanged: summary.filesChanged,
 			additions: summary.additions,
 			deletions: summary.deletions,
-			commits: decorateGraphWithConflicts(rawCommits, conflicts, headBranch, baseBranch, nextPhase),
+			commits: fetchError
+				? rawCommits
+				: decorateGraphWithConflicts(rawCommits, conflicts, headBranch, baseBranch, nextPhase),
 			conflicts,
 			checks,
-			checksStartedAt: earliestCheck ?? existing.checksStartedAt,
+			checksStartedAt:
+				earliestCheck ?? (samePr && summary.headSha === existing.headSha ? existing.checksStartedAt : undefined),
 			phase: nextPhase,
 			statusNote,
 			fixingCheckName: undefined,
-			error: undefined,
+			error: [diagnostic, fetchError].filter(Boolean).join("\n") || undefined,
 		};
 
+		const current = this.surfaces.getPrSurface(sessionId, surfaceId);
+		if (current?.phase === "merging" || (current?.phase === "merged" && existing.phase !== "merged")) return current;
 		const persisted = this.surfaces.upsertPrSurface(sessionId, updated, true);
 		if (nextPhase === "checks_running") {
 			this.ensurePolling(sessionId, surfaceId, cwd);
@@ -1051,38 +1091,74 @@ export class PrLifecycleManager {
 		cwd: string,
 		method: "merge" | "squash" | "rebase" = "merge",
 	): Promise<PrLifecycleSurface> {
-		const existing = this.surfaces.getPrSurface(sessionId, surfaceId);
+		const existing: PrCard | undefined = this.surfaces.getPrSurface(sessionId, surfaceId);
 		if (!existing) throw new HarnessError("対象の PR カードが見つかりません。", 404);
 		if (existing.phase === "merged") return existing;
 		if (!existing.prNumber) {
 			throw new HarnessError("GitHub 上の PR が作成されていないため、リモートマージを実行できません。", 409);
 		}
+		if (existing.phase === "merging" || existing.phase === "error") {
+			throw new HarnessError("現在の PR カードの状態ではマージできません。", 409);
+		}
+
+		const remote = await readOpenPr(cwd);
+		const local = await runGit(cwd, ["status", "--porcelain=v2", "--branch", "--untracked-files=no"]);
+		const lines = local.stdout.split(/\r?\n/);
+		const current: PrCard | undefined = this.surfaces.getPrSurface(sessionId, surfaceId);
+		if (
+			!current ||
+			current.phase === "merging" ||
+			current.phase === "merged" ||
+			current.phase === "error" ||
+			current.headBranch !== existing.headBranch ||
+			current.headSha !== existing.headSha ||
+			current.remoteHeadSha !== existing.remoteHeadSha ||
+			current.prNumber !== existing.prNumber ||
+			current.prUrl !== existing.prUrl ||
+			!local.ok ||
+			!lines.includes(`# branch.head ${existing.headBranch}`) ||
+			!existing.headSha ||
+			existing.remoteHeadSha !== existing.headSha ||
+			!lines.includes(`# branch.oid ${existing.headSha}`) ||
+			!remote ||
+			remote.state !== "OPEN" ||
+			remote.number !== existing.prNumber ||
+			remote.url !== existing.prUrl ||
+			remote.headRefName !== existing.headBranch ||
+			remote.headRefOid !== existing.remoteHeadSha
+		) {
+			throw new HarnessError(
+				"ブランチ、PR、または先端コミットが変更されました。PR カードを更新して確認してください。",
+				409,
+			);
+		}
 
 		this.stopPolling(sessionId, surfaceId);
-		existing.phase = "merging";
-		existing.statusNote = `${existing.baseBranch} にマージしています…`;
-		existing.error = undefined;
-		this.surfaces.upsertPrSurface(sessionId, existing, false);
+		current.phase = "merging";
+		current.statusNote = `${current.baseBranch} にマージしています…`;
+		current.error = undefined;
+		this.surfaces.upsertPrSurface(sessionId, current, false);
 
 		const flag = method === "squash" ? "--squash" : method === "rebase" ? "--rebase" : "--merge";
-		let mergeRes = await runGh(cwd, ["pr", "merge", String(existing.prNumber), flag, "--delete-branch"], 25_000);
+		const args = ["pr", "merge", remote.url, flag, "--match-head-commit", existing.headSha];
+		let mergeRes = await runGh(cwd, [...args, "--delete-branch"], 25_000);
 		if (!mergeRes.ok && /worktree|cannot delete branch|not checked out/i.test(mergeRes.stderr)) {
-			mergeRes = await runGh(cwd, ["pr", "merge", String(existing.prNumber), flag], 25_000);
+			mergeRes = await runGh(cwd, args, 25_000);
 		}
 
 		if (!mergeRes.ok) {
-			existing.phase = "ready";
-			existing.statusNote = undefined;
-			existing.error = mergeRes.stderr.trim() || "PR のマージに失敗しました。";
-			return this.surfaces.upsertPrSurface(sessionId, existing, true);
+			current.phase = "ready";
+			current.statusNote = undefined;
+			current.error = mergeRes.stderr.trim() || "PR のマージに失敗しました。";
+			return this.surfaces.upsertPrSurface(sessionId, current, true);
 		}
 
-		existing.phase = "merged";
-		existing.mergedAt = new Date().toISOString();
-		existing.statusNote = undefined;
-		existing.error = undefined;
-		existing.commits = existing.commits.filter((node) => !node.isProjectedMerge);
-		return this.surfaces.upsertPrSurface(sessionId, existing, true);
+		current.phase = "merged";
+		current.mergedAt = new Date().toISOString();
+		current.statusNote = undefined;
+		current.error = undefined;
+		current.commits = current.commits.filter((node) => !node.isProjectedMerge);
+		return this.surfaces.upsertPrSurface(sessionId, current, true);
 	}
 
 	async onAgentSettled(sessionId: string, cwd: string): Promise<void> {

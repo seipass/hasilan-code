@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage } from "@hasilan-code/pi-ai/compat";
 import type { AgentSessionEvent, ExtensionToolContext, SessionManager } from "@hasilan-code/pi-coding-agent";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { fileSessionStorage } from "../src/server/plugins/session-storage.ts";
 import {
 	type ExecutionAdapter,
 	type SessionDescriptor,
@@ -13,6 +14,7 @@ import {
 	type WorkspaceDirectoryService,
 } from "../src/server/session-registry.ts";
 import { TeamManager } from "../src/server/team-manager.ts";
+import { WorkspaceFiles } from "../src/server/workspace-files.ts";
 import { CONTEXT_INJECTION_CUSTOM_TYPE, type ContextInjection } from "../src/shared/context-injection.ts";
 import type { PendingInputAction } from "../src/shared/contracts.ts";
 
@@ -219,6 +221,49 @@ const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
 	for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
+
+it("revokes workspace access only after saving removal and keeps later saves consistent", async () => {
+	const root = await mkdtemp(join(tmpdir(), "pi-web-remove-workspace-"));
+	const workspacePath = join(root, "workspace");
+	await mkdir(workspacePath);
+	const workspaceFiles = new WorkspaceFiles();
+	const storage = fileSessionStorage(root);
+	const registry = new SessionRegistry({
+		agentDir: root,
+		workspaceFiles,
+		persistence: { storage, restoredState: undefined },
+	});
+	cleanups.push(async () => {
+		await registry.close();
+		await rm(root, { recursive: true, force: true });
+	});
+	const workspace = await registry.addWorkspace(workspacePath);
+	const writeState = storage.writeState;
+	const started = Promise.withResolvers<void>();
+	const resume = Promise.withResolvers<void>();
+	vi.spyOn(storage, "writeState")
+		.mockRejectedValueOnce(new Error("Disk write failed"))
+		.mockImplementationOnce(async (state) => {
+			started.resolve();
+			await resume.promise;
+			await writeState(state);
+		});
+	await expect(registry.removeWorkspace(workspace.id)).rejects.toThrow("Disk write failed");
+	expect(workspaceFiles.getWorkspaceRoot(workspace.id)).toBe(workspace.path);
+	const removal = registry.removeWorkspace(workspace.id);
+	await started.promise;
+	const laterSave = registry.persist();
+	try {
+		expect(workspaceFiles.getWorkspaceRoot(workspace.id)).toBe(workspace.path);
+	} finally {
+		resume.resolve();
+		await Promise.all([removal, laterSave]);
+	}
+	expect(registry.listWorkspaces()).toEqual([]);
+	expect(() => workspaceFiles.getWorkspaceRoot(workspace.id)).toThrow("Unknown workspace");
+	expect(await storage.readState()).toMatchObject({ workspaces: [] });
+});
+
 async function fixture(limit = 4, program?: Program) {
 	const root = await mkdtemp(join(tmpdir(), "pi-web-sessions-"));
 	const workspacePath = join(root, "workspace");
@@ -257,6 +302,55 @@ async function running(adapters: Map<string, ControlledAdapter>, id: string) {
 }
 
 describe("team run boundaries", () => {
+	it("finishes Stop and frees its permit when persisting cancellation fails", async () => {
+		const f = await fixture(1);
+		const id = f.session.sessionId;
+		await f.teams.prompt(id, { text: "cancel me", mode: "prompt" });
+		const adapter = await running(f.adapters, id);
+		await expect.poll(() => adapter.prompts).toEqual(["cancel me"]);
+		const persist = f.registry.persist.bind(f.registry);
+		const diskError = vi.fn(async () => {
+			throw new Error("disk unavailable");
+		});
+		const originalRun = f.registry.state.runs[0];
+		const spy = vi.spyOn(f.registry, "persist").mockImplementation(() => {
+			if (originalRun.status === "cancelled" && diskError.mock.calls.length === 0) return diskError();
+			return persist();
+		});
+		try {
+			await expect(f.teams.stop(id)).resolves.toEqual({ status: "cancelled" });
+			expect(diskError).toHaveBeenCalled();
+		} finally {
+			spy.mockRestore();
+		}
+		await f.teams.prompt(id, { text: "next run", mode: "prompt" });
+		await expect.poll(() => adapter.prompts).toEqual(["cancel me", "next run"]);
+	});
+
+	it("frees the permit after both admission and failure persistence reject", async () => {
+		const f = await fixture(1);
+		const id = f.session.sessionId;
+		const persist = f.registry.persist.bind(f.registry);
+		const diskError = vi.fn(async () => {
+			throw new Error("disk unavailable");
+		});
+		const spy = vi.spyOn(f.registry, "persist").mockImplementation(() => {
+			const run = f.registry.state.runs[0];
+			if (run?.status === "running" || run?.status === "failed") return diskError();
+			return persist();
+		});
+		try {
+			await f.teams.prompt(id, { text: "cannot start", mode: "prompt" });
+			await expect.poll(() => diskError.mock.calls.length).toBe(2);
+			expect(f.registry.state.runs[0]).toMatchObject({ status: "failed", error: "disk unavailable" });
+		} finally {
+			spy.mockRestore();
+		}
+		await f.teams.prompt(id, { text: "next run", mode: "prompt" });
+		const adapter = await running(f.adapters, id);
+		await expect.poll(() => adapter.prompts).toEqual(["next run"]);
+	});
+
 	it("routes agent progress to a running parent as context instead of user input", async () => {
 		const f = await fixture();
 		await f.teams.prompt(f.session.sessionId, { text: "analyze", mode: "prompt" });

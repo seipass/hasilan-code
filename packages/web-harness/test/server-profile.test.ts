@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxProvider, InMemoryModelsStore } from "@hasilan-code/pi-ai";
@@ -6,11 +6,17 @@ import { ModelRuntime } from "@hasilan-code/pi-coding-agent";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import { AuthStorage } from "../../coding-agent/src/core/auth-storage.ts";
+import { ArtifactStore } from "../src/server/artifacts.ts";
+import { AuthLoginManager } from "../src/server/auth-login.ts";
+import { EventHub } from "../src/server/events.ts";
+import { HttpHost } from "../src/server/http-host.ts";
 import { startHarness } from "../src/server/main.ts";
 import { loadServerProfile, type ServerPlugin } from "../src/server/plugins/server-profile.ts";
 import { hashlinePlugin, shellProcessPlugin } from "../src/server/plugins/workspace-tools.ts";
+import * as profileLock from "../src/server/profile-lock.ts";
 import { SessionRegistry } from "../src/server/session-registry.ts";
 import { TeamManager } from "../src/server/team-manager.ts";
+import { UiPreferencesStore } from "../src/server/ui-preferences.ts";
 import { fileRevision, WorkspaceFiles } from "../src/server/workspace-files.ts";
 import { emptyCanvasDocument } from "../src/shared/canvas.ts";
 
@@ -21,6 +27,109 @@ beforeEach(async () => {
 afterEach(async () => {
 	vi.unstubAllEnvs();
 	await rm(dir, { recursive: true, force: true });
+});
+
+it("bounds previews, rejects invalid settings, and revokes removed workspace access", async () => {
+	vi.stubEnv("HASILAN_CODE_AGENT_DIR", dir);
+	vi.stubEnv("PI_OFFLINE", "1");
+	const workspace = join(dir, "extra-workspace");
+	await mkdir(workspace);
+	const target = join(workspace, "large.png");
+	await writeFile(target, "");
+	await truncate(target, 10 * 1024 * 1024 + 1);
+	const options = { cwd: dir, port: 0, noOpen: true, help: false, lan: false, development: false };
+	const harness = await startHarness(options);
+	const { launchUrl, origin } = harness.launch;
+	let removedId: string;
+	try {
+		const login = await fetch(launchUrl, { redirect: "manual" });
+		const cookie = login.headers.getSetCookie()[0].split(";")[0];
+		const request = (path: string, method = "GET", body?: unknown) =>
+			fetch(origin + path, {
+				method,
+				headers: { cookie, origin, "Content-Type": "application/json" },
+				body: JSON.stringify(body),
+			});
+		const added = await request("/api/workspaces", "POST", { path: workspace });
+		expect(added.status).toBe(201);
+		const { workspaceId } = (await added.json()) as { workspaceId: string };
+		removedId = workspaceId;
+		const base = `/api/workspaces/${workspaceId}`;
+		expect((await request(`${base}/file?path=large.png`)).status).toBe(413);
+		expect((await request(`${base}/file-content?path=large.png`, "HEAD")).status).toBe(413);
+		const invalid = await request("/api/settings", "PATCH", { translation: { language: " ", model: null } });
+		expect(invalid.status).toBe(400);
+		expect(await invalid.json()).toEqual({ error: "母国語を入力してください。" });
+		expect((await request("/api/credentials/search/brave", "PUT", { key: " " })).status).toBe(400);
+		expect((await request("/api/credentials/llm/missing", "PUT", { key: "invalid" })).status).toBe(400);
+		expect((await request(base, "DELETE")).status).toBe(200);
+		expect((await request(`${base}/files`)).status).toBe(404);
+		expect((await request(`${base}/file-edit?path=large.png`)).status).toBe(404);
+		expect((await request("/api/terminals", "POST", { workspaceId, cols: 80, rows: 24 })).status).toBe(404);
+	} finally {
+		await harness.shutdown();
+	}
+	const restarted = await startHarness(options);
+	try {
+		const login = await fetch(restarted.launch.launchUrl, { redirect: "manual" });
+		const cookie = login.headers.getSetCookie()[0].split(";")[0];
+		const response = await fetch(`${restarted.launch.origin}/api/workspaces`, { headers: { cookie } });
+		expect(await response.json()).not.toContainEqual(expect.objectContaining({ workspaceId: removedId }));
+	} finally {
+		await restarted.shutdown();
+	}
+});
+
+it("closes the HTTP host and runs remaining cleanup when teams and auth stall", async () => {
+	vi.stubEnv("HASILAN_CODE_AGENT_DIR", dir);
+	vi.stubEnv("PI_OFFLINE", "1");
+	const url = "http://127.0.0.1:1";
+	const listen = vi.spyOn(HttpHost.prototype, "listen").mockResolvedValueOnce({
+		origin: url,
+		url,
+		launchUrl: url,
+		lanLaunchUrls: [],
+	});
+	const release = vi.fn(async () => {});
+	const acquire = vi.spyOn(profileLock, "acquireProfile").mockResolvedValueOnce(release);
+	const harness = await startHarness({
+		cwd: dir,
+		port: 0,
+		noOpen: true,
+		help: false,
+		lan: false,
+		development: false,
+	}).finally(() => {
+		listen.mockRestore();
+		acquire.mockRestore();
+	});
+	const stalled = new Promise<void>(() => {});
+	const teams = vi.spyOn(TeamManager.prototype, "close").mockReturnValueOnce(stalled);
+	const auth = vi.spyOn(AuthLoginManager.prototype, "close").mockReturnValueOnce(stalled);
+	const registry = vi.spyOn(SessionRegistry.prototype, "close");
+	const preferences = vi.spyOn(UiPreferencesStore.prototype, "close");
+	const artifacts = vi.spyOn(ArtifactStore.prototype, "close");
+	const hub = vi.spyOn(EventHub.prototype, "close");
+	const host = vi.spyOn(HttpHost.prototype, "close");
+	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+	try {
+		const shutdown = harness.shutdown();
+		const result = expect(shutdown).rejects.toThrow("shutdown timed out");
+		await vi.advanceTimersByTimeAsync(0);
+		expect(teams).toHaveBeenCalledOnce();
+		expect(auth).toHaveBeenCalledOnce();
+		expect(hub).toHaveBeenCalledOnce();
+		expect(host).toHaveBeenCalledOnce();
+		await vi.advanceTimersByTimeAsync(15_000);
+		await result;
+		expect(registry).toHaveBeenCalledOnce();
+		expect(preferences).toHaveBeenCalledOnce();
+		expect(artifacts).toHaveBeenCalledOnce();
+		expect(release).toHaveBeenCalledOnce();
+	} finally {
+		vi.useRealTimers();
+		vi.restoreAllMocks();
+	}
 });
 
 it("applies plugin management changes on restart and preserves existing Canvas data", async () => {

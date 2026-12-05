@@ -574,11 +574,19 @@ export class TeamManager {
 						this.changed(agent);
 						entry.resume?.();
 					})
-					.catch((error: unknown) => this.failAdmission(run.runId, error));
+					.catch(async (error: unknown) => {
+						const runtime = this.runtime.get(run.runId);
+						try {
+							await this.failAdmission(run.runId, error);
+						} finally {
+							runtime?.controller.abort();
+						}
+					})
+					.catch(() => undefined);
 			} else {
 				const runtime = this.runtime.get(run.runId);
 				if (runtime) runtime.executing = true;
-				void this.execute(run.runId);
+				void this.execute(run.runId).catch(() => undefined);
 			}
 		}
 	}
@@ -1629,6 +1637,7 @@ export class TeamManager {
 			contextInjection: injection,
 		};
 		this.registry.state.pendingInput.push(pending);
+		if (!current && !held && continuation) this.enqueue(parent.teamId, { runId: continuation.runId });
 		await this.registry.persist();
 		if (!held && current?.status === "running" && this.started.has(current.runId)) {
 			try {
@@ -1636,7 +1645,7 @@ export class TeamManager {
 			} catch {
 				pending.status = "undelivered";
 			}
-		} else if (!current && !held && continuation) this.enqueue(parent.teamId, { runId: continuation.runId });
+		}
 		this.changed(parent);
 	}
 
@@ -1652,146 +1661,156 @@ export class TeamManager {
 		await this.registry.mutate(async () => {
 			const run = this.runById(runId);
 			if (terminalStatus[run.status]) return;
-			run.status = status;
-			run.result = result;
-			run.error = error;
-			run.settledAt = new Date().toISOString();
-			delete run.waitingOnRunIds;
-			this.permits.delete(runId);
-			this.started.delete(runId);
-			this.initialConsumed.delete(runId);
-			const stranded = this.registry.state.pendingInput.filter(
-				(input) => input.runId === runId && input.status === "pending" && input.contextInjection,
-			);
-			for (const input of this.registry.state.pendingInput) if (input.runId === runId) input.status = "undelivered";
 			const agent = this.agentById(run.agentId);
-			const goal = this.registry.runtimeGoal(this.registry.descriptor(agent.sessionId));
-			if (goal?.status === "active") {
-				if (status !== "completed") {
-					this.updateGoal(
-						agent.sessionId,
-						"paused",
-						error ?? (status === "cancelled" ? "Run was aborted" : "Run did not complete"),
-					);
-				} else if (this.autonomousRuns.has(runId)) {
-					const calls = this.registry
-						.get(agent.sessionId)
-						.toolCalls.filter((tool) => tool.runId === runId && tool.name !== "goal");
-					const fingerprint = JSON.stringify(
-						calls.map(({ name, input, result, status: toolStatus }) => ({
-							name,
-							input,
-							result,
-							status: toolStatus,
-						})),
-					);
-					if (calls.length === 0)
+			try {
+				run.status = status;
+				run.result = result;
+				run.error = error;
+				run.settledAt = new Date().toISOString();
+				delete run.waitingOnRunIds;
+				this.started.delete(runId);
+				this.initialConsumed.delete(runId);
+				const stranded = this.registry.state.pendingInput.filter(
+					(input) => input.runId === runId && input.status === "pending" && input.contextInjection,
+				);
+				for (const input of this.registry.state.pendingInput)
+					if (input.runId === runId) input.status = "undelivered";
+				const goal = this.registry.runtimeGoal(this.registry.descriptor(agent.sessionId));
+				if (goal?.status === "active") {
+					if (status !== "completed") {
 						this.updateGoal(
 							agent.sessionId,
 							"paused",
-							"Autonomous continuation made no tool progress; resume explicitly to continue",
+							error ?? (status === "cancelled" ? "Run was aborted" : "Run did not complete"),
 						);
-					else if (this.goalFingerprints.get(goal.id) === fingerprint)
-						this.updateGoal(
-							agent.sessionId,
-							"paused",
-							"Autonomous continuation repeated the same tool calls and results",
+					} else if (this.autonomousRuns.has(runId)) {
+						const calls = this.registry
+							.get(agent.sessionId)
+							.toolCalls.filter((tool) => tool.runId === runId && tool.name !== "goal");
+						const fingerprint = JSON.stringify(
+							calls.map(({ name, input, result, status: toolStatus }) => ({
+								name,
+								input,
+								result,
+								status: toolStatus,
+							})),
 						);
-					else this.goalFingerprints.set(goal.id, fingerprint);
+						if (calls.length === 0)
+							this.updateGoal(
+								agent.sessionId,
+								"paused",
+								"Autonomous continuation made no tool progress; resume explicitly to continue",
+							);
+						else if (this.goalFingerprints.get(goal.id) === fingerprint)
+							this.updateGoal(
+								agent.sessionId,
+								"paused",
+								"Autonomous continuation repeated the same tool calls and results",
+							);
+						else this.goalFingerprints.set(goal.id, fingerprint);
+					}
 				}
-			}
-			const swarm = this.registry.runtimeSwarm(this.registry.descriptor(agent.sessionId));
-			if (swarm?.status === "active" && this.runtime.get(runId)?.swarmId === swarm.id) {
-				if (status !== "completed")
-					this.updateSwarm(agent.sessionId, "paused", error ?? "Run was aborted or did not complete");
-				else if (
-					stranded.length === 0 &&
-					!this.registry.state.agents.some((child) => this.ancestor(agent.agentId, child) && this.current(child))
-				) {
-					const calls = this.registry.get(agent.sessionId).toolCalls.filter((tool) => {
-						if (tool.runId !== runId || tool.status !== "success") return false;
-						if (tool.name !== "team") return true;
-						const input = tool.input;
-						if (
-							input === null ||
-							typeof input !== "object" ||
-							!("action" in input) ||
-							typeof input.action !== "string"
+				const swarm = this.registry.runtimeSwarm(this.registry.descriptor(agent.sessionId));
+				if (swarm?.status === "active" && this.runtime.get(runId)?.swarmId === swarm.id) {
+					if (status !== "completed")
+						this.updateSwarm(agent.sessionId, "paused", error ?? "Run was aborted or did not complete");
+					else if (
+						stranded.length === 0 &&
+						!this.registry.state.agents.some(
+							(child) => this.ancestor(agent.agentId, child) && this.current(child),
 						)
-							return false;
-						if (["spawn", "workflow", "send", "profiles", "work"].includes(input.action)) return true;
-						return (
-							input.action === "board" &&
-							"op" in input &&
-							typeof input.op === "string" &&
-							["plan", "task", "post", "review", "verify"].includes(input.op)
-						);
-					});
-					const rootIndex = this.registry.state.runs.indexOf(run);
-					const delegatedResults = this.registry.state.runs
-						.filter(
-							(childRun, index) =>
-								index > rootIndex &&
-								terminalStatus[childRun.status] &&
-								this.ancestor(agent.agentId, this.agentById(childRun.agentId)),
-						)
-						.map(({ task, status: childStatus, result: childResult, error: childError }) => ({
-							task,
-							status: childStatus,
-							result: childResult,
-							error: childError,
-						}));
-					// Ignore generated run/session IDs, but keep real work outcomes and inspection results.
-					const fingerprint = JSON.stringify({
-						calls: calls.map(({ name, input, result: toolResult }) => ({
-							name,
-							input,
-							result: name === "team" ? undefined : toolResult,
-						})),
-						delegatedResults,
-					});
-					if (calls.length === 0)
-						this.updateSwarm(
-							agent.sessionId,
-							"paused",
-							"Orchestration made no tool progress; start Hyakki-Yako explicitly to continue",
-						);
-					else if (this.swarmFingerprints.get(swarm.id) === fingerprint)
-						this.updateSwarm(agent.sessionId, "paused", "Orchestration repeated the same tool calls and results");
-					else this.swarmFingerprints.set(swarm.id, fingerprint);
+					) {
+						const calls = this.registry.get(agent.sessionId).toolCalls.filter((tool) => {
+							if (tool.runId !== runId || tool.status !== "success") return false;
+							if (tool.name !== "team") return true;
+							const input = tool.input;
+							if (
+								input === null ||
+								typeof input !== "object" ||
+								!("action" in input) ||
+								typeof input.action !== "string"
+							)
+								return false;
+							if (["spawn", "workflow", "send", "profiles", "work"].includes(input.action)) return true;
+							return (
+								input.action === "board" &&
+								"op" in input &&
+								typeof input.op === "string" &&
+								["plan", "task", "post", "review", "verify"].includes(input.op)
+							);
+						});
+						const rootIndex = this.registry.state.runs.indexOf(run);
+						const delegatedResults = this.registry.state.runs
+							.filter(
+								(childRun, index) =>
+									index > rootIndex &&
+									terminalStatus[childRun.status] &&
+									this.ancestor(agent.agentId, this.agentById(childRun.agentId)),
+							)
+							.map(({ task, status: childStatus, result: childResult, error: childError }) => ({
+								task,
+								status: childStatus,
+								result: childResult,
+								error: childError,
+							}));
+						// Ignore generated run/session IDs, but keep real work outcomes and inspection results.
+						const fingerprint = JSON.stringify({
+							calls: calls.map(({ name, input, result: toolResult }) => ({
+								name,
+								input,
+								result: name === "team" ? undefined : toolResult,
+							})),
+							delegatedResults,
+						});
+						if (calls.length === 0)
+							this.updateSwarm(
+								agent.sessionId,
+								"paused",
+								"Orchestration made no tool progress; start Hyakki-Yako explicitly to continue",
+							);
+						else if (this.swarmFingerprints.get(swarm.id) === fingerprint)
+							this.updateSwarm(
+								agent.sessionId,
+								"paused",
+								"Orchestration repeated the same tool calls and results",
+							);
+						else this.swarmFingerprints.set(swarm.id, fingerprint);
+					}
 				}
-			}
-			this.autonomousRuns.delete(runId);
-			if (
-				status === "completed" &&
-				!run.handoffToRunId &&
-				this.objectiveActive(run) &&
-				stranded.length > 0 &&
-				(goal?.status === "active" || (swarm ? swarm.status === "active" : !goal)) &&
-				this.accepting &&
-				!this.fenced.has(agent.agentId)
-			) {
-				const continuation = this.newRun(agent, "Team results", "context", run.requestedByAgentId);
-				for (const input of stranded) {
-					input.runId = continuation.runId;
-					input.status = "pending";
-					// Persisted injections are already in model history; undelivered ones are injected on execution.
-				}
-				this.enqueue(agent.teamId, { runId: continuation.runId });
-			}
-			if (status !== "interrupted") await this.notifyCompletion(run);
-			await this.registry.persist();
-			this.changed(agent);
-			for (const waiter of [...this.waiters])
 				if (
-					(waiter.mode === "any" &&
-						waiter.targets.some((id) => terminalStatus[this.assignmentOwner(this.runById(id)).status])) ||
-					waiter.targets.every((id) => terminalStatus[this.assignmentOwner(this.runById(id)).status])
-				)
-					waiter.finish(false);
-			this.runtime.get(runId)?.resolveDone();
-			this.runtime.delete(runId);
-			this.pump(agent.teamId);
+					status === "completed" &&
+					!run.handoffToRunId &&
+					this.objectiveActive(run) &&
+					stranded.length > 0 &&
+					(goal?.status === "active" || (swarm ? swarm.status === "active" : !goal)) &&
+					this.accepting &&
+					!this.fenced.has(agent.agentId)
+				) {
+					const continuation = this.newRun(agent, "Team results", "context", run.requestedByAgentId);
+					for (const input of stranded) {
+						input.runId = continuation.runId;
+						input.status = "pending";
+						// Persisted injections are already in model history; undelivered ones are injected on execution.
+					}
+					this.enqueue(agent.teamId, { runId: continuation.runId });
+				}
+				if (status !== "interrupted") await this.notifyCompletion(run);
+				await this.registry.persist();
+				this.changed(agent);
+			} finally {
+				this.permits.delete(runId);
+				this.autonomousRuns.delete(runId);
+				this.runtime.get(runId)?.resolveDone();
+				this.runtime.delete(runId);
+				for (const waiter of [...this.waiters])
+					if (
+						(waiter.mode === "any" &&
+							waiter.targets.some((id) => terminalStatus[this.assignmentOwner(this.runById(id)).status])) ||
+						waiter.targets.every((id) => terminalStatus[this.assignmentOwner(this.runById(id)).status])
+					)
+						waiter.finish(false);
+				this.pump(agent.teamId);
+			}
 			if (status === "completed") {
 				this.scheduleGoal(agent);
 				this.scheduleSwarm(agent);
@@ -2403,10 +2422,12 @@ export class TeamManager {
 				const abort = () => {
 					finished = true;
 					cleanup();
-					void this.registry.mutate(async () => {
-						delete callerRun.waitingOnRunIds;
-						await this.registry.persist();
-					});
+					void this.registry
+						.mutate(async () => {
+							delete callerRun.waitingOnRunIds;
+							await this.registry.persist();
+						})
+						.catch(() => undefined);
 					reject(new HarnessError("Wait cancelled"));
 				};
 				const waiter: Waiter = {
@@ -2587,7 +2608,7 @@ export class TeamManager {
 				if (run) {
 					const runtime = this.runtime.get(run.runId);
 					runtime?.controller.abort();
-					void this.failAdmission(run.runId, error);
+					void this.failAdmission(run.runId, error).catch(() => undefined);
 				}
 			});
 	}
@@ -2602,81 +2623,92 @@ export class TeamManager {
 	): Promise<{ status: "cancelled" }> {
 		let affected: AgentRecord[] = [];
 		const idle: Promise<void>[] = [];
-		await this.registry.mutate(async () => {
-			const target = this.agentForSession(sessionId);
-			if (callerSessionId) {
-				const caller = this.agentForSession(callerSessionId);
-				this.assertTarget(caller, target);
-				if (caller.agentId === target.agentId || this.ancestor(target.agentId, caller))
-					throw new HarnessError("Cannot stop self or an ancestor");
-			}
-			const goal = this.registry.runtimeGoal(this.registry.descriptor(sessionId));
-			if (goalAction) {
-				if (
-					target.parentAgentId ||
-					!goal ||
-					["complete", "dropped"].includes(goal.status) ||
-					(goalAction === "pause" && goal.status !== "active")
-				)
-					throw new HarnessError("Illegal goal transition", 409);
-				this.updateGoal(
-					sessionId,
-					goalAction === "drop" ? "dropped" : "paused",
-					goalAction === "drop" ? "Dropped by user" : "Paused by user",
-				);
-			} else if (goal?.status === "active") this.updateGoal(sessionId, "paused", "Stopped by user");
-			const swarm = this.registry.runtimeSwarm(this.registry.descriptor(sessionId));
-			if (swarm?.status === "active") this.updateSwarm(sessionId, "paused", swarmReason);
-			// Persist lifecycle transitions before aborting: settlement must never requeue them.
-			if (goal || swarm) await this.registry.persist();
-			affected = this.registry.state.agents.filter(
-				(agent) => agent.agentId === target.agentId || this.ancestor(target.agentId, agent),
-			);
-			for (const agent of affected) this.fenced.set(agent.agentId, (this.fenced.get(agent.agentId) ?? 0) + 1);
-			for (const agent of affected) {
-				const run = this.current(agent);
-				if (!run) continue;
-				const runtime = this.runtime.get(run.runId);
-				if (run.status === "queued" && !runtime?.executing) {
-					run.status = "cancelled";
-					run.settledAt = new Date().toISOString();
-					this.permits.delete(run.runId);
-					runtime?.resolveDone();
-					this.runtime.delete(run.runId);
-					await this.notifyCompletion(run);
-				} else {
-					run.status = "cancelling";
-					runtime?.controller.abort();
-					if (runtime) idle.push(runtime.done);
+		try {
+			await this.registry.mutate(async () => {
+				const target = this.agentForSession(sessionId);
+				if (callerSessionId) {
+					const caller = this.agentForSession(callerSessionId);
+					this.assertTarget(caller, target);
+					if (caller.agentId === target.agentId || this.ancestor(target.agentId, caller))
+						throw new HarnessError("Cannot stop self or an ancestor");
 				}
-				delete run.waitingOnRunIds;
+				const goal = this.registry.runtimeGoal(this.registry.descriptor(sessionId));
+				if (goalAction) {
+					if (
+						target.parentAgentId ||
+						!goal ||
+						["complete", "dropped"].includes(goal.status) ||
+						(goalAction === "pause" && goal.status !== "active")
+					)
+						throw new HarnessError("Illegal goal transition", 409);
+					this.updateGoal(
+						sessionId,
+						goalAction === "drop" ? "dropped" : "paused",
+						goalAction === "drop" ? "Dropped by user" : "Paused by user",
+					);
+				} else if (goal?.status === "active") this.updateGoal(sessionId, "paused", "Stopped by user");
+				const swarm = this.registry.runtimeSwarm(this.registry.descriptor(sessionId));
+				if (swarm?.status === "active") this.updateSwarm(sessionId, "paused", swarmReason);
+				// Persist lifecycle transitions before aborting: settlement must never requeue them.
+				if (goal || swarm) await this.registry.persist();
+				affected = this.registry.state.agents.filter(
+					(agent) => agent.agentId === target.agentId || this.ancestor(target.agentId, agent),
+				);
+				for (const agent of affected) this.fenced.set(agent.agentId, (this.fenced.get(agent.agentId) ?? 0) + 1);
+				const cancelled: RunRecord[] = [];
+				for (const agent of affected) {
+					const run = this.current(agent);
+					if (!run) continue;
+					const runtime = this.runtime.get(run.runId);
+					if (run.status === "queued" && !runtime?.executing) {
+						run.status = "cancelled";
+						run.settledAt = new Date().toISOString();
+						this.permits.delete(run.runId);
+						runtime?.resolveDone();
+						this.runtime.delete(run.runId);
+						cancelled.push(run);
+					} else {
+						run.status = "cancelling";
+						runtime?.controller.abort();
+						if (runtime) idle.push(runtime.done);
+					}
+					delete run.waitingOnRunIds;
+				}
+				const ids = new Set(affected.map((agent) => agent.sessionId));
+				this.registry.state.pendingInput = this.registry.state.pendingInput.filter(
+					(input) => !ids.has(input.sessionId),
+				);
+				for (const agent of affected) this.registry.clearQueue(agent.sessionId);
+				try {
+					for (const run of cancelled) await this.notifyCompletion(run);
+					await this.registry.persist();
+					for (const agent of affected) this.changed(agent);
+				} finally {
+					for (const waiter of [...this.waiters])
+						if (
+							(waiter.mode === "any" &&
+								waiter.targets.some((id) => terminalStatus[this.assignmentOwner(this.runById(id)).status])) ||
+							waiter.targets.every((id) => terminalStatus[this.assignmentOwner(this.runById(id)).status])
+						)
+							waiter.finish(false);
+					this.pump(target.teamId);
+				}
+			});
+		} finally {
+			await Promise.all(idle);
+			try {
+				await Promise.all(affected.map((agent) => this.options.onStopSession?.(agent.sessionId)));
+			} finally {
+				await this.registry.mutate(async () => {
+					for (const agent of affected) {
+						const count = (this.fenced.get(agent.agentId) ?? 1) - 1;
+						if (count === 0) this.fenced.delete(agent.agentId);
+						else this.fenced.set(agent.agentId, count);
+					}
+				});
 			}
-			const ids = new Set(affected.map((agent) => agent.sessionId));
-			this.registry.state.pendingInput = this.registry.state.pendingInput.filter(
-				(input) => !ids.has(input.sessionId),
-			);
-			for (const agent of affected) this.registry.clearQueue(agent.sessionId);
-			await this.registry.persist();
-			for (const waiter of [...this.waiters])
-				if (
-					(waiter.mode === "any" &&
-						waiter.targets.some((id) => terminalStatus[this.assignmentOwner(this.runById(id)).status])) ||
-					waiter.targets.every((id) => terminalStatus[this.assignmentOwner(this.runById(id)).status])
-				)
-					waiter.finish(false);
-			for (const agent of affected) this.changed(agent);
-			this.pump(target.teamId);
-		});
-		await Promise.all(idle);
-		await Promise.all(affected.map((agent) => this.options.onStopSession?.(agent.sessionId)));
-		await this.registry.mutate(async () => {
-			for (const agent of affected) {
-				const count = (this.fenced.get(agent.agentId) ?? 1) - 1;
-				if (count === 0) this.fenced.delete(agent.agentId);
-				else this.fenced.set(agent.agentId, count);
-			}
-			await this.registry.persist();
-		});
+		}
+		await this.registry.persist();
 		return { status: "cancelled" };
 	}
 	snapshot(workspaceId: string): TeamSnapshot {
@@ -3119,7 +3151,9 @@ export class TeamManager {
 	async close(): Promise<void> {
 		this.accepting = false;
 		const roots = this.registry.state.teams.map((team) => this.agentById(team.rootAgentId).sessionId);
-		await Promise.all(roots.map((id) => this.stop(id)));
+		const results = await Promise.allSettled(roots.map((id) => this.stop(id)));
 		this.unsubscribe();
+		const failed = results.find((result) => result.status === "rejected");
+		if (failed) throw failed.reason;
 	}
 }

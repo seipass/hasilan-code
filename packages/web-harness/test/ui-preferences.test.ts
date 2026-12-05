@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PreferenceStorage } from "../src/client/preferences.ts";
 import { createHttpHost, type HttpHost } from "../src/server/http-host.ts";
 import { UiPreferencesStore } from "../src/server/ui-preferences.ts";
@@ -260,4 +260,32 @@ describe("shared Web and desktop preferences", () => {
 		expect(store.snapshot().values).toEqual({});
 		expect(await readFile(futurePath, "utf8")).toBe(futurePayload);
 	});
+});
+
+it("warns and skips malformed and invalid preference files while restoring valid entries", async () => {
+	const directory = await mkdtemp(join(tmpdir(), "hasilan-ui-preferences-recovery-"));
+	const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+	try {
+		const store = await UiPreferencesStore.open(directory);
+		await store.patch({ entries: [{ key: "pi-web-draft:good", value: "saved" }] });
+		const preferenceDir = join(directory, "web-harness", "ui-preferences");
+		const badFiles = [
+			["pi-web-draft:malformed", "{"],
+			["pi-web-right-width", JSON.stringify({ key: "pi-web-right-width", value: "null" })],
+		].map(([key, content]) => ({
+			filename: `${createHash("sha256").update(key).digest("hex")}.json`,
+			content,
+		}));
+		for (const { filename, content } of badFiles) await writeFile(join(preferenceDir, filename), content);
+		const restored = await UiPreferencesStore.open(directory);
+		expect(restored.snapshot().values).toEqual({ "pi-web-draft:good": "saved" });
+		expect(warn).toHaveBeenCalledTimes(badFiles.length);
+		for (const { filename, content } of badFiles) {
+			expect(warn).toHaveBeenCalledWith(expect.stringContaining(filename), expect.any(Error));
+			expect(await readFile(join(preferenceDir, filename), "utf8")).toBe(content);
+		}
+	} finally {
+		warn.mockRestore();
+		await rm(directory, { recursive: true, force: true });
+	}
 });

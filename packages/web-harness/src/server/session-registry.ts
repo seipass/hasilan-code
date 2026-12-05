@@ -83,6 +83,7 @@ export interface WorkspaceDirectory {
 }
 export interface WorkspaceDirectoryService {
 	register(root: string, preferredId?: string): Promise<WorkspaceDirectory>;
+	unregisterWorkspace?(id: string): void;
 	getWorkspaceRoot(id: string): string;
 	getWorkspaces(): WorkspaceDirectory[];
 	ignoreHarnessDirectory?(id: string): Promise<void>;
@@ -923,8 +924,7 @@ export class SessionRegistry {
 			if (!exists) return;
 			if (this.state.sessions.some((session) => session.workspaceId === id))
 				throw new HarnessError("会話が残っているワークスペースは外せません。会話を削除してください。", 409);
-			this.state.workspaces = this.state.workspaces.filter((workspace) => workspace.id !== id);
-			await this.persist();
+			await this.persist(id);
 			this.emit({ type: "workspace_changed", workspaceId: id });
 		});
 	}
@@ -1592,12 +1592,15 @@ export class SessionRegistry {
 		return this.live.get(sessionId)?.adapter?.mutateQueuedInput(inputId, mutation) ?? false;
 	}
 
-	persist(): Promise<void> {
-		this.state.workspaces = this.options.workspaceFiles.getWorkspaces();
-		const storage = this.storage;
-		if (!storage) return Promise.resolve();
-		const bytes = JSON.stringify(this.state, null, 2);
-		const save = this.saveQueue.then(() => storage.writeState(bytes));
+	persist(removeWorkspaceId?: string): Promise<void> {
+		const save = this.saveQueue.then(async () => {
+			const workspaces = this.options.workspaceFiles
+				.getWorkspaces()
+				.filter((workspace) => workspace.id !== removeWorkspaceId);
+			if (this.storage) await this.storage.writeState(JSON.stringify({ ...this.state, workspaces }, null, 2));
+			if (removeWorkspaceId !== undefined) this.options.workspaceFiles.unregisterWorkspace?.(removeWorkspaceId);
+			this.state.workspaces = workspaces;
+		});
 		this.saveQueue = save.catch(() => undefined);
 		return save;
 	}
