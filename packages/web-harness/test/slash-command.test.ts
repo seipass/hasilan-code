@@ -164,7 +164,7 @@ describe("shared composer slash commands", () => {
 		});
 	});
 
-	it("keeps resolveComposerCommands and parseComposerCommand aligned across runtimes and plugin toggles", () => {
+	it("keeps resolveComposerCommands and parseComposerCommand aligned and prioritizes ACP commands on collision", () => {
 		const acpCommands = [
 			{ name: "goal", description: "ACP goal", source: "acp" as const },
 			{ name: "split", description: "ACP split", source: "acp" as const },
@@ -172,39 +172,47 @@ describe("shared composer slash commands", () => {
 			{ name: "review", description: "ACP review", inputHint: "[path]", source: "acp" as const },
 		];
 
-		// With goal plugin enabled, Hasilan owns /goal and /split; ACP owns /plan and /review.
-		const activeGoalCtx = {
+		// When ACP advertises /goal or /split, ACP takes precedence in both picker and execution.
+		// Non-colliding Hasilan commands (e.g. /pr, /chat, /canvas) remain owned by Hasilan.
+		const collidingCtx = {
 			externalRuntime: "acp" as const,
 			externalCommands: acpCommands,
 			plugins: { goal: true, swarm: true, canvas: true },
 		};
-		const resolvedActive = resolveComposerCommands(activeGoalCtx);
-		expect(resolvedActive.find((e) => e.command === "/goal")?.badge).toBeUndefined();
-		expect(resolvedActive.find((e) => e.command === "/goal")?.icon).toBe("gauge");
-		expect(resolvedActive.find((e) => e.command === "/split")?.badge).toBeUndefined();
-		expect(resolvedActive.find((e) => e.command === "/plan")?.badge).toBe("ACP");
-		expect(resolvedActive.find((e) => e.command === "/review")?.requiresArg).toBe(true);
-		expect(parseComposerCommand("/goal ship", activeGoalCtx)).toEqual({
-			kind: "goal",
-			action: { op: "create", objective: "ship" },
-		});
-		expect(parseComposerCommand("/plan step", activeGoalCtx)).toEqual({
-			kind: "prompt",
-			text: "/plan step",
-		});
-
-		// With goal plugin disabled, ACP's /goal is exposed and forwarded verbatim instead of intercepted.
-		const disabledGoalCtx = {
-			externalRuntime: "acp" as const,
-			externalCommands: acpCommands,
-			plugins: { goal: false, swarm: false, canvas: false },
-		};
-		const resolvedDisabled = resolveComposerCommands(disabledGoalCtx);
-		expect(resolvedDisabled.find((e) => e.command === "/goal")?.badge).toBe("ACP");
-		expect(resolvedDisabled.find((e) => e.command === "/canvas")).toBeUndefined();
-		expect(parseComposerCommand("/goal ship", disabledGoalCtx)).toEqual({
+		const resolvedColliding = resolveComposerCommands(collidingCtx);
+		expect(resolvedColliding.filter((e) => e.command === "/goal")).toHaveLength(1);
+		expect(resolvedColliding.find((e) => e.command === "/goal")?.badge).toBe("ACP");
+		expect(resolvedColliding.find((e) => e.command === "/split")?.badge).toBe("ACP");
+		expect(resolvedColliding.find((e) => e.command === "/pr")?.badge).toBeUndefined();
+		expect(resolvedColliding.find((e) => e.command === "/pr")?.icon).toBe("gitPr");
+		expect(resolvedColliding.find((e) => e.command === "/plan")?.badge).toBe("ACP");
+		expect(resolvedColliding.find((e) => e.command === "/review")?.requiresArg).toBe(true);
+		expect(parseComposerCommand("/goal ship", collidingCtx)).toEqual({
 			kind: "prompt",
 			text: "/goal ship",
+		});
+		expect(parseComposerCommand("/split branch work", collidingCtx)).toEqual({
+			kind: "prompt",
+			text: "/split branch work",
+		});
+		expect(parseComposerCommand("/pr ship it", collidingCtx)).toEqual({
+			kind: "pr",
+			title: "ship it",
+		});
+
+		// When ACP does NOT advertise /goal, Hasilan owns /goal (when goal plugin is enabled).
+		const nonCollidingCtx = {
+			externalRuntime: "acp" as const,
+			externalCommands: [{ name: "review", description: "ACP review", source: "acp" as const }],
+			plugins: { goal: true, swarm: true, canvas: false },
+		};
+		const resolvedNonColliding = resolveComposerCommands(nonCollidingCtx);
+		expect(resolvedNonColliding.find((e) => e.command === "/goal")?.badge).toBeUndefined();
+		expect(resolvedNonColliding.find((e) => e.command === "/goal")?.icon).toBe("gauge");
+		expect(resolvedNonColliding.find((e) => e.command === "/canvas")).toBeUndefined();
+		expect(parseComposerCommand("/goal ship", nonCollidingCtx)).toEqual({
+			kind: "goal",
+			action: { op: "create", objective: "ship" },
 		});
 	});
 });

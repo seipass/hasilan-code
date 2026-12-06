@@ -251,10 +251,23 @@ function effectiveExternalCommands(
 	return provided ?? [];
 }
 
+function hasExternalCommand(
+	runtime: ExternalRuntimeKind,
+	provided: readonly (ExternalSlashCommand | string)[] | undefined,
+	name: string,
+): boolean {
+	const lower = name.toLowerCase();
+	return effectiveExternalCommands(runtime, provided).some((entry) => {
+		const raw = typeof entry === "string" ? entry : entry.name;
+		const cmd = raw.startsWith("/") ? raw.toLowerCase() : `/${raw.toLowerCase()}`;
+		return cmd === lower;
+	});
+}
+
 /**
  * Single source of truth for the command picker and slash command parser.
- * Active Hasilan built-in commands always own their command name; external agent
- * commands appear for all non-conflicting names so picker and execution stay aligned.
+ * On ACP, agent-advertised slash commands take precedence on name collision;
+ * non-colliding Hasilan built-ins remain available so picker and execution stay aligned.
  */
 export function resolveComposerCommands(context?: ComposerCommandContext): ComposerCommandEntry[] {
 	const runtime: ComposerRuntime = context?.externalRuntime ?? "pi";
@@ -263,6 +276,18 @@ export function resolveComposerCommands(context?: ComposerCommandContext): Compo
 	);
 	if (runtime === "pi") {
 		return activeBuiltins;
+	}
+	if (runtime === "acp") {
+		const externalEntries: ComposerCommandEntry[] = [];
+		const seen = new Set<string>();
+		for (const raw of effectiveExternalCommands(runtime, context?.externalCommands)) {
+			const normalized = normalizeExternalCommand(raw, runtime);
+			const key = normalized.command.toLowerCase();
+			if (seen.has(key)) continue;
+			seen.add(key);
+			externalEntries.push(normalized);
+		}
+		return [...externalEntries, ...activeBuiltins.filter((entry) => !seen.has(entry.command.toLowerCase()))];
 	}
 	const reservedNames = new Set(activeBuiltins.map((entry) => entry.command.toLowerCase()));
 	const externalEntries: ComposerCommandEntry[] = [];
@@ -286,6 +311,10 @@ export function parseComposerCommand(text: string, options?: ComposerCommandCont
 	const args = separator < 0 ? "" : trimmed.slice(separator).trim();
 	const runtime: ComposerRuntime = options?.externalRuntime ?? "pi";
 
+	if (runtime === "acp" && hasExternalCommand(runtime, options?.externalCommands, name)) {
+		return { kind: "prompt", text };
+	}
+
 	const spec = BUILTIN_COMMAND_BY_NAME.get(name);
 	if (spec && isSpecActive(spec, runtime, options?.plugins)) {
 		return spec.parse(args);
@@ -298,13 +327,7 @@ export function parseComposerCommand(text: string, options?: ComposerCommandCont
 	}
 
 	if (runtime === "codex-app-server") {
-		const lower = name.toLowerCase();
-		const knownExternal = effectiveExternalCommands(runtime, options?.externalCommands).some((entry) => {
-			const raw = typeof entry === "string" ? entry : entry.name;
-			const cmd = raw.startsWith("/") ? raw.toLowerCase() : `/${raw.toLowerCase()}`;
-			return cmd === lower;
-		});
-		if (knownExternal) {
+		if (hasExternalCommand(runtime, options?.externalCommands, name)) {
 			return { kind: "prompt", text };
 		}
 		if (spec && !spec.runtimes.includes(runtime)) {
