@@ -184,34 +184,52 @@ try {
 		});
 		await new Promise((resolve) => feed.listen(0, "127.0.0.1", resolve));
 		const port = feed.address().port;
-		await application.evaluate(({ app, dialog }, url) => {
+		await page.evaluate(() => {
+			window.__desktopUpdateState = undefined;
+			window.addEventListener("message", (event) => {
+				if (
+					event.source === window &&
+					event.origin === location.origin &&
+					event.data?.type === "hasilan:update-state"
+				) {
+					window.__desktopUpdateState = event.data.state;
+				}
+			});
+			window.postMessage(
+				{ type: "hasilan:update-action", action: "set-auto-update", enabled: false },
+				location.origin,
+			);
+			window.postMessage({ type: "hasilan:update-action", action: "sync" }, location.origin);
+		});
+		await expect.poll(() => page.evaluate(() => window.__desktopUpdateState?.autoUpdate)).toBe(false);
+		await expect.poll(() => page.evaluate(() => window.__desktopUpdateState?.status)).not.toBe("checking");
+		await application.evaluate(({ app }, url) => {
 			const require = process.getBuiltinModule("node:module").createRequire(`${app.getAppPath()}/package.json`);
 			const updater = require("electron-updater").autoUpdater;
 			updater.setFeedURL({ provider: "generic", url });
-			globalThis.updatePrompts = [];
-			dialog.showMessageBox = async (_window, options) => {
-				globalThis.updatePrompts.push(options.message);
-				return { response: 1, checkboxChecked: false };
-			};
 		}, `http://127.0.0.1:${port}/`);
+		requests = 0;
 		await application.evaluate(({ Menu }) =>
 			Menu.getApplicationMenu()
 				.items[0].submenu.items.find((item) => item.label === "更新を確認…")
 				.click(),
 		);
-		await expect
-			.poll(() => application.evaluate(() => globalThis.updatePrompts.at(-1)))
-			.toBe("最新のバージョンです。");
+		await expect(page.getByText("お使いの Hasilan Code は最新のバージョンです。")).toBeVisible({ timeout: 10_000 });
 		available = true;
 		await application.evaluate(({ Menu }) =>
 			Menu.getApplicationMenu()
 				.items[0].submenu.items.find((item) => item.label === "更新を確認…")
 				.click(),
 		);
-		await expect
-			.poll(() => application.evaluate(() => globalThis.updatePrompts.at(-1)))
-			.toMatch(/999\.0\.0をダウンロード/);
-		assert.equal(requests, 2, "Declining an update must not download its installer");
+		await expect(page.getByText("Hasilan Code v999.0.0")).toBeVisible({ timeout: 10_000 });
+		await expect.poll(() => page.evaluate(() => window.__desktopUpdateState?.status)).toBe("available");
+		assert.equal(
+			requests,
+			2,
+			"With auto-update disabled, checking an available update must not download its installer",
+		);
+		await page.getByRole("button", { name: "設定を閉じる" }).click();
+		await expect(page.locator(".settings-dialog")).toHaveCount(0);
 		assert.equal(await page.evaluate(async () => (await fetch("/api/workspaces")).status), 200);
 	}
 	const terminal = await page.evaluate(async (workspaceId) => {
