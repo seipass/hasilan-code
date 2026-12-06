@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseComposerCommand } from "../src/client/slash-command.ts";
+import { parseComposerCommand, resolveComposerCommands } from "../src/client/slash-command.ts";
 import { SWARM_OBJECTIVE_MAX_LENGTH } from "../src/shared/swarm.ts";
 
 describe("shared composer slash commands", () => {
@@ -161,6 +161,50 @@ describe("shared composer slash commands", () => {
 		expect(parseComposerCommand("/custom-acp arg", { externalRuntime: "acp" })).toEqual({
 			kind: "prompt",
 			text: "/custom-acp arg",
+		});
+	});
+
+	it("keeps resolveComposerCommands and parseComposerCommand aligned across runtimes and plugin toggles", () => {
+		const acpCommands = [
+			{ name: "goal", description: "ACP goal", source: "acp" as const },
+			{ name: "split", description: "ACP split", source: "acp" as const },
+			{ name: "plan", description: "ACP plan", source: "acp" as const },
+			{ name: "review", description: "ACP review", inputHint: "[path]", source: "acp" as const },
+		];
+
+		// With goal plugin enabled, Hasilan owns /goal and /split; ACP owns /plan and /review.
+		const activeGoalCtx = {
+			externalRuntime: "acp" as const,
+			externalCommands: acpCommands,
+			plugins: { goal: true, swarm: true, canvas: true },
+		};
+		const resolvedActive = resolveComposerCommands(activeGoalCtx);
+		expect(resolvedActive.find((e) => e.command === "/goal")?.badge).toBeUndefined();
+		expect(resolvedActive.find((e) => e.command === "/goal")?.icon).toBe("gauge");
+		expect(resolvedActive.find((e) => e.command === "/split")?.badge).toBeUndefined();
+		expect(resolvedActive.find((e) => e.command === "/plan")?.badge).toBe("ACP");
+		expect(resolvedActive.find((e) => e.command === "/review")?.requiresArg).toBe(true);
+		expect(parseComposerCommand("/goal ship", activeGoalCtx)).toEqual({
+			kind: "goal",
+			action: { op: "create", objective: "ship" },
+		});
+		expect(parseComposerCommand("/plan step", activeGoalCtx)).toEqual({
+			kind: "prompt",
+			text: "/plan step",
+		});
+
+		// With goal plugin disabled, ACP's /goal is exposed and forwarded verbatim instead of intercepted.
+		const disabledGoalCtx = {
+			externalRuntime: "acp" as const,
+			externalCommands: acpCommands,
+			plugins: { goal: false, swarm: false, canvas: false },
+		};
+		const resolvedDisabled = resolveComposerCommands(disabledGoalCtx);
+		expect(resolvedDisabled.find((e) => e.command === "/goal")?.badge).toBe("ACP");
+		expect(resolvedDisabled.find((e) => e.command === "/canvas")).toBeUndefined();
+		expect(parseComposerCommand("/goal ship", disabledGoalCtx)).toEqual({
+			kind: "prompt",
+			text: "/goal ship",
 		});
 	});
 });

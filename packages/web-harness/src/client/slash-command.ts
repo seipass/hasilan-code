@@ -1,6 +1,14 @@
-import type { ExternalRuntimeKind } from "../shared/external-agents.ts";
+import {
+	CODEX_BUILTIN_COMMANDS,
+	type ExternalRuntimeKind,
+	type ExternalSlashCommand,
+} from "../shared/external-agents.ts";
 import type { GoalAction } from "../shared/goals.ts";
 import { SWARM_OBJECTIVE_MAX_LENGTH } from "../shared/swarm.ts";
+import type { IconName } from "./Icon.tsx";
+
+export type ComposerRuntime = "pi" | ExternalRuntimeKind;
+export type ComposerCommandPlugin = "goal" | "swarm" | "canvas";
 
 export interface ComposerCommandEntry {
 	command: string;
@@ -8,6 +16,8 @@ export interface ComposerCommandEntry {
 	description: string;
 	label?: string;
 	badge?: string;
+	icon?: IconName;
+	requiresArg?: boolean;
 }
 
 export type ComposerCommand =
@@ -24,100 +34,288 @@ export type ComposerCommand =
 	| { kind: "hyakki-status" }
 	| { kind: "goal"; action: GoalAction };
 
-export const COMPOSER_COMMANDS: readonly ComposerCommandEntry[] = [
-	{ command: "/plan", syntax: "/plan 作業内容", description: "編集・承認できる実行プランを作成して開始" },
-	{ command: "/compact", syntax: "/compact [指示]", description: "会話のコンテキストを圧縮" },
-	{ command: "/split", syntax: "/split 作業内容", description: "独立した Worktree ブランチで並列セッションを開始" },
-	{ command: "/pr", syntax: "/pr [タイトル]", description: "現在の変更から Pull Request を作成・監視" },
-	{ command: "/hyakki", syntax: "/hyakki 目的", description: "スウォームを開始 · pause / continue / status" },
-	{ command: "/canvas", syntax: "/canvas", description: "設計エディターを開く（モデル不要）" },
-	{ command: "/chat", syntax: "/chat", description: "会話に戻る" },
+export interface ComposerCommandPlugins {
+	goal?: boolean;
+	swarm?: boolean;
+	canvas?: boolean;
+}
+
+export interface ComposerCommandContext {
+	externalRuntime?: ExternalRuntimeKind;
+	externalCommands?: readonly (ExternalSlashCommand | string)[];
+	plugins?: ComposerCommandPlugins;
+}
+
+interface BuiltinCommandSpec extends ComposerCommandEntry {
+	runtimes: readonly ComposerRuntime[];
+	plugin?: ComposerCommandPlugin;
+	parse: (args: string) => ComposerCommand;
+}
+
+const ALL_RUNTIMES: readonly ComposerRuntime[] = ["pi", "codex-app-server", "acp"];
+
+const BUILTIN_COMMAND_SPECS: readonly BuiltinCommandSpec[] = [
+	{
+		command: "/plan",
+		syntax: "/plan 作業内容",
+		description: "編集・承認できる実行プランを作成して開始",
+		icon: "list",
+		requiresArg: true,
+		runtimes: ["pi"],
+		parse(args) {
+			if (!args) throw new Error("使い方: /plan 実行したい作業内容");
+			if (args.length > 1024 * 1024) throw new Error("作業内容は 1,048,576 文字以内にしてください。");
+			return { kind: "plan", task: args };
+		},
+	},
+	{
+		command: "/compact",
+		syntax: "/compact [指示]",
+		description: "会話のコンテキストを圧縮",
+		icon: "sparkles",
+		requiresArg: false,
+		runtimes: ["pi", "codex-app-server"],
+		parse(args) {
+			return args ? { kind: "compact", instructions: args } : { kind: "compact" };
+		},
+	},
+	{
+		command: "/split",
+		syntax: "/split 作業内容",
+		description: "独立した Worktree ブランチで並列セッションを開始",
+		icon: "split",
+		requiresArg: true,
+		runtimes: ALL_RUNTIMES,
+		parse(args) {
+			if (!args) throw new Error("使い方: /split 並列で進める作業内容");
+			if (args.length > 1024 * 1024) throw new Error("作業内容は 1,048,576 文字以内にしてください。");
+			return { kind: "split", task: args };
+		},
+	},
+	{
+		command: "/pr",
+		syntax: "/pr [タイトル]",
+		description: "現在の変更から Pull Request を作成・監視",
+		icon: "gitPr",
+		requiresArg: true,
+		runtimes: ALL_RUNTIMES,
+		parse(args) {
+			if (args.length > 200) throw new Error("PR タイトルは 200 文字以内にしてください。");
+			return args ? { kind: "pr", title: args } : { kind: "pr" };
+		},
+	},
+	{
+		command: "/hyakki",
+		syntax: "/hyakki 目的",
+		description: "スウォームを開始 · pause / continue / status",
+		icon: "graph",
+		requiresArg: true,
+		runtimes: ["pi"],
+		plugin: "swarm",
+		parse(args) {
+			if (!args) throw new Error("使い方: /hyakki 達成したい目的（または pause / continue / status）");
+			if (args === "continue" || args === "resume") return { kind: "hyakki-continue" };
+			if (args === "pause" || args === "stop") return { kind: "hyakki-pause" };
+			if (args === "status") return { kind: "hyakki-status" };
+			if (args.length > SWARM_OBJECTIVE_MAX_LENGTH) {
+				throw new Error(`目的は ${SWARM_OBJECTIVE_MAX_LENGTH.toLocaleString("ja-JP")} 文字以内にしてください。`);
+			}
+			return { kind: "hyakki", objective: args };
+		},
+	},
+	{
+		command: "/canvas",
+		syntax: "/canvas",
+		description: "設計エディターを開く（モデル不要）",
+		icon: "dock",
+		requiresArg: false,
+		runtimes: ALL_RUNTIMES,
+		plugin: "canvas",
+		parse(args) {
+			if (args) throw new Error("/canvas に引数は指定できません。");
+			return { kind: "canvas" };
+		},
+	},
+	{
+		command: "/chat",
+		syntax: "/chat",
+		description: "会話に戻る",
+		icon: "chat",
+		requiresArg: false,
+		runtimes: ALL_RUNTIMES,
+		parse(args) {
+			if (args) throw new Error("/chat に引数は指定できません。");
+			return { kind: "chat" };
+		},
+	},
 	{
 		command: "/goal",
 		syntax: "/goal 目標",
 		description: "目標を開始 · pause / continue / drop / status",
+		icon: "gauge",
+		requiresArg: true,
+		runtimes: ALL_RUNTIMES,
+		plugin: "goal",
+		parse(args) {
+			const match = /^(\S+)(?:\s+([\s\S]*))?$/.exec(args);
+			const subcommand = match?.[1] ?? "status";
+			let rest = match?.[2]?.trim() ?? "";
+			if (subcommand === "status" || subcommand === "pause" || subcommand === "drop") {
+				if (rest) throw new Error(`使い方: /goal ${subcommand}`);
+				return { kind: "goal", action: { op: subcommand === "status" ? "get" : subcommand } };
+			}
+			const resume = subcommand === "resume" || subcommand === "continue";
+			if (!resume && subcommand !== "create") rest = args;
+			if (rest.startsWith("--")) throw new Error("使い方: /goal [create] 達成したい目標");
+			if (resume) {
+				if (rest) throw new Error("使い方: /goal resume");
+				return { kind: "goal", action: { op: "resume" } };
+			}
+			if (!rest) throw new Error("使い方: /goal [create] 達成したい目標");
+			if (rest.length > 1024 * 1024) throw new Error("目標は 1,048,576 文字以内にしてください。");
+			return { kind: "goal", action: { op: "create", objective: rest } };
+		},
 	},
 ];
 
+const BUILTIN_COMMAND_BY_NAME = new Map<string, BuiltinCommandSpec>(
+	BUILTIN_COMMAND_SPECS.map((spec) => [spec.command, spec]),
+);
+
+export const COMPOSER_COMMANDS: readonly ComposerCommandEntry[] = BUILTIN_COMMAND_SPECS.map(
+	({ runtimes: _runtimes, plugin: _plugin, parse: _parse, ...entry }) => entry,
+);
+
+function isPluginEnabled(
+	plugin: ComposerCommandPlugin | undefined,
+	plugins: ComposerCommandPlugins | undefined,
+): boolean {
+	if (!plugin) return true;
+	return plugins?.[plugin] !== false;
+}
+
+function isSpecActive(
+	spec: BuiltinCommandSpec,
+	runtime: ComposerRuntime,
+	plugins: ComposerCommandPlugins | undefined,
+): boolean {
+	return spec.runtimes.includes(runtime) && isPluginEnabled(spec.plugin, plugins);
+}
+
+function toCommandEntry(spec: BuiltinCommandSpec): ComposerCommandEntry {
+	return {
+		command: spec.command,
+		syntax: spec.syntax,
+		description: spec.description,
+		icon: spec.icon,
+		requiresArg: spec.requiresArg,
+	};
+}
+
+function normalizeExternalCommand(
+	entry: ExternalSlashCommand | string,
+	runtime: ExternalRuntimeKind,
+): ComposerCommandEntry {
+	if (typeof entry === "string") {
+		const cmd = entry.startsWith("/") ? entry : `/${entry}`;
+		return {
+			command: cmd,
+			description: "",
+			icon: "sparkles",
+			badge: runtime === "codex-app-server" ? "Codex" : "ACP",
+		};
+	}
+	const cmd = entry.name.startsWith("/") ? entry.name : `/${entry.name}`;
+	const badge =
+		entry.source === "codex-skill"
+			? "Skill"
+			: entry.source === "codex-builtin" || runtime === "codex-app-server"
+				? "Codex"
+				: "ACP";
+	return {
+		command: cmd,
+		...(entry.inputHint ? { syntax: `${cmd} ${entry.inputHint}`, requiresArg: true } : {}),
+		description: entry.description,
+		icon: "sparkles",
+		badge,
+	};
+}
+
+function effectiveExternalCommands(
+	runtime: ExternalRuntimeKind,
+	provided: readonly (ExternalSlashCommand | string)[] | undefined,
+): readonly (ExternalSlashCommand | string)[] {
+	if (runtime === "codex-app-server") {
+		return [...CODEX_BUILTIN_COMMANDS, ...(provided ?? [])];
+	}
+	return provided ?? [];
+}
+
+/**
+ * Single source of truth for the command picker and slash command parser.
+ * Active Hasilan built-in commands always own their command name; external agent
+ * commands appear for all non-conflicting names so picker and execution stay aligned.
+ */
+export function resolveComposerCommands(context?: ComposerCommandContext): ComposerCommandEntry[] {
+	const runtime: ComposerRuntime = context?.externalRuntime ?? "pi";
+	const activeBuiltins = BUILTIN_COMMAND_SPECS.filter((spec) => isSpecActive(spec, runtime, context?.plugins)).map(
+		toCommandEntry,
+	);
+	if (runtime === "pi") {
+		return activeBuiltins;
+	}
+	const reservedNames = new Set(activeBuiltins.map((entry) => entry.command.toLowerCase()));
+	const externalEntries: ComposerCommandEntry[] = [];
+	const seen = new Set<string>(reservedNames);
+	for (const raw of effectiveExternalCommands(runtime, context?.externalCommands)) {
+		const normalized = normalizeExternalCommand(raw, runtime);
+		const key = normalized.command.toLowerCase();
+		if (seen.has(key)) continue;
+		seen.add(key);
+		externalEntries.push(normalized);
+	}
+	return [...externalEntries, ...activeBuiltins];
+}
+
 /** Only a leading slash is a command. Ordinary messages retain their original whitespace. */
-export function parseComposerCommand(
-	text: string,
-	options?: { externalRuntime?: ExternalRuntimeKind; externalCommands?: readonly string[] },
-): ComposerCommand {
+export function parseComposerCommand(text: string, options?: ComposerCommandContext): ComposerCommand {
 	const trimmed = text.trim();
 	if (!trimmed.startsWith("/")) return { kind: "prompt", text };
 	const separator = trimmed.search(/\s/);
 	const name = separator < 0 ? trimmed : trimmed.slice(0, separator);
 	const args = separator < 0 ? "" : trimmed.slice(separator).trim();
-	const runtime = options?.externalRuntime;
-	if (name === "/split") {
-		if (!args) throw new Error("使い方: /split 並列で進める作業内容");
-		if (args.length > 1024 * 1024) throw new Error("作業内容は 1,048,576 文字以内にしてください。");
-		return { kind: "split", task: args };
+	const runtime: ComposerRuntime = options?.externalRuntime ?? "pi";
+
+	const spec = BUILTIN_COMMAND_BY_NAME.get(name);
+	if (spec && isSpecActive(spec, runtime, options?.plugins)) {
+		return spec.parse(args);
 	}
-	if (name === "/pr") {
-		if (args.length > 200) throw new Error("PR タイトルは 200 文字以内にしてください。");
-		return args ? { kind: "pr", title: args } : { kind: "pr" };
-	}
-	if (name === "/canvas" || name === "/chat") {
-		if (args) throw new Error(`${name} に引数は指定できません。`);
-		return { kind: name === "/canvas" ? "canvas" : "chat" };
-	}
-	if (name === "/goal") {
-		const match = /^(\S+)(?:\s+([\s\S]*))?$/.exec(args);
-		const subcommand = match?.[1] ?? "status";
-		let rest = match?.[2]?.trim() ?? "";
-		if (["status", "pause", "drop"].includes(subcommand)) {
-			if (rest) throw new Error(`使い方: /goal ${subcommand}`);
-			return { kind: "goal", action: { op: subcommand === "status" ? "get" : (subcommand as "pause" | "drop") } };
-		}
-		const resume = subcommand === "resume" || subcommand === "continue";
-		if (!resume && subcommand !== "create") rest = args;
-		if (rest.startsWith("--")) throw new Error("使い方: /goal [create] 達成したい目標");
-		if (resume) {
-			if (rest) throw new Error("使い方: /goal resume");
-			return { kind: "goal", action: { op: "resume" } };
-		}
-		if (!rest) throw new Error("使い方: /goal [create] 達成したい目標");
-		if (rest.length > 1024 * 1024) throw new Error("目標は 1,048,576 文字以内にしてください。");
-		return { kind: "goal", action: { op: "create", objective: rest } };
-	}
+
 	// ACP agents define their own slash commands (including `/plan`, `/init`, `/review`, `/compact`);
-	// forward non-workspace slash inputs verbatim to `session/prompt`.
+	// any slash command not actively owned by Hasilan is forwarded verbatim to `session/prompt`.
 	if (runtime === "acp") {
 		return { kind: "prompt", text };
 	}
-	if (name === "/compact") {
-		return args ? { kind: "compact", instructions: args } : { kind: "compact" };
-	}
+
 	if (runtime === "codex-app-server") {
-		if (name === "/hyakki") {
-			throw new Error(
-				"現在の外部エージェントでは /hyakki を利用できません。Pi モデルへ切り替えて使用してください。",
-			);
-		}
-		const bare = name.slice(1).toLowerCase();
-		const knownExternal = options?.externalCommands?.some((entry) => entry.toLowerCase() === bare) ?? false;
-		if (bare === "review" || bare === "plan" || knownExternal) {
+		const lower = name.toLowerCase();
+		const knownExternal = effectiveExternalCommands(runtime, options?.externalCommands).some((entry) => {
+			const raw = typeof entry === "string" ? entry : entry.name;
+			const cmd = raw.startsWith("/") ? raw.toLowerCase() : `/${raw.toLowerCase()}`;
+			return cmd === lower;
+		});
+		if (knownExternal) {
 			return { kind: "prompt", text };
 		}
-		throw new Error(
-			`不明なコマンド: ${name}。/goal、/review、/plan、/compact、/split、/pr、/canvas、/chat を使用してください。`,
-		);
+		if (spec && !spec.runtimes.includes(runtime)) {
+			throw new Error(
+				`現在の外部エージェントでは ${name} を利用できません。Pi モデルへ切り替えて使用してください。`,
+			);
+		}
 	}
-	if (name === "/plan") {
-		if (!args) throw new Error("使い方: /plan 実行したい作業内容");
-		if (args.length > 1024 * 1024) throw new Error("作業内容は 1,048,576 文字以内にしてください。");
-		return { kind: "plan", task: args };
-	}
-	if (name === "/hyakki") {
-		if (!args) throw new Error("使い方: /hyakki 達成したい目的（または pause / continue / status）");
-		if (args === "continue" || args === "resume") return { kind: "hyakki-continue" };
-		if (args === "pause" || args === "stop") return { kind: "hyakki-pause" };
-		if (args === "status") return { kind: "hyakki-status" };
-		if (args.length > SWARM_OBJECTIVE_MAX_LENGTH)
-			throw new Error(`目的は ${SWARM_OBJECTIVE_MAX_LENGTH.toLocaleString("ja-JP")} 文字以内にしてください。`);
-		return { kind: "hyakki", objective: args };
-	}
-	throw new Error(`不明なコマンド: ${name}。/plan、/compact、/hyakki、/canvas、/chat、/goal を使用してください。`);
+
+	const available = resolveComposerCommands(options)
+		.map((entry) => entry.command)
+		.join("、");
+	throw new Error(`不明なコマンド: ${name}。${available} を使用してください。`);
 }

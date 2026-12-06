@@ -186,13 +186,7 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 	function chooseCommand(command: string) {
 		setWorkspaceCandidates(undefined);
 		const chosen = commands.find((entry) => entry.command === command);
-		const needsArg =
-			command === "/hyakki" ||
-			command === "/goal" ||
-			command === "/plan" ||
-			command === "/split" ||
-			command === "/pr" ||
-			Boolean(chosen?.syntax && chosen.syntax.startsWith(`${command} `));
+		const needsArg = Boolean(chosen?.requiresArg || (chosen?.syntax && chosen.syntax.startsWith(`${command} `)));
 		setText(`${command}${needsArg ? " " : ""}`);
 		setPickerDismissed(true);
 		input.current?.focus();

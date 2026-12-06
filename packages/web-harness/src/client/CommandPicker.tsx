@@ -5,16 +5,10 @@ import { usePickerPlacement } from "./picker-placement.ts";
 import type { ComposerCommandEntry } from "./slash-command.ts";
 import "./CommandPicker.css";
 
-function commandIcon(command: string): IconName {
-	if (command === "/plan") return "list";
-	if (command === "/split") return "split";
-	if (command === "/pr") return "gitPr";
-	if (command === "/hyakki") return "graph";
-	if (command === "/canvas") return "dock";
-	if (command === "/chat") return "chat";
-	if (command === "/goal") return "gauge";
-	if (command.startsWith("new:")) return "plus";
-	if (command.startsWith("session:")) return "chat";
+function commandIcon(entry: ComposerCommandEntry): IconName {
+	if (entry.icon) return entry.icon;
+	if (entry.command.startsWith("new:")) return "plus";
+	if (entry.command.startsWith("session:")) return "chat";
 	return "sparkles";
 }
 
@@ -72,7 +66,7 @@ export function CommandPicker({ id, commands, activeIndex, onActive, onChoose, b
 					onMouseDown={(event) => event.preventDefault()}
 					onClick={() => onChoose(entry.command)}
 				>
-					<span className="command-picker-icon" aria-hidden="true"><Icon name={commandIcon(entry.command)} size="inline" /></span>
+					<span className="command-picker-icon" aria-hidden="true"><Icon name={commandIcon(entry)} size="inline" /></span>
 					<span className="command-picker-copy">
 						<span className="command-picker-row-head">
 							<span className="command-picker-main">

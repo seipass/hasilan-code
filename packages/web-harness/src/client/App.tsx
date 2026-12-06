@@ -46,7 +46,12 @@ import { SessionImportDialog } from "./SessionImportDialog.tsx";
 import { SettingsDialog, type SettingsTab } from "./SettingsDialog.tsx";
 import { Select } from "./Select.tsx";
 import { useChannel } from "./subscriptions.ts";
-import { COMPOSER_COMMANDS, type ComposerCommandEntry, parseComposerCommand } from "./slash-command.ts";
+import {
+	type ComposerCommandContext,
+	type ComposerCommandEntry,
+	parseComposerCommand,
+	resolveComposerCommands,
+} from "./slash-command.ts";
 import { RUN_LABELS, TeamPane } from "./TeamPane.tsx";
 import { ToolInspector } from "./ToolInspector.tsx";
 import { Tooltip } from "./Tooltip.tsx";
@@ -262,40 +267,22 @@ export function App() {
 		if (!model || !isExternalProvider(model.provider)) return [];
 		return session?.availableCommands ?? selectedCatalogProvider?.commands ?? [];
 	}, [model, session?.availableCommands, selectedCatalogProvider?.commands]);
-	const commands = useMemo<ComposerCommandEntry[]>(() => {
-		const localCommands = COMPOSER_COMMANDS.filter(({ command: cmd }) => {
-			if (cmd === "/canvas" && !canvasEnabled) return false;
-			if (cmd === "/goal") return goalEnabled;
-			if (!selectedRuntime) {
-				return cmd !== "/hyakki" || swarmEnabled;
-			}
-			return cmd !== "/plan" && cmd !== "/compact" && cmd !== "/hyakki";
-		});
-		if (!selectedRuntime || externalProviderCommands.length === 0) {
-			return localCommands;
-		}
-		const externalEntries: ComposerCommandEntry[] = [];
-		const seen = new Set<string>(goalEnabled ? ["/goal"] : []);
-		for (const entry of externalProviderCommands) {
-			const cmd = `/${entry.name}`;
-			if (seen.has(cmd)) continue;
-			seen.add(cmd);
-			const badge =
-				entry.source === "codex-skill"
-					? "Skill"
-					: entry.source === "codex-builtin" || selectedRuntime === "codex-app-server"
-						? "Codex"
-						: "ACP";
-			externalEntries.push({
-				command: cmd,
-				...(entry.inputHint ? { syntax: `${cmd} ${entry.inputHint}` } : {}),
-				description: entry.description,
-				badge,
-			});
-		}
-		const externalNames = new Set(externalEntries.map((entry) => entry.command));
-		return [...externalEntries, ...localCommands.filter((entry) => !externalNames.has(entry.command))];
-	}, [canvasEnabled, goalEnabled, swarmEnabled, selectedRuntime, externalProviderCommands]);
+	const commandContext = useMemo<ComposerCommandContext>(
+		() => ({
+			externalRuntime: selectedRuntime,
+			externalCommands: externalProviderCommands,
+			plugins: {
+				goal: goalEnabled,
+				swarm: swarmEnabled,
+				canvas: canvasEnabled,
+			},
+		}),
+		[selectedRuntime, externalProviderCommands, goalEnabled, swarmEnabled, canvasEnabled],
+	);
+	const commands = useMemo<ComposerCommandEntry[]>(
+		() => resolveComposerCommands(commandContext),
+		[commandContext],
+	);
 	const modelNeedsAuthentication = model
 		? catalog?.providers.find((entry) => entry.id === model.provider)?.configured === false
 		: !!catalog?.providers.length && catalog.providers.every((entry) => entry.configured === false);
@@ -600,15 +587,7 @@ export function App() {
 		const revision = navRevision.current;
 		commandPending.current = true;
 		try {
-			const parsed = parseComposerCommand(
-				text,
-				selectedRuntime
-					? {
-							externalRuntime: selectedRuntime,
-							externalCommands: externalProviderCommands.map((entry) => entry.name),
-						}
-					: undefined,
-			);
+			const parsed = parseComposerCommand(text, commandContext);
 			if (destination && (sessionId || mode !== "chat" || parsed.kind !== "prompt")) throw new Error("判断モデルによる選択はホームの通常メッセージで利用できます。");
 			if (attachments.length && parsed.kind !== "prompt") throw new Error("添付ファイルは通常のメッセージとして送信してください。");
 			if (
