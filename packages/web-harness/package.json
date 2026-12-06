@@ -1,6 +1,6 @@
 {
 	"name": "hasilan-code",
-	"version": "0.3.0",
+	"version": "0.4.0",
 	"private": true,
 	"description": "Local authenticated web harness for Pi sessions, teams, browser tools and user terminals",
 	"type": "module",
