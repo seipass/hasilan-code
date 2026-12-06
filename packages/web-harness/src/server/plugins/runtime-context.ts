@@ -1,3 +1,4 @@
+import { isExternalProvider } from "../../shared/external-agents.ts";
 import type { HarnessState, SessionDescriptor, SessionRegistry } from "../session-registry.ts";
 import { MANAGER_WORK_GUIDANCE, swarmBoardContext, swarmContext } from "../swarm.ts";
 import type { ServerPlugin } from "./server-profile.ts";
@@ -68,11 +69,17 @@ export function standardRuntimeSections(
 	}
 	if (modes.goal && descriptor.goal) {
 		const { id, objective, status, reason } = descriptor.goal;
+		const external = isExternalProvider(descriptor.model?.provider);
 		sections.push(
 			[
 				`Goal mode: ${JSON.stringify({ id, objective, status, ...(reason ? { reason } : {}) })}`,
 				"Only while active, continue pursuing the objective after ordinary responses.",
-				"Never treat assistant prose as completion. Use goal complete or block with a concrete reason.",
+				...(external
+					? [
+							"Never treat ordinary prose as completion. Only after the objective is genuinely achieved and verified with concrete evidence, end your reply with a standalone final line: [GOAL_COMPLETE] <concrete reason>",
+							"If progress is blocked on user input, credentials, or an external decision, end your reply with a standalone final line: [GOAL_BLOCKED] <concrete reason>",
+						]
+					: ["Never treat assistant prose as completion. Use goal complete or block with a concrete reason."]),
 				"User instructions and subagent completion context take precedence over autonomous continuation.",
 				"Only the user may resume a paused or blocked goal.",
 			].join("\n"),

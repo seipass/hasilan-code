@@ -265,16 +265,17 @@ export function App() {
 	const commands = useMemo<ComposerCommandEntry[]>(() => {
 		const localCommands = COMPOSER_COMMANDS.filter(({ command: cmd }) => {
 			if (cmd === "/canvas" && !canvasEnabled) return false;
+			if (cmd === "/goal") return goalEnabled;
 			if (!selectedRuntime) {
-				return (cmd !== "/goal" || goalEnabled) && (cmd !== "/hyakki" || swarmEnabled);
+				return cmd !== "/hyakki" || swarmEnabled;
 			}
-			return cmd !== "/plan" && cmd !== "/compact" && cmd !== "/goal" && cmd !== "/hyakki";
+			return cmd !== "/plan" && cmd !== "/compact" && cmd !== "/hyakki";
 		});
 		if (!selectedRuntime || externalProviderCommands.length === 0) {
 			return localCommands;
 		}
 		const externalEntries: ComposerCommandEntry[] = [];
-		const seen = new Set<string>();
+		const seen = new Set<string>(goalEnabled ? ["/goal"] : []);
 		for (const entry of externalProviderCommands) {
 			const cmd = `/${entry.name}`;
 			if (seen.has(cmd)) continue;
@@ -292,7 +293,8 @@ export function App() {
 				badge,
 			});
 		}
-		return [...externalEntries, ...localCommands.filter((entry) => !seen.has(entry.command))];
+		const externalNames = new Set(externalEntries.map((entry) => entry.command));
+		return [...externalEntries, ...localCommands.filter((entry) => !externalNames.has(entry.command))];
 	}, [canvasEnabled, goalEnabled, swarmEnabled, selectedRuntime, externalProviderCommands]);
 	const modelNeedsAuthentication = model
 		? catalog?.providers.find((entry) => entry.id === model.provider)?.configured === false

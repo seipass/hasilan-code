@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { parseAcpSessionDiscovery } from "../src/server/external-agents/message-builder.ts";
 import { ExternalAgentsService } from "../src/server/external-agents/store.ts";
 import { SessionRegistry } from "../src/server/session-registry.ts";
+import { TeamManager } from "../src/server/team-manager.ts";
 import { WorkspaceFiles } from "../src/server/workspace-files.ts";
 import { acpProviderId } from "../src/shared/external-agents.ts";
 
@@ -911,5 +912,137 @@ rl.on("line", async (line) => {
 		} finally {
 			await registry2.close();
 		}
+	});
+
+	it("runs Hasilan Goal mode across turns on ACP agents and completes via [GOAL_COMPLETE]", async () => {
+		const root = await mkdtemp(join(tmpdir(), "acp-goal-test-"));
+		const agentDir = join(root, "agent");
+		const workspaceDir = join(root, "ws");
+		await mkdir(agentDir, { recursive: true });
+		await mkdir(workspaceDir, { recursive: true });
+		const logPath = join(root, "goal.jsonl");
+		const scriptPath = join(root, "goal-acp.mjs");
+		await writeFile(
+			scriptPath,
+			`
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+
+const logPath = process.env.GOAL_ACP_LOG;
+let turn = 0;
+function send(msg) { process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\\n"); }
+
+const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  appendFileSync(logPath, JSON.stringify({ method: msg.method, params: msg.params }) + "\\n");
+  if (msg.method === "initialize") {
+    send({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: false } } });
+    return;
+  }
+  if (msg.method === "session/new") {
+    send({ id: msg.id, result: { sessionId: "goal-acp-sess-1" } });
+    return;
+  }
+  if (msg.method === "session/prompt") {
+    turn += 1;
+    const sid = msg.params.sessionId;
+    if (turn === 1) {
+      send({
+        method: "session/update",
+        params: {
+          sessionId: sid,
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "t-step-1",
+            kind: "execute",
+            title: "Run check",
+            status: "completed",
+            rawInput: { command: "echo step1" },
+            content: [{ type: "content", content: { type: "text", text: "step1 ok" } }]
+          }
+        }
+      });
+      send({
+        method: "session/update",
+        params: {
+          sessionId: sid,
+          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Finished step 1; continuing verification." } }
+        }
+      });
+      send({ id: msg.id, result: { stopReason: "end_turn" } });
+      return;
+    }
+    send({
+      method: "session/update",
+      params: {
+        sessionId: sid,
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "All checks passed.\\n[GOAL_COMPLETE] Port verified cleanly" }
+        }
+      }
+    });
+    send({ id: msg.id, result: { stopReason: "end_turn" } });
+    return;
+  }
+  send({ id: msg.id, result: {} });
+});
+`,
+			"utf8",
+		);
+
+		const files = new WorkspaceFiles();
+		const externalAgents = await ExternalAgentsService.open(agentDir);
+		await externalAgents.upsertAcpAgent({
+			id: "goal-acp",
+			name: "Goal ACP",
+			enabled: true,
+			command: process.execPath,
+			args: [scriptPath],
+			env: { GOAL_ACP_LOG: logPath },
+			defaultApprovalMode: "auto",
+		});
+
+		const registry = new SessionRegistry({ agentDir, workspaceFiles: files, externalAgents });
+		const teams = new TeamManager(registry, { getLimits: () => ({ maxConcurrentAgents: 4, maxDepth: 2 }) });
+		await registry.initialize();
+		await teams.initialize();
+		const ws = await registry.addWorkspace(workspaceDir);
+		cleanups.push(async () => {
+			await teams.close();
+			await registry.close();
+			await rm(root, { recursive: true, force: true });
+		});
+
+		const created = await registry.create({
+			workspaceId: ws.id,
+			model: { provider: acpProviderId("goal-acp"), id: "default" },
+		});
+
+		const started = await teams.goal(created.sessionId, { op: "create", objective: "Port app cleanly" });
+		expect(started?.status).toBe("active");
+
+		await waitFor(() => {
+			const snap = registry.get(created.sessionId);
+			return !snap.currentRun && snap.goal?.status === "complete" ? snap : false;
+		}, 10_000);
+
+		const finalSnap = registry.get(created.sessionId);
+		expect(finalSnap.goal?.status).toBe("complete");
+		expect(finalSnap.goal?.reason).toBe("Port verified cleanly");
+
+		const prompts = (await readFile(logPath, "utf8"))
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line) as { method?: string; params?: { prompt?: Array<{ text?: string }> } })
+			.filter((entry) => entry.method === "session/prompt")
+			.map((entry) => entry.params?.prompt?.[0]?.text ?? "");
+		expect(prompts).toHaveLength(2);
+		expect(prompts[0]).toContain("Port app cleanly");
+		expect(prompts[0]).toContain("[GOAL_COMPLETE]");
+		expect(prompts[0]).not.toMatch(/^\/goal\b/);
+		expect(prompts[1]).toContain("Continue pursuing the active goal");
 	});
 });

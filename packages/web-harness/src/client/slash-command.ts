@@ -63,6 +63,25 @@ export function parseComposerCommand(
 		if (args) throw new Error(`${name} に引数は指定できません。`);
 		return { kind: name === "/canvas" ? "canvas" : "chat" };
 	}
+	if (name === "/goal") {
+		const match = /^(\S+)(?:\s+([\s\S]*))?$/.exec(args);
+		const subcommand = match?.[1] ?? "status";
+		let rest = match?.[2]?.trim() ?? "";
+		if (["status", "pause", "drop"].includes(subcommand)) {
+			if (rest) throw new Error(`使い方: /goal ${subcommand}`);
+			return { kind: "goal", action: { op: subcommand === "status" ? "get" : (subcommand as "pause" | "drop") } };
+		}
+		const resume = subcommand === "resume" || subcommand === "continue";
+		if (!resume && subcommand !== "create") rest = args;
+		if (rest.startsWith("--")) throw new Error("使い方: /goal [create] 達成したい目標");
+		if (resume) {
+			if (rest) throw new Error("使い方: /goal resume");
+			return { kind: "goal", action: { op: "resume" } };
+		}
+		if (!rest) throw new Error("使い方: /goal [create] 達成したい目標");
+		if (rest.length > 1024 * 1024) throw new Error("目標は 1,048,576 文字以内にしてください。");
+		return { kind: "goal", action: { op: "create", objective: rest } };
+	}
 	// ACP agents define their own slash commands (including `/plan`, `/init`, `/review`, `/compact`);
 	// forward non-workspace slash inputs verbatim to `session/prompt`.
 	if (runtime === "acp") {
@@ -77,16 +96,13 @@ export function parseComposerCommand(
 				"現在の外部エージェントでは /hyakki を利用できません。Pi モデルへ切り替えて使用してください。",
 			);
 		}
-		if (name === "/goal") {
-			throw new Error("現在の外部エージェントでは /goal を利用できません。Pi モデルへ切り替えて使用してください。");
-		}
 		const bare = name.slice(1).toLowerCase();
 		const knownExternal = options?.externalCommands?.some((entry) => entry.toLowerCase() === bare) ?? false;
 		if (bare === "review" || bare === "plan" || knownExternal) {
 			return { kind: "prompt", text };
 		}
 		throw new Error(
-			`不明なコマンド: ${name}。/review、/plan、/compact、/split、/pr、/canvas、/chat を使用してください。`,
+			`不明なコマンド: ${name}。/goal、/review、/plan、/compact、/split、/pr、/canvas、/chat を使用してください。`,
 		);
 	}
 	if (name === "/plan") {
@@ -103,24 +119,5 @@ export function parseComposerCommand(
 			throw new Error(`目的は ${SWARM_OBJECTIVE_MAX_LENGTH.toLocaleString("ja-JP")} 文字以内にしてください。`);
 		return { kind: "hyakki", objective: args };
 	}
-	if (name !== "/goal") {
-		throw new Error(`不明なコマンド: ${name}。/plan、/compact、/hyakki、/canvas、/chat、/goal を使用してください。`);
-	}
-	const match = /^(\S+)(?:\s+([\s\S]*))?$/.exec(args);
-	const subcommand = match?.[1] ?? "status";
-	let rest = match?.[2]?.trim() ?? "";
-	if (["status", "pause", "drop"].includes(subcommand)) {
-		if (rest) throw new Error(`使い方: /goal ${subcommand}`);
-		return { kind: "goal", action: { op: subcommand === "status" ? "get" : (subcommand as "pause" | "drop") } };
-	}
-	const resume = subcommand === "resume" || subcommand === "continue";
-	if (!resume && subcommand !== "create") rest = args;
-	if (rest.startsWith("--")) throw new Error("使い方: /goal [create] 達成したい目標");
-	if (resume) {
-		if (rest) throw new Error("使い方: /goal resume");
-		return { kind: "goal", action: { op: "resume" } };
-	}
-	if (!rest) throw new Error("使い方: /goal [create] 達成したい目標");
-	if (rest.length > 1024 * 1024) throw new Error("目標は 1,048,576 文字以内にしてください。");
-	return { kind: "goal", action: { op: "create", objective: rest } };
+	throw new Error(`不明なコマンド: ${name}。/plan、/compact、/hyakki、/canvas、/chat、/goal を使用してください。`);
 }

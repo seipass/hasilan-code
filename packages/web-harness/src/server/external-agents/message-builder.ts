@@ -627,6 +627,32 @@ export function buildExternalContextHandoff(
 	return blocks.join("\n\n");
 }
 
+export function extractActiveGoalSection(runtimeSections?: readonly string[]): string | undefined {
+	if (!runtimeSections) return undefined;
+	return runtimeSections.find((section) => section.startsWith("Goal mode:") && section.includes('"status":"active"'));
+}
+
+export function buildExternalResumePrompt(
+	pendingInjections: readonly string[],
+	runtimeSections: readonly string[],
+): string | undefined {
+	const cleanInjections = pendingInjections.map((part) => part.trim()).filter(Boolean);
+	const cleanRuntime = runtimeSections.map((part) => part.trim()).filter(Boolean);
+	if (cleanInjections.length === 0 && cleanRuntime.length === 0) return undefined;
+	const runtimeBlock =
+		cleanRuntime.length > 0
+			? `<session_runtime_context>\n${cleanRuntime.join("\n\n")}\n</session_runtime_context>`
+			: undefined;
+	if (cleanInjections.length > 0) {
+		return runtimeBlock ? `${cleanInjections.join("\n\n")}\n\n${runtimeBlock}` : cleanInjections.join("\n\n");
+	}
+	const hasActiveGoal = Boolean(extractActiveGoalSection(cleanRuntime));
+	const lead = hasActiveGoal
+		? "Continue pursuing the active goal from existing context. Verify remaining work and do not stop until the objective is achieved."
+		: "Continue from existing context.";
+	return `${lead}\n\n${runtimeBlock}`;
+}
+
 const VALID_ACP_THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 function mapAcpThinkingValue(raw: unknown): ThinkingLevel | undefined {

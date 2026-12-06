@@ -24,7 +24,13 @@ import type { ExternalApprovalChoice, ExternalApprovalQuestion } from "../../sha
 import type { ContextUsageSnapshot, ExecutionAdapter, ModelSelection } from "../session-registry.ts";
 import type { SurfaceManager } from "../surface-manager.ts";
 import { type JsonRpcNotificationHandler, JsonRpcStdioTransport } from "./jsonrpc-stdio.ts";
-import { asRecord, buildExternalContextHandoff, ExternalTurnSession } from "./message-builder.ts";
+import {
+	asRecord,
+	buildExternalContextHandoff,
+	buildExternalResumePrompt,
+	ExternalTurnSession,
+	extractActiveGoalSection,
+} from "./message-builder.ts";
 import {
 	listCodexModelsFromTransport,
 	listCodexSkillsFromTransport,
@@ -264,6 +270,7 @@ export class CodexAppServerAdapter implements ExecutionAdapter {
 	private discoveredSkills: ExternalSlashCommand[];
 	private approvalMode: ExternalApprovalMode;
 	private pendingHandoff?: string;
+	private lastRuntimeGoalSection?: string;
 	private activeTurn?: ExternalTurnSession;
 	private activeTurnId?: string;
 	private activeTurnAbort?: AbortController;
@@ -534,6 +541,22 @@ export class CodexAppServerAdapter implements ExecutionAdapter {
 		await this.startSingleTurn(text);
 	}
 
+	private resolveTurnHandoff(suppressUserEntry?: boolean): string | undefined {
+		const goalSection = extractActiveGoalSection(this.options.getRuntimeSections?.());
+		if (this.pendingHandoff) {
+			this.lastRuntimeGoalSection = goalSection;
+			return this.pendingHandoff;
+		}
+		if (!suppressUserEntry && goalSection && goalSection !== this.lastRuntimeGoalSection) {
+			this.lastRuntimeGoalSection = goalSection;
+			return `<session_runtime_context>\n${goalSection}\n</session_runtime_context>`;
+		}
+		if (!goalSection) {
+			this.lastRuntimeGoalSection = undefined;
+		}
+		return undefined;
+	}
+
 	private async startSingleTurn(rawText: string, options?: { suppressUserEntry?: boolean }): Promise<void> {
 		if (!this.transport || !this.threadId) throw new Error("Codex App Server session is not connected");
 		this.lastTurnError = undefined;
@@ -547,7 +570,7 @@ export class CodexAppServerAdapter implements ExecutionAdapter {
 		const planCommand =
 			!options?.suppressUserEntry && !reviewTarget ? parseCodexPlanCommand(strippedText) : undefined;
 
-		const handoffToSend = reviewTarget ? undefined : this.pendingHandoff;
+		const handoffToSend = reviewTarget ? undefined : this.resolveTurnHandoff(options?.suppressUserEntry);
 		const planOverride = planCommand
 			? planCommand.instructions
 				? `Create a concrete implementation plan without modifying any files:\n\n${planCommand.instructions}`
@@ -653,9 +676,9 @@ export class CodexAppServerAdapter implements ExecutionAdapter {
 	async resumeContext(): Promise<void> {
 		const runtimeSections = this.options.getRuntimeSections?.() ?? [];
 		const parts = [...this.pendingContextInjections.splice(0)];
-		if (parts.length === 0 && runtimeSections.length === 0) return;
-		const promptText =
-			parts.length > 0 ? parts.join("\n\n") : `Continue from existing context.\n\n${runtimeSections.join("\n\n")}`;
+		const promptText = buildExternalResumePrompt(parts, runtimeSections);
+		if (!promptText) return;
+		this.lastRuntimeGoalSection = extractActiveGoalSection(runtimeSections);
 		this.abortRequested = false;
 		await this.ensureReady();
 		await this.startSingleTurn(promptText, { suppressUserEntry: true });

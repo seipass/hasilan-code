@@ -31,7 +31,9 @@ import { JsonRpcResponseError, JsonRpcStdioTransport } from "./jsonrpc-stdio.ts"
 import {
 	asRecord,
 	buildExternalContextHandoff,
+	buildExternalResumePrompt,
 	ExternalTurnSession,
+	extractActiveGoalSection,
 	parseAcpAvailableCommands,
 	parseAcpSessionDiscovery,
 } from "./message-builder.ts";
@@ -319,6 +321,7 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 	private supportsEmbeddedContext = false;
 	private suppressReplayUpdates = false;
 	private pendingHandoff?: string;
+	private lastRuntimeGoalSection?: string;
 	private activeTurn?: ExternalTurnSession;
 	private activeTurnAbort?: AbortController;
 	private runningTurn = false;
@@ -798,10 +801,26 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 		await this.runSingleTurn(text);
 	}
 
+	private resolveTurnHandoff(suppressUserEntry?: boolean): string | undefined {
+		const goalSection = extractActiveGoalSection(this.options.getRuntimeSections?.());
+		if (this.pendingHandoff) {
+			this.lastRuntimeGoalSection = goalSection;
+			return this.pendingHandoff;
+		}
+		if (!suppressUserEntry && goalSection && goalSection !== this.lastRuntimeGoalSection) {
+			this.lastRuntimeGoalSection = goalSection;
+			return `<session_runtime_context>\n${goalSection}\n</session_runtime_context>`;
+		}
+		if (!goalSection) {
+			this.lastRuntimeGoalSection = undefined;
+		}
+		return undefined;
+	}
+
 	private async runSingleTurn(rawText: string, options?: { suppressUserEntry?: boolean }): Promise<void> {
 		if (!this.transport || !this.acpSessionId) throw new Error("ACP agent session is not connected");
 		this.lastTurnError = undefined;
-		const handoffToSend = this.pendingHandoff;
+		const handoffToSend = this.resolveTurnHandoff(options?.suppressUserEntry);
 		const { blocks, images } = await this.buildPromptBlocks(rawText, handoffToSend);
 		this.pendingHandoff = undefined;
 		this.activeTurnAbort = new AbortController();
@@ -868,9 +887,9 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 	async resumeContext(): Promise<void> {
 		const runtimeSections = this.options.getRuntimeSections?.() ?? [];
 		const parts = [...this.pendingContextInjections.splice(0)];
-		if (parts.length === 0 && runtimeSections.length === 0) return;
-		const promptText =
-			parts.length > 0 ? parts.join("\n\n") : `Continue from existing context.\n\n${runtimeSections.join("\n\n")}`;
+		const promptText = buildExternalResumePrompt(parts, runtimeSections);
+		if (!promptText) return;
+		this.lastRuntimeGoalSection = extractActiveGoalSection(runtimeSections);
 		this.abortRequested = false;
 		await this.ensureSession();
 		await this.runSingleTurn(promptText, { suppressUserEntry: true });

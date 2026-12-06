@@ -10,6 +10,7 @@ import {
 	isContextInjection,
 } from "../shared/context-injection.ts";
 import type { PendingInputAction } from "../shared/contracts.ts";
+import { isExternalProvider } from "../shared/external-agents.ts";
 import type { Goal, GoalAction, GoalStatus } from "../shared/goals.ts";
 import { nextId } from "../shared/ids.ts";
 import {
@@ -346,6 +347,24 @@ const goalParameters = Type.Union([
 		{ additionalProperties: false },
 	),
 ]);
+
+function parseExternalGoalDirective(
+	result: string | undefined,
+): { status: "complete" | "blocked"; reason: string } | undefined {
+	if (!result) return undefined;
+	const lines = result
+		.split(/\r?\n/)
+		.map((line) => line.trim())
+		.filter(Boolean);
+	const lastLine = lines.at(-1);
+	if (!lastLine) return undefined;
+	const cleaned = lastLine.replace(/^(?:`+|\*\*|\*|_)+|(?:`+|\*\*|\*|_)+$/g, "").trim();
+	const match = /^\[GOAL_(COMPLETE|BLOCKED)\](?:\s*[:-]?\s*(.*))?$/i.exec(cleaned);
+	if (!match) return undefined;
+	const status = match[1].toUpperCase() === "COMPLETE" ? "complete" : "blocked";
+	const reason = match[2]?.trim() || (status === "complete" ? "Goal completed" : "Blocked awaiting user input");
+	return { status, reason };
+}
 
 /** Single authority for team run admission, permits, pinned waits, and cancellation. */
 export class TeamManager {
@@ -1675,7 +1694,8 @@ export class TeamManager {
 				);
 				for (const input of this.registry.state.pendingInput)
 					if (input.runId === runId) input.status = "undelivered";
-				const goal = this.registry.runtimeGoal(this.registry.descriptor(agent.sessionId));
+				const descriptor = this.registry.descriptor(agent.sessionId);
+				const goal = this.registry.runtimeGoal(descriptor);
 				if (goal?.status === "active") {
 					if (status !== "completed") {
 						this.updateGoal(
@@ -1683,31 +1703,38 @@ export class TeamManager {
 							"paused",
 							error ?? (status === "cancelled" ? "Run was aborted" : "Run did not complete"),
 						);
-					} else if (this.autonomousRuns.has(runId)) {
-						const calls = this.registry
-							.get(agent.sessionId)
-							.toolCalls.filter((tool) => tool.runId === runId && tool.name !== "goal");
-						const fingerprint = JSON.stringify(
-							calls.map(({ name, input, result, status: toolStatus }) => ({
-								name,
-								input,
-								result,
-								status: toolStatus,
-							})),
-						);
-						if (calls.length === 0)
-							this.updateGoal(
-								agent.sessionId,
-								"paused",
-								"Autonomous continuation made no tool progress; resume explicitly to continue",
+					} else {
+						const directive = isExternalProvider(descriptor.model?.provider)
+							? parseExternalGoalDirective(result)
+							: undefined;
+						if (directive) {
+							this.updateGoal(agent.sessionId, directive.status, directive.reason);
+						} else if (this.autonomousRuns.has(runId)) {
+							const calls = this.registry
+								.get(agent.sessionId)
+								.toolCalls.filter((tool) => tool.runId === runId && tool.name !== "goal");
+							const fingerprint = JSON.stringify(
+								calls.map(({ name, input, result, status: toolStatus }) => ({
+									name,
+									input,
+									result,
+									status: toolStatus,
+								})),
 							);
-						else if (this.goalFingerprints.get(goal.id) === fingerprint)
-							this.updateGoal(
-								agent.sessionId,
-								"paused",
-								"Autonomous continuation repeated the same tool calls and results",
-							);
-						else this.goalFingerprints.set(goal.id, fingerprint);
+							if (calls.length === 0)
+								this.updateGoal(
+									agent.sessionId,
+									"paused",
+									"Autonomous continuation made no tool progress; resume explicitly to continue",
+								);
+							else if (this.goalFingerprints.get(goal.id) === fingerprint)
+								this.updateGoal(
+									agent.sessionId,
+									"paused",
+									"Autonomous continuation repeated the same tool calls and results",
+								);
+							else this.goalFingerprints.set(goal.id, fingerprint);
+						}
 					}
 				}
 				const swarm = this.registry.runtimeSwarm(this.registry.descriptor(agent.sessionId));

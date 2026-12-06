@@ -143,9 +143,18 @@ describe("shared composer slash commands", () => {
 		expect(() => parseComposerCommand("/hyakki do it", { externalRuntime: "codex-app-server" })).toThrow(
 			"利用できません",
 		);
-		expect(() => parseComposerCommand("/goal ship", { externalRuntime: "codex-app-server" })).toThrow(
-			"利用できません",
-		);
+		expect(parseComposerCommand("/goal ship", { externalRuntime: "codex-app-server" })).toEqual({
+			kind: "goal",
+			action: { op: "create", objective: "ship" },
+		});
+		expect(parseComposerCommand("/goal ship", { externalRuntime: "acp" })).toEqual({
+			kind: "goal",
+			action: { op: "create", objective: "ship" },
+		});
+		expect(parseComposerCommand("/goal pause", { externalRuntime: "acp" })).toEqual({
+			kind: "goal",
+			action: { op: "pause" },
+		});
 		expect(() => parseComposerCommand("/unknown-cmd", { externalRuntime: "codex-app-server" })).toThrow(
 			"不明なコマンド",
 		);
