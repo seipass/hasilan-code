@@ -80,7 +80,7 @@ describe("Web harness settings", () => {
 		])
 			expect(classifiers.some((model) => model.provider === provider)).toBe(true);
 		expect(classifiers.some((model) => model.provider === "liquid" && model.id === "d1")).toBe(true);
-		expect(classifiers.some((model) => model.provider === "vercel-ai-gateway" && model.id === "liquid/d1")).toBe(
+		expect(classifiers.some((model) => model.provider === "vercel-ai-gateway" && model.id === "liquid/d1.2")).toBe(
 			true,
 		);
 		expect(

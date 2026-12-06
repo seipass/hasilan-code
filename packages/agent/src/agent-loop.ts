@@ -549,7 +549,6 @@ async function executeToolCalls(
 		messages.push(...result.messages);
 		allTerminate &&= result.terminate;
 		index = end;
-		if (signal?.aborted) break;
 	}
 	return { messages, terminate: messages.length > 0 && allTerminate };
 }

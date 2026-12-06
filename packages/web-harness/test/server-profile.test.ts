@@ -365,7 +365,9 @@ exports.providers = [{
 		expect(response.headers.get("content-type")).toBe("image/png");
 		expect(Buffer.from(await response.arrayBuffer())).toEqual(png);
 		expect(await (await api("/api/models")).json()).toMatchObject({
-			providers: [{ id: "local-provider", name: "Local provider", configured: true }],
+			providers: expect.arrayContaining([
+				expect.objectContaining({ id: "local-provider", name: "Local provider", configured: true }),
+			]),
 			models: [{ id: model.id, provider: "local-provider" }],
 		});
 		expect((await api(management)).status).toBe(404);

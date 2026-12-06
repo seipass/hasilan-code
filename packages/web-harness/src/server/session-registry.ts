@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
-import { open, rm, unlink } from "node:fs/promises";
+import { mkdir, open, rm, unlink } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import type { AgentMessage, ThinkingLevel } from "@hasilan-code/pi-agent-core";
 import { clampThinkingLevel, getSupportedThinkingLevels, type ImageContent } from "@hasilan-code/pi-ai";
@@ -1117,6 +1117,7 @@ export class SessionRegistry {
 			let written = false;
 			try {
 				await storeImport(memory, source, assets);
+				await mkdir(dirname(path), { recursive: true });
 				const importedFile = await open(path, "wx", 0o600);
 				written = true;
 				try {

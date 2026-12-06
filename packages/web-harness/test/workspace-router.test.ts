@@ -324,7 +324,7 @@ describe("Jev workspace and conversation selection", () => {
 	it.each([
 		["typesafe", "jev-latest", "https://api.typesafe.ai/v1/systemone"],
 		["liquid", "d1", "https://api.liquid.ai/decisions/v1/systemone"],
-		["vercel-ai-gateway", "liquid/d1", "https://ai-gateway.vercel.sh/typesafe/v1/systemone"],
+		["vercel-ai-gateway", "liquid/d1.2", "https://ai-gateway.vercel.sh/typesafe/v1/systemone"],
 		["openrouter", "typesafe/jev-1.14", "https://openrouter.ai/api/v1/systemone"],
 		["vercel-ai-gateway", "typesafe-ai/jev", "https://ai-gateway.vercel.sh/typesafe/v1/systemone"],
 		["opencode", "jev-1.13", "https://opencode.ai/inference/systemone/v1/systemone"],
