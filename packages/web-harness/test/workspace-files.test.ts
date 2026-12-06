@@ -1,5 +1,15 @@
 import { constants } from "node:fs";
-import { type FileHandle, mkdir, mkdtemp, readFile, rm, symlink, truncate, writeFile } from "node:fs/promises";
+import {
+	type FileHandle,
+	mkdir,
+	mkdtemp,
+	readFile,
+	realpath,
+	rm,
+	symlink,
+	truncate,
+	writeFile,
+} from "node:fs/promises";
 import { IncomingMessage, ServerResponse } from "node:http";
 import { Socket } from "node:net";
 import os from "node:os";
@@ -33,7 +43,7 @@ afterEach(async () => {
 	await Promise.all(temporary.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 async function fixture(): Promise<{ root: string; id: string; files: WorkspaceFiles; events: FilesChanged[] }> {
-	const root = await mkdtemp(path.join(os.tmpdir(), "pi-files-"));
+	const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "pi-files-")));
 	temporary.push(root);
 	const events: FilesChanged[] = [];
 	const files = new WorkspaceFiles({ onChanged: (event) => events.push(event) });

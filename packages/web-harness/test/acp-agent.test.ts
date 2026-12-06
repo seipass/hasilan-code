@@ -657,7 +657,7 @@ describe("ACP (Agent Client Protocol) integration", () => {
 		await writeFile(
 			scriptPath,
 			`
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 const logPath = process.env.PARITY_LOG;
@@ -673,8 +673,7 @@ let configOptions = [
 ];
 
 function record(entry) {
-  const prev = (() => { try { return readFileSync(logPath, "utf8"); } catch { return ""; } })();
-  writeFileSync(logPath, prev + JSON.stringify(entry) + "\\n");
+  appendFileSync(logPath, JSON.stringify(entry) + "\\n");
 }
 function send(msg) { process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\\n"); }
 function callClient(method, params) {

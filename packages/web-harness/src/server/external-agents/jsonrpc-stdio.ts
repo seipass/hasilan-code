@@ -77,11 +77,24 @@ export class JsonRpcStdioTransport {
 		this.omitJsonrpcHeader = options.omitJsonrpcHeader ?? false;
 		this.defaultTimeoutMs = options.defaultTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
 		const env: NodeJS.ProcessEnv = { ...process.env, ...options.env };
-		this.child = spawn(options.command, [...options.args], {
-			cwd: options.cwd,
-			env,
-			stdio: ["pipe", "pipe", "pipe"],
-		});
+		if (process.platform === "win32" && /\.(?:cmd|bat)$/i.test(options.command)) {
+			const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
+			const commandLine = [quote(options.command), ...options.args.map(quote)].join(" ");
+			this.child = spawn(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", `"${commandLine}"`], {
+				cwd: options.cwd,
+				env,
+				stdio: ["pipe", "pipe", "pipe"],
+				windowsHide: true,
+				windowsVerbatimArguments: true,
+			});
+		} else {
+			this.child = spawn(options.command, [...options.args], {
+				cwd: options.cwd,
+				env,
+				stdio: ["pipe", "pipe", "pipe"],
+				windowsHide: true,
+			});
+		}
 		this.child.stdout.setEncoding("utf8");
 		this.child.stderr.setEncoding("utf8");
 		this.child.stdin.on("error", () => {

@@ -59,8 +59,18 @@ describe("ACP Registry Store & Installer", () => {
 
 		// Package a runnable JS executable inside a real .tar.gz archive cleanly
 		await writeFile(join(distSrc, "my-bin-acp.mjs"), TINY_ACP_BIN, { mode: 0o755 });
+		const archiveEntries = ["my-bin-acp.mjs"];
+		const binaryCmd = process.platform === "win32" ? "./my-bin-acp.cmd" : "./my-bin-acp.mjs";
+		if (process.platform === "win32") {
+			await writeFile(
+				join(distSrc, "my-bin-acp.cmd"),
+				`@"${process.execPath}" "%~dp0my-bin-acp.mjs" %*\r\n`,
+				"utf8",
+			);
+			archiveEntries.push("my-bin-acp.cmd");
+		}
 		const archivePath = join(root, "bin-acp.tar.gz");
-		await execFileAsync("tar", ["-czf", archivePath, "-C", distSrc, "my-bin-acp.mjs"]);
+		await execFileAsync("tar", ["-czf", archivePath, "-C", distSrc, ...archiveEntries]);
 		const archiveBytes = await readFile(archivePath);
 		const archiveSha = createHash("sha256").update(archiveBytes).digest("hex");
 
@@ -91,7 +101,7 @@ describe("ACP Registry Store & Installer", () => {
 									binary: {
 										[currentPlatform]: {
 											archive: `${baseUrl}/downloads/bin-acp.tar.gz`,
-											cmd: traversalCmd ? "../../escape-bin" : "./my-bin-acp.mjs",
+											cmd: traversalCmd ? "../../escape-bin" : binaryCmd,
 											args: ["--flag"],
 											sha256: badSha ? "0".repeat(64) : archiveSha,
 										},
