@@ -76,9 +76,29 @@
 	color: var(--on-surface-secondary);
 	font-size: var(--text-xs);
 }
+.ext-approval-mode-chip.is-auto-edits {
+	border-color: color-mix(in srgb, var(--primary) 45%, var(--stroke-tertiary));
+	color: var(--primary);
+}
 .ext-approval-mode-chip.is-auto {
 	border-color: color-mix(in srgb, var(--secondary) 45%, var(--stroke-tertiary));
 	color: var(--secondary);
+}
+.ext-mode-select {
+	display: inline-flex;
+	align-items: center;
+	min-width: 0;
+}
+.ext-mode-select .select-trigger {
+	height: 26px;
+	min-height: 26px;
+	padding: 0 8px;
+	border-radius: 999px;
+	border: 1px solid var(--stroke-tertiary);
+	background: var(--surface-panel);
+	color: var(--on-surface-secondary);
+	font-size: var(--text-xs);
+	gap: 4px;
 }
 
 html body .model-picker-compact .model-picker-option {

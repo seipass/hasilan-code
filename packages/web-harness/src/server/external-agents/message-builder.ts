@@ -1,3 +1,4 @@
+import type { ThinkingLevel } from "@hasilan-code/pi-agent-core";
 import type {
 	AssistantMessage,
 	ImageContent,
@@ -10,6 +11,13 @@ import type {
 	UserMessage,
 } from "@hasilan-code/pi-ai";
 import type { AgentSessionEvent, SessionManager } from "@hasilan-code/pi-coding-agent";
+import type {
+	AcpAuthMethod,
+	AcpConfigOption,
+	AcpModeOption,
+	ExternalModelConfig,
+	ExternalSlashCommand,
+} from "../../shared/external-agents.ts";
 
 export function emptyUsage(): Usage {
 	return {
@@ -109,6 +117,12 @@ export class ExternalTurnSession {
 		this.emit({ type: "turn_start" });
 		this.emit({ type: "message_start", message: structuredClone(userMessage) });
 		this.emit({ type: "message_end", message: structuredClone(userMessage) });
+		this.ensureAssistantStarted();
+	}
+
+	beginSyntheticTurn(): void {
+		this.emit({ type: "agent_start" });
+		this.emit({ type: "turn_start" });
 		this.ensureAssistantStarted();
 	}
 
@@ -407,4 +421,548 @@ function normalizeToolResult(
 		timestamp,
 		...(durationMs !== undefined ? { durationMs } : {}),
 	};
+}
+
+function truncateText(text: string, maxChars: number): string {
+	const trimmed = text.trim();
+	if (trimmed.length <= maxChars) return trimmed;
+	return `${trimmed.slice(0, maxChars)}… [truncated ${trimmed.length - maxChars} chars]`;
+}
+
+function extractMessageText(content: unknown): string {
+	if (typeof content === "string") return content;
+	if (!Array.isArray(content)) return "";
+	const parts: string[] = [];
+	for (const part of content) {
+		const rec = asRecord(part);
+		if (rec?.type === "text" && typeof rec.text === "string" && rec.text.trim()) {
+			parts.push(rec.text.trim());
+		} else if (rec?.type === "image") {
+			parts.push("[image]");
+		}
+	}
+	return parts.join("\n");
+}
+
+function formatHandoffEntry(message: Record<string, unknown>): string | undefined {
+	const role = typeof message.role === "string" ? message.role : "";
+	if (role === "system") return undefined;
+
+	if (role === "compactionSummary") {
+		const summary = typeof message.summary === "string" ? message.summary.trim() : "";
+		return summary ? `[Compacted Conversation Summary]\n${truncateText(summary, 6_000)}` : undefined;
+	}
+	if (role === "branchSummary") {
+		const summary = typeof message.summary === "string" ? message.summary.trim() : "";
+		return summary ? `[Branch Summary]\n${truncateText(summary, 4_000)}` : undefined;
+	}
+	if (role === "user") {
+		const text = extractMessageText(message.content);
+		return text ? `User:\n${truncateText(text, 4_000)}` : undefined;
+	}
+	if (role === "assistant") {
+		const parts: string[] = [];
+		const content = Array.isArray(message.content) ? message.content : [];
+		for (const item of content) {
+			const block = asRecord(item);
+			if (!block) continue;
+			if (block.type === "text" && typeof block.text === "string" && block.text.trim()) {
+				parts.push(block.text.trim());
+			} else if (block.type === "toolCall" && typeof block.name === "string") {
+				const argsStr = block.arguments ? truncateText(JSON.stringify(block.arguments), 240) : "";
+				parts.push(`[Tool Call: ${block.name}${argsStr ? ` ${argsStr}` : ""}]`);
+			}
+		}
+		const body = parts.join("\n").trim();
+		if (!body) return undefined;
+		const modelLabel =
+			typeof message.provider === "string" && typeof message.model === "string"
+				? ` (${message.provider}/${message.model})`
+				: "";
+		return `Assistant${modelLabel}:\n${truncateText(body, 6_000)}`;
+	}
+	if (role === "toolResult") {
+		const toolName = typeof message.toolName === "string" ? message.toolName : "tool";
+		const isError = message.isError === true;
+		const text = extractMessageText(message.content);
+		if (!text) return `[Tool Result: ${toolName}${isError ? " (error)" : ""}]`;
+		return `[Tool Result: ${toolName}${isError ? " (error)" : ""}]\n${truncateText(text, 700)}`;
+	}
+	if (role === "custom") {
+		const customType = typeof message.customType === "string" ? message.customType : "";
+		if (
+			customType === "harness-runtime-context" ||
+			customType === "harness-goal-continuation" ||
+			customType === "harness-swarm-continuation"
+		) {
+			return undefined;
+		}
+		const text = extractMessageText(message.content);
+		return text ? `[Context (${customType || "note"})]\n${truncateText(text, 2_000)}` : undefined;
+	}
+	if (role === "bashExecution") {
+		const cmd = typeof message.command === "string" ? message.command : "";
+		const out = typeof message.output === "string" ? message.output : "";
+		return cmd ? `[User Shell Command: ${cmd}]\n${truncateText(out, 700)}` : undefined;
+	}
+	return undefined;
+}
+
+/**
+ * Serializes active session history and runtime context into a compact handoff preamble when an
+ * external thread starts or switches across runtimes.
+ */
+export function buildExternalContextHandoff(
+	manager: SessionManager,
+	options?: {
+		runtimeSections?: readonly string[];
+		role?: string;
+		systemPrompt?: string;
+		maxChars?: number;
+	},
+): string | undefined {
+	const maxChars = options?.maxChars ?? 36_000;
+	const projection = manager.buildSessionProjection();
+	const formattedHistory: string[] = [];
+	let leadingSummary: string | undefined;
+
+	for (const raw of projection.messages) {
+		const rec = asRecord(raw);
+		if (!rec) continue;
+		const entry = formatHandoffEntry(rec);
+		if (!entry) continue;
+		if (!leadingSummary && (rec.role === "compactionSummary" || rec.role === "branchSummary")) {
+			leadingSummary = entry;
+		} else {
+			formattedHistory.push(entry);
+		}
+	}
+
+	const runtimeParts: string[] = [];
+	if (options?.role?.trim()) runtimeParts.push(`Agent role: ${options.role.trim()}`);
+	if (options?.systemPrompt?.trim()) runtimeParts.push(options.systemPrompt.trim());
+	for (const section of options?.runtimeSections ?? []) {
+		if (section.trim()) runtimeParts.push(section.trim());
+	}
+
+	const hasHistory = Boolean(leadingSummary) || formattedHistory.length > 0;
+	if (!hasHistory && runtimeParts.length === 0) return undefined;
+
+	const blocks: string[] = [];
+	let budget = maxChars;
+
+	if (runtimeParts.length > 0) {
+		const runtimeBlock = `<session_runtime_context>\n${truncateText(runtimeParts.join("\n\n"), 8_000)}\n</session_runtime_context>`;
+		blocks.push(runtimeBlock);
+		budget = Math.max(2_000, budget - runtimeBlock.length);
+	}
+
+	if (hasHistory) {
+		const selectedTail: string[] = [];
+		let remaining = budget - (leadingSummary ? leadingSummary.length + 2 : 0);
+		let omitted = false;
+		for (let i = formattedHistory.length - 1; i >= 0; i--) {
+			const item = formattedHistory[i];
+			if (selectedTail.length > 0 && item.length + 2 > remaining) {
+				omitted = true;
+				break;
+			}
+			const fitted = item.length > remaining ? truncateText(item, Math.max(400, remaining)) : item;
+			selectedTail.unshift(fitted);
+			remaining -= fitted.length + 2;
+		}
+		const historyBody = [
+			...(leadingSummary ? [leadingSummary] : []),
+			...(omitted ? ["[Earlier messages omitted to fit handoff budget]"] : []),
+			...selectedTail,
+		].join("\n\n");
+		blocks.push(
+			`<prior_conversation_handoff>\nThis session switched to you from another runtime or restored without a native subprocess thread. Treat the conversation history below as already completed in this thread and continue seamlessly:\n\n${historyBody}\n</prior_conversation_handoff>`,
+		);
+	}
+
+	return blocks.join("\n\n");
+}
+
+const VALID_ACP_THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+function mapAcpThinkingValue(raw: unknown): ThinkingLevel | undefined {
+	if (typeof raw !== "string") return undefined;
+	const value = raw.trim().toLowerCase();
+	if (value === "none" || value === "disabled") return "off";
+	if (value === "extra_high") return "xhigh";
+	return VALID_ACP_THINKING_LEVELS.includes(value as ThinkingLevel) ? (value as ThinkingLevel) : undefined;
+}
+
+function flattenAcpSelectOptions(rawOptions: unknown): Array<{ value: string; name: string; description?: string }> {
+	if (!Array.isArray(rawOptions)) return [];
+	const out: Array<{ value: string; name: string; description?: string }> = [];
+	for (const entry of rawOptions) {
+		const rec = asRecord(entry);
+		if (!rec) continue;
+		if (typeof rec.value === "string" && rec.value.trim()) {
+			out.push({
+				value: rec.value.trim(),
+				name: typeof rec.name === "string" && rec.name.trim() ? rec.name.trim() : rec.value.trim(),
+				...(typeof rec.description === "string" && rec.description.trim()
+					? { description: rec.description.trim() }
+					: {}),
+			});
+			continue;
+		}
+		if (Array.isArray(rec.options)) {
+			const groupLabel = typeof rec.name === "string" && rec.name.trim() ? `${rec.name.trim()} / ` : "";
+			for (const nested of rec.options) {
+				const opt = asRecord(nested);
+				if (!opt || typeof opt.value !== "string" || !opt.value.trim()) continue;
+				const baseName = typeof opt.name === "string" && opt.name.trim() ? opt.name.trim() : opt.value.trim();
+				out.push({
+					value: opt.value.trim(),
+					name: `${groupLabel}${baseName}`,
+					...(typeof opt.description === "string" && opt.description.trim()
+						? { description: opt.description.trim() }
+						: {}),
+				});
+			}
+		}
+	}
+	return out;
+}
+
+export interface AcpDiscoveryState {
+	models: ExternalModelConfig[];
+	currentModelId?: string;
+	modelConfigId?: string;
+	thoughtConfigId?: string;
+	currentThinkingLevel?: ThinkingLevel;
+	thinkingLevels?: ThinkingLevel[];
+	thoughtValueMap?: Partial<Record<ThinkingLevel, string>>;
+	modeConfigId?: string;
+	modes?: AcpModeOption[];
+	currentModeId?: string;
+	configOptions?: AcpConfigOption[];
+}
+
+function extractVariantThinkingLevels(
+	baseModelIds: readonly string[],
+	availableModels: readonly unknown[],
+): { hasAnyVariants: boolean; levelsByBaseId: Map<string, ThinkingLevel[]>; exactIds: Set<string> } {
+	const levelsByBaseId = new Map<string, ThinkingLevel[]>();
+	const exactIds = new Set<string>();
+	const sortedBaseIds = [...baseModelIds].sort((a, b) => b.length - a.length);
+	let hasAnyVariants = false;
+
+	for (const item of availableModels) {
+		const m = asRecord(item);
+		const rawId =
+			typeof m?.modelId === "string" && m.modelId.trim()
+				? m.modelId.trim()
+				: typeof m?.id === "string" && m.id.trim()
+					? m.id.trim()
+					: "";
+		if (!rawId) continue;
+		exactIds.add(rawId);
+		for (const baseId of sortedBaseIds) {
+			if (rawId.length <= baseId.length + 1 || !rawId.startsWith(baseId)) continue;
+			const sep = rawId[baseId.length];
+			if (sep !== "-" && sep !== "_" && sep !== ":") continue;
+			const suffix = rawId.slice(baseId.length + 1);
+			const mapped = mapAcpThinkingValue(suffix);
+			if (!mapped) continue;
+			hasAnyVariants = true;
+			const list = levelsByBaseId.get(baseId) ?? [];
+			if (!list.includes(mapped)) list.push(mapped);
+			levelsByBaseId.set(baseId, list);
+			break;
+		}
+	}
+
+	for (const [baseId, list] of levelsByBaseId) {
+		list.sort((a, b) => VALID_ACP_THINKING_LEVELS.indexOf(a) - VALID_ACP_THINKING_LEVELS.indexOf(b));
+		levelsByBaseId.set(baseId, list);
+	}
+
+	return { hasAnyVariants, levelsByBaseId, exactIds };
+}
+
+/**
+ * Extracts models, reasoning-effort config options, and active defaults from ACP
+ * `session/new`, `session/load`, or `config_option_update` payloads.
+ */
+export function parseAcpSessionDiscovery(
+	payload: unknown,
+	options?: { supportsImages?: boolean; contextWindow?: number },
+): AcpDiscoveryState {
+	const rec = asRecord(payload);
+	if (!rec) return { models: [] };
+
+	const rawConfigOptions = Array.isArray(rec.configOptions) ? rec.configOptions : [];
+	let modelConfigId: string | undefined;
+	let thoughtConfigId: string | undefined;
+	let modeConfigId: string | undefined;
+	let currentModelId: string | undefined;
+	let currentModeId: string | undefined;
+	let rawModelOpts: Array<{ value: string; name: string; description?: string }> = [];
+	const modes: AcpModeOption[] = [];
+	const seenModes = new Set<string>();
+	const extraConfigOptions: AcpConfigOption[] = [];
+	const thinkingLevels: ThinkingLevel[] = [];
+	const thoughtValueMap: Partial<Record<ThinkingLevel, string>> = {};
+	let defaultThinkingLevel: ThinkingLevel | undefined;
+
+	for (const entry of rawConfigOptions) {
+		const opt = asRecord(entry);
+		const id = typeof opt?.id === "string" ? opt.id.trim() : "";
+		if (!id) continue;
+		const category = typeof opt?.category === "string" ? opt.category.trim() : "";
+		if (category === "thought_level" || id === "thought_level" || id === "thinking_level" || id === "effort") {
+			thoughtConfigId = id;
+			defaultThinkingLevel = mapAcpThinkingValue(opt?.currentValue);
+			for (const choice of flattenAcpSelectOptions(opt?.options)) {
+				const mapped = mapAcpThinkingValue(choice.value);
+				if (mapped) {
+					if (!thinkingLevels.includes(mapped)) thinkingLevels.push(mapped);
+					if (!(mapped in thoughtValueMap)) thoughtValueMap[mapped] = choice.value;
+				}
+			}
+			if (defaultThinkingLevel && !thinkingLevels.includes(defaultThinkingLevel)) {
+				thinkingLevels.unshift(defaultThinkingLevel);
+				if (typeof opt?.currentValue === "string" && opt.currentValue.trim()) {
+					thoughtValueMap[defaultThinkingLevel] = opt.currentValue.trim();
+				}
+			}
+		} else if (category === "model" || id === "model") {
+			modelConfigId = id;
+			currentModelId =
+				typeof opt?.currentValue === "string" && opt.currentValue.trim() ? opt.currentValue.trim() : undefined;
+			rawModelOpts = flattenAcpSelectOptions(opt?.options);
+		} else if (category === "mode" || id === "mode") {
+			modeConfigId = id;
+			currentModeId =
+				typeof opt?.currentValue === "string" && opt.currentValue.trim() ? opt.currentValue.trim() : undefined;
+			for (const choice of flattenAcpSelectOptions(opt?.options)) {
+				if (seenModes.has(choice.value)) continue;
+				seenModes.add(choice.value);
+				modes.push({
+					id: choice.value,
+					name: choice.name,
+					...(choice.description ? { description: choice.description } : {}),
+				});
+			}
+		} else {
+			const name = typeof opt?.name === "string" && opt.name.trim() ? opt.name.trim() : id;
+			const description =
+				typeof opt?.description === "string" && opt.description.trim() ? opt.description.trim() : undefined;
+			if (opt?.type === "boolean" || typeof opt?.currentValue === "boolean") {
+				extraConfigOptions.push({
+					id,
+					name,
+					...(description ? { description } : {}),
+					...(category ? { category } : {}),
+					type: "boolean",
+					currentValue: Boolean(opt?.currentValue),
+				});
+			} else {
+				const choices = flattenAcpSelectOptions(opt?.options);
+				if (choices.length > 0) {
+					const val =
+						typeof opt?.currentValue === "string" && opt.currentValue.trim()
+							? opt.currentValue.trim()
+							: choices[0].value;
+					extraConfigOptions.push({
+						id,
+						name,
+						...(description ? { description } : {}),
+						...(category ? { category } : {}),
+						type: "select",
+						currentValue: val,
+						options: choices,
+					});
+				}
+			}
+		}
+	}
+
+	if (modes.length === 0) {
+		const rawModes = asRecord(rec.modes);
+		if (!currentModeId && typeof rawModes?.currentModeId === "string" && rawModes.currentModeId.trim()) {
+			currentModeId = rawModes.currentModeId.trim();
+		}
+		const availableModes = Array.isArray(rawModes?.availableModes) ? rawModes.availableModes : [];
+		for (const item of availableModes) {
+			const m = asRecord(item);
+			const id = typeof m?.id === "string" ? m.id.trim() : "";
+			if (!id || seenModes.has(id)) continue;
+			seenModes.add(id);
+			modes.push({
+				id,
+				name: typeof m?.name === "string" && m.name.trim() ? m.name.trim() : id,
+				...(typeof m?.description === "string" && m.description.trim()
+					? { description: m.description.trim() }
+					: {}),
+			});
+		}
+	}
+
+	const rawModelsRec = asRecord(rec.models);
+	const rawAvailableModels = Array.isArray(rawModelsRec?.availableModels) ? rawModelsRec.availableModels : [];
+	const variantInfo =
+		rawModelOpts.length > 0 && rawAvailableModels.length > 0
+			? extractVariantThinkingLevels(
+					rawModelOpts.map((opt) => opt.value),
+					rawAvailableModels,
+				)
+			: undefined;
+
+	const input: ("text" | "image")[] = options?.supportsImages ? ["text", "image"] : ["text"];
+	const contextWindow =
+		typeof options?.contextWindow === "number" && Number.isFinite(options.contextWindow) && options.contextWindow > 0
+			? Math.floor(options.contextWindow)
+			: 200_000;
+	const models: ExternalModelConfig[] = [];
+	const seen = new Set<string>();
+
+	for (const opt of rawModelOpts) {
+		if (seen.has(opt.value)) continue;
+		seen.add(opt.value);
+
+		let modelThinkingLevels: ThinkingLevel[] | undefined;
+		let modelDefaultThinking: ThinkingLevel | undefined;
+		if (variantInfo?.hasAnyVariants) {
+			const derived = variantInfo.levelsByBaseId.get(opt.value);
+			if (derived && derived.length > 0) {
+				modelThinkingLevels = [...derived];
+				if (opt.value === currentModelId && defaultThinkingLevel && derived.includes(defaultThinkingLevel)) {
+					modelDefaultThinking = defaultThinkingLevel;
+				} else {
+					modelDefaultThinking = derived.includes("medium")
+						? "medium"
+						: derived.includes("high")
+							? "high"
+							: derived[0];
+				}
+			} else if (opt.value === currentModelId && thinkingLevels.length > 0) {
+				modelThinkingLevels = [...thinkingLevels];
+				modelDefaultThinking = defaultThinkingLevel;
+			} else if (!variantInfo.exactIds.has(opt.value) && thinkingLevels.length > 0) {
+				modelThinkingLevels = [...thinkingLevels];
+				modelDefaultThinking = defaultThinkingLevel;
+			}
+		} else if (thinkingLevels.length > 0) {
+			modelThinkingLevels = [...thinkingLevels];
+			modelDefaultThinking = defaultThinkingLevel;
+		}
+
+		models.push({
+			id: opt.value,
+			name: opt.name,
+			...(opt.description ? { description: opt.description } : {}),
+			...(opt.value === currentModelId ? { isDefault: true } : {}),
+			...(modelThinkingLevels && modelThinkingLevels.length > 0 ? { thinkingLevels: modelThinkingLevels } : {}),
+			...(modelDefaultThinking ? { defaultThinkingLevel: modelDefaultThinking } : {}),
+			contextWindow,
+			input: [...input],
+		});
+	}
+
+	if (models.length === 0) {
+		const legacyCurrent =
+			typeof rawModelsRec?.currentModelId === "string" && rawModelsRec.currentModelId.trim()
+				? rawModelsRec.currentModelId.trim()
+				: undefined;
+		if (!currentModelId && legacyCurrent) currentModelId = legacyCurrent;
+		for (const item of rawAvailableModels) {
+			const m = asRecord(item);
+			const id =
+				typeof m?.modelId === "string" && m.modelId.trim()
+					? m.modelId.trim()
+					: typeof m?.id === "string" && m.id.trim()
+						? m.id.trim()
+						: "";
+			if (!id || seen.has(id)) continue;
+			seen.add(id);
+			models.push({
+				id,
+				name: typeof m?.name === "string" && m.name.trim() ? m.name.trim() : id,
+				...(typeof m?.description === "string" && m.description.trim()
+					? { description: m.description.trim() }
+					: {}),
+				...(id === currentModelId ? { isDefault: true } : {}),
+				...(thinkingLevels.length > 0 ? { thinkingLevels: [...thinkingLevels] } : {}),
+				...(defaultThinkingLevel ? { defaultThinkingLevel } : {}),
+				contextWindow,
+				input: [...input],
+			});
+		}
+	}
+
+	if (models.length > 0 && !models.some((m) => m.isDefault)) {
+		models[0] = { ...models[0], isDefault: true };
+		if (!currentModelId) currentModelId = models[0].id;
+	}
+
+	return {
+		models,
+		...(currentModelId ? { currentModelId } : {}),
+		...(modelConfigId ? { modelConfigId } : {}),
+		...(thoughtConfigId ? { thoughtConfigId } : {}),
+		...(defaultThinkingLevel ? { currentThinkingLevel: defaultThinkingLevel } : {}),
+		...(thinkingLevels.length > 0 ? { thinkingLevels } : {}),
+		...(Object.keys(thoughtValueMap).length > 0 ? { thoughtValueMap } : {}),
+		...(modeConfigId ? { modeConfigId } : {}),
+		...(modes.length > 0 ? { modes } : {}),
+		...(currentModeId ? { currentModeId } : {}),
+		...(extraConfigOptions.length > 0 ? { configOptions: extraConfigOptions } : {}),
+	};
+}
+
+export function parseAcpAuthMethods(initPayload: unknown): AcpAuthMethod[] {
+	const rec = asRecord(initPayload);
+	const rawList = Array.isArray(rec?.authMethods) ? rec.authMethods : [];
+	const out: AcpAuthMethod[] = [];
+	const seen = new Set<string>();
+	for (const entry of rawList) {
+		const m = asRecord(entry);
+		const id = typeof m?.id === "string" ? m.id.trim() : "";
+		if (!id || seen.has(id)) continue;
+		seen.add(id);
+		const rawEnv = asRecord(m?.env);
+		const env: Record<string, string> = {};
+		if (rawEnv) {
+			for (const [k, v] of Object.entries(rawEnv)) {
+				if (k.trim() && typeof v === "string") env[k.trim()] = v;
+			}
+		}
+		out.push({
+			id,
+			name: typeof m?.name === "string" && m.name.trim() ? m.name.trim() : id,
+			...(typeof m?.description === "string" && m.description.trim() ? { description: m.description.trim() } : {}),
+			...(typeof m?.type === "string" && m.type.trim() ? { type: m.type.trim() } : {}),
+			...(Array.isArray(m?.args) ? { args: m.args.filter((item): item is string => typeof item === "string") } : {}),
+			...(Object.keys(env).length > 0 ? { env } : {}),
+		});
+	}
+	return out;
+}
+
+export function parseAcpAvailableCommands(update: unknown): ExternalSlashCommand[] {
+	const rec = asRecord(update);
+	const rawList = Array.isArray(rec?.availableCommands) ? rec.availableCommands : [];
+	const commands: ExternalSlashCommand[] = [];
+	const seen = new Set<string>();
+	for (const entry of rawList) {
+		const cmd = asRecord(entry);
+		const rawName = typeof cmd?.name === "string" ? cmd.name.trim().replace(/^\/+/, "") : "";
+		if (!rawName || seen.has(rawName)) continue;
+		seen.add(rawName);
+		const inputRec = asRecord(cmd?.input);
+		const inputHint = typeof inputRec?.hint === "string" && inputRec.hint.trim() ? inputRec.hint.trim() : undefined;
+		commands.push({
+			name: rawName,
+			description: typeof cmd?.description === "string" ? cmd.description.trim() : "",
+			...(inputHint ? { inputHint } : {}),
+			source: "acp",
+		});
+	}
+	return commands;
 }

@@ -512,7 +512,11 @@ export function ContextWindowPopover({
 								) : compactError ? (
 									compactError
 								) : compactResult ? (
-									<><Icon name="check" size="inline" />{formatTokens(compactResult.freedTokens)} トークンを解放</>
+									compactResult.freedTokens > 0 ? (
+										<><Icon name="check" size="inline" />{formatTokens(compactResult.freedTokens)} トークンを解放</>
+									) : (
+										<><Icon name="check" size="inline" />コンテキストを圧縮しました</>
+									)
 								) : (
 									`自動圧縮まで残り ${formatTokens(breakdown.untilAutoCompact)}`
 								)}

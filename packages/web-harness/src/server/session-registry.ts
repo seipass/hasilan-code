@@ -28,7 +28,12 @@ import {
 import type { CompactionSummaryResponse, ContextBreakdown } from "../shared/context-window.ts";
 import type { PendingInputAction } from "../shared/contracts.ts";
 import {
+	type AcpConfigOption,
+	type AcpModeOption,
+	CODEX_APP_SERVER_PROVIDER,
+	CODEX_BUILTIN_COMMANDS,
 	type ExternalApprovalMode,
+	type ExternalSlashCommand,
 	isCodexAppServerProvider,
 	isExternalProvider,
 	parseAcpProviderId,
@@ -66,6 +71,7 @@ import { createHarnessSettings } from "./config.ts";
 import { type ActiveToolSchemaInfo, computeContextBreakdown } from "./context-breakdown.ts";
 import { AcpAgentAdapter } from "./external-agents/acp-adapter.ts";
 import { CodexAppServerAdapter } from "./external-agents/codex-adapter.ts";
+import { buildExternalContextHandoff } from "./external-agents/message-builder.ts";
 import { type ExternalAgentsService, ExternalAgentsValidationError } from "./external-agents/store.ts";
 import { modelGuidance } from "./model-guidance.ts";
 import { standardRuntimeSections } from "./plugins/runtime-context.ts";
@@ -113,6 +119,8 @@ export interface SessionDescriptor {
 	model?: ModelSelection;
 	thinkingLevel?: ThinkingLevel;
 	approvalMode?: ExternalApprovalMode;
+	externalMode?: string;
+	serviceTier?: string;
 	externalThreadId?: string;
 	tools?: string[];
 	goal?: Goal;
@@ -138,6 +146,9 @@ export interface SessionSnapshot extends SessionDescriptor {
 	messages: ProjectedMessage[];
 	toolCalls: ProjectedTool[];
 	surfaces?: SessionSurface[];
+	availableCommands?: readonly ExternalSlashCommand[];
+	availableModes?: readonly AcpModeOption[];
+	externalConfigOptions?: readonly AcpConfigOption[];
 	activity: {
 		queue?: { steering: readonly string[]; followUp: readonly string[] };
 		retry?: unknown;
@@ -175,6 +186,14 @@ export interface ExecutionAdapter {
 	compact?(customInstructions?: string): Promise<CompactionSummaryResponse>;
 	getThinkingLevel?(): ThinkingLevel;
 	setThinkingLevel?(level: ThinkingLevel): void;
+	getAvailableCommands?(): readonly ExternalSlashCommand[];
+	getExternalMode?(): string | undefined;
+	setExternalMode?(modeId: string): Promise<void>;
+	getAvailableModes?(): readonly AcpModeOption[];
+	getConfigOptions?(): readonly AcpConfigOption[];
+	setConfigOption?(configId: string, value: string | boolean): Promise<readonly AcpConfigOption[]>;
+	getServiceTier?(): string | undefined;
+	setServiceTier?(tier: string | undefined): void;
 	setApprovalMode?(mode: ExternalApprovalMode): void;
 	setModel(selection: ModelSelection): Promise<void>;
 	dispose(): void;
@@ -438,8 +457,17 @@ export function validateState(value: unknown): asserts value is HarnessState {
 			throw new Error("Invalid session thinking level");
 		if (session.externalThreadId !== undefined && typeof session.externalThreadId !== "string")
 			throw new Error("Invalid external thread ID");
-		if (session.approvalMode !== undefined && session.approvalMode !== "ask" && session.approvalMode !== "auto")
+		if (
+			session.approvalMode !== undefined &&
+			session.approvalMode !== "ask" &&
+			session.approvalMode !== "auto-edits" &&
+			session.approvalMode !== "auto"
+		)
 			throw new Error("Invalid session approval mode");
+		if (session.externalMode !== undefined && typeof session.externalMode !== "string")
+			throw new Error("Invalid session external mode");
+		if (session.serviceTier !== undefined && typeof session.serviceTier !== "string")
+			throw new Error("Invalid session service tier");
 		if (session.swarm) {
 			const swarm = session.swarm;
 			const legacy = swarm.status === undefined && swarm.updatedAt === undefined && swarm.reason === undefined;
@@ -710,6 +738,13 @@ export class SessionRegistry {
 		}
 		for (const descriptor of this.state.sessions) {
 			descriptor.cwd = this.getWorkspaceRoot(descriptor.workspaceId);
+			if (this.options.externalAgents && descriptor.model && isExternalProvider(descriptor.model.provider)) {
+				const resolved = this.resolveExternalModelSelection(descriptor.model);
+				if (resolved.id !== descriptor.model.id) {
+					descriptor.model = resolved;
+					savedModes = true;
+				}
+			}
 			const materialized = !!descriptor.path && existsSync(descriptor.path);
 			descriptor.availability = descriptor.materialized && !materialized ? "missing" : "ready";
 			if (descriptor.worktree) {
@@ -721,6 +756,28 @@ export class SessionRegistry {
 			}
 		}
 		if (savedModes) await this.persist();
+	}
+
+	private resolveExternalModelSelection(selection: ModelSelection): ModelSelection {
+		const externalAgents = this.options.externalAgents;
+		if (!externalAgents) return selection;
+		if (isCodexAppServerProvider(selection.provider)) {
+			return { provider: selection.provider, id: externalAgents.resolveCodexModelId(selection.id) };
+		}
+		const acpId = parseAcpProviderId(selection.provider);
+		if (acpId) {
+			return { provider: selection.provider, id: externalAgents.resolveAcpModelId(acpId, selection.id) };
+		}
+		return selection;
+	}
+	private runtimeContextSections(descriptor: SessionDescriptor): readonly string[] {
+		return (
+			this.options.runtimeContext?.(pluginSession(descriptor)) ??
+			standardRuntimeSections(descriptor, this.state, {
+				goal: this.goalEnabled,
+				swarm: this.swarmEnabled,
+			})
+		);
 	}
 	private ensureLive(id: string): LiveSession | undefined {
 		const descriptor = this.descriptor(id);
@@ -954,6 +1011,8 @@ export class SessionRegistry {
 		model?: ModelSelection;
 		thinkingLevel?: ThinkingLevel;
 		approvalMode?: ExternalApprovalMode;
+		externalMode?: string;
+		serviceTier?: string;
 		tools?: string[];
 	}): Promise<SessionDescriptor> {
 		return this.mutate(() => this.createWithinMutation(options));
@@ -975,6 +1034,9 @@ export class SessionRegistry {
 				title: options.title.trim().slice(0, 200) || undefined,
 				model: parent.model ? { ...parent.model } : undefined,
 				thinkingLevel: parent.thinkingLevel,
+				...(parent.approvalMode ? { approvalMode: parent.approvalMode } : {}),
+				...(parent.externalMode ? { externalMode: parent.externalMode } : {}),
+				...(parent.serviceTier ? { serviceTier: parent.serviceTier } : {}),
 			};
 			if (this.options.agentWorktrees) {
 				const worktree = await this.options.agentWorktrees.create(
@@ -1109,11 +1171,16 @@ export class SessionRegistry {
 		model?: ModelSelection;
 		thinkingLevel?: ThinkingLevel;
 		approvalMode?: ExternalApprovalMode;
+		externalMode?: string;
+		serviceTier?: string;
 		tools?: string[];
 	}): Promise<SessionDescriptor> {
 		if (!this.accepting) throw new HarnessError("Host is shutting down", 503);
 		const cwd = this.getWorkspaceRoot(options.workspaceId);
-		const model = options.model;
+		const model =
+			options.model && isExternalProvider(options.model.provider)
+				? this.resolveExternalModelSelection(options.model)
+				: options.model;
 		if (model) {
 			if (isExternalProvider(model.provider)) {
 				if (!this.options.externalAgents) throw new HarnessError("External agents runtime is unavailable", 409);
@@ -1127,6 +1194,17 @@ export class SessionRegistry {
 				throw new HarnessError("Model not found; select a model in the composer");
 			}
 		}
+		const externalInfo =
+			model && isExternalProvider(model.provider)
+				? this.options.externalAgents?.getModelInfo(model.provider, model.id)
+				: undefined;
+		const acpId = model ? parseAcpProviderId(model.provider) : undefined;
+		const defaultExternalMode = acpId ? this.options.externalAgents?.getAcpAgent(acpId)?.defaultModeId : undefined;
+		const resolvedExternalMode = acpId ? options.externalMode?.trim() || defaultExternalMode : undefined;
+		const resolvedServiceTier =
+			model && isCodexAppServerProvider(model.provider)
+				? options.serviceTier?.trim() || externalInfo?.defaultServiceTier
+				: undefined;
 		const descriptor: SessionDescriptor = {
 			...options,
 			sessionId: options.parentSessionId ? nextId("s", this.state.sessions, "sessionId") : randomUUID(),
@@ -1134,6 +1212,8 @@ export class SessionRegistry {
 			materialized: false,
 			availability: "ready",
 			model: model ? { ...model } : undefined,
+			externalMode: resolvedExternalMode,
+			serviceTier: resolvedServiceTier,
 			...(model && isExternalProvider(model.provider)
 				? {
 						approvalMode:
@@ -1143,16 +1223,17 @@ export class SessionRegistry {
 					}
 				: {}),
 		};
-		if (descriptor.thinkingLevel && model) {
-			if (isExternalProvider(model.provider)) {
-				const levels = this.options.externalAgents?.getModelInfo(model.provider, model.id)?.thinkingLevels;
-				if (levels?.length && !levels.includes(descriptor.thinkingLevel)) {
-					descriptor.thinkingLevel = levels[0];
+		if (model && isExternalProvider(model.provider) && externalInfo) {
+			if (descriptor.thinkingLevel) {
+				if (externalInfo.thinkingLevels.length && !externalInfo.thinkingLevels.includes(descriptor.thinkingLevel)) {
+					descriptor.thinkingLevel = externalInfo.defaultThinkingLevel ?? externalInfo.thinkingLevels[0];
 				}
-			} else if (this.options.modelRuntime) {
-				const selected = this.options.modelRuntime.getModel(model.provider, model.id);
-				if (selected) descriptor.thinkingLevel = clampThinkingLevel(selected, descriptor.thinkingLevel);
+			} else if (externalInfo.defaultThinkingLevel) {
+				descriptor.thinkingLevel = externalInfo.defaultThinkingLevel;
 			}
+		} else if (descriptor.thinkingLevel && model && this.options.modelRuntime) {
+			const selected = this.options.modelRuntime.getModel(model.provider, model.id);
+			if (selected) descriptor.thinkingLevel = clampThinkingLevel(selected, descriptor.thinkingLevel);
 		}
 		if (options.parentSessionId && this.options.agentWorktrees) {
 			const parent = this.descriptor(options.parentSessionId);
@@ -1394,23 +1475,37 @@ export class SessionRegistry {
 		const runs = agent ? this.state.runs.filter((run) => run.agentId === agent.agentId) : [];
 		const currentRun = runs.find((run) => !["completed", "failed", "cancelled", "interrupted"].includes(run.status));
 		const live = this.live.get(id);
+		const isExternal = Boolean(descriptor.model && isExternalProvider(descriptor.model.provider));
 		let contextUsage = live?.adapter?.getContextUsage?.();
 		const modelWindow =
 			contextUsage?.contextWindow ??
 			(descriptor.model
-				? isExternalProvider(descriptor.model.provider)
+				? isExternal
 					? this.options.externalAgents?.getModelInfo(descriptor.model.provider, descriptor.model.id)
 							?.contextWindow
 					: this.options.modelRuntime?.getModel(descriptor.model.provider, descriptor.model.id)?.contextWindow
 				: undefined);
-		if (live && !live.adapter && descriptor.materialized && descriptor.model) {
-			const modelKey = `${descriptor.model.provider}/${descriptor.model.id}`;
+		if (live && !contextUsage && descriptor.materialized && descriptor.model) {
+			const modelKey = `${descriptor.model.provider}/${descriptor.model.id}:${descriptor.externalThreadId ?? "pending"}:${live.manager.getEntryCount()}`;
 			if (modelWindow && modelWindow > 0) {
-				const tokens =
-					live.idleContextUsage?.model === modelKey
-						? live.idleContextUsage.value.tokens
-						: estimateProjectedContextTokens(live.manager.buildSessionProjection(), live.manager.getBranch())
-								.tokens;
+				let tokens: number | null;
+				if (live.idleContextUsage?.model === modelKey) {
+					tokens = live.idleContextUsage.value.tokens;
+				} else if (isExternal && !descriptor.externalThreadId) {
+					// Switched into or waiting on a brand-new external thread: estimate the compact handoff
+					// that will seed the first turn instead of raw unswitched transcript tokens.
+					const handoff = buildExternalContextHandoff(live.manager, {
+						role: descriptor.role,
+						systemPrompt: descriptor.systemPrompt,
+						runtimeSections: this.runtimeContextSections(descriptor),
+					});
+					tokens = handoff ? Math.ceil(handoff.length / 4) : 0;
+				} else {
+					tokens = estimateProjectedContextTokens(
+						live.manager.buildSessionProjection(),
+						live.manager.getBranch(),
+					).tokens;
+				}
 				contextUsage = {
 					tokens,
 					contextWindow: modelWindow,
@@ -1421,12 +1516,13 @@ export class SessionRegistry {
 		}
 		let contextBreakdown: ContextBreakdown | undefined;
 		if (live && modelWindow && modelWindow > 0) {
-			const limits = live.adapter?.getCompactionLimits?.() ?? {
-				reserveTokens: DEFAULT_COMPACTION_SETTINGS.reserveTokens,
-				maxContextTokens: 96_000,
-			};
+			const limits =
+				live.adapter?.getCompactionLimits?.() ??
+				(isExternal
+					? { reserveTokens: Math.max(16_384, Math.round(modelWindow * 0.05)) }
+					: { reserveTokens: DEFAULT_COMPACTION_SETTINGS.reserveTokens, maxContextTokens: 96_000 });
 			const activeToolKey = live.adapter ? live.adapter.getActiveToolNames().join(",") : "idle";
-			const breakdownKey = `${descriptor.model?.provider ?? ""}/${descriptor.model?.id ?? ""}:${modelWindow}:${live.manager.getEntryCount()}:${contextUsage?.tokens ?? "null"}:${limits.reserveTokens}:${limits.maxContextTokens ?? ""}:${activeToolKey}`;
+			const breakdownKey = `${descriptor.model?.provider ?? ""}/${descriptor.model?.id ?? ""}:${descriptor.externalThreadId ?? "none"}:${modelWindow}:${live.manager.getEntryCount()}:${contextUsage?.tokens ?? "null"}:${limits.reserveTokens}:${limits.maxContextTokens ?? ""}:${activeToolKey}`;
 			if (live.cachedBreakdown?.key === breakdownKey) {
 				contextBreakdown = live.cachedBreakdown.value;
 			} else {
@@ -1442,11 +1538,45 @@ export class SessionRegistry {
 			}
 		}
 		const surfaces = this.surfaces.list(id);
+		const acpId = descriptor.model ? parseAcpProviderId(descriptor.model.provider) : undefined;
+		const isCodex = Boolean(descriptor.model && isCodexAppServerProvider(descriptor.model.provider));
+		const acpConfig = acpId ? this.options.externalAgents?.getAcpAgent(acpId) : undefined;
+		const availableCommands = acpId
+			? (live?.adapter?.getAvailableCommands?.() ?? acpConfig?.commands)
+			: isCodex
+				? (live?.adapter?.getAvailableCommands?.() ?? [
+						...CODEX_BUILTIN_COMMANDS,
+						...(this.options.externalAgents?.getConfig().codex.skills ?? []),
+					])
+				: undefined;
+		const adapterModes = acpId ? live?.adapter?.getAvailableModes?.() : undefined;
+		const availableModes = acpId
+			? adapterModes && adapterModes.length > 0
+				? adapterModes
+				: acpConfig?.modes
+			: undefined;
+		const externalMode = acpId
+			? (live?.adapter?.getExternalMode?.() ?? descriptor.externalMode ?? acpConfig?.defaultModeId)
+			: undefined;
+		const adapterConfigOptions = acpId ? live?.adapter?.getConfigOptions?.() : undefined;
+		const externalConfigOptions = acpId
+			? adapterConfigOptions && adapterConfigOptions.length > 0
+				? adapterConfigOptions
+				: acpConfig?.configOptions
+			: undefined;
+		const serviceTier = isCodex ? (live?.adapter?.getServiceTier?.() ?? descriptor.serviceTier) : undefined;
 		return {
 			...projection,
 			...descriptor,
+			...(externalMode ? { externalMode } : {}),
+			...(serviceTier ? { serviceTier } : {}),
 			...(descriptor.worktree?.branch ? { splitBranch: descriptor.worktree.branch } : {}),
 			...(surfaces.length > 0 ? { surfaces } : {}),
+			...(availableCommands ? { availableCommands: [...availableCommands] } : {}),
+			...(availableModes && availableModes.length > 0 ? { availableModes: [...availableModes] } : {}),
+			...(externalConfigOptions && externalConfigOptions.length > 0
+				? { externalConfigOptions: structuredClone([...externalConfigOptions]) }
+				: {}),
 			contextUsage,
 			contextBreakdown,
 			usage: this.live.get(id)?.usage.snapshot(),
@@ -1693,37 +1823,129 @@ export class SessionRegistry {
 						descriptor.approvalMode ?? externalAgents.getDefaultApprovalMode(descriptor.model.provider);
 					descriptor.approvalMode = approvalMode;
 					if (isCodexAppServerProvider(descriptor.model.provider)) {
+						const resolvedId = externalAgents.resolveCodexModelId(descriptor.model.id);
+						if (resolvedId !== descriptor.model.id) {
+							descriptor.model = { ...descriptor.model, id: resolvedId };
+							void this.persist().catch(() => undefined);
+						}
+						const modelInfo = externalAgents.getModelInfo(descriptor.model.provider, descriptor.model.id);
 						adapter = new CodexAppServerAdapter({
 							sessionId: descriptor.sessionId,
 							cwd: descriptor.cwd,
 							config: externalAgents.getConfig().codex,
 							modelId: descriptor.model.id,
+							contextWindow: modelInfo?.contextWindow,
+							getModelWindow: (modelId) =>
+								externalAgents.getModelInfo(CODEX_APP_SERVER_PROVIDER, modelId)?.contextWindow,
 							thinkingLevel: descriptor.thinkingLevel,
+							serviceTier: descriptor.serviceTier,
 							approvalMode,
 							externalThreadId: descriptor.externalThreadId,
+							role: descriptor.role,
+							systemPrompt: descriptor.systemPrompt,
 							manager: live.manager,
 							surfaces: this.surfaces,
 							readAttachments: bindAttachments,
+							getRuntimeSections: () => this.runtimeContextSections(descriptor),
 							onThreadId,
+							onModelResolved: (resolvedModelId) => {
+								if (
+									descriptor.model &&
+									isCodexAppServerProvider(descriptor.model.provider) &&
+									descriptor.model.id !== resolvedModelId
+								) {
+									descriptor.model = { ...descriptor.model, id: resolvedModelId };
+									void this.persist().catch(() => undefined);
+									this.changed(id);
+								}
+							},
 							onModelsDiscovered: (models) => {
 								void externalAgents.recordCodexModels(models).catch(() => undefined);
+							},
+							onSkillsDiscovered: (skills) => {
+								void externalAgents.recordCodexModels([], { skills: [...skills] }).catch(() => undefined);
+								this.changed(id);
+							},
+							onAccountEmailDiscovered: (accountEmail) => {
+								void externalAgents.recordCodexModels([], { accountEmail }).catch(() => undefined);
+							},
+							onModelRerouted: (reroutedModelId) => {
+								if (
+									descriptor.model &&
+									isCodexAppServerProvider(descriptor.model.provider) &&
+									descriptor.model.id !== reroutedModelId
+								) {
+									descriptor.model = { ...descriptor.model, id: reroutedModelId };
+									void this.persist().catch(() => undefined);
+									this.changed(id);
+								}
 							},
 						});
 					} else {
 						const acpId = parseAcpProviderId(descriptor.model.provider);
+						const resolved = this.resolveExternalModelSelection(descriptor.model);
+						if (resolved.id !== descriptor.model.id) {
+							descriptor.model = resolved;
+							void this.persist().catch(() => undefined);
+						}
 						const agent = acpId ? externalAgents.getAcpAgent(acpId) : undefined;
 						if (!agent) throw new HarnessError("ACP エージェントが見つかりません。", 409);
+						const modelInfo = externalAgents.getModelInfo(descriptor.model.provider, descriptor.model.id);
 						adapter = new AcpAgentAdapter({
 							sessionId: descriptor.sessionId,
 							cwd: descriptor.cwd,
 							agent,
 							modelId: descriptor.model.id,
+							contextWindow: modelInfo?.contextWindow,
+							thinkingLevel: descriptor.thinkingLevel,
+							externalMode: descriptor.externalMode,
 							approvalMode,
 							externalThreadId: descriptor.externalThreadId,
+							role: descriptor.role,
+							systemPrompt: descriptor.systemPrompt,
 							manager: live.manager,
 							surfaces: this.surfaces,
 							readAttachments: bindAttachments,
+							getRuntimeSections: () => this.runtimeContextSections(descriptor),
 							onThreadId,
+							onModelResolved: (resolvedModelId) => {
+								if (
+									descriptor.model &&
+									parseAcpProviderId(descriptor.model.provider) === agent.id &&
+									descriptor.model.id !== resolvedModelId
+								) {
+									descriptor.model = { ...descriptor.model, id: resolvedModelId };
+									void this.persist().catch(() => undefined);
+									this.changed(id);
+								}
+							},
+							onModeChanged: (modeId) => {
+								if (descriptor.externalMode !== modeId) {
+									descriptor.externalMode = modeId;
+									void this.persist().catch(() => undefined);
+								}
+								this.changed(id);
+							},
+							onConfigOptionsUpdated: () => {
+								this.changed(id);
+							},
+							onTitleUpdated: (title) => {
+								const trimmed = title.trim().slice(0, 200);
+								if (!descriptor.title && trimmed) {
+									descriptor.title = trimmed;
+									void this.persist().catch(() => undefined);
+									this.changed(id);
+								}
+							},
+							onDiscovery: (discovery) => {
+								void externalAgents
+									.recordAcpDiscovery(agent.id, { ...discovery, markProbed: true })
+									.catch(() => undefined);
+								this.changed(id);
+							},
+							onCommandsUpdated: () => {
+								this.changed(id);
+							},
 						});
 					}
 				} else {
@@ -1818,12 +2040,7 @@ export class SessionRegistry {
 						await this.mutate(() => undefined);
 						if (signal?.aborted) return prepared;
 						const context = prepared?.context ?? request.context;
-						const sections =
-							this.options.runtimeContext?.(pluginSession(descriptor)) ??
-							standardRuntimeSections(descriptor, this.state, {
-								goal: this.goalEnabled,
-								swarm: this.swarmEnabled,
-							});
+						const sections = this.runtimeContextSections(descriptor);
 						const messages = appendRuntimeContext(live.manager, context.messages, sections);
 						return messages === context.messages ? prepared : { ...prepared, context: { ...context, messages } };
 					};
@@ -2010,9 +2227,8 @@ export class SessionRegistry {
 				live.adapter = adapter;
 				live.unsubscribe = adapter.subscribe((event) => this.project(id, event));
 				return adapter;
-			})().catch((error: unknown) => {
+			})().finally(() => {
 				live.loading = undefined;
-				throw error;
 			});
 		return live.loading;
 	}
@@ -2211,13 +2427,16 @@ export class SessionRegistry {
 		const live = this.live.get(id);
 		const adapter = live?.adapter;
 		const nextExternal = isExternalProvider(selection.provider);
+		const resolvedSelection: ModelSelection = nextExternal
+			? this.resolveExternalModelSelection(selection)
+			: selection;
 		const selected = !nextExternal
-			? this.options.modelRuntime?.getModel(selection.provider, selection.id)
+			? this.options.modelRuntime?.getModel(resolvedSelection.provider, resolvedSelection.id)
 			: undefined;
 		if (nextExternal) {
 			if (!this.options.externalAgents) throw new HarnessError("External agents runtime is unavailable", 409);
 			try {
-				this.options.externalAgents.assertReady(selection.provider, selection.id);
+				this.options.externalAgents.assertReady(resolvedSelection.provider, resolvedSelection.id);
 			} catch (error) {
 				if (error instanceof ExternalAgentsValidationError) throw new HarnessError(error.message, 409);
 				throw error;
@@ -2226,8 +2445,8 @@ export class SessionRegistry {
 			throw new HarnessError("Model not found");
 		}
 
-		const providerChanged = descriptor.model?.provider !== selection.provider;
-		const changed = providerChanged || descriptor.model?.id !== selection.id;
+		const providerChanged = descriptor.model?.provider !== resolvedSelection.provider;
+		const changed = providerChanged || descriptor.model?.id !== resolvedSelection.id;
 		const crossesRuntimeBoundary =
 			providerChanged && (isExternalProvider(descriptor.model?.provider) || nextExternal);
 
@@ -2238,37 +2457,76 @@ export class SessionRegistry {
 				adapter.dispose();
 				live.adapter = undefined;
 			}
+			live.loading = undefined;
 			descriptor.externalThreadId = undefined;
 		} else if (adapter && changed) {
-			await adapter.setModel(selection);
+			await adapter.setModel(resolvedSelection);
+		}
+		if (changed && live) {
+			live.idleContextUsage = undefined;
+			live.cachedBreakdown = undefined;
 		}
 
-		descriptor.model = { ...selection };
+		descriptor.model = { ...resolvedSelection };
 		if (nextExternal && (!descriptor.approvalMode || providerChanged)) {
-			descriptor.approvalMode = this.options.externalAgents?.getDefaultApprovalMode(selection.provider) ?? "ask";
+			descriptor.approvalMode =
+				this.options.externalAgents?.getDefaultApprovalMode(resolvedSelection.provider) ?? "ask";
 		} else if (!nextExternal) {
 			descriptor.approvalMode = undefined;
 		}
+		const nextAcpId = parseAcpProviderId(resolvedSelection.provider);
+		const nextCodex = isCodexAppServerProvider(resolvedSelection.provider);
+		if (!nextExternal) {
+			descriptor.externalMode = undefined;
+			descriptor.serviceTier = undefined;
+		} else if (nextAcpId) {
+			descriptor.serviceTier = undefined;
+			if (providerChanged || !descriptor.externalMode) {
+				descriptor.externalMode = this.options.externalAgents?.getAcpAgent(nextAcpId)?.defaultModeId;
+			}
+		} else if (nextCodex) {
+			descriptor.externalMode = undefined;
+		}
 
 		const activeAdapter = live?.adapter;
+		const extInfo = nextExternal
+			? this.options.externalAgents?.getModelInfo(resolvedSelection.provider, resolvedSelection.id)
+			: undefined;
+		if (nextCodex) {
+			const tiers = extInfo?.serviceTiers;
+			if (
+				providerChanged ||
+				(descriptor.serviceTier && tiers?.length && !tiers.some((t) => t.id === descriptor.serviceTier))
+			) {
+				descriptor.serviceTier = extInfo?.defaultServiceTier;
+				activeAdapter?.setServiceTier?.(descriptor.serviceTier);
+			} else if (!descriptor.serviceTier && extInfo?.defaultServiceTier) {
+				descriptor.serviceTier = extInfo.defaultServiceTier;
+				activeAdapter?.setServiceTier?.(descriptor.serviceTier);
+			}
+		}
 		if (thinkingLevel) {
-			const extLevels = nextExternal
-				? this.options.externalAgents?.getModelInfo(selection.provider, selection.id)?.thinkingLevels
-				: undefined;
+			const extLevels = extInfo?.thinkingLevels;
 			const level = selected
 				? clampThinkingLevel(selected, thinkingLevel)
 				: extLevels?.length && !extLevels.includes(thinkingLevel)
-					? extLevels[0]
+					? (extInfo?.defaultThinkingLevel ?? extLevels[0])
 					: thinkingLevel;
 			activeAdapter?.setThinkingLevel?.(level);
 			descriptor.thinkingLevel = activeAdapter?.getThinkingLevel?.() ?? level;
 		} else if (selected && descriptor.thinkingLevel) {
 			descriptor.thinkingLevel =
 				activeAdapter?.getThinkingLevel?.() ?? clampThinkingLevel(selected, descriptor.thinkingLevel);
-		} else if (nextExternal) {
-			const extLevels = this.options.externalAgents?.getModelInfo(selection.provider, selection.id)?.thinkingLevels;
-			if (descriptor.thinkingLevel && extLevels?.length && !extLevels.includes(descriptor.thinkingLevel)) {
-				descriptor.thinkingLevel = extLevels[0];
+		} else if (nextExternal && extInfo) {
+			const extLevels = extInfo.thinkingLevels;
+			if (!descriptor.thinkingLevel && extInfo.defaultThinkingLevel) {
+				descriptor.thinkingLevel = extInfo.defaultThinkingLevel;
+				activeAdapter?.setThinkingLevel?.(descriptor.thinkingLevel);
+			} else if (descriptor.thinkingLevel && extLevels.length && !extLevels.includes(descriptor.thinkingLevel)) {
+				descriptor.thinkingLevel = extInfo.defaultThinkingLevel ?? extLevels[0];
+				activeAdapter?.setThinkingLevel?.(descriptor.thinkingLevel);
+			} else if (crossesRuntimeBoundary && extInfo.defaultThinkingLevel) {
+				descriptor.thinkingLevel = extInfo.defaultThinkingLevel;
 				activeAdapter?.setThinkingLevel?.(descriptor.thinkingLevel);
 			}
 		}
@@ -2302,6 +2560,53 @@ export class SessionRegistry {
 			const descriptor = this.descriptor(id);
 			descriptor.approvalMode = mode;
 			this.live.get(id)?.adapter?.setApprovalMode?.(mode);
+			await this.persist();
+			this.changed(id);
+		});
+	}
+	async setExternalMode(id: string, modeId: string): Promise<void> {
+		await this.mutate(async () => {
+			if (this.get(id).currentRun) throw new HarnessError("実行中はモードを変更できません。", 409);
+			const descriptor = this.descriptor(id);
+			if (!descriptor.model || !parseAcpProviderId(descriptor.model.provider)) {
+				throw new HarnessError("このセッションは ACP モード切替に対応していません。", 400);
+			}
+			const trimmed = modeId.trim();
+			if (!trimmed) throw new HarnessError("モード ID を指定してください。", 400);
+			const liveAdapter = this.live.get(id)?.adapter;
+			if (liveAdapter?.setExternalMode) {
+				await liveAdapter.setExternalMode(trimmed);
+			}
+			descriptor.externalMode = liveAdapter?.getExternalMode?.() ?? trimmed;
+			await this.persist();
+			this.changed(id);
+		});
+	}
+	async setConfigOption(id: string, configId: string, value: string | boolean): Promise<void> {
+		await this.mutate(async () => {
+			if (this.get(id).currentRun) throw new HarnessError("実行中は設定オプションを変更できません。", 409);
+			const descriptor = this.descriptor(id);
+			if (!descriptor.model || !parseAcpProviderId(descriptor.model.provider)) {
+				throw new HarnessError("このセッションは ACP 設定オプションに対応していません。", 400);
+			}
+			const adapter = await this.adapter(id);
+			if (!adapter.setConfigOption) {
+				throw new HarnessError("このセッションは ACP 設定オプションに対応していません。", 400);
+			}
+			await adapter.setConfigOption(configId.trim(), value);
+			this.changed(id);
+		});
+	}
+	async setServiceTier(id: string, serviceTier: string | null): Promise<void> {
+		await this.mutate(async () => {
+			if (this.get(id).currentRun) throw new HarnessError("実行中はサービスティアを変更できません。", 409);
+			const descriptor = this.descriptor(id);
+			if (!descriptor.model || !isCodexAppServerProvider(descriptor.model.provider)) {
+				throw new HarnessError("このセッションは Codex サービスティアに対応していません。", 400);
+			}
+			const next = serviceTier?.trim() || undefined;
+			descriptor.serviceTier = next;
+			this.live.get(id)?.adapter?.setServiceTier?.(next);
 			await this.persist();
 			this.changed(id);
 		});

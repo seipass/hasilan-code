@@ -1,24 +1,45 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { basename, dirname, extname, isAbsolute, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { ThinkingLevel } from "@hasilan-code/pi-agent-core";
 import type { ImageContent } from "@hasilan-code/pi-ai";
-import type { AgentSessionEvent, SessionManager } from "@hasilan-code/pi-coding-agent";
+import {
+	type AgentSessionEvent,
+	estimateProjectedContextTokens,
+	type SessionManager,
+} from "@hasilan-code/pi-coding-agent";
 import { isVisionImage, type PromptAttachment, parseAttachmentPrompt } from "../../shared/attachments.ts";
+import { CONTEXT_INJECTION_CUSTOM_TYPE, type ContextInjection } from "../../shared/context-injection.ts";
+import type { CompactionSummaryResponse } from "../../shared/context-window.ts";
 import type { PendingInputAction } from "../../shared/contracts.ts";
-import { type AcpAgentConfig, acpProviderId, type ExternalApprovalMode } from "../../shared/external-agents.ts";
+import {
+	type AcpAgentConfig,
+	type AcpConfigOption,
+	type AcpModeOption,
+	acpProviderId,
+	type ExternalApprovalMode,
+	type ExternalModelConfig,
+	type ExternalSlashCommand,
+} from "../../shared/external-agents.ts";
 import type { ExternalApprovalChoice } from "../../shared/surfaces.ts";
 import type { ContextUsageSnapshot, ExecutionAdapter, ModelSelection } from "../session-registry.ts";
 import type { SurfaceManager } from "../surface-manager.ts";
 import { JsonRpcResponseError, JsonRpcStdioTransport } from "./jsonrpc-stdio.ts";
-import { asRecord, ExternalTurnSession } from "./message-builder.ts";
+import {
+	asRecord,
+	buildExternalContextHandoff,
+	ExternalTurnSession,
+	parseAcpAvailableCommands,
+	parseAcpSessionDiscovery,
+} from "./message-builder.ts";
 
 interface QueuedFollowUp {
 	inputId: string;
 	text: string;
+	suppressUserEntry?: boolean;
 }
 
 interface AcpPermissionOption {
@@ -37,18 +58,79 @@ interface ManagedTerminal {
 }
 
 const DEFAULT_TERMINAL_OUTPUT_BYTES = 256 * 1024;
+const MAX_EMBEDDED_MENTION_BYTES = 128 * 1024;
+const MAX_MENTION_RESOURCES = 10;
+
+const MENTION_MIME_BY_EXT: Record<string, string> = {
+	".ts": "text/typescript",
+	".tsx": "text/typescript",
+	".mts": "text/typescript",
+	".js": "text/javascript",
+	".jsx": "text/javascript",
+	".mjs": "text/javascript",
+	".cjs": "text/javascript",
+	".json": "application/json",
+	".md": "text/markdown",
+	".css": "text/css",
+	".html": "text/html",
+	".xml": "application/xml",
+	".yaml": "text/yaml",
+	".yml": "text/yaml",
+	".toml": "text/plain",
+	".py": "text/x-python",
+	".rs": "text/x-rust",
+	".go": "text/x-go",
+	".sh": "text/x-shellscript",
+	".sql": "text/x-sql",
+};
+
+function extractMentionCandidates(text: string): string[] {
+	const candidates: string[] = [];
+	const seen = new Set<string>();
+	const pattern = /(?:^|\s)@([^\s@]+)/g;
+	for (;;) {
+		const match = pattern.exec(text);
+		if (!match) break;
+		const raw = match[1]?.trim();
+		if (!raw || seen.has(raw)) continue;
+		seen.add(raw);
+		candidates.push(raw);
+	}
+	return candidates;
+}
 
 export interface AcpAdapterOptions {
 	sessionId: string;
 	cwd: string;
 	agent: AcpAgentConfig;
 	modelId: string;
+	contextWindow?: number;
+	thinkingLevel?: ThinkingLevel;
+	externalMode?: string;
 	approvalMode: ExternalApprovalMode;
 	externalThreadId?: string;
+	role?: string;
+	systemPrompt?: string;
 	manager: SessionManager;
 	surfaces: SurfaceManager;
 	readAttachments?: (attachments: PromptAttachment[]) => Promise<ImageContent[]>;
+	getRuntimeSections?: () => readonly string[];
 	onThreadId?: (sessionId: string) => void;
+	onModelResolved?: (modelId: string) => void;
+	onModeChanged?: (modeId: string) => void;
+	onConfigOptionsUpdated?: (options: readonly AcpConfigOption[]) => void;
+	onTitleUpdated?: (title: string) => void;
+	onDiscovery?: (discovery: {
+		models: ExternalModelConfig[];
+		modelConfigId?: string;
+		thoughtConfigId?: string;
+		modeConfigId?: string;
+		modes?: AcpModeOption[];
+		defaultModeId?: string;
+		configOptions?: AcpConfigOption[];
+		commands?: ExternalSlashCommand[];
+	}) => void;
+	onCommandsUpdated?: (commands: readonly ExternalSlashCommand[]) => void;
 }
 
 function isInsideRoot(rootRealPath: string, candidateRealPath: string): boolean {
@@ -168,24 +250,44 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 	private readonly options: AcpAdapterOptions;
 	private readonly listeners = new Set<(event: AgentSessionEvent) => void>();
 	private readonly followUpQueue: QueuedFollowUp[] = [];
+	private readonly pendingContextInjections: string[] = [];
 	private readonly rememberedChoices = new Map<string, string>();
 	private readonly terminals = new Map<string, ManagedTerminal>();
 	private readonly toolNamesById = new Map<string, string>();
+	private readonly pendingConfigOverrides = new Map<string, string | boolean>();
 	private transport?: JsonRpcStdioTransport;
 	private initPromise?: Promise<void>;
 	private cwdRealPath?: string;
 	private acpSessionId?: string;
 	private modelId: string;
+	private currentServerModelId?: string;
+	private modelConfigId?: string;
+	private thoughtConfigId?: string;
+	private thoughtValueMap: Partial<Record<ThinkingLevel, string>> = {};
+	private thinkingLevel: ThinkingLevel;
+	private currentServerThoughtLevel?: ThinkingLevel;
+	private modeConfigId?: string;
+	private availableModes: AcpModeOption[];
+	private externalMode?: string;
+	private currentServerModeId?: string;
+	private extraConfigOptions: AcpConfigOption[];
+	private availableCommands: ExternalSlashCommand[];
+	private readonly modelContextWindow: number;
 	private approvalMode: ExternalApprovalMode;
 	private canLoadSession = false;
+	private canResumeSession = false;
 	private supportsImages = false;
+	private supportsEmbeddedContext = false;
 	private suppressReplayUpdates = false;
+	private pendingHandoff?: string;
 	private activeTurn?: ExternalTurnSession;
 	private activeTurnAbort?: AbortController;
 	private runningTurn = false;
+	private compacting = false;
 	private idlePromise: Promise<void> = Promise.resolve();
 	private resolveIdle?: () => void;
 	private abortRequested = false;
+	private lastTurnError?: string;
 	private contextUsage?: ContextUsageSnapshot;
 	private disposed = false;
 
@@ -193,6 +295,15 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 		this.options = options;
 		this.acpSessionId = options.externalThreadId;
 		this.modelId = options.modelId;
+		this.modelConfigId = options.agent.modelConfigId;
+		this.thoughtConfigId = options.agent.thoughtConfigId;
+		this.thinkingLevel = options.thinkingLevel ?? "off";
+		this.modeConfigId = options.agent.modeConfigId;
+		this.availableModes = options.agent.modes ? structuredClone(options.agent.modes) : [];
+		this.externalMode = options.externalMode ?? options.agent.defaultModeId;
+		this.extraConfigOptions = options.agent.configOptions ? structuredClone(options.agent.configOptions) : [];
+		this.availableCommands = options.agent.commands ? [...options.agent.commands] : [];
+		this.modelContextWindow = options.contextWindow ?? 200_000;
 		this.approvalMode = options.approvalMode;
 	}
 
@@ -259,62 +370,322 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 			}
 		});
 
-		const init = asRecord(
-			await transport.request("initialize", {
-				protocolVersion: 1,
-				clientCapabilities: {
-					fs: { readTextFile: true, writeTextFile: true },
-					terminal: true,
-				},
-				clientInfo: { name: "hasilan-code", title: "Hasilan Code", version: "0.1.0" },
-			}),
-		);
-		const caps = asRecord(init?.agentCapabilities);
-		this.canLoadSession = caps?.loadSession === true;
-		const promptCaps = asRecord(caps?.promptCapabilities);
-		this.supportsImages = promptCaps?.image === true;
+		try {
+			const init = asRecord(
+				await transport.request("initialize", {
+					protocolVersion: 1,
+					clientCapabilities: {
+						fs: { readTextFile: true, writeTextFile: true },
+						terminal: true,
+					},
+					clientInfo: { name: "hasilan-code", title: "Hasilan Code", version: "0.1.0" },
+				}),
+			);
+			const caps = asRecord(init?.agentCapabilities);
+			this.canLoadSession = caps?.loadSession === true;
+			const sessionCaps = asRecord(caps?.sessionCapabilities);
+			this.canResumeSession = Boolean(sessionCaps?.resume);
+			const promptCaps = asRecord(caps?.promptCapabilities);
+			this.supportsImages = promptCaps?.image === true;
+			this.supportsEmbeddedContext = promptCaps?.embeddedContext === true;
 
-		if (this.acpSessionId && this.canLoadSession) {
-			this.suppressReplayUpdates = true;
-			try {
-				await transport.request("session/load", {
-					sessionId: this.acpSessionId,
+			const storedSessionId = this.acpSessionId;
+			if (storedSessionId && this.canLoadSession) {
+				this.suppressReplayUpdates = true;
+				try {
+					const loaded = asRecord(
+						await transport.request("session/load", {
+							sessionId: storedSessionId,
+							cwd: this.cwdRealPath,
+							mcpServers: [],
+						}),
+					);
+					this.pendingHandoff = undefined;
+					if (loaded) this.applyDiscoveryPayload(loaded);
+					await this.applyPendingSelections(transport, storedSessionId);
+					this.options.onThreadId?.(storedSessionId);
+					return;
+				} catch {
+					// Fall through to session/resume or fresh session below.
+				} finally {
+					this.suppressReplayUpdates = false;
+				}
+			}
+
+			if (storedSessionId && this.canResumeSession) {
+				this.suppressReplayUpdates = true;
+				try {
+					const resumed = asRecord(
+						await transport.request("session/resume", {
+							sessionId: storedSessionId,
+							cwd: this.cwdRealPath,
+							mcpServers: [],
+						}),
+					);
+					this.pendingHandoff = undefined;
+					if (resumed) this.applyDiscoveryPayload(resumed);
+					await this.applyPendingSelections(transport, storedSessionId);
+					this.options.onThreadId?.(storedSessionId);
+					return;
+				} catch {
+					// Fall through to fresh session with handoff below.
+				} finally {
+					this.suppressReplayUpdates = false;
+				}
+			}
+
+			this.acpSessionId = undefined;
+			this.pendingHandoff = buildExternalContextHandoff(this.options.manager, {
+				role: this.options.role,
+				systemPrompt: this.options.systemPrompt,
+				runtimeSections: this.options.getRuntimeSections?.(),
+			});
+
+			const created = asRecord(
+				await transport.request("session/new", {
 					cwd: this.cwdRealPath,
 					mcpServers: [],
-				});
-				this.options.onThreadId?.(this.acpSessionId);
-				return;
-			} catch {
-				// Fall back to starting a fresh session if load fails.
-				this.acpSessionId = undefined;
-			} finally {
-				this.suppressReplayUpdates = false;
+				}),
+			);
+			const newSessionId = typeof created?.sessionId === "string" ? created.sessionId : "";
+			if (!newSessionId) throw new Error("ACP agent did not return a sessionId");
+			this.acpSessionId = newSessionId;
+			if (created) this.applyDiscoveryPayload(created);
+			this.options.onThreadId?.(newSessionId);
+			await this.applyPendingSelections(transport, newSessionId);
+		} catch (error) {
+			if (this.transport === transport) {
+				this.transport = undefined;
 			}
-		}
-
-		const created = asRecord(
-			await transport.request("session/new", {
-				cwd: this.cwdRealPath,
-				mcpServers: [],
-			}),
-		);
-		const newSessionId = typeof created?.sessionId === "string" ? created.sessionId : "";
-		if (!newSessionId) throw new Error("ACP agent did not return a sessionId");
-		this.acpSessionId = newSessionId;
-		this.options.onThreadId?.(newSessionId);
-
-		if (this.modelId && this.modelId !== "default") {
-			await transport
-				.request("session/set_model", { sessionId: newSessionId, modelId: this.modelId })
-				.catch(() => undefined);
+			transport.dispose();
+			throw error;
 		}
 	}
 
-	private async buildPromptBlocks(rawText: string): Promise<{ blocks: unknown[]; images: ImageContent[] }> {
+	private async applyPendingSelections(transport: JsonRpcStdioTransport, sessionId: string): Promise<void> {
+		if (this.modelId && this.modelId !== "default" && this.modelId !== this.currentServerModelId) {
+			await this.applyModelSelection(transport, sessionId, this.modelId);
+		}
+		if (this.externalMode && this.externalMode !== this.currentServerModeId) {
+			await this.applyModeSelection(transport, sessionId, this.externalMode, false);
+		}
+		if (
+			this.thoughtConfigId &&
+			this.thinkingLevel !== this.currentServerThoughtLevel &&
+			(this.thinkingLevel !== "off" || this.currentServerThoughtLevel !== undefined)
+		) {
+			await this.applyThinkingSelection(transport, sessionId, this.thinkingLevel);
+		}
+		if (this.pendingConfigOverrides.size > 0) {
+			const overrides = [...this.pendingConfigOverrides.entries()];
+			this.pendingConfigOverrides.clear();
+			for (const [configId, value] of overrides) {
+				const existing = this.extraConfigOptions.find((opt) => opt.id === configId);
+				if (existing && existing.currentValue === value) continue;
+				await this.applyConfigOptionSelection(transport, sessionId, configId, value, false);
+			}
+		}
+	}
+
+	private applyDiscoveryPayload(payload: unknown, options?: { isConfigUpdate?: boolean }): void {
+		const rec = asRecord(payload);
+		const discovery = parseAcpSessionDiscovery(payload, {
+			supportsImages: this.supportsImages,
+			contextWindow: this.contextUsage?.contextWindow,
+		});
+		if (discovery.modelConfigId) this.modelConfigId = discovery.modelConfigId;
+		if (discovery.modeConfigId) this.modeConfigId = discovery.modeConfigId;
+		if (options?.isConfigUpdate) {
+			this.thoughtConfigId = discovery.thoughtConfigId;
+			this.thoughtValueMap = discovery.thoughtValueMap ?? {};
+		} else {
+			if (discovery.thoughtConfigId) this.thoughtConfigId = discovery.thoughtConfigId;
+			if (discovery.thoughtValueMap) this.thoughtValueMap = discovery.thoughtValueMap;
+		}
+		if (discovery.currentModelId) this.currentServerModelId = discovery.currentModelId;
+		if (discovery.currentThinkingLevel) this.currentServerThoughtLevel = discovery.currentThinkingLevel;
+		if (discovery.modes && discovery.modes.length > 0) {
+			this.availableModes = discovery.modes;
+		}
+		if (discovery.currentModeId) {
+			this.currentServerModeId = discovery.currentModeId;
+			if (!this.externalMode || options?.isConfigUpdate) {
+				const changed = this.externalMode !== discovery.currentModeId;
+				this.externalMode = discovery.currentModeId;
+				if (changed) this.options.onModeChanged?.(discovery.currentModeId);
+			}
+		}
+		const hasRawConfigOptions = Array.isArray(rec?.configOptions);
+		if (discovery.configOptions || (options?.isConfigUpdate && hasRawConfigOptions)) {
+			this.extraConfigOptions = discovery.configOptions ? [...discovery.configOptions] : [];
+			this.options.onConfigOptionsUpdated?.(this.extraConfigOptions);
+		}
+		if ((this.modelId === "default" || !this.modelId) && (discovery.currentModelId || discovery.models[0]?.id)) {
+			const resolved = discovery.currentModelId ?? discovery.models[0]!.id;
+			this.modelId = resolved;
+			this.options.onModelResolved?.(resolved);
+		}
+		if (
+			!options?.isConfigUpdate &&
+			(discovery.models.length > 0 ||
+				discovery.modelConfigId ||
+				discovery.thoughtConfigId ||
+				discovery.modeConfigId ||
+				(discovery.modes && discovery.modes.length > 0) ||
+				(discovery.configOptions && discovery.configOptions.length > 0))
+		) {
+			this.options.onDiscovery?.({
+				models: discovery.models,
+				modelConfigId: this.modelConfigId,
+				thoughtConfigId: this.thoughtConfigId,
+				modeConfigId: this.modeConfigId,
+				...(this.availableModes.length > 0 ? { modes: this.availableModes } : {}),
+				...(discovery.currentModeId ? { defaultModeId: discovery.currentModeId } : {}),
+				...(this.extraConfigOptions.length > 0 ? { configOptions: this.extraConfigOptions } : {}),
+			});
+		}
+	}
+
+	private async applyModelSelection(
+		transport: JsonRpcStdioTransport,
+		sessionId: string,
+		modelId: string,
+	): Promise<void> {
+		if (!modelId || modelId === "default") return;
+		if (this.modelConfigId) {
+			try {
+				const res = asRecord(
+					await transport.request("session/set_config_option", {
+						sessionId,
+						configId: this.modelConfigId,
+						value: modelId,
+					}),
+				);
+				this.currentServerModelId = modelId;
+				if (res) this.applyDiscoveryPayload(res, { isConfigUpdate: true });
+				return;
+			} catch {
+				// Fall through to legacy session/set_model for servers with read-only configOptions.
+			}
+		}
+		await transport
+			.request("session/set_model", { sessionId, modelId })
+			.then(() => {
+				this.currentServerModelId = modelId;
+			})
+			.catch(() => undefined);
+	}
+
+	private async applyModeSelection(
+		transport: JsonRpcStdioTransport,
+		sessionId: string,
+		modeId: string,
+		strict: boolean,
+	): Promise<void> {
+		if (!modeId) return;
+		if (this.modeConfigId) {
+			try {
+				const res = asRecord(
+					await transport.request("session/set_config_option", {
+						sessionId,
+						configId: this.modeConfigId,
+						value: modeId,
+					}),
+				);
+				this.currentServerModeId = modeId;
+				if (res) this.applyDiscoveryPayload(res, { isConfigUpdate: true });
+				return;
+			} catch {
+				// Fall through to legacy session/set_mode.
+			}
+		}
+		try {
+			await transport.request("session/set_mode", { sessionId, modeId });
+			this.currentServerModeId = modeId;
+		} catch (error) {
+			if (strict) throw error;
+		}
+	}
+
+	private async applyConfigOptionSelection(
+		transport: JsonRpcStdioTransport,
+		sessionId: string,
+		configId: string,
+		value: string | boolean,
+		strict: boolean,
+	): Promise<void> {
+		let res: Record<string, unknown> | undefined;
+		try {
+			res = asRecord(
+				await transport.request("session/set_config_option", {
+					sessionId,
+					configId,
+					value,
+				}),
+			);
+		} catch (error) {
+			if (typeof value === "boolean") {
+				try {
+					res = asRecord(
+						await transport.request("session/set_config_option", {
+							sessionId,
+							configId,
+							type: "boolean",
+							value,
+						}),
+					);
+				} catch (retryError) {
+					if (strict) throw retryError;
+					return;
+				}
+			} else {
+				if (strict) throw error;
+				return;
+			}
+		}
+		if (res && Array.isArray(res.configOptions)) {
+			this.applyDiscoveryPayload(res, { isConfigUpdate: true });
+			return;
+		}
+		this.extraConfigOptions = this.extraConfigOptions.map((opt) =>
+			opt.id === configId ? { ...opt, currentValue: value } : opt,
+		);
+		this.options.onConfigOptionsUpdated?.(this.extraConfigOptions);
+	}
+
+	private async applyThinkingSelection(
+		transport: JsonRpcStdioTransport,
+		sessionId: string,
+		level: ThinkingLevel,
+	): Promise<void> {
+		if (!this.thoughtConfigId) return;
+		const wireValue = this.thoughtValueMap[level] ?? level;
+		await transport
+			.request("session/set_config_option", {
+				sessionId,
+				configId: this.thoughtConfigId,
+				value: wireValue,
+			})
+			.then((res) => {
+				this.currentServerThoughtLevel = level;
+				const rec = asRecord(res);
+				if (rec) this.applyDiscoveryPayload(rec, { isConfigUpdate: true });
+			})
+			.catch(() => undefined);
+	}
+
+	private async buildPromptBlocks(
+		rawText: string,
+		handoffPrefix?: string,
+	): Promise<{ blocks: unknown[]; images: ImageContent[] }> {
 		const { text, attachments } = parseAttachmentPrompt(rawText);
 		const images =
 			attachments.length && this.options.readAttachments ? await this.options.readAttachments(attachments) : [];
-		const blocks: unknown[] = [{ type: "text", text: text || " " }];
+		const promptText = handoffPrefix
+			? `${handoffPrefix}\n\n<current_user_message>\n${text || " "}\n</current_user_message>`
+			: text || " ";
+		const blocks: unknown[] = [{ type: "text", text: promptText }];
+		const seenUris = new Set<string>();
 		let imageCursor = 0;
 
 		for (const attachment of attachments) {
@@ -327,12 +698,56 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 				}
 			}
 			if (existsSync(absPath)) {
+				const uri = pathToFileURL(absPath).href;
+				seenUris.add(uri);
 				blocks.push({
 					type: "resource_link",
-					uri: pathToFileURL(absPath).href,
+					uri,
 					name: attachment.name,
 					mimeType: attachment.mimeType,
 				});
+			}
+		}
+
+		const root = this.cwdRealPath ?? (await realpath(this.options.cwd).catch(() => resolve(this.options.cwd)));
+		let mentionCount = 0;
+		for (const rawCandidate of extractMentionCandidates(text)) {
+			if (mentionCount >= MAX_MENTION_RESOURCES) break;
+			const stripped = rawCandidate.replace(/[.,;:!?)\]}>、。]+$/, "");
+			const variants = stripped && stripped !== rawCandidate ? [rawCandidate, stripped] : [rawCandidate];
+			for (const variant of variants) {
+				let confined: string;
+				try {
+					confined = await resolveConfinedPath(root, variant);
+				} catch {
+					continue;
+				}
+				const info = await stat(confined).catch(() => undefined);
+				if (!info || (!info.isFile() && !info.isDirectory())) continue;
+				const uri = pathToFileURL(confined).href;
+				if (seenUris.has(uri)) break;
+				seenUris.add(uri);
+				mentionCount += 1;
+				if (info.isFile() && this.supportsEmbeddedContext && info.size <= MAX_EMBEDDED_MENTION_BYTES) {
+					const bytes = await readFile(confined).catch(() => undefined);
+					if (bytes && !bytes.includes(0)) {
+						blocks.push({
+							type: "resource",
+							resource: {
+								uri,
+								mimeType: MENTION_MIME_BY_EXT[extname(confined).toLowerCase()] ?? "text/plain",
+								text: bytes.toString("utf8"),
+							},
+						});
+						break;
+					}
+				}
+				blocks.push({
+					type: "resource_link",
+					uri,
+					name: basename(confined),
+				});
+				break;
 			}
 		}
 		return { blocks, images };
@@ -344,9 +759,12 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 		await this.runSingleTurn(text);
 	}
 
-	private async runSingleTurn(rawText: string): Promise<void> {
+	private async runSingleTurn(rawText: string, options?: { suppressUserEntry?: boolean }): Promise<void> {
 		if (!this.transport || !this.acpSessionId) throw new Error("ACP agent session is not connected");
-		const { blocks, images } = await this.buildPromptBlocks(rawText);
+		this.lastTurnError = undefined;
+		const handoffToSend = this.pendingHandoff;
+		const { blocks, images } = await this.buildPromptBlocks(rawText, handoffToSend);
+		this.pendingHandoff = undefined;
 		this.activeTurnAbort = new AbortController();
 		this.runningTurn = true;
 		this.activeTurn = new ExternalTurnSession({
@@ -359,7 +777,11 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 		this.idlePromise = new Promise<void>((resolve) => {
 			this.resolveIdle = resolve;
 		});
-		this.activeTurn.beginUserPrompt(rawText, images);
+		if (!options?.suppressUserEntry) {
+			this.activeTurn.beginUserPrompt(rawText, images);
+		} else {
+			this.activeTurn.beginSyntheticTurn();
+		}
 
 		// ACP `session/prompt` runs asynchronously for the lifetime of the turn and resolves on completion.
 		const transport = this.transport;
@@ -393,11 +815,27 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 		});
 	}
 
-	async injectContext(): Promise<boolean> {
-		return false;
+	async injectContext(injection: ContextInjection, activeOnly = false): Promise<boolean> {
+		if (activeOnly && !this.runningTurn) return false;
+		this.options.manager.appendCustomMessageEntry(CONTEXT_INJECTION_CUSTOM_TYPE, injection.content, true, injection);
+		if (this.runningTurn) {
+			this.followUpQueue.push({ inputId: randomUUID(), text: injection.content, suppressUserEntry: true });
+			return true;
+		}
+		this.pendingContextInjections.push(injection.content);
+		return true;
 	}
 
-	async resumeContext(): Promise<void> {}
+	async resumeContext(): Promise<void> {
+		const runtimeSections = this.options.getRuntimeSections?.() ?? [];
+		const parts = [...this.pendingContextInjections.splice(0)];
+		if (parts.length === 0 && runtimeSections.length === 0) return;
+		const promptText =
+			parts.length > 0 ? parts.join("\n\n") : `Continue from existing context.\n\n${runtimeSections.join("\n\n")}`;
+		this.abortRequested = false;
+		await this.ensureSession();
+		await this.runSingleTurn(promptText, { suppressUserEntry: true });
+	}
 
 	hasQueuedInput(inputId: string): boolean {
 		return this.followUpQueue.some((entry) => entry.inputId === inputId);
@@ -436,10 +874,10 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 			this.emit({
 				type: "queue_update",
 				steering: [],
-				followUp: this.followUpQueue.map((entry) => entry.text),
+				followUp: this.followUpQueue.filter((entry) => !entry.suppressUserEntry).map((entry) => entry.text),
 			});
 			if (!next) break;
-			await this.runSingleTurn(next.text);
+			await this.runSingleTurn(next.text, { suppressUserEntry: next.suppressUserEntry });
 		}
 	}
 
@@ -454,22 +892,158 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 		return ["bash", "edit", "read", "write", "grep", "web_search"];
 	}
 
+	getCompactionLimits(): { reserveTokens: number; maxContextTokens?: number } {
+		const window = this.contextUsage?.contextWindow ?? this.modelContextWindow;
+		return {
+			reserveTokens: Math.max(16_384, Math.round(window * 0.05)),
+		};
+	}
+
 	getContextUsage(): ContextUsageSnapshot | undefined {
 		return this.contextUsage;
 	}
 
 	getThinkingLevel(): ThinkingLevel {
-		return "off";
+		return this.thinkingLevel;
 	}
 
-	setThinkingLevel(): void {}
+	setThinkingLevel(level: ThinkingLevel): void {
+		this.thinkingLevel = level;
+		if (
+			this.transport &&
+			!this.transport.isClosed &&
+			this.acpSessionId &&
+			this.thoughtConfigId &&
+			level !== this.currentServerThoughtLevel
+		) {
+			void this.applyThinkingSelection(this.transport, this.acpSessionId, level);
+		}
+	}
+
+	getExternalMode(): string | undefined {
+		return this.externalMode;
+	}
+
+	getAvailableModes(): readonly AcpModeOption[] {
+		return this.availableModes;
+	}
+
+	async setExternalMode(modeId: string): Promise<void> {
+		this.externalMode = modeId;
+		if (
+			this.transport &&
+			!this.transport.isClosed &&
+			this.acpSessionId &&
+			modeId &&
+			modeId !== this.currentServerModeId
+		) {
+			await this.applyModeSelection(this.transport, this.acpSessionId, modeId, true);
+		}
+	}
+
+	getConfigOptions(): readonly AcpConfigOption[] {
+		return this.extraConfigOptions;
+	}
+
+	async setConfigOption(configId: string, value: string | boolean): Promise<readonly AcpConfigOption[]> {
+		const existing = this.extraConfigOptions.find((opt) => opt.id === configId);
+		if (this.transport && !this.transport.isClosed && this.acpSessionId) {
+			if (existing && existing.currentValue === value) {
+				return this.extraConfigOptions;
+			}
+			await this.applyConfigOptionSelection(this.transport, this.acpSessionId, configId, value, true);
+			return this.extraConfigOptions;
+		}
+		this.pendingConfigOverrides.set(configId, value);
+		this.extraConfigOptions = this.extraConfigOptions.map((opt) =>
+			opt.id === configId ? { ...opt, currentValue: value } : opt,
+		);
+		this.options.onConfigOptionsUpdated?.(this.extraConfigOptions);
+		return this.extraConfigOptions;
+	}
+
+	getAvailableCommands(): readonly ExternalSlashCommand[] {
+		return this.availableCommands;
+	}
 
 	async setModel(selection: ModelSelection): Promise<void> {
 		this.modelId = selection.id;
-		if (this.transport && !this.transport.isClosed && this.acpSessionId && selection.id !== "default") {
-			await this.transport
-				.request("session/set_model", { sessionId: this.acpSessionId, modelId: selection.id })
-				.catch(() => undefined);
+		if (
+			this.transport &&
+			!this.transport.isClosed &&
+			this.acpSessionId &&
+			selection.id !== "default" &&
+			selection.id !== this.currentServerModelId
+		) {
+			await this.applyModelSelection(this.transport, this.acpSessionId, selection.id);
+		}
+	}
+
+	async compact(customInstructions?: string): Promise<CompactionSummaryResponse> {
+		if (this.disposed) throw new Error("ACP セッションは終了しています。");
+		if (this.runningTurn) throw new Error("実行中の会話は圧縮できません。完了または停止してから実行してください。");
+		if (this.compacting) throw new Error("コンテキスト圧縮を実行中です。");
+		this.abortRequested = false;
+		await this.ensureSession();
+		if (this.availableCommands.length === 0) {
+			await new Promise((resolveTimer) => setTimeout(resolveTimer, 200));
+		}
+		const compactCmd = this.availableCommands.find((cmd) => cmd.name.toLowerCase() === "compact");
+		if (!compactCmd) {
+			throw new Error(
+				"この ACP エージェントは /compact コマンドを公開していないため、コンテキスト圧縮を実行できません。",
+			);
+		}
+		const estimatedBefore = estimateProjectedContextTokens(
+			this.options.manager.buildSessionProjection(),
+			this.options.manager.getBranch(),
+		).tokens;
+		const tokensBefore = this.contextUsage?.tokens ?? estimatedBefore ?? 0;
+
+		this.compacting = true;
+		this.emit({ type: "compaction_start", reason: "manual" });
+		try {
+			const promptText = customInstructions?.trim()
+				? `/${compactCmd.name} ${customInstructions.trim()}`
+				: `/${compactCmd.name}`;
+			await this.runSingleTurn(promptText, { suppressUserEntry: true });
+			await this.idlePromise;
+			if (!this.abortRequested && this.lastTurnError) {
+				throw new Error(this.lastTurnError);
+			}
+			const tokensAfter = this.contextUsage?.tokens ?? tokensBefore;
+			const freedTokens = Math.max(0, tokensBefore - tokensAfter);
+			this.emit({
+				type: "compaction_end",
+				reason: "manual",
+				result: undefined,
+				aborted: this.abortRequested,
+				willRetry: false,
+			});
+			if (this.abortRequested) {
+				throw new Error("コンテキスト圧縮が中断されました。");
+			}
+			return {
+				tokensBefore,
+				tokensAfter,
+				freedTokens,
+				summary: "",
+			};
+		} catch (error) {
+			const msg = error instanceof Error ? error.message : String(error);
+			if (!this.abortRequested) {
+				this.emit({
+					type: "compaction_end",
+					reason: "manual",
+					result: undefined,
+					aborted: false,
+					willRetry: false,
+					errorMessage: msg,
+				});
+			}
+			throw error;
+		} finally {
+			this.compacting = false;
 		}
 	}
 
@@ -496,19 +1070,77 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 		this.activeTurn = undefined;
 		this.runningTurn = false;
 		this.activeTurnAbort = undefined;
+		if (options.errorMessage) this.lastTurnError = options.errorMessage;
 		if (turn) turn.settle(options);
 		this.resolveIdle?.();
 		this.resolveIdle = undefined;
 	}
 
 	private handleNotification(method: string, params: unknown): void {
-		if (this.suppressReplayUpdates || method !== "session/update") return;
+		if (method !== "session/update") return;
 		const rec = asRecord(params);
 		const update = asRecord(rec?.update);
-		const turn = this.activeTurn;
-		if (!update || !turn) return;
+		if (!update) return;
 
 		const kind = update.sessionUpdate;
+		if (kind === "available_commands_update") {
+			const commands = parseAcpAvailableCommands(update);
+			this.availableCommands = commands;
+			this.options.onCommandsUpdated?.(commands);
+			this.options.onDiscovery?.({
+				models: [],
+				modelConfigId: this.modelConfigId,
+				thoughtConfigId: this.thoughtConfigId,
+				commands,
+			});
+			return;
+		}
+
+		if (kind === "config_option_update") {
+			this.applyDiscoveryPayload({ configOptions: update.configOptions }, { isConfigUpdate: true });
+			return;
+		}
+
+		if (kind === "current_mode_update") {
+			const modeId =
+				typeof update.currentModeId === "string" && update.currentModeId.trim()
+					? update.currentModeId.trim()
+					: typeof update.modeId === "string" && update.modeId.trim()
+						? update.modeId.trim()
+						: undefined;
+			if (modeId) {
+				this.currentServerModeId = modeId;
+				const changed = this.externalMode !== modeId;
+				this.externalMode = modeId;
+				if (changed) this.options.onModeChanged?.(modeId);
+			}
+			return;
+		}
+
+		if (kind === "session_info_update") {
+			const title = typeof update.title === "string" && update.title.trim() ? update.title.trim() : undefined;
+			if (title) {
+				this.options.onTitleUpdated?.(title);
+			}
+			return;
+		}
+
+		if (this.suppressReplayUpdates) return;
+		const turn = this.activeTurn;
+
+		if (kind === "usage_update") {
+			const used = typeof update.used === "number" ? update.used : undefined;
+			const size = typeof update.size === "number" ? update.size : undefined;
+			if (used !== undefined) {
+				turn?.updateUsage({ totalTokens: used });
+			}
+			if (used !== undefined && size && size > 0) {
+				this.contextUsage = { tokens: used, contextWindow: size, percent: (used / size) * 100 };
+			}
+			return;
+		}
+
+		if (!turn) return;
 		if (kind === "agent_message_chunk") {
 			const content = asRecord(update.content);
 			if (content?.type === "text" && typeof content.text === "string") {
@@ -572,15 +1204,6 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 			if (lines.length > 0) {
 				turn.setFinalThinking("plan", lines.join("\n"));
 			}
-			return;
-		}
-
-		if (kind === "usage_update") {
-			const used = typeof update.used === "number" ? update.used : undefined;
-			const size = typeof update.size === "number" ? update.size : undefined;
-			if (used !== undefined && size && size > 0) {
-				this.contextUsage = { tokens: used, contextWindow: size, percent: (used / size) * 100 };
-			}
 		}
 	}
 
@@ -632,9 +1255,11 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 			.filter((o): o is AcpPermissionOption => o !== undefined);
 
 		const title = typeof toolCall?.title === "string" && toolCall.title ? toolCall.title : "操作の許可";
-		const rememberKey = `${typeof toolCall?.kind === "string" ? toolCall.kind : "other"}:${title}`;
+		const toolKind = typeof toolCall?.kind === "string" ? toolCall.kind : "other";
+		const rememberKey = `${toolKind}:${title}`;
+		const isEditTool = toolKind === "edit" || toolKind === "write" || toolKind === "delete" || toolKind === "move";
 
-		if (this.approvalMode === "auto") {
+		if (this.approvalMode === "auto" || (this.approvalMode === "auto-edits" && isEditTool)) {
 			const preferred =
 				options.find((opt) => opt.kind === "allow_once") ?? options.find((opt) => opt.kind === "allow_always");
 			if (preferred) return { outcome: { outcome: "selected", optionId: preferred.optionId } };

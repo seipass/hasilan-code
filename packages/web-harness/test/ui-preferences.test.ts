@@ -260,6 +260,21 @@ describe("shared Web and desktop preferences", () => {
 		expect(store.snapshot().values).toEqual({});
 		expect(await readFile(futurePath, "utf8")).toBe(futurePayload);
 	});
+
+	it("persists external approvalMode, externalMode, and serviceTier in pi-web-model-selection", async () => {
+		const client = new PreferenceStorage(request);
+		await client.initialize();
+		const payload = JSON.stringify({
+			model: { provider: "codex-app-server", id: "gpt-6.2-sol" },
+			thinkingLevel: "high",
+			approvalMode: "auto-edits",
+			externalMode: "plan",
+			serviceTier: "priority",
+		});
+		client.setItem("pi-web-model-selection", payload);
+		await client.flush();
+		expect(store.get("pi-web-model-selection")).toBe(payload);
+	});
 });
 
 it("warns and skips malformed and invalid preference files while restoring valid entries", async () => {

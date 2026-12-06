@@ -59,6 +59,12 @@ const METHOD_LABELS: Record<AcpInstallMethod, string> = {
 	uvx: "uvx",
 };
 
+function formatApprovalLabel(mode: ExternalApprovalMode): string {
+	if (mode === "auto") return "自動許可";
+	if (mode === "auto-edits") return "編集のみ自動";
+	return "毎回確認";
+}
+
 function AgentStoreIcon({ id, name, hasIcon }: { id: string; name: string; hasIcon: boolean }) {
 	const [broken, setBroken] = useState(false);
 	const initial = (name.trim()[0] ?? id[0] ?? "A").toUpperCase();
@@ -242,7 +248,11 @@ export function ExternalAgentSettings({
 			);
 			applyConfig(res.config);
 			onCatalogUpdated(res.catalog);
-			onNotice("Codex App Server の設定を保存しました。");
+			onNotice(
+				res.config.codex.enabled && res.config.codex.models.length > 0
+					? `Codex App Server の設定を保存しました (${res.config.codex.models.length} モデル利用可能)。`
+					: "Codex App Server の設定を保存しました。",
+			);
 		} catch (reason) {
 			onError(`Codex App Server の設定を保存できませんでした: ${errorMessage(reason)}`);
 		} finally {
@@ -379,12 +389,47 @@ export function ExternalAgentSettings({
 			applyConfig(res.config);
 			onCatalogUpdated(res.catalog);
 			if (res.result.ok) {
-				onNotice(`${agent.name} に接続できました。`);
+				const modelCount = (res.result.models ?? []).filter((entry) => entry.id !== "default").length;
+				const cmdCount = res.result.commands?.length ?? 0;
+				const modeCount = res.result.modes?.length ?? 0;
+				const details = [
+					...(modelCount > 0 ? [`モデル ${modelCount} 件`] : []),
+					...(modeCount > 0 ? [`モード ${modeCount} 件`] : []),
+					...(cmdCount > 0 ? [`コマンド ${cmdCount} 件`] : []),
+					...(res.result.authRequired ? ["認証が必要"] : []),
+				];
+				onNotice(`${agent.name} に接続できました${details.length > 0 ? `（${details.join(" / ")}）` : ""}。`);
 			} else {
 				onError(`${agent.name} の接続テストに失敗しました: ${res.result.error ?? "不明なエラー"}`);
 			}
 		} catch (reason) {
 			onError(`接続テストに失敗しました: ${errorMessage(reason)}`);
+		} finally {
+			setLocalBusy(false);
+		}
+	}
+
+	async function authenticateAcp(agent: AcpAgentConfig, methodId: string) {
+		if (disabled) return;
+		setLocalBusy(true);
+		try {
+			const res = await command<{
+				result: ExternalProbeResult;
+				config: ExternalAgentsConfig;
+				catalog: ModelCatalog;
+			}>(`/api/external-agents/acp/${encodeURIComponent(agent.id)}/authenticate`, { methodId });
+			setAcpProbes((prev) => ({ ...prev, [agent.id]: res.result }));
+			applyConfig(res.config);
+			onCatalogUpdated(res.catalog);
+			if (res.result.ok && !res.result.authRequired) {
+				onNotice(`${agent.name} の認証を完了しました。`);
+			} else {
+				onError(
+					`${agent.name} の認証を完了できませんでした: ${res.result.sessionWarning ?? res.result.error ?? "認証が必要です"}`,
+				);
+			}
+		} catch (reason) {
+			onError(`認証に失敗しました: ${errorMessage(reason)}`);
 		} finally {
 			setLocalBusy(false);
 		}
@@ -691,6 +736,7 @@ export function ExternalAgentSettings({
 										}
 									>
 										<option value="ask">実行前にチャットで確認</option>
+										<option value="auto-edits">編集のみ自動許可（コマンドは確認）</option>
 										<option value="auto">自動承認（確認なし）</option>
 									</Select>
 								</label>
@@ -715,6 +761,13 @@ export function ExternalAgentSettings({
 						<div className="ext-acp-list">
 							{config?.acp.map((agent) => {
 								const probe = acpProbes[agent.id];
+								const discoveredModels = (probe?.models ?? agent.models ?? []).filter(
+									(entry) => entry.id !== "default",
+								);
+								const discoveredModes = probe?.modes ?? agent.modes ?? [];
+								const discoveredCommands = probe?.commands ?? agent.commands ?? [];
+								const authMethods = probe?.authMethods ?? agent.authMethods ?? [];
+								const authRequired = probe?.authRequired ?? agent.authRequired ?? false;
 								return (
 									<div key={agent.id} className="settings-section ext-acp-card">
 										<div className="ext-acp-card-top">
@@ -770,9 +823,17 @@ export function ExternalAgentSettings({
 										</div>
 										<div className="ext-acp-meta">
 											<span className="ext-chip">ID: {agent.id}</span>
-											<span className="ext-chip">
-												承認: {agent.defaultApprovalMode === "auto" ? "自動許可" : "毎回確認"}
-											</span>
+											<span className="ext-chip">承認: {formatApprovalLabel(agent.defaultApprovalMode)}</span>
+											{discoveredModels.length > 0 && (
+												<span className="ext-chip">モデル: {discoveredModels.length}件</span>
+											)}
+											{discoveredModes.length > 0 && (
+												<span className="ext-chip">モード: {discoveredModes.length}件</span>
+											)}
+											{discoveredCommands.length > 0 && (
+												<span className="ext-chip">コマンド: {discoveredCommands.length}件</span>
+											)}
+											{authRequired && <span className="ext-chip is-error">認証が必要</span>}
 											{probe && (
 												<span className={`ext-chip ${probe.ok ? "is-ok" : "is-error"}`}>
 													{probe.ok
@@ -781,6 +842,26 @@ export function ExternalAgentSettings({
 												</span>
 											)}
 										</div>
+										{(authRequired || probe?.sessionWarning) && (
+											<div className="ext-probe-banner is-error" role="status">
+												{probe?.sessionWarning ?? "この ACP エージェントを使用するには認証が必要です。"}
+											</div>
+										)}
+										{authMethods.length > 0 && (
+											<div className="ext-acp-controls">
+												{authMethods.map((method) => (
+													<button
+														key={method.id}
+														type="button"
+														disabled={disabled}
+														title={method.description}
+														onClick={() => void authenticateAcp(agent, method.id)}
+													>
+														認証: {method.name}
+													</button>
+												))}
+											</div>
+										)}
 									</div>
 								);
 							})}
@@ -845,19 +926,40 @@ export function ExternalAgentSettings({
 										onChange={(value) => setCodexApproval(value as ExternalApprovalMode)}
 									>
 										<option value="ask">実行前にチャットで確認</option>
+										<option value="auto-edits">編集のみ自動許可（コマンドは確認）</option>
 										<option value="auto">自動承認（確認なし）</option>
 									</Select>
 								</label>
 							</div>
 
-							{config?.codex.models && config.codex.models.length > 0 && (
+							{(config?.codex.accountEmail || codexProbe?.accountEmail || (config?.codex.skills?.length ?? 0) > 0) && (
+								<div className="ext-acp-meta">
+									{(codexProbe?.accountEmail ?? config?.codex.accountEmail) && (
+										<span className="ext-chip is-ok">
+											アカウント: {codexProbe?.accountEmail ?? config?.codex.accountEmail}
+										</span>
+									)}
+									{(config?.codex.skills?.length ?? 0) > 0 && (
+										<span className="ext-chip">スキル: {config?.codex.skills?.length}件</span>
+									)}
+								</div>
+							)}
+
+							{config?.codex.models && config.codex.models.length > 0 ? (
 								<div className="ext-model-chips" aria-label="利用可能な Codex モデル">
 									{config.codex.models.map((entry) => (
 										<span key={entry.id} className="ext-chip">
 											{entry.name ?? entry.id}
+											{entry.isDefault ? " (デフォルト)" : ""}
 										</span>
 									))}
 								</div>
+							) : (
+								codexEnabled && (
+									<p className="settings-inline-status">
+										モデル一覧はまだ取得されていません。「保存」または「接続テスト・モデル取得」でローカル Codex CLI から取得します。
+									</p>
+								)
 							)}
 
 							{codexProbe && (

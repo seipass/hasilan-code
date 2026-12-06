@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { createWriteStream, existsSync } from "node:fs";
 import { chmod, copyFile, mkdir, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -23,7 +23,9 @@ import { type ExternalAgentsService, ExternalAgentsValidationError } from "./sto
 const execFileAsync = promisify(execFile);
 
 const CACHE_TTL_MS = 60 * 60 * 1000;
-const MAX_DOWNLOAD_BYTES = 256 * 1024 * 1024;
+const MAX_DOWNLOAD_BYTES = 2 * 1024 * 1024 * 1024;
+const DOWNLOAD_TIMEOUT_MS = 10 * 60 * 1000;
+const EXTRACT_MAX_BUFFER = 16 * 1024 * 1024;
 const MAX_ICON_BYTES = 512 * 1024;
 
 interface RegistryCacheFile {
@@ -36,6 +38,7 @@ export interface AcpRegistryServiceOptions {
 	agentDir: string;
 	store: ExternalAgentsService;
 	registryUrl?: string;
+	maxDownloadBytes?: number;
 }
 
 export function currentAcpPlatformCandidates(): string[] {
@@ -209,6 +212,100 @@ async function readBoundedResponse(response: Response, maxBytes: number): Promis
 	return Buffer.concat(chunks);
 }
 
+function formatDownloadLimit(maxBytes: number): string {
+	if (maxBytes >= 1024 * 1024) return `${Math.round(maxBytes / (1024 * 1024))} MB`;
+	if (maxBytes >= 1024) return `${Math.round(maxBytes / 1024)} KB`;
+	return `${maxBytes} bytes`;
+}
+
+async function streamDownloadToFile(
+	response: Response,
+	destPath: string,
+	maxBytes: number,
+): Promise<{ totalBytes: number; sha256: string; headerBytes: Buffer }> {
+	const contentLength = Number(response.headers.get("content-length") ?? "0");
+	if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+		throw new ExternalAgentsValidationError(
+			`ファイルサイズが上限 (${formatDownloadLimit(maxBytes)}) を超えています。`,
+		);
+	}
+	const hash = createHash("sha256");
+	const headerChunks: Buffer[] = [];
+	let headerCollected = 0;
+	let totalBytes = 0;
+
+	await mkdir(dirname(destPath), { recursive: true });
+	const out = createWriteStream(destPath, { mode: 0o600 });
+
+	const writeChunk = (chunk: Uint8Array) =>
+		new Promise<void>((resolveWrite, rejectWrite) => {
+			if (out.write(chunk)) {
+				resolveWrite();
+				return;
+			}
+			const onDrain = () => {
+				out.off("error", onError);
+				resolveWrite();
+			};
+			const onError = (err: Error) => {
+				out.off("drain", onDrain);
+				rejectWrite(err);
+			};
+			out.once("drain", onDrain);
+			out.once("error", onError);
+		});
+
+	try {
+		const reader = response.body?.getReader();
+		if (!reader) {
+			const buf = Buffer.from(await response.arrayBuffer());
+			if (buf.length > maxBytes) {
+				throw new ExternalAgentsValidationError(
+					`ファイルサイズが上限 (${formatDownloadLimit(maxBytes)}) を超えています。`,
+				);
+			}
+			hash.update(buf);
+			await writeChunk(buf);
+			headerChunks.push(buf.subarray(0, 16));
+			totalBytes = buf.length;
+		} else {
+			for (;;) {
+				const { done, value } = await reader.read();
+				if (done) break;
+				if (!value || value.byteLength === 0) continue;
+				totalBytes += value.byteLength;
+				if (totalBytes > maxBytes) {
+					await reader.cancel().catch(() => undefined);
+					throw new ExternalAgentsValidationError(
+						`ファイルサイズが上限 (${formatDownloadLimit(maxBytes)}) を超えています。`,
+					);
+				}
+				const buf = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+				if (headerCollected < 16) {
+					const take = buf.subarray(0, 16 - headerCollected);
+					headerChunks.push(take);
+					headerCollected += take.length;
+				}
+				hash.update(buf);
+				await writeChunk(buf);
+			}
+		}
+		await new Promise<void>((resolveEnd, rejectEnd) => {
+			out.on("error", rejectEnd);
+			out.end(() => resolveEnd());
+		});
+		return {
+			totalBytes,
+			sha256: hash.digest("hex").toLowerCase(),
+			headerBytes: Buffer.concat(headerChunks),
+		};
+	} catch (error) {
+		out.destroy();
+		await new Promise<void>((resolveClose) => (out.closed ? resolveClose() : out.once("close", resolveClose)));
+		throw error;
+	}
+}
+
 async function resolveConfinedBinary(installDir: string, cmdRelative: string): Promise<string> {
 	const rootReal = await realpath(installDir);
 	const normalizedRel = cmdRelative.replace(/^\.[\\/]/, "");
@@ -246,6 +343,7 @@ export class AcpRegistryService {
 	private readonly agentsRootDir: string;
 	private readonly store: ExternalAgentsService;
 	private readonly registryUrl: string;
+	private readonly maxDownloadBytes: number;
 	private memoryCache?: RegistryCacheFile;
 
 	constructor(options: AcpRegistryServiceOptions) {
@@ -255,6 +353,7 @@ export class AcpRegistryService {
 		this.agentsRootDir = join(this.baseDir, "acp-agents");
 		this.store = options.store;
 		this.registryUrl = options.registryUrl ?? process.env.HSC_ACP_REGISTRY_URL ?? DEFAULT_ACP_REGISTRY_URL;
+		this.maxDownloadBytes = options.maxDownloadBytes ?? MAX_DOWNLOAD_BYTES;
 	}
 
 	private async readDiskCache(): Promise<RegistryCacheFile | undefined> {
@@ -516,56 +615,55 @@ export class AcpRegistryService {
 
 		await mkdir(this.agentsRootDir, { recursive: true });
 		try {
-			const response = await fetch(url.href, { signal: AbortSignal.timeout(120_000) });
+			const response = await fetch(url.href, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
 			if (!response.ok) {
 				throw new ExternalAgentsValidationError(
 					`ダウンロードに失敗しました (HTTP ${response.status}): ${url.href}`,
 				);
 			}
-			const bytes = await readBoundedResponse(response, MAX_DOWNLOAD_BYTES);
-			if (target.sha256) {
-				const actual = createHash("sha256").update(bytes).digest("hex").toLowerCase();
-				if (actual !== target.sha256) {
-					throw new ExternalAgentsValidationError(
-						`SHA-256 チェックサムが一致しません (expected ${target.sha256}, got ${actual})`,
-					);
-				}
+			const downloaded = await streamDownloadToFile(response, tempFile, this.maxDownloadBytes);
+			if (target.sha256 && downloaded.sha256 !== target.sha256) {
+				throw new ExternalAgentsValidationError(
+					`SHA-256 チェックサムが一致しません (expected ${target.sha256}, got ${downloaded.sha256})`,
+				);
 			}
 
 			await mkdir(stagingDir, { recursive: true });
-			await writeFile(tempFile, bytes);
 
+			const magic = downloaded.headerBytes;
 			const lowerPath = url.pathname.toLowerCase();
 			const isGzip =
-				(bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) ||
+				(magic.length >= 2 && magic[0] === 0x1f && magic[1] === 0x8b) ||
 				lowerPath.endsWith(".tar.gz") ||
 				lowerPath.endsWith(".tgz");
 			const isBzip2 =
-				(bytes.length >= 3 && bytes[0] === 0x42 && bytes[1] === 0x5a && bytes[2] === 0x68) ||
+				(magic.length >= 3 && magic[0] === 0x42 && magic[1] === 0x5a && magic[2] === 0x68) ||
 				lowerPath.endsWith(".tar.bz2") ||
 				lowerPath.endsWith(".tbz2");
 			const isXz =
-				(bytes.length >= 6 &&
-					bytes[0] === 0xfd &&
-					bytes[1] === 0x37 &&
-					bytes[2] === 0x7a &&
-					bytes[3] === 0x58 &&
-					bytes[4] === 0x5a &&
-					bytes[5] === 0x00) ||
+				(magic.length >= 6 &&
+					magic[0] === 0xfd &&
+					magic[1] === 0x37 &&
+					magic[2] === 0x7a &&
+					magic[3] === 0x58 &&
+					magic[4] === 0x5a &&
+					magic[5] === 0x00) ||
 				lowerPath.endsWith(".tar.xz");
-			const isZip = (bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b) || lowerPath.endsWith(".zip");
+			const isZip = (magic.length >= 4 && magic[0] === 0x50 && magic[1] === 0x4b) || lowerPath.endsWith(".zip");
 
 			if (isGzip) {
-				await execFileAsync("tar", ["-xzf", tempFile, "-C", stagingDir]);
+				await execFileAsync("tar", ["-xzf", tempFile, "-C", stagingDir], { maxBuffer: EXTRACT_MAX_BUFFER });
 			} else if (isBzip2) {
-				await execFileAsync("tar", ["-xjf", tempFile, "-C", stagingDir]);
+				await execFileAsync("tar", ["-xjf", tempFile, "-C", stagingDir], { maxBuffer: EXTRACT_MAX_BUFFER });
 			} else if (isXz) {
-				await execFileAsync("tar", ["-xJf", tempFile, "-C", stagingDir]);
+				await execFileAsync("tar", ["-xJf", tempFile, "-C", stagingDir], { maxBuffer: EXTRACT_MAX_BUFFER });
 			} else if (isZip) {
 				try {
-					await execFileAsync("unzip", ["-oq", tempFile, "-d", stagingDir]);
+					await execFileAsync("unzip", ["-oq", tempFile, "-d", stagingDir], { maxBuffer: EXTRACT_MAX_BUFFER });
 				} catch {
-					await execFileAsync("python3", ["-m", "zipfile", "-e", tempFile, stagingDir]);
+					await execFileAsync("python3", ["-m", "zipfile", "-e", tempFile, stagingDir], {
+						maxBuffer: EXTRACT_MAX_BUFFER,
+					});
 				}
 			} else {
 				const destName = basename(target.cmd.replace(/^\.[\\/]/, "")) || agentId;

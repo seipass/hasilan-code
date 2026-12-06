@@ -7,7 +7,13 @@ import type { ModelRuntime } from "@hasilan-code/pi-coding-agent";
 import { type Static, Type } from "typebox";
 import { Check } from "typebox/value";
 import { type AgentModels, agentModelsSchema } from "../shared/agent-categories.ts";
-import type { ExternalRuntimeKind } from "../shared/external-agents.ts";
+import type {
+	AcpConfigOption,
+	AcpModeOption,
+	ExternalRuntimeKind,
+	ExternalServiceTier,
+	ExternalSlashCommand,
+} from "../shared/external-agents.ts";
 import { type JevSelection, type JevStatus, jevSelectionSchema } from "../shared/workspace-routing.ts";
 import type { ExternalAgentsService } from "./external-agents/store.ts";
 
@@ -101,13 +107,22 @@ export interface ModelCatalog {
 		oauth?: { label: string };
 		runtime?: "native" | ExternalRuntimeKind;
 		description?: string;
+		commands?: ExternalSlashCommand[];
+		modes?: AcpModeOption[];
+		defaultModeId?: string;
+		configOptions?: AcpConfigOption[];
+		authRequired?: boolean;
 	}[];
 	models: {
 		provider: string;
 		id: string;
 		name: string;
+		isDefault?: boolean;
 		contextWindow: number;
 		thinkingLevels?: ThinkingLevel[];
+		defaultThinkingLevel?: ThinkingLevel;
+		serviceTiers?: ExternalServiceTier[];
+		defaultServiceTier?: string;
 		input: string[];
 		runtime?: "native" | ExternalRuntimeKind;
 	}[];
@@ -193,6 +208,7 @@ async function saveJson(path: string, data: unknown): Promise<void> {
 
 export class SettingsService {
 	private readonly directory: string;
+	private readonly cwd?: string;
 	private readonly modelRuntime: SettingsModelRuntime;
 	private readonly externalAgents?: ExternalAgentsService;
 	private settings: HarnessSettings;
@@ -207,8 +223,10 @@ export class SettingsService {
 		credentials: Partial<Record<SearchProviderId, string>>,
 		extraFields: Record<string, unknown>,
 		externalAgents?: ExternalAgentsService,
+		cwd?: string,
 	) {
 		this.directory = directory;
+		this.cwd = cwd;
 		this.modelRuntime = modelRuntime;
 		this.externalAgents = externalAgents;
 		this.settings = settings;
@@ -220,6 +238,7 @@ export class SettingsService {
 		agentDir: string,
 		modelRuntime: SettingsModelRuntime,
 		externalAgents?: ExternalAgentsService,
+		cwd?: string,
 	): Promise<SettingsService> {
 		const directory = join(agentDir, "web-harness");
 		// Windows inherits the private application's directory ACL.
@@ -272,6 +291,7 @@ export class SettingsService {
 			savedCredentials?.search ?? {},
 			extraFields,
 			externalAgents,
+			cwd,
 		);
 	}
 
@@ -423,14 +443,36 @@ export class SettingsService {
 	private lastModelRefresh = 0;
 	/** Dynamic provider catalogs change without a release; refresh them at most once per interval. */
 	async refreshModelsIfStale(maxAgeMs = 5 * 60_000): Promise<void> {
-		if (Date.now() - this.lastModelRefresh < maxAgeMs) return;
-		this.lastModelRefresh = Date.now();
-		try {
-			// Force: an earlier empty/failed publication must not suppress the next attempt.
-			await this.modelRuntime.refresh?.({ force: true });
-		} catch {
-			// Keep the last known catalog; the generated baseline still works.
-		}
+		const codexMissing =
+			this.externalAgents?.getConfig().codex.enabled && this.externalAgents.getConfig().codex.models.length === 0;
+		const acpPending = this.externalAgents?.hasAcpPendingDiscovery(maxAgeMs) ?? false;
+		const due = Date.now() - this.lastModelRefresh >= maxAgeMs;
+		if (!due && !codexMissing && !acpPending) return;
+		if (due) this.lastModelRefresh = Date.now();
+		await Promise.all([
+			due
+				? (async () => {
+						try {
+							// Force: an earlier empty/failed publication must not suppress the next attempt.
+							await this.modelRuntime.refresh?.({ force: true });
+						} catch {
+							// Keep the last known catalog; the generated baseline still works.
+						}
+					})()
+				: Promise.resolve(),
+			this.externalAgents
+				?.refreshCodexModels(this.cwd ?? process.cwd(), {
+					minIntervalMs: maxAgeMs,
+					timeoutMs: codexMissing ? 8_000 : 5_000,
+				})
+				.catch(() => undefined) ?? Promise.resolve(),
+			this.externalAgents
+				?.refreshAcpAgents(this.cwd ?? process.cwd(), {
+					minIntervalMs: maxAgeMs,
+					timeoutMs: 12_000,
+				})
+				.catch(() => undefined) ?? Promise.resolve(),
+		]);
 	}
 
 	getModels(): ModelCatalog {

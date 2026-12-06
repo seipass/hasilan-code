@@ -1,6 +1,7 @@
 import { type Static, Type } from "typebox";
 import { Check } from "typebox/value";
 import { ATTACHMENT_LIMITS, isDraftAttachments } from "./attachments.ts";
+import { externalApprovalModeSchema } from "./external-agents.ts";
 
 const paneSchema = Type.Union([Type.Literal(0), Type.Literal(1)]);
 const tabBase = { id: Type.String({ minLength: 1, maxLength: 128 }), pane: paneSchema };
@@ -72,6 +73,9 @@ const modelSelectionSchema = Type.Object(
 		thinkingLevel: Type.Optional(
 			Type.Union(["off", "minimal", "low", "medium", "high", "xhigh", "max"].map((level) => Type.Literal(level))),
 		),
+		approvalMode: Type.Optional(externalApprovalModeSchema),
+		externalMode: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
+		serviceTier: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
 	},
 	{ additionalProperties: false },
 );

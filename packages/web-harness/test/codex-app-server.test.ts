@@ -1,12 +1,15 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SessionManager } from "@hasilan-code/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
 import { ExternalAgentsService } from "../src/server/external-agents/store.ts";
+import { fileSessionStorage } from "../src/server/plugins/session-storage.ts";
 import { SessionRegistry } from "../src/server/session-registry.ts";
 import { SettingsService } from "../src/server/settings.ts";
 import { WorkspaceFiles } from "../src/server/workspace-files.ts";
-import { CODEX_APP_SERVER_PROVIDER } from "../src/shared/external-agents.ts";
+import { acpProviderId, CODEX_APP_SERVER_PROVIDER } from "../src/shared/external-agents.ts";
 
 const CODEX_MOCK_SCRIPT = `
 import { readFileSync, writeFileSync } from "node:fs";
@@ -79,11 +82,71 @@ rl.on("line", async (line) => {
               { reasoningEffort: "high", description: "Deep" },
               { reasoningEffort: "xhigh", description: "Max" }
             ],
+            serviceTiers: [
+              { id: "default", name: "Standard" },
+              { id: "fast", name: "Fast", description: "Priority speed" }
+            ],
+            defaultServiceTier: "default",
             inputModalities: ["text", "image"]
           }
         ],
         nextCursor: null
       }
+    });
+    return;
+  }
+  if (msg.method === "skills/list") {
+    send({
+      id: msg.id,
+      result: {
+        data: [
+          {
+            cwd: msg.params?.cwds?.[0] || process.cwd(),
+            skills: [
+              {
+                name: "security-audit",
+                description: "Audit code for security issues",
+                path: "/skills/security-audit/SKILL.md",
+                enabled: true
+              }
+            ]
+          }
+        ]
+      }
+    });
+    return;
+  }
+  if (msg.method === "account/read") {
+    send({
+      id: msg.id,
+      result: {
+        account: { type: "chatgpt", email: "dev@example.com" }
+      }
+    });
+    return;
+  }
+  if (msg.method === "review/start") {
+    currentTurnId = "turn_review_" + Date.now();
+    send({ id: msg.id, result: { turn: { id: currentTurnId, items: [], status: "inProgress" }, reviewThreadId: currentThreadId } });
+    send({
+      method: "item/completed",
+      params: {
+        threadId: currentThreadId,
+        turnId: currentTurnId,
+        item: { id: "rev_enter", type: "enteredReviewMode", review: JSON.stringify(msg.params?.target) }
+      }
+    });
+    send({
+      method: "item/completed",
+      params: {
+        threadId: currentThreadId,
+        turnId: currentTurnId,
+        item: { id: "rev_exit", type: "exitedReviewMode", review: "LGTM: no issues found" }
+      }
+    });
+    send({
+      method: "turn/completed",
+      params: { threadId: currentThreadId, turn: { id: currentTurnId, items: [], status: "completed", error: null } }
     });
     return;
   }
@@ -116,6 +179,75 @@ rl.on("line", async (line) => {
         sandbox: { type: "workspaceWrite" },
         thread: { id: currentThreadId }
       }
+    });
+    return;
+  }
+  if (msg.method === "thread/compact/start") {
+    const compactTurnId = "turn_compact_" + Date.now();
+    send({ id: msg.id, result: {} });
+    send({
+      method: "turn/started",
+      params: { threadId: msg.params?.threadId || currentThreadId, turn: { id: compactTurnId, items: [], status: "inProgress", error: null } }
+    });
+    send({
+      method: "item/started",
+      params: {
+        threadId: msg.params?.threadId || currentThreadId,
+        turnId: compactTurnId,
+        item: { id: "compact_1", type: "contextCompaction" }
+      }
+    });
+    if (mode === "compact_fail") {
+      send({
+        method: "turn/completed",
+        params: {
+          threadId: msg.params?.threadId || currentThreadId,
+          turn: { id: compactTurnId, items: [], status: "failed", error: { message: "Compaction failed upstream" } }
+        }
+      });
+      return;
+    }
+    send({
+      method: "item/completed",
+      params: {
+        threadId: msg.params?.threadId || currentThreadId,
+        turnId: compactTurnId,
+        item: { id: "compact_1", type: "contextCompaction" }
+      }
+    });
+    send({
+      method: "thread/compacted",
+      params: { threadId: msg.params?.threadId || currentThreadId, turnId: compactTurnId }
+    });
+    send({
+      method: "thread/tokenUsage/updated",
+      params: {
+        threadId: msg.params?.threadId || currentThreadId,
+        turnId: compactTurnId,
+        tokenUsage: {
+          modelContextWindow: 200000,
+          last: {
+            inputTokens: 40,
+            cachedInputTokens: 0,
+            cacheWriteInputTokens: 0,
+            outputTokens: 0,
+            reasoningOutputTokens: 0,
+            totalTokens: 40
+          },
+          total: {
+            inputTokens: 160,
+            cachedInputTokens: 20,
+            cacheWriteInputTokens: 0,
+            outputTokens: 35,
+            reasoningOutputTokens: 10,
+            totalTokens: 195
+          }
+        }
+      }
+    });
+    send({
+      method: "turn/completed",
+      params: { threadId: msg.params?.threadId || currentThreadId, turn: { id: compactTurnId, items: [], status: "completed", error: null } }
     });
     return;
   }
@@ -163,6 +295,63 @@ rl.on("line", async (line) => {
         command: "sleep 10",
         cwd: msg.params?.cwd || process.cwd(),
         reason: "Need to wait"
+      });
+      return;
+    }
+
+    if (mode === "parity") {
+      send({
+        method: "model/rerouted",
+        params: { threadId: currentThreadId, turnId: currentTurnId, fromModel: "gpt-5.3-codex", toModel: "gpt-5.4-codex", reason: "highRiskCyberActivity" }
+      });
+      send({
+        method: "item/plan/delta",
+        params: { threadId: currentThreadId, turnId: currentTurnId, itemId: "plan_1", delta: "Step 1: Inspect\\n" }
+      });
+      send({
+        method: "item/completed",
+        params: { threadId: currentThreadId, turnId: currentTurnId, item: { id: "plan_1", type: "plan", text: "Step 1: Inspect\\nStep 2: Fix" } }
+      });
+      send({
+        method: "item/started",
+        params: { threadId: currentThreadId, turnId: currentTurnId, item: { id: "collab_1", type: "collabAgentToolCall", tool: "spawnAgent", status: "inProgress", prompt: "Inspect tests", model: "gpt-5.3-codex", senderThreadId: currentThreadId, receiverThreadIds: [], agentsStates: {} } }
+      });
+      send({
+        method: "item/completed",
+        params: { threadId: currentThreadId, turnId: currentTurnId, item: { id: "collab_1", type: "collabAgentToolCall", tool: "spawnAgent", status: "completed", prompt: "Inspect tests", model: "gpt-5.3-codex", senderThreadId: currentThreadId, receiverThreadIds: ["thr_sub_1"], agentsStates: {} } }
+      });
+      const fileApproval = await askServer("item/fileChange/requestApproval", {
+        threadId: currentThreadId,
+        turnId: currentTurnId,
+        itemId: "fc_1",
+        grantRoot: msg.params?.cwd || process.cwd(),
+        reason: "Apply edit"
+      });
+      record({ fileApproval });
+      const elicitation = await askServer("mcpServer/elicitation/request", {
+        threadId: currentThreadId,
+        turnId: currentTurnId,
+        serverName: "github-mcp",
+        environmentId: null,
+        mode: "form",
+        _meta: null,
+        message: "Provide PR options",
+        requestedSchema: {
+          type: "object",
+          properties: {
+            draft: { type: "boolean", title: "Draft PR" },
+            reviewers: { type: "integer", title: "Reviewer count" }
+          }
+        }
+      });
+      record({ elicitation });
+      send({
+        method: "item/agentMessage/delta",
+        params: { threadId: currentThreadId, turnId: currentTurnId, itemId: "msg_p1", delta: "Parity Codex done" }
+      });
+      send({
+        method: "turn/completed",
+        params: { threadId: currentThreadId, turn: { id: currentTurnId, items: [], status: "completed", error: null } }
       });
       return;
     }
@@ -296,6 +485,10 @@ rl.on("line", async (line) => {
       method: "turn/completed",
       params: { threadId: currentThreadId, turn: { id: currentTurnId, items: [], status: "completed", error: null } }
     });
+    return;
+  }
+  if ("id" in msg) {
+    send({ id: msg.id, error: { code: -32601, message: "Method not implemented: " + msg.method } });
   }
 });
 `;
@@ -321,7 +514,9 @@ describe("Codex App Server integration", () => {
 		}
 	});
 
-	async function setupHarness(mode: "interactive" | "auto" | "hold_for_abort" = "interactive") {
+	async function setupHarness(
+		mode: "interactive" | "auto" | "hold_for_abort" | "compact_fail" | "parity" = "interactive",
+	) {
 		const root = await mkdtemp(join(tmpdir(), "codex-app-test-"));
 		const agentDir = join(root, "agent");
 		const workspaceDir = join(root, "ws");
@@ -330,7 +525,6 @@ describe("Codex App Server integration", () => {
 		process.env.MOCK_CODEX_LOG = logPath;
 		process.env.MOCK_CODEX_MODE = mode;
 
-		const { mkdir } = await import("node:fs/promises");
 		await mkdir(agentDir, { recursive: true });
 		await mkdir(workspaceDir, { recursive: true });
 
@@ -435,7 +629,6 @@ describe("Codex App Server integration", () => {
 		expect(snap.contextUsage?.contextWindow).toBe(200000);
 		expect(snap.toolCalls.some((t) => t.name === "bash" && t.status === "success")).toBe(true);
 
-		const { readFileSync } = await import("node:fs");
 		const rpcLines = readFileSync(logPath, "utf8")
 			.trim()
 			.split("\n")
@@ -490,7 +683,6 @@ describe("Codex App Server integration", () => {
 		expect(outcome.result).toContain("Done on thr_1");
 		expect(registry.surfaces.list(created.sessionId).filter((s) => s.kind === "external_approval")).toHaveLength(0);
 
-		const { readFileSync } = await import("node:fs");
 		const rpcLines = readFileSync(logPath, "utf8")
 			.trim()
 			.split("\n")
@@ -519,5 +711,481 @@ describe("Codex App Server integration", () => {
 
 		const updated = registry.surfaces.get(created.sessionId, card.surfaceId);
 		expect(updated?.kind === "external_approval" ? updated.status : undefined).toBe("cancelled");
+	});
+
+	it("auto-discovers real Codex models without Codex Default, merges models_cache windows, and hands off context across runtime switches", async () => {
+		const root = await mkdtemp(join(tmpdir(), "codex-handoff-test-"));
+		const agentDir = join(root, "agent");
+		const workspaceDir = join(root, "ws");
+		const codexHome = join(root, "codex-home");
+		await mkdir(agentDir, { recursive: true });
+		await mkdir(workspaceDir, { recursive: true });
+		await mkdir(codexHome, { recursive: true });
+		await writeFile(join(root, "mock-codex.mjs"), CODEX_MOCK_SCRIPT, "utf8");
+		await writeFile(
+			join(root, "mock-acp.mjs"),
+			`
+import { readFileSync, writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const logPath = process.env.MOCK_ACP_HANDOFF_LOG;
+const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (logPath) {
+    const prev = (() => { try { return readFileSync(logPath, "utf8"); } catch { return ""; } })();
+    writeFileSync(logPath, prev + JSON.stringify({ method: msg.method, params: msg.params }) + "\\n");
+  }
+  if (msg.method === "initialize") {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: false } } }) + "\\n");
+  } else if (msg.method === "session/new") {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "acp-handoff-1" } }) + "\\n");
+  } else if (msg.method === "session/prompt") {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "acp-handoff-1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ACP continued cleanly" } } } }) + "\\n");
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } }) + "\\n");
+  }
+});
+`,
+			"utf8",
+		);
+		await writeFile(
+			join(codexHome, "models_cache.json"),
+			JSON.stringify({
+				models: [
+					{
+						slug: "gpt-5.3-codex",
+						display_name: "GPT-5.3 Codex",
+						visibility: "list",
+						context_window: 500_000,
+						priority: 1,
+						default_reasoning_level: "low",
+						supported_reasoning_levels: [{ effort: "low" }, { effort: "medium" }, { effort: "high" }],
+						input_modalities: ["text", "image"],
+					},
+				],
+			}),
+			"utf8",
+		);
+		const codexLogPath = join(root, "codex-handoff.jsonl");
+		const acpLogPath = join(root, "acp-handoff.jsonl");
+		process.env.MOCK_CODEX_LOG = codexLogPath;
+		process.env.MOCK_CODEX_MODE = "auto";
+		process.env.MOCK_ACP_HANDOFF_LOG = acpLogPath;
+
+		const files = new WorkspaceFiles();
+		const externalAgents = await ExternalAgentsService.open(agentDir, { codexHome });
+
+		cleanups.push(async () => {
+			delete process.env.MOCK_ACP_HANDOFF_LOG;
+			await rm(root, { recursive: true, force: true });
+		});
+
+		// Default disabled config must not emit synthetic "Codex Default"
+		expect(externalAgents.getConfig().codex.models.some((m) => m.id === "default")).toBe(false);
+
+		// Enabling Codex via updateCodex auto-discovers models from mock app-server and preserves models_cache contextWindow
+		const updated = await externalAgents.updateCodex(
+			{
+				enabled: true,
+				command: process.execPath,
+				args: [join(root, "mock-codex.mjs")],
+				defaultApprovalMode: "auto",
+			},
+			{ cwd: workspaceDir },
+		);
+		expect(updated.codex.models).toHaveLength(1);
+		expect(updated.codex.models[0]).toMatchObject({
+			id: "gpt-5.3-codex",
+			name: "GPT-5.3 Codex",
+			isDefault: true,
+			defaultThinkingLevel: "medium",
+			contextWindow: 500_000,
+		});
+
+		await externalAgents.upsertAcpAgent({
+			id: "handoff-acp",
+			name: "Handoff ACP",
+			enabled: true,
+			command: process.execPath,
+			args: [join(root, "mock-acp.mjs")],
+			defaultApprovalMode: "auto",
+		});
+
+		// Seed a Pi native session transcript with large prior context usage and legacy "default" migration check
+		const storage = fileSessionStorage(agentDir);
+		const manager = SessionManager.create(workspaceDir, storage.sessionsDirectory, { id: "sess-pi-origin" });
+		manager.appendMessage({
+			role: "user",
+			content: "Build auth service",
+			timestamp: Date.now() - 20_000,
+		});
+		manager.appendMessage({
+			role: "assistant",
+			content: [
+				{ type: "text", text: "Implemented JWT middleware in auth.ts." },
+				{ type: "toolCall", id: "tc-pi-1", name: "edit", arguments: { path: "auth.ts" } },
+			],
+			api: "anthropic-messages",
+			provider: "anthropic",
+			model: "claude-sonnet-4-5",
+			usage: {
+				input: 42_000,
+				output: 1_500,
+				cacheRead: 0,
+				cacheWrite: 0,
+				totalTokens: 43_500,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			},
+			stopReason: "toolUse",
+			timestamp: Date.now() - 10_000,
+		});
+		manager.appendMessage({
+			role: "toolResult",
+			toolCallId: "tc-pi-1",
+			toolName: "edit",
+			content: [{ type: "text", text: "Updated auth.ts" }],
+			isError: false,
+			timestamp: Date.now() - 5_000,
+		});
+		await files.register(workspaceDir, "ws-handoff");
+		await storage.writeState(
+			JSON.stringify({
+				schemaVersion: 1,
+				workspaces: [{ id: "ws-handoff", path: workspaceDir }],
+				sessions: [
+					{
+						sessionId: "sess-pi-origin",
+						workspaceId: "ws-handoff",
+						cwd: workspaceDir,
+						path: manager.getSessionFile(),
+						materialized: true,
+						model: { provider: "anthropic", id: "claude-sonnet-4-5" },
+						availability: "ready",
+					},
+					{
+						sessionId: "sess-legacy-codex",
+						workspaceId: "ws-handoff",
+						cwd: workspaceDir,
+						materialized: false,
+						model: { provider: CODEX_APP_SERVER_PROVIDER, id: "default" },
+						availability: "ready",
+					},
+				],
+				teams: [],
+				agents: [],
+				runs: [],
+				pendingInput: [],
+			}),
+		);
+
+		const fakeRuntime = {
+			getProviders: () => [],
+			getModels: () => [],
+			getModelsOfType: () => [],
+			hasConfiguredAuth: () => false,
+			saveApiKey: async () => undefined,
+			getModel: (provider: string, id: string) =>
+				provider === "anthropic"
+					? {
+							id,
+							name: id,
+							provider,
+							api: "anthropic-messages" as const,
+							baseUrl: "https://api.anthropic.com",
+							reasoning: true,
+							input: ["text"] as ("text" | "image")[],
+							cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+							contextWindow: 200_000,
+							maxTokens: 8192,
+						}
+					: undefined,
+		};
+		const registry = new SessionRegistry({
+			agentDir,
+			workspaceFiles: files,
+			externalAgents,
+			modelRuntime: fakeRuntime as unknown as import("@hasilan-code/pi-coding-agent").ModelRuntime,
+		});
+		await registry.initialize();
+		cleanups.push(() => registry.close());
+
+		// Legacy "default" Codex model id must auto-migrate on initialize
+		expect(registry.get("sess-legacy-codex").model?.id).toBe("gpt-5.3-codex");
+
+		// Switch native Pi session to Codex App Server -> context usage must reset from 43,500 to compact handoff size & 500k window
+		await registry.setModel("sess-pi-origin", { provider: CODEX_APP_SERVER_PROVIDER, id: "gpt-5.3-codex" });
+		const preTurnSnap = registry.get("sess-pi-origin");
+		expect(preTurnSnap.externalThreadId).toBeUndefined();
+		expect(preTurnSnap.contextUsage?.contextWindow).toBe(500_000);
+		expect(preTurnSnap.contextUsage?.tokens ?? 0).toBeLessThan(1_000);
+		expect(preTurnSnap.contextBreakdown?.autoCompactThreshold).toBeGreaterThan(96_000);
+
+		// Turn 1 on Codex receives prior history handoff while persisted user message remains clean
+		const codexTurn1 = await registry.execute(
+			"sess-pi-origin",
+			"run-c1",
+			"Add tests for auth.ts",
+			new AbortController().signal,
+		);
+		expect(codexTurn1.error).toBeUndefined();
+		expect(codexTurn1.result).toContain("Done on thr_1");
+
+		// Turn 2 on same Codex thread must NOT repeat <prior_conversation_handoff>
+		const codexTurn2 = await registry.execute(
+			"sess-pi-origin",
+			"run-c2",
+			"Check edge cases",
+			new AbortController().signal,
+		);
+		expect(codexTurn2.error).toBeUndefined();
+
+		const codexTurns = readFileSync(codexLogPath, "utf8")
+			.trim()
+			.split("\n")
+			.map((l) => JSON.parse(l) as { method?: string; params?: { input?: Array<{ text?: string }> } })
+			.filter((r) => r.method === "turn/start");
+		expect(codexTurns).toHaveLength(2);
+		const firstInputText = codexTurns[0].params?.input?.[0]?.text ?? "";
+		expect(firstInputText).toContain("<prior_conversation_handoff>");
+		expect(firstInputText).toContain("Build auth service");
+		expect(firstInputText).toContain("Updated auth.ts");
+		expect(firstInputText).toContain("Add tests for auth.ts");
+		expect(codexTurns[1].params?.input?.[0]?.text).toBe("Check edge cases");
+
+		const afterCodexSnap = registry.get("sess-pi-origin");
+		const codexUserMsg = afterCodexSnap.messages.find(
+			(m) => m.role === "user" && JSON.stringify(m.content).includes("Add tests for auth.ts"),
+		);
+		expect(JSON.stringify(codexUserMsg?.content)).not.toContain("<prior_conversation_handoff>");
+
+		// Switch Codex -> ACP -> ACP receives handoff containing both earlier Pi and Codex turns
+		await registry.setModel("sess-pi-origin", { provider: acpProviderId("handoff-acp"), id: "default" });
+		const acpTurn = await registry.execute(
+			"sess-pi-origin",
+			"run-a1",
+			"Summarize all work done so far",
+			new AbortController().signal,
+		);
+		expect(acpTurn.error).toBeUndefined();
+		expect(acpTurn.result).toBe("ACP continued cleanly");
+
+		const acpPromptCall = readFileSync(acpLogPath, "utf8")
+			.trim()
+			.split("\n")
+			.map((l) => JSON.parse(l) as { method?: string; params?: { prompt?: Array<{ text?: string }> } })
+			.find((r) => r.method === "session/prompt");
+		const acpPromptText = acpPromptCall?.params?.prompt?.[0]?.text ?? "";
+		expect(acpPromptText).toContain("<prior_conversation_handoff>");
+		expect(acpPromptText).toContain("Build auth service");
+		expect(acpPromptText).toContain("Done on thr_1");
+		expect(acpPromptText).toContain("Summarize all work done so far");
+	});
+
+	it("compacts Codex App Server threads via thread/compact/start and updates contextUsage", async () => {
+		const { agentDir, logPath, registry, ws } = await setupHarness("auto");
+		const created = await registry.create({
+			workspaceId: ws.id,
+			model: { provider: CODEX_APP_SERVER_PROVIDER, id: "gpt-5.3-codex" },
+			approvalMode: "auto",
+		});
+
+		// Reject compact before any Codex thread exists.
+		await expect(registry.compact(created.sessionId)).rejects.toThrow("Codex スレッドがまだ開始されていません");
+
+		// Run one turn to create thr_1 with 155 tokens.
+		const turn = await registry.execute(created.sessionId, "run-c1", "First turn", new AbortController().signal);
+		expect(turn.error).toBeUndefined();
+		expect(registry.get(created.sessionId).contextUsage?.tokens).toBe(155);
+
+		const compactResult = await registry.compact(created.sessionId);
+		expect(compactResult).toEqual({
+			tokensBefore: 155,
+			tokensAfter: 40,
+			freedTokens: 115,
+			summary: "",
+		});
+		const afterSnap = registry.get(created.sessionId);
+		expect(afterSnap.contextUsage?.tokens).toBe(40);
+		expect((afterSnap.activity.compaction as { type?: string } | undefined)?.type).toBe("compaction_end");
+
+		const rpcLines = readFileSync(logPath, "utf8")
+			.trim()
+			.split("\n")
+			.map((l) => JSON.parse(l) as { method?: string; params?: Record<string, unknown> });
+		expect(
+			rpcLines.some((entry) => entry.method === "thread/compact/start" && entry.params?.threadId === "thr_1"),
+		).toBe(true);
+
+		// Restart registry and verify compact resumes thr_1 before calling thread/compact/start.
+		await registry.close();
+		const externalAgents2 = await ExternalAgentsService.open(agentDir);
+		const files2 = new WorkspaceFiles();
+		const registry2 = new SessionRegistry({ agentDir, workspaceFiles: files2, externalAgents: externalAgents2 });
+		await registry2.initialize();
+		try {
+			const resumedCompact = await registry2.compact(created.sessionId);
+			expect(resumedCompact.tokensAfter).toBe(40);
+			const updatedLog = readFileSync(logPath, "utf8");
+			expect(updatedLog).toContain('"thread/resume"');
+		} finally {
+			await registry2.close();
+		}
+	});
+
+	it("surfaces Codex App Server compaction failure cleanly without leaving compaction stuck", async () => {
+		const { registry, ws } = await setupHarness("compact_fail");
+		const created = await registry.create({
+			workspaceId: ws.id,
+			model: { provider: CODEX_APP_SERVER_PROVIDER, id: "gpt-5.3-codex" },
+			approvalMode: "auto",
+		});
+		const turn = await registry.execute(
+			created.sessionId,
+			"run-cf1",
+			"Turn before fail",
+			new AbortController().signal,
+		);
+		expect(turn.error).toBeUndefined();
+
+		await expect(registry.compact(created.sessionId)).rejects.toThrow("Compaction failed upstream");
+		const snap = registry.get(created.sessionId);
+		expect((snap.activity.compaction as { type?: string } | undefined)?.type).toBe("compaction_end");
+	});
+
+	it("supports Codex skills, @mentions confinement, /review, /plan, serviceTier, auto-edits, elicitation, collab completion, and model/rerouted", async () => {
+		const { root, workspaceDir, logPath, externalAgents, registry, ws } = await setupHarness("parity");
+		await writeFile(join(workspaceDir, "app.ts"), "export const x = 1;\n", "utf8");
+		await writeFile(join(root, "outside.txt"), "SECRET", "utf8");
+
+		const probe = await externalAgents.probe({ runtime: "codex-app-server", save: true }, workspaceDir);
+		expect(probe.ok).toBe(true);
+		expect(probe.accountEmail).toBe("dev@example.com");
+		expect(probe.commands?.map((c) => c.name)).toEqual(["review", "plan", "compact", "security-audit"]);
+		expect(probe.models?.[0]?.serviceTiers?.map((t) => t.id)).toEqual(["default", "fast"]);
+
+		const catalog = externalAgents.toCatalogEntries();
+		const codexCmdNames = catalog.providers
+			.find((p) => p.id === CODEX_APP_SERVER_PROVIDER)
+			?.commands?.map((c) => c.name);
+		expect(codexCmdNames).toEqual(["review", "plan", "compact", "security-audit"]);
+
+		const created = await registry.create({
+			workspaceId: ws.id,
+			model: { provider: CODEX_APP_SERVER_PROVIDER, id: "gpt-5.3-codex" },
+			approvalMode: "auto-edits",
+			serviceTier: "fast",
+		});
+		expect(created.approvalMode).toBe("auto-edits");
+		expect(created.serviceTier).toBe("fast");
+		expect(registry.projection(created.sessionId).availableCommands?.map((c) => c.name)).toEqual([
+			"review",
+			"plan",
+			"compact",
+			"security-audit",
+		]);
+
+		// Turn 1: /security-audit skill + @app.ts + escaped @../outside.txt + auto-edits fileChange + MCP elicitation + collabAgentToolCall + model/rerouted
+		const exec1 = registry.execute(
+			created.sessionId,
+			"run-p1",
+			"/security-audit check @app.ts and @../outside.txt",
+			new AbortController().signal,
+		);
+
+		// Wait for MCP elicitation form card (fileChange was auto-approved under auto-edits!)
+		const elicitCard = await waitFor(() =>
+			registry.surfaces
+				.list(created.sessionId)
+				.find((s) => s.kind === "external_approval" && s.requestKind === "user_input" && s.status === "pending"),
+		);
+		if (elicitCard.kind !== "external_approval") throw new Error("Expected elicitation surface");
+		expect(elicitCard.title).toContain("github-mcp");
+		registry.surfaces.handleAction(created.sessionId, elicitCard.surfaceId, {
+			type: "submit_external_input",
+			answers: { draft: ["true"], reviewers: ["2"] },
+		});
+
+		const outcome1 = await exec1;
+		expect(outcome1.error).toBeUndefined();
+		expect(outcome1.result).toBe("Parity Codex done");
+
+		const snap1 = registry.get(created.sessionId);
+		expect(snap1.model?.id).toBe("gpt-5.4-codex"); // model/rerouted applied
+		expect(snap1.toolCalls.some((t) => t.name === "spawnAgent" && t.status === "success")).toBe(true);
+
+		// Turn 2: /review branch main -> invokes review/start RPC and captures exitedReviewMode output
+		const outcome2 = await registry.execute(
+			created.sessionId,
+			"run-p2",
+			"/review branch main",
+			new AbortController().signal,
+		);
+		expect(outcome2.error).toBeUndefined();
+		expect(outcome2.result).toBe("LGTM: no issues found");
+
+		// Turn 3: /plan design auth -> uses readOnly sandboxPolicy
+		await registry.setServiceTier(created.sessionId, "default");
+		const exec3 = registry.execute(created.sessionId, "run-p3", "/plan design auth", new AbortController().signal);
+		const elicitCard3 = await waitFor(() =>
+			registry.surfaces
+				.list(created.sessionId)
+				.find(
+					(s) =>
+						s.kind === "external_approval" &&
+						s.requestKind === "user_input" &&
+						s.status === "pending" &&
+						s.surfaceId !== elicitCard.surfaceId,
+				),
+		);
+		registry.surfaces.handleAction(created.sessionId, elicitCard3.surfaceId, {
+			type: "submit_external_input",
+			answers: { draft: ["false"], reviewers: ["1"] },
+		});
+		const outcome3 = await exec3;
+		expect(outcome3.error).toBeUndefined();
+
+		const rpcLines = readFileSync(logPath, "utf8")
+			.trim()
+			.split("\n")
+			.map((l) => JSON.parse(l) as Record<string, unknown>);
+		const threadStart = rpcLines.find((r) => r.method === "thread/start");
+		expect((threadStart?.params as Record<string, unknown>)?.serviceTier).toBe("fast");
+
+		const turnStarts = rpcLines.filter((r) => r.method === "turn/start");
+		expect(turnStarts).toHaveLength(2);
+		const firstTurnParams = turnStarts[0].params as { input?: Array<Record<string, unknown>>; serviceTier?: string };
+		expect(firstTurnParams.serviceTier).toBe("fast");
+		expect(firstTurnParams.input?.some((i) => i.type === "skill" && i.name === "security-audit")).toBe(true);
+		const mentionItems = (firstTurnParams.input ?? []).filter((i) => i.type === "mention");
+		expect(mentionItems).toHaveLength(1);
+		expect(mentionItems[0]?.name).toBe("app.ts");
+		expect(JSON.stringify(mentionItems)).not.toContain("outside.txt");
+
+		const fileApproval = rpcLines.find((r) => "fileApproval" in r)?.fileApproval as { decision?: string };
+		expect(fileApproval?.decision).toBe("accept");
+
+		const elicitation = rpcLines.find((r) => "elicitation" in r)?.elicitation as {
+			action?: string;
+			content?: Record<string, unknown>;
+		};
+		expect(elicitation).toEqual({
+			action: "accept",
+			content: { draft: true, reviewers: 2 },
+			_meta: null,
+		});
+
+		const reviewCall = rpcLines.find((r) => r.method === "review/start");
+		expect(reviewCall?.params).toMatchObject({
+			threadId: "thr_1",
+			target: { type: "baseBranch", branch: "main" },
+			delivery: "inline",
+		});
+
+		const planTurnParams = turnStarts[1].params as {
+			sandboxPolicy?: { type?: string };
+			serviceTier?: string;
+		};
+		expect(planTurnParams.sandboxPolicy).toEqual({ type: "readOnly" });
+		expect(planTurnParams.serviceTier).toBe("default");
 	});
 });

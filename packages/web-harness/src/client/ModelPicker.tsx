@@ -33,14 +33,26 @@ export function ModelPicker({ catalog, value, onChange, disabled = false, autoFo
 	useEffect(() => { if (autoFocus && !disabled) search.current?.focus({ preventScroll: true }); }, [autoFocus, disabled, catalog]);
 	const indexedModels = useMemo(() => {
 		const providers = new Map(catalog?.providers.map((entry) => [entry.id, entry]));
-		return (catalog?.models ?? []).map((model) => ({
-			...model,
-			searchText: `${model.name ?? ""} ${model.id} ${model.provider}`.toLocaleLowerCase(),
-			providerName: providers.get(model.provider)?.name ?? model.provider,
-			configured: providers.get(model.provider)?.configured,
-			runtime: model.runtime ?? providers.get(model.provider)?.runtime,
-		})).sort((a, b) => {
-			return (compact ? 0 : Number(value?.provider === b.provider && value.id === b.id) - Number(value?.provider === a.provider && value.id === a.id) || Number(b.configured === true) - Number(a.configured === true)) || a.provider.localeCompare(b.provider) || (a.name ?? a.id).localeCompare(b.name ?? b.id);
+		return (catalog?.models ?? []).map((model) => {
+			const providerName = providers.get(model.provider)?.name ?? model.provider;
+			return {
+				...model,
+				searchText: `${model.name ?? ""} ${model.id} ${model.provider} ${providerName}`.toLocaleLowerCase(),
+				providerName,
+				configured: providers.get(model.provider)?.configured,
+				runtime: model.runtime ?? providers.get(model.provider)?.runtime,
+			};
+		}).sort((a, b) => {
+			const selectedDiff = compact ? 0 : Number(value?.provider === b.provider && value.id === b.id) - Number(value?.provider === a.provider && value.id === a.id);
+			if (selectedDiff) return selectedDiff;
+			const configuredDiff = compact ? 0 : Number(b.configured === true) - Number(a.configured === true);
+			if (configuredDiff) return configuredDiff;
+			const providerDiff = a.provider.localeCompare(b.provider);
+			if (providerDiff) return providerDiff;
+			const defaultDiff = Number(b.isDefault === true) - Number(a.isDefault === true);
+			if (defaultDiff) return defaultDiff;
+			if (a.runtime === "codex-app-server") return 0;
+			return (a.name ?? a.id).localeCompare(b.name ?? b.id);
 		});
 	}, [catalog, compact, value?.provider, value?.id]);
 	const filteredModels = useMemo(() => {

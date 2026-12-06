@@ -1,9 +1,11 @@
 import type { ThinkingLevel } from "@hasilan-code/pi-agent-core";
 import { type CSSProperties, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { AcpConfigOption } from "../shared/external-agents.ts";
 import { errorMessage } from "./api.ts";
 import { Icon } from "./Icon.tsx";
 import { MobileSheet, useMobileLayout } from "./MobileSheet.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
+import { Select } from "./Select.tsx";
 import type { Model, ModelCatalog } from "./types.ts";
 import "./ModelMenu.css";
 
@@ -11,12 +13,29 @@ const EFFORT_LABELS: Record<ThinkingLevel, string> = {
 	off: "オフ", minimal: "最小", low: "低", medium: "中", high: "高", xhigh: "超高", max: "最大",
 };
 
-export function ModelMenu({ catalog, value, thinkingLevel, onChange, onThinkingChange, onSettings, onClose, disabled }: {
+export function ModelMenu({
+	catalog,
+	value,
+	thinkingLevel,
+	serviceTier,
+	externalConfigOptions,
+	onChange,
+	onThinkingChange,
+	onServiceTierChange,
+	onConfigOptionChange,
+	onSettings,
+	onClose,
+	disabled,
+}: {
 	catalog?: ModelCatalog;
 	value?: Model;
 	thinkingLevel?: ThinkingLevel;
+	serviceTier?: string;
+	externalConfigOptions?: readonly AcpConfigOption[];
 	onChange: (selection: Model) => Promise<void>;
 	onThinkingChange: (level: ThinkingLevel) => Promise<void>;
+	onServiceTierChange?: (tier: string | null) => Promise<void>;
+	onConfigOptionChange?: (configId: string, value: string | boolean) => Promise<void>;
 	onSettings: () => void;
 	onClose: () => void;
 	disabled: boolean;
@@ -120,6 +139,28 @@ export function ModelMenu({ catalog, value, thinkingLevel, onChange, onThinkingC
 		finally { setBusy(false); }
 	}
 
+	async function commitServiceTier(tier: string | null) {
+		if (!onServiceTierChange || busy || disabled) return;
+		const currentTier = serviceTier ?? selectedModel?.defaultServiceTier;
+		if ((tier ?? undefined) === currentTier) return;
+		setBusy(true); setError(undefined);
+		try { await onServiceTierChange(tier); }
+		catch (reason) { setError(errorMessage(reason)); }
+		finally { setBusy(false); }
+	}
+
+	async function commitConfigOption(configId: string, nextValue: string | boolean) {
+		if (!onConfigOptionChange || busy || disabled) return;
+		setBusy(true); setError(undefined);
+		try { await onConfigOptionChange(configId, nextValue); }
+		catch (reason) { setError(errorMessage(reason)); }
+		finally { setBusy(false); }
+	}
+
+	const serviceTiers = selectedModel?.serviceTiers ?? [];
+	const hasExplicitDefaultTier = serviceTiers.some((tier) => tier.id === "default" || tier.id === "standard");
+	const currentServiceTier = serviceTier ?? selectedModel?.defaultServiceTier ?? null;
+
 	const content = <>
 		{showModels ? <div className="model-menu-list-view">
 			<header className="model-menu-list-header">
@@ -187,6 +228,86 @@ export function ModelMenu({ catalog, value, thinkingLevel, onChange, onThinkingC
 					{levels.map((level) => <button key={level} type="button" className="model-effort-step" data-active={level === currentLevel || undefined} disabled={busy || disabled} onClick={() => { void commitEffort(level); }}>{EFFORT_LABELS[level]}</button>)}
 				</div>
 			</div>}
+			{selectedModel && serviceTiers.length > 0 && onServiceTierChange && (
+				<div className="model-extra-section">
+					<div className="model-effort-header">
+						<span className="model-effort-title">サービスティア</span>
+						<span className="model-menu-effort-pill">
+							{currentServiceTier
+								? (serviceTiers.find((t) => t.id === currentServiceTier)?.name ?? currentServiceTier)
+								: "標準"}
+						</span>
+					</div>
+					<div className="model-tier-pills" role="group" aria-label="サービスティアの選択">
+						{!hasExplicitDefaultTier && (
+							<button
+								type="button"
+								className="model-effort-step"
+								data-active={currentServiceTier === null || undefined}
+								disabled={busy || disabled}
+								onClick={() => { void commitServiceTier(null); }}
+							>
+								標準
+							</button>
+						)}
+						{serviceTiers.map((tier) => (
+							<button
+								key={tier.id}
+								type="button"
+								className="model-effort-step"
+								title={tier.description}
+								data-active={tier.id === currentServiceTier || undefined}
+								disabled={busy || disabled}
+								onClick={() => { void commitServiceTier(tier.id); }}
+							>
+								{tier.name}
+							</button>
+						))}
+					</div>
+				</div>
+			)}
+			{externalConfigOptions && externalConfigOptions.length > 0 && onConfigOptionChange && (
+				<div className="model-extra-section" aria-label="ACP オプション">
+					<div className="model-effort-header">
+						<span className="model-effort-title">セッション設定</span>
+					</div>
+					<div className="model-config-options">
+						{externalConfigOptions.map((opt) =>
+							opt.type === "boolean" ? (
+								<label key={opt.id} className="model-config-toggle" title={opt.description}>
+									<span>{opt.name}</span>
+									<input
+										type="checkbox"
+										checked={Boolean(opt.currentValue)}
+										disabled={busy || disabled}
+										onChange={(event) => {
+											void commitConfigOption(opt.id, event.currentTarget.checked);
+										}}
+									/>
+								</label>
+							) : opt.options && opt.options.length > 0 ? (
+								<div key={opt.id} className="model-config-select-row" title={opt.description}>
+									<span className="model-config-label">{opt.name}</span>
+									<Select
+										aria-label={opt.name}
+										value={String(opt.currentValue)}
+										disabled={busy || disabled}
+										onChange={(nextVal) => {
+											void commitConfigOption(opt.id, nextVal);
+										}}
+									>
+										{opt.options.map((choice) => (
+											<option key={choice.value} value={choice.value}>
+												{choice.name}
+											</option>
+										))}
+									</Select>
+								</div>
+							) : null,
+						)}
+					</div>
+				</div>
+			)}
 		</div>}
 		{disabled && <p className="fine-print">実行が終わるとモデルを変更できます。</p>}
 		{error && <p className="composer-error" role="alert">{error}</p>}

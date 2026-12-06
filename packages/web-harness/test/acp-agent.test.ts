@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { parseAcpSessionDiscovery } from "../src/server/external-agents/message-builder.ts";
 import { ExternalAgentsService } from "../src/server/external-agents/store.ts";
 import { SessionRegistry } from "../src/server/session-registry.ts";
 import { WorkspaceFiles } from "../src/server/workspace-files.ts";
@@ -16,6 +17,32 @@ const approvalModeTest = process.env.MOCK_ACP_MODE || "interactive";
 let nextReqId = 5000;
 const pending = new Map();
 let activeSessionId = null;
+
+let configOptionsState = [
+  {
+    id: "model",
+    category: "model",
+    name: "Model",
+    type: "select",
+    currentValue: "alpha-fast",
+    options: [
+      { value: "alpha-fast", name: "Alpha Fast" },
+      { value: "beta-pro", name: "Beta Pro", description: "Best coding" }
+    ]
+  },
+  {
+    id: "effort",
+    category: "thought_level",
+    name: "Reasoning Effort",
+    type: "select",
+    currentValue: "medium",
+    options: [
+      { value: "low", name: "Low" },
+      { value: "medium", name: "Medium" },
+      { value: "high", name: "High" }
+    ]
+  }
+];
 
 function record(entry) {
   if (logPath) {
@@ -63,7 +90,31 @@ rl.on("line", async (line) => {
   }
   if (msg.method === "session/new") {
     activeSessionId = "acp-sess-1";
-    send({ id: msg.id, result: { sessionId: activeSessionId } });
+    if (approvalModeTest === "discovery") {
+      send({ id: msg.id, result: { sessionId: activeSessionId, configOptions: configOptionsState } });
+      send({
+        method: "session/update",
+        params: {
+          sessionId: activeSessionId,
+          update: {
+            sessionUpdate: "available_commands_update",
+            availableCommands: [
+              { name: "init", description: "Initialize project" },
+              { name: "review", description: "Review changes", input: { hint: "[target]" } }
+            ]
+          }
+        }
+      });
+    } else {
+      send({ id: msg.id, result: { sessionId: activeSessionId } });
+    }
+    return;
+  }
+  if (msg.method === "session/set_config_option") {
+    configOptionsState = configOptionsState.map((opt) =>
+      opt.id === msg.params.configId ? { ...opt, currentValue: msg.params.value } : opt
+    );
+    send({ id: msg.id, result: { configOptions: configOptionsState } });
     return;
   }
   if (msg.method === "session/load") {
@@ -88,6 +139,15 @@ rl.on("line", async (line) => {
       method: "session/update",
       params: { sessionId: sid, update: { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Planning edit" } } }
     });
+
+    if (approvalModeTest === "discovery") {
+      send({
+        method: "session/update",
+        params: { sessionId: sid, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Completed ACP discovery turn" } } }
+      });
+      send({ id: msg.id, result: { stopReason: "end_turn" } });
+      return;
+    }
 
     if (approvalModeTest === "security") {
       const outsideRead = await callClient("fs/read_text_file", { sessionId: sid, path: "../secret.txt" });
@@ -195,7 +255,7 @@ describe("ACP (Agent Client Protocol) integration", () => {
 		}
 	});
 
-	async function setupAcpHarness(mode: "interactive" | "security" | "auto" = "interactive") {
+	async function setupAcpHarness(mode: "interactive" | "security" | "auto" | "discovery" = "interactive") {
 		const root = await mkdtemp(join(tmpdir(), "acp-agent-test-"));
 		const agentDir = join(root, "agent");
 		const workspaceDir = join(root, "ws");
@@ -347,5 +407,495 @@ describe("ACP (Agent Client Protocol) integration", () => {
 				defaultApprovalMode: "ask",
 			}),
 		).rejects.toThrow();
+	});
+
+	it("discovers ACP models, thinking levels, and slash commands via probe and switches via session/set_config_option", async () => {
+		const { root, workspaceDir, logPath, registry, ws, externalAgents } = await setupAcpHarness("discovery");
+		const providerId = acpProviderId("mock-acp");
+
+		const probe = await externalAgents.probe(
+			{
+				runtime: "acp",
+				id: "mock-acp",
+				command: process.execPath,
+				args: [join(root, "mock-acp.mjs")],
+				save: true,
+			},
+			workspaceDir,
+		);
+		expect(probe.ok).toBe(true);
+		expect(probe.models?.map((m) => m.id)).toEqual(["alpha-fast", "beta-pro"]);
+		expect(probe.models?.[0]).toMatchObject({
+			id: "alpha-fast",
+			isDefault: true,
+			defaultThinkingLevel: "medium",
+			thinkingLevels: ["low", "medium", "high"],
+		});
+		expect(probe.commands).toEqual([
+			{ name: "init", description: "Initialize project", source: "acp" },
+			{ name: "review", description: "Review changes", inputHint: "[target]", source: "acp" },
+		]);
+
+		const persistedAgent = externalAgents.getAcpAgent("mock-acp");
+		expect(persistedAgent?.modelConfigId).toBe("model");
+		expect(persistedAgent?.thoughtConfigId).toBe("effort");
+		expect(persistedAgent?.commands).toHaveLength(2);
+
+		const catalog = externalAgents.toCatalogEntries();
+		expect(catalog.models.map((m) => m.id)).toEqual(["alpha-fast", "beta-pro"]);
+		expect(catalog.providers.find((p) => p.id === providerId)?.commands).toEqual(probe.commands);
+
+		// Legacy "default" resolves automatically to the server's default ACP model and thinking level.
+		const created = await registry.create({
+			workspaceId: ws.id,
+			model: { provider: providerId, id: "default" },
+		});
+		expect(created.model).toEqual({ provider: providerId, id: "alpha-fast" });
+		expect(created.thinkingLevel).toBe("medium");
+		expect(registry.projection(created.sessionId).availableCommands).toEqual(probe.commands);
+
+		await registry.setModel(created.sessionId, { provider: providerId, id: "beta-pro" });
+		const outcome = await registry.execute(
+			created.sessionId,
+			"run-disc-1",
+			"/review src/",
+			new AbortController().signal,
+		);
+		expect(outcome.error).toBeUndefined();
+		expect(outcome.result).toBe("Completed ACP discovery turn");
+
+		// Live session switches model and thinking level over session/set_config_option.
+		await registry.setThinkingLevel(created.sessionId, "high");
+		await registry.setModel(created.sessionId, { provider: providerId, id: "alpha-fast" });
+		expect(registry.get(created.sessionId).thinkingLevel).toBe("high");
+		expect(registry.get(created.sessionId).model).toEqual({ provider: providerId, id: "alpha-fast" });
+
+		// Wait briefly for fire-and-forget thinking request to flush through mock stdio log.
+		await new Promise((r) => setTimeout(r, 100));
+
+		const logLines = (await readFile(logPath, "utf8"))
+			.trim()
+			.split("\n")
+			.map((l) => JSON.parse(l) as { method?: string; params?: Record<string, unknown> });
+
+		expect(
+			logLines.some(
+				(e) =>
+					e.method === "session/set_config_option" &&
+					e.params?.configId === "model" &&
+					e.params?.value === "beta-pro",
+			),
+		).toBe(true);
+		expect(
+			logLines.some(
+				(e) =>
+					e.method === "session/set_config_option" &&
+					e.params?.configId === "effort" &&
+					e.params?.value === "high",
+			),
+		).toBe(true);
+		expect(
+			logLines.some(
+				(e) =>
+					e.method === "session/set_config_option" &&
+					e.params?.configId === "model" &&
+					e.params?.value === "alpha-fast",
+			),
+		).toBe(true);
+		expect(
+			logLines.some(
+				(e) =>
+					e.method === "session/prompt" &&
+					Array.isArray(e.params?.prompt) &&
+					JSON.stringify(e.params.prompt).includes("/review src/"),
+			),
+		).toBe(true);
+	});
+
+	it("auto-refreshes unprobed ACP agents without failing when another ACP binary crashes, and embeds confined @mentions as ACP resource blocks", async () => {
+		const { workspaceDir, logPath, registry, ws, externalAgents } = await setupAcpHarness("discovery");
+		const providerId = acpProviderId("mock-acp");
+
+		// Register a broken ACP binary alongside mock-acp to ensure refreshAcpAgents isolates failures.
+		await externalAgents.upsertAcpAgent({
+			id: "broken-acp",
+			name: "Broken ACP",
+			enabled: true,
+			command: process.execPath,
+			args: ["-e", "process.exit(1)"],
+			defaultApprovalMode: "ask",
+		});
+
+		expect(externalAgents.hasAcpPendingDiscovery()).toBe(true);
+		await externalAgents.refreshAcpAgents(workspaceDir, { timeoutMs: 4_000 });
+		expect(externalAgents.hasAcpPendingDiscovery()).toBe(false);
+
+		const catalog = externalAgents.toCatalogEntries();
+		expect(catalog.models.filter((m) => m.provider === providerId).map((m) => m.id)).toEqual([
+			"alpha-fast",
+			"beta-pro",
+		]);
+		expect(catalog.providers.find((p) => p.id === providerId)?.commands?.map((c) => c.name)).toEqual([
+			"init",
+			"review",
+		]);
+
+		// Write an in-workspace file and send @mentions including an out-of-workspace traversal and symlink escape.
+		await writeFile(join(workspaceDir, "notes.md"), "# Spec\nHello ACP\n", "utf8");
+		const created = await registry.create({
+			workspaceId: ws.id,
+			model: { provider: providerId, id: "alpha-fast" },
+		});
+		const outcome = await registry.execute(
+			created.sessionId,
+			"run-mention",
+			"Check @notes.md, @../secret.txt and @escape-link.txt",
+			new AbortController().signal,
+		);
+		expect(outcome.error).toBeUndefined();
+
+		const logLines = (await readFile(logPath, "utf8"))
+			.trim()
+			.split("\n")
+			.map((l) => JSON.parse(l) as { method?: string; params?: Record<string, unknown> });
+		const promptEntry = logLines.find((e) => e.method === "session/prompt");
+		const blocks = Array.isArray(promptEntry?.params?.prompt)
+			? (promptEntry.params.prompt as Array<Record<string, unknown>>)
+			: [];
+		const resourceBlocks = blocks.filter((b) => b.type === "resource" || b.type === "resource_link");
+		expect(resourceBlocks).toHaveLength(1);
+		expect(resourceBlocks[0]).toMatchObject({
+			type: "resource",
+			resource: {
+				mimeType: "text/markdown",
+				text: "# Spec\nHello ACP\n",
+			},
+		});
+		expect(JSON.stringify(resourceBlocks)).not.toContain("TOP_SECRET");
+		expect(JSON.stringify(resourceBlocks)).not.toContain("secret.txt");
+		expect(JSON.stringify(resourceBlocks)).not.toContain("escape-link.txt");
+	});
+
+	it("derives per-model thinkingLevels from configOptions + availableModels variants and preserves wire thought values", () => {
+		const discovery = parseAcpSessionDiscovery(
+			{
+				configOptions: [
+					{
+						id: "model",
+						category: "model",
+						currentValue: "family-a",
+						options: [
+							{ value: "family-a", name: "Family A" },
+							{ value: "family-b", name: "Family B" },
+							{ value: "plain-c", name: "Plain C" },
+						],
+					},
+					{
+						id: "thinking_level",
+						category: "thought_level",
+						currentValue: "high",
+						options: [
+							{ value: "low", name: "Low" },
+							{ value: "high", name: "High" },
+							{ value: "extra_high", name: "Extra High" },
+						],
+					},
+				],
+				models: {
+					currentModelId: "family-a-high",
+					availableModels: [
+						{ modelId: "family-a-low", name: "Family A (Low)" },
+						{ modelId: "family-a-high", name: "Family A (High)" },
+						{ modelId: "family-a-extra_high", name: "Family A (Extra High)" },
+						{ modelId: "family-b-low", name: "Family B (Low)" },
+						{ modelId: "family-b-medium", name: "Family B (Medium)" },
+						{ modelId: "plain-c", name: "Plain C" },
+					],
+				},
+			},
+			{ supportsImages: true, contextWindow: 1_048_576 },
+		);
+
+		expect(discovery.thoughtConfigId).toBe("thinking_level");
+		expect(discovery.thoughtValueMap).toEqual({ low: "low", high: "high", xhigh: "extra_high" });
+		expect(discovery.models).toEqual([
+			{
+				id: "family-a",
+				name: "Family A",
+				isDefault: true,
+				thinkingLevels: ["low", "high", "xhigh"],
+				defaultThinkingLevel: "high",
+				contextWindow: 1_048_576,
+				input: ["text", "image"],
+			},
+			{
+				id: "family-b",
+				name: "Family B",
+				thinkingLevels: ["low", "medium"],
+				defaultThinkingLevel: "medium",
+				contextWindow: 1_048_576,
+				input: ["text", "image"],
+			},
+			{
+				id: "plain-c",
+				name: "Plain C",
+				contextWindow: 1_048_576,
+				input: ["text", "image"],
+			},
+		]);
+	});
+
+	it("supports ACP session modes, extra configOptions, session/resume, auto-edits, authenticate, session_info_update, and /compact", async () => {
+		const root = await mkdtemp(join(tmpdir(), "acp-parity-test-"));
+		const agentDir = join(root, "agent");
+		const workspaceDir = join(root, "ws");
+		await mkdir(agentDir, { recursive: true });
+		await mkdir(workspaceDir, { recursive: true });
+		const logPath = join(root, "parity.jsonl");
+		const authFlagPath = join(root, "authed.flag");
+		const scriptPath = join(root, "parity-acp.mjs");
+		await writeFile(
+			scriptPath,
+			`
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+
+const logPath = process.env.PARITY_LOG;
+const authFlag = process.env.PARITY_AUTH_FLAG;
+let nextReqId = 7000;
+const pending = new Map();
+let authed = existsSync(authFlag);
+let configOptions = [
+  { id: "model", category: "model", name: "Model", type: "select", currentValue: "m-1", options: [{ value: "m-1", name: "Model 1" }, { value: "m-2", name: "Model 2" }] },
+  { id: "mode", category: "mode", name: "Mode", type: "select", currentValue: "code", options: [{ value: "code", name: "Code" }, { value: "plan", name: "Plan" }, { value: "ask", name: "Ask" }] },
+  { id: "web_search", name: "Web Search", type: "boolean", currentValue: false },
+  { id: "verbosity", name: "Verbosity", type: "select", currentValue: "normal", options: [{ value: "concise", name: "Concise" }, { value: "normal", name: "Normal" }] }
+];
+
+function record(entry) {
+  const prev = (() => { try { return readFileSync(logPath, "utf8"); } catch { return ""; } })();
+  writeFileSync(logPath, prev + JSON.stringify(entry) + "\\n");
+}
+function send(msg) { process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\\n"); }
+function callClient(method, params) {
+  const id = nextReqId++;
+  return new Promise((resolve) => { pending.set(id, resolve); send({ id, method, params }); });
+}
+
+const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on("line", async (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if ("id" in msg && !msg.method) {
+    const r = pending.get(msg.id);
+    if (r) { pending.delete(msg.id); r(msg.result); }
+    return;
+  }
+  record({ method: msg.method, params: msg.params });
+
+  if (msg.method === "initialize") {
+    send({
+      id: msg.id,
+      result: {
+        protocolVersion: 1,
+        agentInfo: { name: "parity-acp", title: "Parity ACP", version: "2.0.0" },
+        agentCapabilities: { loadSession: false, sessionCapabilities: { resume: {} } },
+        authMethods: [{ id: "oauth-login", name: "OAuth Login", description: "Sign in via OAuth" }]
+      }
+    });
+    return;
+  }
+  if (msg.method === "authenticate") {
+    authed = true;
+    writeFileSync(authFlag, "ok");
+    send({ id: msg.id, result: {} });
+    return;
+  }
+  if (msg.method === "session/new") {
+    if (!authed) {
+      send({ id: msg.id, error: { code: -32000, message: "Authentication required" } });
+      return;
+    }
+    send({ id: msg.id, result: { sessionId: "parity-sess-1", configOptions } });
+    send({
+      method: "session/update",
+      params: {
+        sessionId: "parity-sess-1",
+        update: {
+          sessionUpdate: "available_commands_update",
+          availableCommands: [{ name: "compact", description: "Compact session" }]
+        }
+      }
+    });
+    return;
+  }
+  if (msg.method === "session/resume") {
+    send({ id: msg.id, result: { configOptions } });
+    send({
+      method: "session/update",
+      params: {
+        sessionId: msg.params.sessionId,
+        update: {
+          sessionUpdate: "available_commands_update",
+          availableCommands: [{ name: "compact", description: "Compact session" }]
+        }
+      }
+    });
+    return;
+  }
+  if (msg.method === "session/set_config_option") {
+    configOptions = configOptions.map((opt) => opt.id === msg.params.configId ? { ...opt, currentValue: msg.params.value } : opt);
+    send({ id: msg.id, result: { configOptions } });
+    return;
+  }
+  if (msg.method === "session/prompt") {
+    const sid = msg.params.sessionId;
+    const promptText = msg.params.prompt?.[0]?.text || "";
+    if (promptText.startsWith("/compact")) {
+      send({ method: "session/update", params: { sessionId: sid, update: { sessionUpdate: "usage_update", used: 120, size: 100000 } } });
+      send({ method: "session/update", params: { sessionId: sid, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Compacted" } } } });
+      send({ id: msg.id, result: { stopReason: "end_turn" } });
+      return;
+    }
+    send({ method: "session/update", params: { sessionId: sid, update: { sessionUpdate: "session_info_update", title: "Parity Session Title" } } });
+    send({ method: "session/update", params: { sessionId: sid, update: { sessionUpdate: "current_mode_update", currentModeId: "plan" } } });
+    const editPerm = await callClient("session/request_permission", {
+      sessionId: sid,
+      toolCall: { toolCallId: "e1", title: "Edit app.ts", kind: "edit" },
+      options: [{ optionId: "allow_edit", name: "Allow", kind: "allow_once" }]
+    });
+    record({ editPerm });
+    const execPerm = await callClient("session/request_permission", {
+      sessionId: sid,
+      toolCall: { toolCallId: "x1", title: "Run build", kind: "execute", rawInput: { command: "npm test" } },
+      options: [{ optionId: "allow_exec", name: "Allow", kind: "allow_once" }]
+    });
+    record({ execPerm });
+    send({ method: "session/update", params: { sessionId: sid, update: { sessionUpdate: "usage_update", used: 500, size: 100000 } } });
+    send({ method: "session/update", params: { sessionId: sid, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Parity turn done" } } } });
+    send({ id: msg.id, result: { stopReason: "end_turn" } });
+    return;
+  }
+  send({ id: msg.id, error: { code: -32601, message: "Not implemented" } });
+});
+`,
+			"utf8",
+		);
+
+		const files = new WorkspaceFiles();
+		const externalAgents = await ExternalAgentsService.open(agentDir);
+		await externalAgents.upsertAcpAgent({
+			id: "parity-acp",
+			name: "Parity ACP",
+			enabled: true,
+			command: process.execPath,
+			args: [scriptPath],
+			env: { PARITY_LOG: logPath, PARITY_AUTH_FLAG: authFlagPath },
+			defaultApprovalMode: "auto-edits",
+		});
+
+		const registry = new SessionRegistry({ agentDir, workspaceFiles: files, externalAgents });
+		await registry.initialize();
+		const ws = await registry.addWorkspace(workspaceDir);
+		cleanups.push(async () => {
+			await registry.close();
+			await rm(root, { recursive: true, force: true });
+		});
+
+		// 1. Probe before auth -> detects authRequired & authMethods
+		const unauthed = await externalAgents.probe({ runtime: "acp", id: "parity-acp", save: true }, workspaceDir);
+		expect(unauthed.ok).toBe(true);
+		expect(unauthed.authRequired).toBe(true);
+		expect(unauthed.authMethods).toEqual([
+			{ id: "oauth-login", name: "OAuth Login", description: "Sign in via OAuth" },
+		]);
+
+		// 2. Authenticate via authenticateAcpAgent -> clears authRequired and discovers modes & extra configOptions
+		const authed = await externalAgents.authenticateAcpAgent("parity-acp", "oauth-login", workspaceDir);
+		expect(authed.ok).toBe(true);
+		expect(authed.authRequired).toBeFalsy();
+		expect(authed.modes?.map((m) => m.id)).toEqual(["code", "plan", "ask"]);
+		expect(authed.defaultModeId).toBe("code");
+		expect(authed.configOptions).toEqual([
+			{ id: "web_search", name: "Web Search", type: "boolean", currentValue: false },
+			{
+				id: "verbosity",
+				name: "Verbosity",
+				type: "select",
+				currentValue: "normal",
+				options: [
+					{ value: "concise", name: "Concise" },
+					{ value: "normal", name: "Normal" },
+				],
+			},
+		]);
+
+		// 3. Create session with auto-edits, toggle mode & configOptions before/after connect
+		const providerId = acpProviderId("parity-acp");
+		const created = await registry.create({ workspaceId: ws.id, model: { provider: providerId, id: "m-1" } });
+		expect(created.approvalMode).toBe("auto-edits");
+		expect(created.externalMode).toBe("code");
+
+		await registry.setExternalMode(created.sessionId, "ask");
+		await registry.setConfigOption(created.sessionId, "web_search", true);
+		await registry.setConfigOption(created.sessionId, "verbosity", "concise");
+
+		// Execute turn: edit permission auto-approved, execute permission prompts UI card
+		const execPromise = registry.execute(created.sessionId, "run-p1", "Do work", new AbortController().signal);
+		const execCard = await waitFor(() =>
+			registry.surfaces
+				.list(created.sessionId)
+				.find((s) => s.kind === "external_approval" && s.status === "pending"),
+		);
+		if (execCard.kind !== "external_approval") throw new Error("Expected external_approval card");
+		expect(execCard.requestKind).toBe("command");
+		expect(execCard.command).toBe("npm test");
+		registry.surfaces.handleAction(created.sessionId, execCard.surfaceId, {
+			type: "respond_external_approval",
+			choiceId: "allow_exec",
+		});
+
+		const outcome = await execPromise;
+		expect(outcome.error).toBeUndefined();
+		expect(outcome.result).toBe("Parity turn done");
+
+		const snap = registry.get(created.sessionId);
+		expect(snap.title).toBe("Parity Session Title");
+		expect(snap.externalMode).toBe("plan"); // updated by current_mode_update
+		expect(snap.externalConfigOptions?.find((o) => o.id === "web_search")?.currentValue).toBe(true);
+		expect(snap.externalConfigOptions?.find((o) => o.id === "verbosity")?.currentValue).toBe("concise");
+		expect(snap.contextUsage?.tokens).toBe(500);
+
+		// 4. Compact via ACP /compact command
+		const compacted = await registry.compact(created.sessionId);
+		expect(compacted).toEqual({
+			tokensBefore: 500,
+			tokensAfter: 120,
+			freedTokens: 380,
+			summary: "",
+		});
+
+		// 5. Restart registry and verify session/resume is used (loadSession was false, sessionCapabilities.resume was present)
+		await registry.close();
+		const externalAgents2 = await ExternalAgentsService.open(agentDir);
+		const files2 = new WorkspaceFiles();
+		const registry2 = new SessionRegistry({ agentDir, workspaceFiles: files2, externalAgents: externalAgents2 });
+		await registry2.initialize();
+		try {
+			await registry2.setApprovalMode(created.sessionId, "auto");
+			const resumedOutcome = await registry2.execute(
+				created.sessionId,
+				"run-p2",
+				"Resumed turn",
+				new AbortController().signal,
+			);
+			expect(resumedOutcome.error).toBeUndefined();
+			const logText = await readFile(logPath, "utf8");
+			expect(logText).toContain('"session/resume"');
+			expect(logText).toContain('"authenticate"');
+			expect(logText).toContain('"optionId":"allow_edit"');
+		} finally {
+			await registry2.close();
+		}
 	});
 });

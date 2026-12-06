@@ -24,7 +24,12 @@ export function Select({ children, value, onChange, disabled, id, leading, "aria
 	const [open, setOpen] = useState(false);
 	const [query, setQuery] = useState("");
 	const [cursor, setCursor] = useState(0);
-	const [bounds, setBounds] = useState({ left: 0, top: 0, width: 200, height: 280 });
+	const [bounds, setBounds] = useState<{ left: number; top?: number; bottom?: number; width: number; height: number }>({
+		left: 0,
+		top: 0,
+		width: 200,
+		height: 280,
+	});
 	const options = useMemo(() => choices(children), [children]);
 	const filtered = options.filter((option) => `${option.group ?? ""} ${option.label}`.toLocaleLowerCase().includes(query.toLocaleLowerCase()));
 	const selected = options.find((option) => option.value === value);
@@ -40,9 +45,15 @@ export function Select({ children, value, onChange, disabled, id, leading, "aria
 			const vh = window.visualViewport?.height ?? window.innerHeight;
 			const below = vh - rect.bottom - 12;
 			const above = rect.top - 12;
-			const height = Math.min(320, Math.max(below, above));
+			const openBelow = below >= Math.min(240, Math.max(below, above));
+			const height = Math.min(320, Math.max(80, openBelow ? below : above));
 			const width = Math.min(Math.max(rect.width, 220), vw - 24);
-			setBounds({ left: Math.max(12, Math.min(rect.left, vw - width - 12)), top: below >= Math.min(240, height) ? rect.bottom + 4 : Math.max(12, rect.top - height - 4), width, height });
+			const left = Math.max(12, Math.min(rect.left, vw - width - 12));
+			setBounds(
+				openBelow
+					? { left, top: rect.bottom + 4, width, height }
+					: { left, bottom: Math.max(12, window.innerHeight - rect.top + 4), width, height },
+			);
 		};
 		update();
 		window.addEventListener("resize", update);
@@ -58,7 +69,7 @@ export function Select({ children, value, onChange, disabled, id, leading, "aria
 		return () => document.removeEventListener("pointerdown", dismiss, true);
 	}, [open]);
 	useEffect(() => { if (open) document.getElementById(`${listId}-${cursor}`)?.scrollIntoView({ block: "nearest" }); }, [open, cursor, listId]);
-	const menu = open && <div ref={popup} popover="manual" className="select-menu" tabIndex={-1} style={{ left: bounds.left, top: bounds.top, width: bounds.width, maxHeight: bounds.height }} onClick={(event) => event.stopPropagation()} onKeyDown={(event) => {
+	const menu = open && <div ref={popup} popover="manual" className="select-menu" tabIndex={-1} style={{ left: bounds.left, ...(bounds.top !== undefined ? { top: bounds.top } : {}), ...(bounds.bottom !== undefined ? { bottom: bounds.bottom } : {}), width: bounds.width, maxHeight: bounds.height }} onClick={(event) => event.stopPropagation()} onKeyDown={(event) => {
 		if (event.nativeEvent.isComposing) return;
 		event.stopPropagation();
 		if (event.key === "Escape") {

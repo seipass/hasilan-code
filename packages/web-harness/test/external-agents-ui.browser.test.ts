@@ -55,14 +55,7 @@ createRoot(document.getElementById("root")).render(<Harness />);
 				args: [] as string[],
 				sandbox: "workspace-write",
 				defaultApprovalMode: "ask",
-				models: [
-					{
-						id: "default",
-						name: "Codex Default",
-						thinkingLevels: ["low", "medium", "high"],
-						contextWindow: 200000,
-					},
-				],
+				models: [] as Array<Record<string, unknown>>,
 			},
 			acp: [] as Array<Record<string, unknown>>,
 		};
@@ -143,7 +136,17 @@ createRoot(document.getElementById("root")).render(<Harness />);
 					await route.fulfill({ status: 201, json: { config, catalog, store: storeCatalog } });
 				} else if (path === "/api/external-agents/codex" && req.method() === "PATCH") {
 					const patch = req.postDataJSON() as Record<string, unknown>;
-					config = { ...config, codex: { ...config.codex, ...patch } };
+					const discoveredModels = [
+						{
+							id: "gpt-6.2-sol",
+							name: "GPT-6.2-Sol",
+							isDefault: true,
+							thinkingLevels: ["low", "medium", "high"],
+							defaultThinkingLevel: "low",
+							contextWindow: 500000,
+						},
+					];
+					config = { ...config, codex: { ...config.codex, ...patch, models: discoveredModels } };
 					catalog = {
 						providers: [
 							{
@@ -157,9 +160,10 @@ createRoot(document.getElementById("root")).render(<Harness />);
 							? [
 									{
 										provider: "codex-app-server",
-										id: "default",
-										name: "Codex Default",
-										contextWindow: 200000,
+										id: "gpt-6.2-sol",
+										name: "GPT-6.2-Sol",
+										isDefault: true,
+										contextWindow: 500000,
 										runtime: "codex-app-server",
 									},
 								]
@@ -192,11 +196,12 @@ createRoot(document.getElementById("root")).render(<Harness />);
 			await page.getByRole("tab", { name: /インストール済み/ }).click();
 			await page.getByText("@google/gemini-cli").waitFor();
 
-			// Codex subtab enables Codex App Server cleanly
+			// Codex subtab enables Codex App Server and surfaces real discovered model (never Codex Default)
 			await page.getByRole("tab", { name: /Codex App Server/ }).click();
 			await page.getByLabel("Codex App Server を有効化").check();
 			await page.getByRole("button", { name: "保存" }).click();
-			await page.getByText("Codex App Server の設定を保存しました。").waitFor();
+			await page.getByText("Codex App Server の設定を保存しました (1 モデル利用可能)。").waitFor();
+			await page.getByText("GPT-6.2-Sol (デフォルト)").waitFor();
 
 			await page.getByRole("button", { name: "Load Picker" }).click();
 			expect(await page.locator(".model-runtime-badge").allTextContents()).toEqual(["ACP", "Codex"]);
@@ -294,6 +299,359 @@ createRoot(document.getElementById("root")).render(<>
 					action: { type: "submit_external_input", answers: { env: ["prod"], secret: ["my-secret-value"] } },
 				},
 			]);
+		} finally {
+			await browser.close();
+		}
+	}, 20_000);
+
+	it("renders ACP slash commands in CommandPicker, parses ACP commands cleanly, and displays discovered model/command chips", async () => {
+		const bundle = await build({
+			stdin: {
+				resolveDir: fileURLToPath(new URL("../", import.meta.url)),
+				loader: "tsx",
+				contents: `
+import { useState } from "react";
+import { createRoot } from "react-dom/client";
+import { CommandPicker } from "./src/client/CommandPicker.tsx";
+import { ExternalAgentSettings } from "./src/client/ExternalAgentSettings.tsx";
+import { COMPOSER_COMMANDS, parseComposerCommand } from "./src/client/slash-command.ts";
+
+const acpCommands = [
+  { command: "/init", description: "Initialize workspace", badge: "ACP" },
+  { command: "/review", syntax: "/review [target]", description: "Review local diff", badge: "ACP" },
+  ...COMPOSER_COMMANDS.filter((c) => ["/split", "/pr", "/canvas", "/chat"].includes(c.command)),
+];
+
+const mockConfig = {
+  codex: { enabled: false, defaultApprovalMode: "ask", models: [] },
+  acp: [{
+    id: "opencode",
+    name: "OpenCode",
+    enabled: true,
+    command: "/usr/bin/opencode",
+    args: ["acp"],
+    defaultApprovalMode: "ask",
+    models: [
+      { id: "kimi-k2", name: "Kimi K2", contextWindow: 200000, thinkingLevels: ["low", "high"], input: ["text"] },
+      { id: "gpt-5", name: "GPT-5", contextWindow: 200000, thinkingLevels: ["medium", "high"], input: ["text"] }
+    ],
+    commands: [
+      { name: "init", description: "Initialize workspace" },
+      { name: "review", description: "Review local diff", inputHint: "[target]" }
+    ]
+  }]
+};
+
+window.__parseResults = {
+  acpSlash: parseComposerCommand("/review src/", { externalRuntime: "acp" }),
+  acpSplit: parseComposerCommand("/split fix tests", { externalRuntime: "acp" }),
+  nativeRejected: (() => { try { parseComposerCommand("/review src/"); return null; } catch (e) { return e.message; } })(),
+  codexPlan: parseComposerCommand("/plan build", { externalRuntime: "codex-app-server" }),
+  codexCompact: parseComposerCommand("/compact", { externalRuntime: "codex-app-server" }),
+  codexRejectedHyakki: (() => { try { parseComposerCommand("/hyakki build", { externalRuntime: "codex-app-server" }); return null; } catch (e) { return e.message; } })(),
+};
+
+function Harness() {
+  const [chosen, setChosen] = useState("");
+  return <>
+    <div data-testid="chosen">{chosen}</div>
+    <CommandPicker id="acp-cmd-picker" commands={acpCommands} activeIndex={0} onActive={() => {}} onChoose={setChosen} />
+    <ExternalAgentSettings
+      busy={false}
+      onCatalogUpdated={() => {}}
+      onNotice={() => {}}
+      onError={() => {}}
+    />
+  </>;
+}
+createRoot(document.getElementById("root")).render(<Harness />);
+`,
+			},
+			bundle: true,
+			write: false,
+			jsx: "automatic",
+			loader: { ".css": "empty" },
+			format: "iife",
+			define: { "process.env.NODE_ENV": '"production"' },
+		});
+
+		const browser = await chromium.launch({ headless: true });
+		const page = await browser.newPage();
+		page.setDefaultTimeout(5_000);
+		await page.route("http://fixture.test/**", async (route) => {
+			const path = new URL(route.request().url()).pathname;
+			if (path === "/") {
+				await route.fulfill({ contentType: "text/html", body: '<div id="root"></div>' });
+			} else if (path === "/api/external-agents") {
+				await route.fulfill({
+					json: {
+						codex: { enabled: false, defaultApprovalMode: "ask", models: [] },
+						acp: [
+							{
+								id: "opencode",
+								name: "OpenCode",
+								enabled: true,
+								command: "/usr/bin/opencode",
+								args: ["acp"],
+								defaultApprovalMode: "ask",
+								models: [
+									{
+										id: "kimi-k2",
+										name: "Kimi K2",
+										contextWindow: 200000,
+										thinkingLevels: ["low", "high"],
+										input: ["text"],
+									},
+									{
+										id: "gpt-5",
+										name: "GPT-5",
+										contextWindow: 200000,
+										thinkingLevels: ["medium", "high"],
+										input: ["text"],
+									},
+								],
+								commands: [
+									{ name: "init", description: "Initialize workspace" },
+									{ name: "review", description: "Review local diff", inputHint: "[target]" },
+								],
+							},
+						],
+					},
+				});
+			} else if (path === "/api/external-agents/acp/store") {
+				await route.fulfill({ json: { agents: [] } });
+			} else {
+				await route.fulfill({ status: 404, body: "not found" });
+			}
+		});
+		try {
+			await page.goto("http://fixture.test/");
+			await page.addScriptTag({ content: bundle.outputFiles[0].text });
+
+			await page.getByRole("option", { name: /\/review/ }).waitFor({ state: "visible" });
+			await page.getByRole("option", { name: /\/init/ }).waitFor({ state: "visible" });
+			await page.getByRole("option", { name: /\/split/ }).waitFor({ state: "visible" });
+			expect(await page.getByRole("option", { name: /\/plan/ }).count()).toBe(0);
+
+			await page.getByRole("option", { name: /\/review/ }).click();
+			expect(await page.getByTestId("chosen").textContent()).toBe("/review");
+
+			await page.getByRole("tab", { name: /インストール済み/ }).click();
+			await page.getByText("モデル: 2件").waitFor({ state: "visible" });
+			await page.getByText("コマンド: 2件").waitFor({ state: "visible" });
+
+			const parseResults = await page.evaluate(
+				() => (window as unknown as { __parseResults: Record<string, unknown> }).__parseResults,
+			);
+			expect(parseResults.acpSlash).toEqual({ kind: "prompt", text: "/review src/" });
+			expect(parseResults.acpSplit).toEqual({ kind: "split", task: "fix tests" });
+			expect(String(parseResults.nativeRejected)).toContain("不明なコマンド");
+			expect(parseResults.codexPlan).toEqual({ kind: "prompt", text: "/plan build" });
+			expect(parseResults.codexCompact).toEqual({ kind: "compact" });
+			expect(String(parseResults.codexRejectedHyakki)).toContain("利用できません");
+		} finally {
+			await browser.close();
+		}
+	}, 20_000);
+
+	it("renders ModelMenu serviceTier & ACP configOptions and ExternalAgentSettings auth/mode/account controls", async () => {
+		const bundle = await build({
+			stdin: {
+				resolveDir: fileURLToPath(new URL("../", import.meta.url)),
+				loader: "tsx",
+				contents: `
+import { useState } from "react";
+import { createRoot } from "react-dom/client";
+import { ModelMenu } from "./src/client/ModelMenu.tsx";
+import { ExternalAgentSettings } from "./src/client/ExternalAgentSettings.tsx";
+
+const catalog = {
+  providers: [
+    { id: "codex-app-server", name: "Codex App Server", configured: true, runtime: "codex-app-server" },
+    { id: "acp:opencode", name: "OpenCode", configured: true, runtime: "acp" }
+  ],
+  models: [
+    {
+      provider: "codex-app-server",
+      id: "gpt-5.3-codex",
+      name: "GPT-5.3 Codex",
+      contextWindow: 200000,
+      thinkingLevels: ["low", "medium", "high"],
+      serviceTiers: [{ id: "default", name: "Standard" }, { id: "fast", name: "Fast" }],
+      defaultServiceTier: "default",
+      runtime: "codex-app-server"
+    },
+    {
+      provider: "acp:opencode",
+      id: "claude-sonnet",
+      name: "Claude Sonnet",
+      contextWindow: 200000,
+      thinkingLevels: ["low", "high"],
+      runtime: "acp"
+    }
+  ]
+};
+
+window.__menuCalls = [];
+
+function Harness() {
+  const [tier, setTier] = useState("default");
+  const [acpOpts, setAcpOpts] = useState([
+    { id: "web_search", name: "Web Search", type: "boolean", currentValue: false },
+    { id: "verbosity", name: "Verbosity", type: "select", currentValue: "normal", options: [{ value: "concise", name: "Concise" }, { value: "normal", name: "Normal" }] }
+  ]);
+  return <>
+    <ModelMenu
+      catalog={catalog}
+      value={{ provider: "codex-app-server", id: "gpt-5.3-codex" }}
+      thinkingLevel="medium"
+      serviceTier={tier}
+      onChange={async () => {}}
+      onThinkingChange={async () => {}}
+      onServiceTierChange={async (next) => { window.__menuCalls.push(["tier", next]); setTier(next ?? "default"); }}
+      onSettings={() => {}}
+      onClose={() => {}}
+      disabled={false}
+    />
+    <ModelMenu
+      catalog={catalog}
+      value={{ provider: "acp:opencode", id: "claude-sonnet" }}
+      thinkingLevel="high"
+      externalConfigOptions={acpOpts}
+      onChange={async () => {}}
+      onThinkingChange={async () => {}}
+      onConfigOptionChange={async (id, val) => {
+        window.__menuCalls.push(["config", id, val]);
+        setAcpOpts((prev) => prev.map((o) => o.id === id ? { ...o, currentValue: val } : o));
+      }}
+      onSettings={() => {}}
+      onClose={() => {}}
+      disabled={false}
+    />
+    <ExternalAgentSettings busy={false} onCatalogUpdated={() => {}} onNotice={() => {}} onError={() => {}} />
+  </>;
+}
+createRoot(document.getElementById("root")).render(<Harness />);
+`,
+			},
+			bundle: true,
+			write: false,
+			jsx: "automatic",
+			loader: { ".css": "empty" },
+			format: "iife",
+			define: { "process.env.NODE_ENV": '"production"' },
+		});
+
+		const browser = await chromium.launch({ headless: true });
+		const page = await browser.newPage();
+		page.setDefaultTimeout(5_000);
+		let authCalls = 0;
+		await page.route("http://fixture.test/**", async (route) => {
+			const req = route.request();
+			const path = new URL(req.url()).pathname;
+			if (path === "/") {
+				await route.fulfill({ contentType: "text/html", body: '<div id="root"></div>' });
+			} else if (path === "/api/external-agents") {
+				await route.fulfill({
+					json: {
+						version: 1,
+						codex: {
+							enabled: true,
+							command: "codex",
+							args: [],
+							sandbox: "workspace-write",
+							defaultApprovalMode: "auto-edits",
+							accountEmail: "dev@example.com",
+							skills: [{ name: "security-audit", description: "Audit" }],
+							models: [{ id: "gpt-5.3-codex", name: "GPT-5.3 Codex", isDefault: true }],
+						},
+						acp: [
+							{
+								id: "opencode",
+								name: "OpenCode",
+								enabled: true,
+								command: "opencode",
+								args: ["acp"],
+								defaultApprovalMode: "auto-edits",
+								modes: [
+									{ id: "code", name: "Code" },
+									{ id: "plan", name: "Plan" },
+								],
+								authRequired: true,
+								authMethods: [{ id: "oauth", name: "OAuth Sign In" }],
+								models: [{ id: "claude-sonnet", name: "Claude Sonnet" }],
+							},
+						],
+					},
+				});
+			} else if (path === "/api/external-agents/acp/opencode/authenticate" && req.method() === "POST") {
+				authCalls += 1;
+				await route.fulfill({
+					json: {
+						result: { ok: true, runtime: "acp", authRequired: false, modes: [{ id: "code", name: "Code" }] },
+						config: {
+							version: 1,
+							codex: {
+								enabled: true,
+								command: "codex",
+								args: [],
+								sandbox: "workspace-write",
+								defaultApprovalMode: "auto-edits",
+								accountEmail: "dev@example.com",
+								skills: [{ name: "security-audit", description: "Audit" }],
+								models: [{ id: "gpt-5.3-codex", name: "GPT-5.3 Codex", isDefault: true }],
+							},
+							acp: [
+								{
+									id: "opencode",
+									name: "OpenCode",
+									enabled: true,
+									command: "opencode",
+									args: ["acp"],
+									defaultApprovalMode: "auto-edits",
+									modes: [
+										{ id: "code", name: "Code" },
+										{ id: "plan", name: "Plan" },
+									],
+									authMethods: [{ id: "oauth", name: "OAuth Sign In" }],
+									models: [{ id: "claude-sonnet", name: "Claude Sonnet" }],
+								},
+							],
+						},
+						catalog: { providers: [], models: [] },
+					},
+				});
+			} else if (path === "/api/external-agents/acp/store") {
+				await route.fulfill({ json: { agents: [] } });
+			} else {
+				await route.fulfill({ status: 404, body: "not found" });
+			}
+		});
+		try {
+			await page.goto("http://fixture.test/");
+			await page.addScriptTag({ content: bundle.outputFiles[0].text });
+
+			await page.getByRole("button", { name: "Fast" }).click();
+			await page.getByLabel("Web Search").check();
+
+			const menuCalls = await page.evaluate(() => (window as unknown as { __menuCalls: unknown[] }).__menuCalls);
+			expect(menuCalls).toEqual([
+				["tier", "fast"],
+				["config", "web_search", true],
+			]);
+
+			// Verify Installed ACP card shows modes count, auto-edits label, auth warning & authenticate button
+			await page.getByRole("tab", { name: /インストール済み/ }).click();
+			await page.getByText("承認: 編集のみ自動").waitFor({ state: "visible" });
+			await page.getByText("モード: 2件").waitFor({ state: "visible" });
+			await page.getByText("認証が必要", { exact: true }).waitFor({ state: "visible" });
+			await page.getByRole("button", { name: "認証: OAuth Sign In" }).click();
+			expect(authCalls).toBe(1);
+
+			// Verify Codex tab shows accountEmail and skills count
+			await page.getByRole("tab", { name: /Codex App Server/ }).click();
+			await page.getByText("アカウント: dev@example.com").waitFor({ state: "visible" });
+			await page.getByText("スキル: 1件").waitFor({ state: "visible" });
 		} finally {
 			await browser.close();
 		}

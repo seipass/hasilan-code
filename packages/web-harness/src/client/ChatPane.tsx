@@ -25,7 +25,7 @@ import { usePreferenceState, usePreferenceText } from "./preferences.ts";
 import { extractQuestionnaire } from "./questionnaire.ts";
 import { QuestionnaireToolbar } from "./QuestionnaireToolbar.tsx";
 import { SessionOverview } from "./SessionOverview.tsx";
-import { COMPOSER_COMMANDS } from "./slash-command.ts";
+import { COMPOSER_COMMANDS, type ComposerCommandEntry } from "./slash-command.ts";
 import { Tooltip } from "./Tooltip.tsx";
 import type { PendingInputAction, SessionDetail, TeamSnapshot } from "./types.ts";
 import { useComposerSize } from "./use-composer-size.ts";
@@ -60,7 +60,7 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 	gitRefreshToken?: number;
 	gitSummary?: WorkspaceGitSummary;
 	gitSummaryManaged?: boolean;
-	commands?: readonly (typeof COMPOSER_COMMANDS)[number][];
+	commands?: readonly ComposerCommandEntry[];
 	draftInsertion?: { id: string; text: string };
 	onDraftInserted: () => void;
 	onSend: (text: string, mode: "prompt" | "steer" | "followUp", attachments: AttachmentUpload[], destination?: ComposerDestination) => Promise<ComposerSendResult>;
@@ -115,8 +115,8 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 	const submitting = useRef(false);
 	const insertedDraft = useRef<string | undefined>(undefined);
 	const slashInput = text.trimStart().startsWith("/");
-	const commandPrefix = text.trimStart().split(/\s/, 1)[0];
-	const suggestions = commands.filter((entry) => entry.command.startsWith(commandPrefix));
+	const commandPrefix = text.trimStart().split(/\s/, 1)[0].toLowerCase();
+	const suggestions = commands.filter((entry) => entry.command.toLowerCase().startsWith(commandPrefix));
 	const pickerOpen = slashInput && !/\s/.test(text.trimStart()) && !pickerDismissed;
 	const activeCommand = Math.min(commandIndex, Math.max(0, suggestions.length - 1));
 	const canRouteWorkspace = !session && !loading && !surface;
@@ -188,7 +188,15 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 	}, [attachments, browserAnnotations, draftKey, reading, sending]);
 	function chooseCommand(command: string) {
 		setWorkspaceCandidates(undefined);
-		setText(`${command}${command === "/hyakki" || command === "/goal" || command === "/plan" || command === "/split" || command === "/pr" ? " " : ""}`);
+		const chosen = commands.find((entry) => entry.command === command);
+		const needsArg =
+			command === "/hyakki" ||
+			command === "/goal" ||
+			command === "/plan" ||
+			command === "/split" ||
+			command === "/pr" ||
+			Boolean(chosen?.syntax && chosen.syntax.startsWith(`${command} `));
+		setText(`${command}${needsArg ? " " : ""}`);
 		setPickerDismissed(true);
 		input.current?.focus();
 	}

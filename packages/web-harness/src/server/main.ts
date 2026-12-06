@@ -17,8 +17,11 @@ import {
 	responsibilitySchema,
 	sessionApprovalModeSchema,
 	sessionCompactSchema,
+	sessionConfigOptionSchema,
 	sessionCreateSchema,
+	sessionExternalModeSchema,
 	sessionRenameSchema,
+	sessionServiceTierSchema,
 	sessionSplitSchema,
 	teamMessageSchema,
 	thinkingSchema,
@@ -27,6 +30,7 @@ import {
 } from "../shared/contracts.ts";
 import {
 	acpAgentInputSchema,
+	acpAuthenticateSchema,
 	acpStoreInstallSchema,
 	codexConfigPatchSchema,
 	externalProbeRequestSchema,
@@ -277,7 +281,9 @@ async function createHarness(
 	const customProviders = await CustomProviders.open(agentDir, modelRuntime);
 	const externalAgents = await ExternalAgentsService.open(agentDir);
 	const acpRegistry = new AcpRegistryService({ agentDir, store: externalAgents });
-	const settings = await SettingsService.open(agentDir, modelRuntime, externalAgents);
+	const settings = await SettingsService.open(agentDir, modelRuntime, externalAgents, cwd);
+	void externalAgents.refreshCodexModels(cwd, { minIntervalMs: 60_000, timeoutMs: 8_000 }).catch(() => undefined);
+	void externalAgents.refreshAcpAgents(cwd, { minIntervalMs: 60_000, timeoutMs: 12_000 }).catch(() => undefined);
 	const uiPreferences = await UiPreferencesStore.open(agentDir);
 	const updateChecker = new UpdateChecker({
 		getAutoUpdate: () => uiPreferences.get("pi-web-auto-update-check") !== "false",
@@ -567,6 +573,21 @@ async function createHarness(
 						await registry.setApprovalMode(id, approvalMode);
 						return reply(registry.page(id));
 					}
+					if (parts[3] === "external-mode" && parts.length === 4 && method === "PATCH") {
+						const { modeId } = await readJson(request, sessionExternalModeSchema);
+						await registry.setExternalMode(id, modeId);
+						return reply(registry.page(id));
+					}
+					if (parts[3] === "config-option" && parts.length === 4 && method === "PATCH") {
+						const { configId, value } = await readJson(request, sessionConfigOptionSchema);
+						await registry.setConfigOption(id, configId, value);
+						return reply(registry.page(id));
+					}
+					if (parts[3] === "service-tier" && parts.length === 4 && method === "PATCH") {
+						const { serviceTier } = await readJson(request, sessionServiceTierSchema);
+						await registry.setServiceTier(id, serviceTier);
+						return reply(registry.page(id));
+					}
 					if (parts[3] === "compact" && parts.length === 4 && method === "POST") {
 						const { instructions } = await readJson(request, sessionCompactSchema);
 						return reply(await registry.compact(id, instructions));
@@ -665,23 +686,40 @@ async function createHarness(
 				if (url.pathname === "/api/external-agents/codex" && method === "PATCH") {
 					const config = await externalAgents.updateCodex(
 						await readJson(request, codexConfigPatchSchema, 64 * 1024),
+						{ cwd },
 					);
 					return reply({ config, catalog: settings.getModels() });
 				}
 				if (url.pathname === "/api/external-agents/acp" && method === "POST") {
-					const config = await externalAgents.upsertAcpAgent(
-						await readJson(request, acpAgentInputSchema, 64 * 1024),
-					);
-					return reply({ config, catalog: settings.getModels() }, 201);
+					const body = await readJson(request, acpAgentInputSchema, 64 * 1024);
+					await externalAgents.upsertAcpAgent(body);
+					if (body.enabled) {
+						await externalAgents
+							.refreshAcpAgents(cwd, { ids: [body.id.trim()], timeoutMs: 12_000 })
+							.catch(() => undefined);
+					}
+					return reply({ config: externalAgents.getConfig(), catalog: settings.getModels() }, 201);
 				}
 				if (url.pathname === "/api/external-agents/acp/store" && method === "GET") {
 					const refresh = url.searchParams.get("refresh") === "1";
 					return reply(await acpRegistry.getStoreCatalog({ refresh }));
 				}
 				if (url.pathname === "/api/external-agents/acp/store/install" && method === "POST") {
+					request.setTimeout(10 * 60 * 1000);
+					response.setTimeout(10 * 60 * 1000);
 					const body = await readJson(request, acpStoreInstallSchema, 64 * 1024);
-					const config = await acpRegistry.installAgent(body);
-					return reply({ config, catalog: settings.getModels(), store: await acpRegistry.getStoreCatalog() }, 201);
+					await acpRegistry.installAgent(body);
+					await externalAgents
+						.refreshAcpAgents(cwd, { ids: [body.agentId.trim()], force: true, timeoutMs: 12_000 })
+						.catch(() => undefined);
+					return reply(
+						{
+							config: externalAgents.getConfig(),
+							catalog: settings.getModels(),
+							store: await acpRegistry.getStoreCatalog(),
+						},
+						201,
+					);
 				}
 				if (
 					parts[1] === "external-agents" &&
@@ -701,6 +739,18 @@ async function createHarness(
 					});
 					response.end(method === "HEAD" ? undefined : icon.bytes);
 					return true;
+				}
+				if (
+					parts[1] === "external-agents" &&
+					parts[2] === "acp" &&
+					parts[3] &&
+					parts[4] === "authenticate" &&
+					parts.length === 5 &&
+					method === "POST"
+				) {
+					const { methodId } = await readJson(request, acpAuthenticateSchema, 16 * 1024);
+					const result = await externalAgents.authenticateAcpAgent(decodeURIComponent(parts[3]), methodId, cwd);
+					return reply({ result, config: externalAgents.getConfig(), catalog: settings.getModels() });
 				}
 				if (
 					parts[1] === "external-agents" &&

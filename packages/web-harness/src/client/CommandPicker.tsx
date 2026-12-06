@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef } from "react";
 import { Icon, type IconName } from "./Icon.tsx";
 import { MotionItems, Presence, useLayoutMotion } from "./Motion.tsx";
 import { usePickerPlacement } from "./picker-placement.ts";
+import type { ComposerCommandEntry } from "./slash-command.ts";
 import "./CommandPicker.css";
 
 function commandIcon(command: string): IconName {
@@ -25,7 +26,7 @@ function commandArgHint(command: string, syntax?: string): string | undefined {
 
 export function CommandPicker({ id, commands, activeIndex, onActive, onChoose, below = false, label = "スラッシュコマンド", disabled = false }: {
 	id: string;
-	commands: readonly { command: string; description: string; label?: string; syntax?: string }[];
+	commands: readonly ComposerCommandEntry[];
 	activeIndex: number;
 	onActive: (index: number) => void;
 	onChoose: (command: string) => void;
@@ -56,6 +57,7 @@ export function CommandPicker({ id, commands, activeIndex, onActive, onChoose, b
 				const index = commands.indexOf(entry);
 				const argHint = entry.label ? undefined : commandArgHint(entry.command, entry.syntax);
 				const hasDescription = Boolean(entry.description);
+				const safeClass = entry.command.startsWith("/") ? entry.command.slice(1).replace(/[^a-zA-Z0-9_-]/g, "-") : "";
 				return <button
 					id={index >= 0 ? `${id}-${index}` : undefined}
 					key={entry.command}
@@ -65,7 +67,7 @@ export function CommandPicker({ id, commands, activeIndex, onActive, onChoose, b
 					disabled={disabled}
 					tabIndex={-1}
 					data-has-description={hasDescription ? "true" : undefined}
-					className={`command-picker-option${entry.command.startsWith("/") ? ` command-${entry.command.slice(1)}` : ""}`}
+					className={`command-picker-option${safeClass ? ` command-${safeClass}` : ""}`}
 					onPointerMove={() => { if (!disabled && index >= 0) onActive(index); }}
 					onMouseDown={(event) => event.preventDefault()}
 					onClick={() => onChoose(entry.command)}
@@ -73,8 +75,11 @@ export function CommandPicker({ id, commands, activeIndex, onActive, onChoose, b
 					<span className="command-picker-icon" aria-hidden="true"><Icon name={commandIcon(entry.command)} size="inline" /></span>
 					<span className="command-picker-copy">
 						<span className="command-picker-row-head">
-							<span className="command-picker-title">{entry.label ?? entry.command}</span>
-							{argHint && <span className="command-picker-arg"> {argHint}</span>}
+							<span className="command-picker-main">
+								<span className="command-picker-title">{entry.label ?? entry.command}</span>
+								{argHint && <span className="command-picker-arg"> {argHint}</span>}
+							</span>
+							{entry.badge && <span className="command-picker-badge">{entry.badge}</span>}
 						</span>
 						{hasDescription && <span className="command-picker-description" title={entry.description}>{entry.description}</span>}
 					</span>

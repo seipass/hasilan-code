@@ -31,6 +31,8 @@ export const sessionCreateSchema = Type.Object(
 		model: Type.Optional(modelSchema),
 		thinkingLevel: Type.Optional(thinkingSchema.properties.level),
 		approvalMode: Type.Optional(externalApprovalModeSchema),
+		externalMode: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
+		serviceTier: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
 	},
 	{ additionalProperties: false },
 );
@@ -104,6 +106,25 @@ export const terminalCreateSchema = Type.Object(
 export const sessionApprovalModeSchema = Type.Object(
 	{
 		approvalMode: externalApprovalModeSchema,
+	},
+	{ additionalProperties: false },
+);
+export const sessionExternalModeSchema = Type.Object(
+	{
+		modeId: Type.String({ minLength: 1, maxLength: 120 }),
+	},
+	{ additionalProperties: false },
+);
+export const sessionConfigOptionSchema = Type.Object(
+	{
+		configId: Type.String({ minLength: 1, maxLength: 120 }),
+		value: Type.Union([Type.String({ maxLength: 400 }), Type.Boolean()]),
+	},
+	{ additionalProperties: false },
+);
+export const sessionServiceTierSchema = Type.Object(
+	{
+		serviceTier: Type.Union([Type.String({ minLength: 1, maxLength: 120 }), Type.Null()]),
 	},
 	{ additionalProperties: false },
 );

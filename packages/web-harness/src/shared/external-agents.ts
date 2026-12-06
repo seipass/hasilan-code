@@ -5,7 +5,7 @@ export const CODEX_APP_SERVER_PROVIDER = "codex-app-server";
 export const ACP_PROVIDER_PREFIX = "acp:";
 
 export type ExternalRuntimeKind = "codex-app-server" | "acp";
-export type ExternalApprovalMode = "ask" | "auto";
+export type ExternalApprovalMode = "ask" | "auto-edits" | "auto";
 export type CodexSandboxMode = "read-only" | "workspace-write" | "danger-full-access";
 export type AcpInstallMethod = "binary" | "npx" | "uvx";
 
@@ -41,12 +41,80 @@ export function getExternalRuntimeKind(provider: string | undefined): ExternalRu
 	return undefined;
 }
 
+export interface ExternalSlashCommand {
+	name: string;
+	description: string;
+	inputHint?: string;
+	source?: "acp" | "codex-builtin" | "codex-skill";
+	path?: string;
+}
+
+export interface ExternalServiceTier {
+	id: string;
+	name: string;
+	description?: string;
+}
+
+export interface AcpModeOption {
+	id: string;
+	name: string;
+	description?: string;
+}
+
+export interface AcpConfigOptionChoice {
+	value: string;
+	name: string;
+	description?: string;
+}
+
+export interface AcpConfigOption {
+	id: string;
+	name: string;
+	description?: string;
+	category?: string;
+	type: "select" | "boolean";
+	currentValue: string | boolean;
+	options?: AcpConfigOptionChoice[];
+}
+
+export interface AcpAuthMethod {
+	id: string;
+	name: string;
+	description?: string;
+	type?: string;
+	args?: string[];
+	env?: Record<string, string>;
+}
+
+export const CODEX_BUILTIN_COMMANDS: readonly ExternalSlashCommand[] = [
+	{
+		name: "review",
+		description: "現在の変更または指定対象を Codex でコードレビュー",
+		inputHint: "[branch <name> | commit <sha> | 指示]",
+		source: "codex-builtin",
+	},
+	{
+		name: "plan",
+		description: "ファイルを変更せず Codex で実装プランを作成",
+		inputHint: "作業内容",
+		source: "codex-builtin",
+	},
+	{
+		name: "compact",
+		description: "Codex スレッドのコンテキストを圧縮",
+		source: "codex-builtin",
+	},
+];
+
 export interface ExternalModelConfig {
 	id: string;
 	name?: string;
 	description?: string;
+	isDefault?: boolean;
 	thinkingLevels?: ThinkingLevel[];
 	defaultThinkingLevel?: ThinkingLevel;
+	serviceTiers?: ExternalServiceTier[];
+	defaultServiceTier?: string;
 	contextWindow?: number;
 	input?: ("text" | "image")[];
 }
@@ -58,6 +126,8 @@ export interface CodexAppServerConfig {
 	sandbox: CodexSandboxMode;
 	defaultApprovalMode: ExternalApprovalMode;
 	models: ExternalModelConfig[];
+	skills?: ExternalSlashCommand[];
+	accountEmail?: string;
 	lastProbedAt?: string;
 }
 
@@ -70,6 +140,15 @@ export interface AcpAgentConfig {
 	env?: Record<string, string>;
 	defaultApprovalMode: ExternalApprovalMode;
 	models: ExternalModelConfig[];
+	modelConfigId?: string;
+	thoughtConfigId?: string;
+	modeConfigId?: string;
+	modes?: AcpModeOption[];
+	defaultModeId?: string;
+	configOptions?: AcpConfigOption[];
+	commands?: ExternalSlashCommand[];
+	authMethods?: AcpAuthMethod[];
+	authRequired?: boolean;
 	lastProbedAt?: string;
 	version?: string;
 	description?: string;
@@ -159,6 +238,14 @@ export interface ExternalProbeResult {
 	version?: string;
 	capabilities?: string[];
 	models?: ExternalModelConfig[];
+	commands?: ExternalSlashCommand[];
+	modes?: AcpModeOption[];
+	defaultModeId?: string;
+	configOptions?: AcpConfigOption[];
+	authMethods?: AcpAuthMethod[];
+	authRequired?: boolean;
+	sessionWarning?: string;
+	accountEmail?: string;
 	error?: string;
 }
 
@@ -194,17 +281,7 @@ export const ACP_PRESETS: readonly AcpPreset[] = [
 	},
 ];
 
-export const DEFAULT_CODEX_MODELS: readonly ExternalModelConfig[] = [
-	{
-		id: "default",
-		name: "Codex Default",
-		description: "Default model configured by local codex CLI",
-		thinkingLevels: ["low", "medium", "high", "xhigh"],
-		defaultThinkingLevel: "medium",
-		contextWindow: 200_000,
-		input: ["text", "image"],
-	},
-];
+export const DEFAULT_CODEX_MODELS: readonly ExternalModelConfig[] = [];
 
 export function defaultExternalAgentsConfig(): ExternalAgentsConfig {
 	return {
@@ -215,17 +292,17 @@ export function defaultExternalAgentsConfig(): ExternalAgentsConfig {
 			args: [],
 			sandbox: "workspace-write",
 			defaultApprovalMode: "ask",
-			models: DEFAULT_CODEX_MODELS.map((entry) => ({
-				...entry,
-				thinkingLevels: entry.thinkingLevels ? [...entry.thinkingLevels] : undefined,
-				input: entry.input ? [...entry.input] : undefined,
-			})),
+			models: [],
 		},
 		acp: [],
 	};
 }
 
-export const externalApprovalModeSchema = Type.Union([Type.Literal("ask"), Type.Literal("auto")]);
+export const externalApprovalModeSchema = Type.Union([
+	Type.Literal("ask"),
+	Type.Literal("auto-edits"),
+	Type.Literal("auto"),
+]);
 
 export const codexSandboxSchema = Type.Union([
 	Type.Literal("read-only"),
@@ -238,6 +315,7 @@ export const externalModelSchema = Type.Object(
 		id: Type.String({ minLength: 1, maxLength: 200 }),
 		name: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
 		description: Type.Optional(Type.String({ maxLength: 1000 })),
+		isDefault: Type.Optional(Type.Boolean()),
 		thinkingLevels: Type.Optional(
 			Type.Array(
 				Type.Union([
@@ -325,6 +403,13 @@ export const acpStoreInstallSchema = Type.Object(
 		agentId: Type.String({ minLength: 1, maxLength: 63, pattern: "^[a-z0-9][a-z0-9-]{0,62}$" }),
 		method: Type.Optional(Type.Union([Type.Literal("binary"), Type.Literal("npx"), Type.Literal("uvx")])),
 		defaultApprovalMode: Type.Optional(externalApprovalModeSchema),
+	},
+	{ additionalProperties: false },
+);
+
+export const acpAuthenticateSchema = Type.Object(
+	{
+		methodId: Type.String({ minLength: 1, maxLength: 120 }),
 	},
 	{ additionalProperties: false },
 );

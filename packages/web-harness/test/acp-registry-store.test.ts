@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -29,6 +29,12 @@ rl.on("line", (line) => {
         agentCapabilities: { loadSession: false }
       }
     }) + "\\n");
+  } else if ("id" in msg) {
+    process.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: msg.id,
+      error: { code: -32601, message: "Method not found" }
+    }) + "\\n");
   }
 });
 `;
@@ -55,7 +61,6 @@ describe("ACP Registry Store & Installer", () => {
 		await writeFile(join(distSrc, "my-bin-acp.mjs"), TINY_ACP_BIN, { mode: 0o755 });
 		const archivePath = join(root, "bin-acp.tar.gz");
 		await execFileAsync("tar", ["-czf", archivePath, "-C", distSrc, "my-bin-acp.mjs"]);
-		const { readFile } = await import("node:fs/promises");
 		const archiveBytes = await readFile(archivePath);
 		const archiveSha = createHash("sha256").update(archiveBytes).digest("hex");
 
@@ -264,5 +269,82 @@ describe("ACP Registry Store & Installer", () => {
 		await fx.registry.getStoreCatalog({ refresh: true });
 		await expect(fx.registry.installAgent({ agentId: "bin-agent", method: "binary" })).rejects.toThrow();
 		expect(fx.store.getAcpAgent("bin-agent")).toBeUndefined();
+	});
+
+	it("extracts .zip binary distributions and enforces streaming download byte limits", async () => {
+		const root = await mkdtemp(join(tmpdir(), "acp-zip-test-"));
+		cleanups.push(() => rm(root, { recursive: true, force: true }));
+		const agentDir = join(root, "agent");
+		const distSrc = join(root, "dist-src");
+		await mkdir(agentDir, { recursive: true });
+		await mkdir(distSrc, { recursive: true });
+		await writeFile(join(distSrc, "zip-acp.mjs"), TINY_ACP_BIN, { mode: 0o755 });
+		const zipPath = join(root, "zip-acp.zip");
+		await execFileAsync("python3", ["-m", "zipfile", "-c", zipPath, join(distSrc, "zip-acp.mjs")]);
+		const zipBytes = await readFile(zipPath);
+		const zipSha = createHash("sha256").update(zipBytes).digest("hex");
+		const currentPlatform = currentAcpPlatformCandidates()[0];
+
+		const server = createServer((req, res) => {
+			if (req.url === "/registry.json") {
+				res.writeHead(200, { "Content-Type": "application/json" });
+				res.end(
+					JSON.stringify({
+						version: "1.0.0",
+						agents: [
+							{
+								id: "zip-agent",
+								name: "Zip ACP Agent",
+								version: "1.0.0",
+								description: "ZIP packaged ACP agent",
+								distribution: {
+									binary: {
+										[currentPlatform]: {
+											archive: `${baseUrl}/downloads/zip-acp.zip`,
+											cmd: "./zip-acp.mjs",
+											sha256: zipSha,
+										},
+									},
+								},
+							},
+						],
+					}),
+				);
+				return;
+			}
+			if (req.url === "/downloads/zip-acp.zip") {
+				res.writeHead(200, { "Content-Type": "application/zip" });
+				res.end(zipBytes);
+				return;
+			}
+			res.writeHead(404).end();
+		});
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		cleanups.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+		const { port } = server.address() as AddressInfo;
+		const baseUrl = `http://127.0.0.1:${port}`;
+
+		const store = await ExternalAgentsService.open(agentDir);
+		const tightRegistry = new AcpRegistryService({
+			agentDir,
+			store,
+			registryUrl: `${baseUrl}/registry.json`,
+			maxDownloadBytes: 64,
+		});
+		await expect(tightRegistry.installAgent({ agentId: "zip-agent", method: "binary" })).rejects.toThrow(
+			/ファイルサイズが上限/,
+		);
+		const leftover = await readdir(join(agentDir, "web-harness", "acp-agents")).catch(() => []);
+		expect(leftover).toEqual([]);
+
+		const okRegistry = new AcpRegistryService({
+			agentDir,
+			store,
+			registryUrl: `${baseUrl}/registry.json`,
+		});
+		await okRegistry.installAgent({ agentId: "zip-agent", method: "binary" });
+		const installed = store.getAcpAgent("zip-agent");
+		expect(installed?.command).toBeTruthy();
+		expect(existsSync(installed!.command)).toBe(true);
 	});
 });

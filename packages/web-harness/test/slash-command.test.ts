@@ -115,4 +115,43 @@ describe("shared composer slash commands", () => {
 			expect(() => parseComposerCommand(text)).toThrow("不明なコマンド");
 		},
 	);
+
+	it("parses /compact and external Codex/ACP commands cleanly", () => {
+		expect(parseComposerCommand("/compact")).toEqual({ kind: "compact" });
+		expect(parseComposerCommand("/compact keep test output")).toEqual({
+			kind: "compact",
+			instructions: "keep test output",
+		});
+		expect(parseComposerCommand("/compact", { externalRuntime: "codex-app-server" })).toEqual({ kind: "compact" });
+		expect(parseComposerCommand("/review branch main", { externalRuntime: "codex-app-server" })).toEqual({
+			kind: "prompt",
+			text: "/review branch main",
+		});
+		expect(parseComposerCommand("/plan add caching", { externalRuntime: "codex-app-server" })).toEqual({
+			kind: "prompt",
+			text: "/plan add caching",
+		});
+		expect(
+			parseComposerCommand("/my-skill fix lint", {
+				externalRuntime: "codex-app-server",
+				externalCommands: ["my-skill"],
+			}),
+		).toEqual({
+			kind: "prompt",
+			text: "/my-skill fix lint",
+		});
+		expect(() => parseComposerCommand("/hyakki do it", { externalRuntime: "codex-app-server" })).toThrow(
+			"利用できません",
+		);
+		expect(() => parseComposerCommand("/goal ship", { externalRuntime: "codex-app-server" })).toThrow(
+			"利用できません",
+		);
+		expect(() => parseComposerCommand("/unknown-cmd", { externalRuntime: "codex-app-server" })).toThrow(
+			"不明なコマンド",
+		);
+		expect(parseComposerCommand("/custom-acp arg", { externalRuntime: "acp" })).toEqual({
+			kind: "prompt",
+			text: "/custom-acp arg",
+		});
+	});
 });

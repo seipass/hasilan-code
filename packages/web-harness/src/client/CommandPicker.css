@@ -60,6 +60,7 @@
 html body .command-picker-option {
 	position: relative;
 	display: flex;
+	flex: none;
 	align-items: center;
 	gap: 0;
 	width: 100%;
@@ -133,15 +134,33 @@ html body .command-picker-option:hover {
 	gap: 0;
 }
 .command-picker-row-head {
-	display: block;
-	max-width: 100%;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	width: 100%;
+	min-width: 0;
 	font-size: 13px;
 	font-weight: 400;
 	line-height: 1.5;
 	color: var(--on-surface);
+}
+.command-picker-main {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.command-picker-badge {
+	flex: none;
+	padding: 0 5px;
+	border-radius: 4px;
+	background: var(--cursor-bg-secondary);
+	color: var(--text-tertiary);
+	font-size: 10px;
+	font-weight: 500;
+	line-height: 15px;
+	letter-spacing: 0.02em;
 }
 .command-picker-title {
 	color: var(--on-surface);
