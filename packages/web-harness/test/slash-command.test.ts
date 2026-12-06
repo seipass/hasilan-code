@@ -214,5 +214,19 @@ describe("shared composer slash commands", () => {
 			kind: "goal",
 			action: { op: "create", objective: "ship" },
 		});
+
+		// Codex skills also take precedence on collision, matching ACP behavior.
+		const codexCollidingCtx = {
+			externalRuntime: "codex-app-server" as const,
+			externalCommands: [{ name: "goal", description: "Custom Codex goal skill", source: "codex-skill" as const }],
+			plugins: { goal: true, swarm: true, canvas: true },
+		};
+		const resolvedCodex = resolveComposerCommands(codexCollidingCtx);
+		expect(resolvedCodex.filter((e) => e.command === "/goal")).toHaveLength(1);
+		expect(resolvedCodex.find((e) => e.command === "/goal")?.badge).toBe("Skill");
+		expect(parseComposerCommand("/goal ship", codexCollidingCtx)).toEqual({
+			kind: "prompt",
+			text: "/goal ship",
+		});
 	});
 });

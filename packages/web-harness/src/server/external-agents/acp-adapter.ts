@@ -6,14 +6,9 @@ import { basename, dirname, extname, isAbsolute, relative, resolve } from "node:
 import { pathToFileURL } from "node:url";
 import type { ThinkingLevel } from "@hasilan-code/pi-agent-core";
 import type { AssistantMessage, ImageContent } from "@hasilan-code/pi-ai";
-import {
-	type AgentSessionEvent,
-	estimateProjectedContextTokens,
-	type SessionManager,
-} from "@hasilan-code/pi-coding-agent";
+import type { AgentSessionEvent, SessionManager } from "@hasilan-code/pi-coding-agent";
 import { isVisionImage, type PromptAttachment, parseAttachmentPrompt } from "../../shared/attachments.ts";
 import { CONTEXT_INJECTION_CUSTOM_TYPE, type ContextInjection } from "../../shared/context-injection.ts";
-import type { CompactionSummaryResponse } from "../../shared/context-window.ts";
 import type { PendingInputAction } from "../../shared/contracts.ts";
 import {
 	type AcpAgentConfig,
@@ -357,11 +352,9 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 	private activeTurn?: ExternalTurnSession;
 	private activeTurnAbort?: AbortController;
 	private runningTurn = false;
-	private compacting = false;
 	private idlePromise: Promise<void> = Promise.resolve();
 	private resolveIdle?: () => void;
 	private abortRequested = false;
-	private lastTurnError?: string;
 	private contextUsage?: ContextUsageSnapshot;
 	private disposed = false;
 
@@ -879,7 +872,6 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 
 	private async runSingleTurn(rawText: string, options?: { suppressUserEntry?: boolean }): Promise<void> {
 		if (!this.transport || !this.acpSessionId) throw new Error("ACP agent session is not connected");
-		this.lastTurnError = undefined;
 		const handoffToSend = this.resolveTurnHandoff(options?.suppressUserEntry);
 		const { blocks, images } = await this.buildPromptBlocks(rawText, handoffToSend);
 		this.pendingHandoff = undefined;
@@ -1036,7 +1028,7 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 	}
 
 	getActiveToolNames(): string[] {
-		return ["bash", "edit", "read", "write", "grep", "web_search"];
+		return [...new Set(this.toolNamesById.values())].sort();
 	}
 
 	getCompactionLimits(): { reserveTokens: number; maxContextTokens?: number } {
@@ -1126,74 +1118,6 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 		}
 	}
 
-	async compact(customInstructions?: string): Promise<CompactionSummaryResponse> {
-		if (this.disposed) throw new Error("ACP セッションは終了しています。");
-		if (this.runningTurn) throw new Error("実行中の会話は圧縮できません。完了または停止してから実行してください。");
-		if (this.compacting) throw new Error("コンテキスト圧縮を実行中です。");
-		this.abortRequested = false;
-		await this.ensureSession();
-		if (this.availableCommands.length === 0) {
-			await new Promise((resolveTimer) => setTimeout(resolveTimer, 200));
-		}
-		const compactCmd = this.availableCommands.find((cmd) => cmd.name.toLowerCase() === "compact");
-		if (!compactCmd) {
-			throw new Error(
-				"この ACP エージェントは /compact コマンドを公開していないため、コンテキスト圧縮を実行できません。",
-			);
-		}
-		const estimatedBefore = estimateProjectedContextTokens(
-			this.options.manager.buildSessionProjection(),
-			this.options.manager.getBranch(),
-		).tokens;
-		const tokensBefore = this.contextUsage?.tokens ?? estimatedBefore ?? 0;
-
-		this.compacting = true;
-		this.emit({ type: "compaction_start", reason: "manual" });
-		try {
-			const promptText = customInstructions?.trim()
-				? `/${compactCmd.name} ${customInstructions.trim()}`
-				: `/${compactCmd.name}`;
-			await this.runSingleTurn(promptText, { suppressUserEntry: true });
-			await this.idlePromise;
-			if (!this.abortRequested && this.lastTurnError) {
-				throw new Error(this.lastTurnError);
-			}
-			const tokensAfter = this.contextUsage?.tokens ?? tokensBefore;
-			const freedTokens = Math.max(0, tokensBefore - tokensAfter);
-			this.emit({
-				type: "compaction_end",
-				reason: "manual",
-				result: undefined,
-				aborted: this.abortRequested,
-				willRetry: false,
-			});
-			if (this.abortRequested) {
-				throw new Error("コンテキスト圧縮が中断されました。");
-			}
-			return {
-				tokensBefore,
-				tokensAfter,
-				freedTokens,
-				summary: "",
-			};
-		} catch (error) {
-			const msg = error instanceof Error ? error.message : String(error);
-			if (!this.abortRequested) {
-				this.emit({
-					type: "compaction_end",
-					reason: "manual",
-					result: undefined,
-					aborted: false,
-					willRetry: false,
-					errorMessage: msg,
-				});
-			}
-			throw error;
-		} finally {
-			this.compacting = false;
-		}
-	}
-
 	async forkExternalThread(): Promise<string | undefined> {
 		if (!this.canForkSession || !this.acpSessionId || !this.transport || this.transport.isClosed) {
 			return undefined;
@@ -1256,7 +1180,6 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 		this.activeTurn = undefined;
 		this.runningTurn = false;
 		this.activeTurnAbort = undefined;
-		if (options.errorMessage) this.lastTurnError = options.errorMessage;
 		if (turn) turn.settle(options);
 		this.resolveIdle?.();
 		this.resolveIdle = undefined;

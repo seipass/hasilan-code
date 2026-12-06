@@ -41,6 +41,16 @@ export function getExternalRuntimeKind(provider: string | undefined): ExternalRu
 	return undefined;
 }
 
+export function isExternalRuntime(runtime: string | undefined): runtime is ExternalRuntimeKind {
+	return runtime === "codex-app-server" || runtime === "acp";
+}
+
+export function getExternalRuntimeLabel(runtime: string | undefined): "Codex" | "ACP" | undefined {
+	if (runtime === "codex-app-server") return "Codex";
+	if (runtime === "acp") return "ACP";
+	return undefined;
+}
+
 export interface ExternalSlashCommand {
 	name: string;
 	description: string;
@@ -105,11 +115,6 @@ export const CODEX_BUILTIN_COMMANDS: readonly ExternalSlashCommand[] = [
 		name: "plan",
 		description: "ファイルを変更せず Codex で実装プランを作成",
 		inputHint: "作業内容",
-		source: "codex-builtin",
-	},
-	{
-		name: "compact",
-		description: "Codex スレッドのコンテキストを圧縮",
 		source: "codex-builtin",
 	},
 ];

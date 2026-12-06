@@ -5,6 +5,7 @@ import type { CompactionSummaryResponse } from "../shared/context-window.ts";
 import {
 	type ExternalApprovalMode,
 	getExternalRuntimeKind,
+	getExternalRuntimeLabel,
 	isAcpProvider,
 	isCodexAppServerProvider,
 	isExternalProvider,
@@ -888,7 +889,9 @@ export function App() {
 	const supportsThinkingControl = catalogModel?.thinkingLevels
 		? catalogModel.thinkingLevels.length > 1
 		: !externalModelSelected;
-	const runtimeTag = externalModelSelected ? (selectedRuntime === "codex-app-server" ? "Codex" : "ACP") : undefined;
+	const runtimeTag = getExternalRuntimeLabel(selectedRuntime);
+	const showExternalModeSelect = selectedRuntime === "acp" && availableExternalModes.length > 0;
+	const showApprovalModeChip = externalModelSelected && !showExternalModeSelect;
 	const modelControl = <div className="model-control">
 		<button className="composer-chip model-trigger" type="button" aria-haspopup="dialog" aria-expanded={modelOpen} disabled={!!session?.currentRun} data-unselected={!selectedModel ? "true" : undefined} aria-label={`モデル・Thinkingを選択: ${selectedModel?.name ?? selectedModel?.id ?? "未選択"} · ${thinkingLabel}`} title={`${selectedModel?.name ?? selectedModel?.id ?? "モデルを選択"} · ${thinkingLabel}`} onClick={() => setModelOpen((value) => !value)}>
 			<Icon name="sparkles" size="inline" className="model-trigger-leading" />
@@ -897,7 +900,7 @@ export function App() {
 			{supportsThinkingControl && <span className="model-trigger-thinking" data-custom={thinking ? "true" : undefined}>{thinkingLabel}</span>}
 			<Icon name="chevronDown" className="model-trigger-chevron" size="inline" />
 		</button>
-		{selectedRuntime === "acp" && availableExternalModes.length > 0 && (
+		{showExternalModeSelect && (
 			<div className="ext-mode-select" title={activeExternalModeInfo?.description ?? "ACP モード"}>
 				<Select
 					aria-label="ACP モード"
@@ -913,7 +916,7 @@ export function App() {
 				</Select>
 			</div>
 		)}
-		{externalModelSelected && (
+		{showApprovalModeChip && (
 			<Tooltip label={approvalModeTooltip} placement="top">
 				<button
 					type="button"

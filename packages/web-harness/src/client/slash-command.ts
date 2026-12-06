@@ -2,6 +2,7 @@ import {
 	CODEX_BUILTIN_COMMANDS,
 	type ExternalRuntimeKind,
 	type ExternalSlashCommand,
+	getExternalRuntimeLabel,
 } from "../shared/external-agents.ts";
 import type { GoalAction } from "../shared/goals.ts";
 import { SWARM_OBJECTIVE_MAX_LENGTH } from "../shared/swarm.ts";
@@ -216,22 +217,18 @@ function normalizeExternalCommand(
 	entry: ExternalSlashCommand | string,
 	runtime: ExternalRuntimeKind,
 ): ComposerCommandEntry {
+	const defaultBadge = getExternalRuntimeLabel(runtime);
 	if (typeof entry === "string") {
 		const cmd = entry.startsWith("/") ? entry : `/${entry}`;
 		return {
 			command: cmd,
 			description: "",
 			icon: "sparkles",
-			badge: runtime === "codex-app-server" ? "Codex" : "ACP",
+			badge: defaultBadge,
 		};
 	}
 	const cmd = entry.name.startsWith("/") ? entry.name : `/${entry.name}`;
-	const badge =
-		entry.source === "codex-skill"
-			? "Skill"
-			: entry.source === "codex-builtin" || runtime === "codex-app-server"
-				? "Codex"
-				: "ACP";
+	const badge = entry.source === "codex-skill" ? "Skill" : defaultBadge;
 	return {
 		command: cmd,
 		...(entry.inputHint ? { syntax: `${cmd} ${entry.inputHint}`, requiresArg: true } : {}),
@@ -266,8 +263,8 @@ function hasExternalCommand(
 
 /**
  * Single source of truth for the command picker and slash command parser.
- * On ACP, agent-advertised slash commands take precedence on name collision;
- * non-colliding Hasilan built-ins remain available so picker and execution stay aligned.
+ * On external runtimes (ACP and Codex), agent-advertised slash commands take precedence
+ * on name collision; non-colliding Hasilan built-ins remain available so picker and execution stay aligned.
  */
 export function resolveComposerCommands(context?: ComposerCommandContext): ComposerCommandEntry[] {
 	const runtime: ComposerRuntime = context?.externalRuntime ?? "pi";
@@ -277,21 +274,8 @@ export function resolveComposerCommands(context?: ComposerCommandContext): Compo
 	if (runtime === "pi") {
 		return activeBuiltins;
 	}
-	if (runtime === "acp") {
-		const externalEntries: ComposerCommandEntry[] = [];
-		const seen = new Set<string>();
-		for (const raw of effectiveExternalCommands(runtime, context?.externalCommands)) {
-			const normalized = normalizeExternalCommand(raw, runtime);
-			const key = normalized.command.toLowerCase();
-			if (seen.has(key)) continue;
-			seen.add(key);
-			externalEntries.push(normalized);
-		}
-		return [...externalEntries, ...activeBuiltins.filter((entry) => !seen.has(entry.command.toLowerCase()))];
-	}
-	const reservedNames = new Set(activeBuiltins.map((entry) => entry.command.toLowerCase()));
 	const externalEntries: ComposerCommandEntry[] = [];
-	const seen = new Set<string>(reservedNames);
+	const seen = new Set<string>();
 	for (const raw of effectiveExternalCommands(runtime, context?.externalCommands)) {
 		const normalized = normalizeExternalCommand(raw, runtime);
 		const key = normalized.command.toLowerCase();
@@ -299,7 +283,7 @@ export function resolveComposerCommands(context?: ComposerCommandContext): Compo
 		seen.add(key);
 		externalEntries.push(normalized);
 	}
-	return [...externalEntries, ...activeBuiltins];
+	return [...externalEntries, ...activeBuiltins.filter((entry) => !seen.has(entry.command.toLowerCase()))];
 }
 
 /** Only a leading slash is a command. Ordinary messages retain their original whitespace. */
@@ -311,7 +295,7 @@ export function parseComposerCommand(text: string, options?: ComposerCommandCont
 	const args = separator < 0 ? "" : trimmed.slice(separator).trim();
 	const runtime: ComposerRuntime = options?.externalRuntime ?? "pi";
 
-	if (runtime === "acp" && hasExternalCommand(runtime, options?.externalCommands, name)) {
+	if (runtime !== "pi" && hasExternalCommand(runtime, options?.externalCommands, name)) {
 		return { kind: "prompt", text };
 	}
 
@@ -320,21 +304,13 @@ export function parseComposerCommand(text: string, options?: ComposerCommandCont
 		return spec.parse(args);
 	}
 
-	// ACP agents define their own slash commands (including `/plan`, `/init`, `/review`, `/compact`);
-	// any slash command not actively owned by Hasilan is forwarded verbatim to `session/prompt`.
+	// ACP agents define their own slash commands; any unreserved slash command forwards verbatim.
 	if (runtime === "acp") {
 		return { kind: "prompt", text };
 	}
 
-	if (runtime === "codex-app-server") {
-		if (hasExternalCommand(runtime, options?.externalCommands, name)) {
-			return { kind: "prompt", text };
-		}
-		if (spec && !spec.runtimes.includes(runtime)) {
-			throw new Error(
-				`現在の外部エージェントでは ${name} を利用できません。Pi モデルへ切り替えて使用してください。`,
-			);
-		}
+	if (runtime !== "pi" && spec && !spec.runtimes.includes(runtime)) {
+		throw new Error(`現在の外部エージェントでは ${name} を利用できません。Pi モデルへ切り替えて使用してください。`);
 	}
 
 	const available = resolveComposerCommands(options)

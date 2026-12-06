@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { getExternalRuntimeLabel } from "../shared/external-agents.ts";
 import { Icon } from "./Icon.tsx";
 import { Presence, useContentMotion } from "./Motion.tsx";
 import { Select } from "./Select.tsx";
@@ -115,7 +116,7 @@ export function ModelPicker({ catalog, value, onChange, disabled = false, autoFo
 		{!catalog ? <p role="status">モデル一覧を読み込み中…</p> : <>{filteredModels.length === 0 && <p role="status">{catalog.models.length === 0 ? "利用できるモデルがありません。" : "一致するモデルはありません。"}</p>}<ul ref={results} id={resultsId} className="model-picker-results" role="listbox" aria-label="モデル">
 			{groups.map(([providerId, models]) => {
 				const runtime = models[0].runtime;
-				const runtimeBadge = runtime === "codex-app-server" ? "Codex" : runtime === "acp" ? "ACP" : undefined;
+				const runtimeBadge = getExternalRuntimeLabel(runtime);
 				return <li role="presentation" key={providerId}>
 				<button type="button" className="model-group-heading" disabled={disabled} aria-expanded={!collapsedProviders.has(providerId)} onClick={() => setCollapsedProviders((current) => { const next = new Set(current); if (next.has(providerId)) next.delete(providerId); else next.add(providerId); return next; })}><Icon name="chevronRight" size="inline" className="model-group-chevron" /><span className="model-group-name">{models[0].providerName}</span>{runtimeBadge && <span className="model-runtime-badge">{runtimeBadge}</span>}<span className="model-group-count">{models.length}</span></button>
 				{!collapsedProviders.has(providerId) && models.map((model) => {

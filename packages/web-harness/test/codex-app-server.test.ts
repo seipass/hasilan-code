@@ -1060,14 +1060,14 @@ rl.on("line", (line) => {
 		const probe = await externalAgents.probe({ runtime: "codex-app-server", save: true }, workspaceDir);
 		expect(probe.ok).toBe(true);
 		expect(probe.accountEmail).toBe("dev@example.com");
-		expect(probe.commands?.map((c) => c.name)).toEqual(["review", "plan", "compact", "security-audit"]);
+		expect(probe.commands?.map((c) => c.name)).toEqual(["review", "plan", "security-audit"]);
 		expect(probe.models?.[0]?.serviceTiers?.map((t) => t.id)).toEqual(["default", "fast"]);
 
 		const catalog = externalAgents.toCatalogEntries();
 		const codexCmdNames = catalog.providers
 			.find((p) => p.id === CODEX_APP_SERVER_PROVIDER)
 			?.commands?.map((c) => c.name);
-		expect(codexCmdNames).toEqual(["review", "plan", "compact", "security-audit"]);
+		expect(codexCmdNames).toEqual(["review", "plan", "security-audit"]);
 
 		const created = await registry.create({
 			workspaceId: ws.id,
@@ -1080,7 +1080,6 @@ rl.on("line", (line) => {
 		expect(registry.projection(created.sessionId).availableCommands?.map((c) => c.name)).toEqual([
 			"review",
 			"plan",
-			"compact",
 			"security-audit",
 		]);
 

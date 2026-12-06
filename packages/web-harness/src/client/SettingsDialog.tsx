@@ -1,6 +1,7 @@
 import { Select } from "./Select.tsx";
 import { AgentModelSettings } from "./AgentModelSettings.tsx";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { isExternalRuntime } from "../shared/external-agents.ts";
 import { SESSION_ARCHIVE_ID, STORAGE_USAGE_ID } from "../shared/plugin-profile.ts";
 import { SessionArchivePanel } from "./SessionArchivePanel.tsx";
 import { AccountUsagePanel } from "./AccountUsagePanel.tsx";
@@ -148,9 +149,7 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 				setSettings(value);
 				setSavedSettings(value);
 				setCatalog(models);
-				const nativeProviders = models.providers.filter(
-					(provider) => provider.runtime !== "codex-app-server" && provider.runtime !== "acp",
-				);
+				const nativeProviders = models.providers.filter((provider) => !isExternalRuntime(provider.runtime));
 				setLlmProvider(nativeProviders.find((provider) => provider.configured)?.id ?? nativeProviders[0]?.id ?? "");
 			})
 			.catch((reason: unknown) => {
@@ -158,8 +157,7 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 			});
 		return () => controller.abort();
 	}, [loadAttempt]);
-	const nativeProviders =
-		catalog?.providers.filter((provider) => provider.runtime !== "codex-app-server" && provider.runtime !== "acp") ?? [];
+	const nativeProviders = catalog?.providers.filter((provider) => !isExternalRuntime(provider.runtime)) ?? [];
 	const selectedProvider = nativeProviders.find((provider) => provider.id === llmProvider);
 	const llmKey = llmKeys[llmProvider] ?? "";
 	const hasLlmKey = !!selectedProvider?.apiKey && !!llmKey.trim();

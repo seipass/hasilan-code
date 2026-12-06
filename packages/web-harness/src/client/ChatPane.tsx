@@ -235,9 +235,13 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 		setWorkspaceCandidates(undefined);
 		setText((current) => {
 			if (!current.trim()) return draftInsertion.text;
-			// Keep a leading command first when attaching a design to an existing draft.
-			if (draftInsertion.text.startsWith("/hyakki ")) {
-				return `/hyakki ${current.replace(/^\/hyakki\s+/, "")}\n\n${draftInsertion.text.slice("/hyakki ".length)}`;
+			// Keep a leading slash command first when attaching content to an existing draft.
+			const insertedCmd = /^(\/\S+)\s+([\s\S]*)$/.exec(draftInsertion.text);
+			if (insertedCmd) {
+				const [, cmd, body] = insertedCmd;
+				const existingBody =
+					current.startsWith(`${cmd} `) || current === cmd ? current.slice(cmd.length).trimStart() : current;
+				return `${cmd} ${existingBody}\n\n${body}`;
 			}
 			return `${current}\n\n${draftInsertion.text}`;
 		});

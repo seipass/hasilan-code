@@ -882,14 +882,16 @@ rl.on("line", async (line) => {
 		expect(snap.externalConfigOptions?.find((o) => o.id === "verbosity")?.currentValue).toBe("concise");
 		expect(snap.contextUsage?.tokens).toBe(500);
 
-		// 4. Compact via ACP /compact command
-		const compacted = await registry.compact(created.sessionId);
-		expect(compacted).toEqual({
-			tokensBefore: 500,
-			tokensAfter: 120,
-			freedTokens: 380,
-			summary: "",
-		});
+		// 4. ACP does not expose a native compact RPC; registry.compact rejects cleanly while /compact can still be sent as a prompt.
+		await expect(registry.compact(created.sessionId)).rejects.toThrow("圧縮に対応していません");
+		const compactPrompt = await registry.execute(
+			created.sessionId,
+			"run-p1-compact",
+			"/compact",
+			new AbortController().signal,
+		);
+		expect(compactPrompt.error).toBeUndefined();
+		expect(registry.get(created.sessionId).contextUsage?.tokens).toBe(120);
 
 		// 5. Restart registry and verify session/resume is used (loadSession was false, sessionCapabilities.resume was present)
 		await registry.close();
