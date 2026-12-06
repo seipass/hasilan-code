@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
-import { getShellConfig } from "@hasilan-code/pi-coding-agent";
+import { getShellConfig, SHELL_COMMAND_ENV_VAR } from "@hasilan-code/pi-coding-agent";
 import { createHarnessSettings } from "./config.ts";
 
 const OUTPUT_LIMIT = 16_384;
@@ -38,11 +38,14 @@ export async function runSwarmVerification(
 	const config = getShellConfig(settings?.getShellPath());
 	const commandPrefix = settings?.getShellCommandPrefix();
 	const fullCommand = commandPrefix ? `${commandPrefix}\n${command}` : command;
-	const stdinTransport = config.commandTransport === "stdin";
-	const args = stdinTransport ? [...config.args] : [...config.args, fullCommand];
+	const transport = config.commandTransport ?? "argv";
+	const stdinTransport = transport === "stdin";
+	const args = transport === "argv" ? [...config.args, fullCommand] : [...config.args];
+	const env: NodeJS.ProcessEnv =
+		transport === "env" ? { ...process.env, [SHELL_COMMAND_ENV_VAR]: fullCommand } : { ...process.env };
 	const child = spawn(config.shell, args, {
 		cwd,
-		env: { ...process.env },
+		env,
 		detached: process.platform !== "win32",
 		windowsHide: true,
 		stdio: [stdinTransport ? "pipe" : "ignore", "pipe", "pipe"],

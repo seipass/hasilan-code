@@ -1,7 +1,8 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Context, JsonValue } from "@hasilan-code/chord";
+import type { Context } from "@hasilan-code/chord/context";
+import type { JsonValue } from "@hasilan-code/chord/json";
 import { fauxAssistantMessage, fauxText, fauxToolCall, type Models, type ToolResultMessage } from "@hasilan-code/pi-ai";
 import {
 	type Conversation,

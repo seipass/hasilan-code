@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Context } from "@hasilan-code/chord";
+import type { Context } from "@hasilan-code/chord/context";
 import { BACKGROUND_CONTEXT } from "@hasilan-code/chord/context";
 import type { ToolExecutionApi } from "@hasilan-code/pi-durable";
 import type { ExecutionEnv, FileError, Result } from "@hasilan-code/pi-durable/env";
@@ -188,6 +188,13 @@ function randomOperation(next: () => number): { label: string; run: Operation } 
 			() => {
 				const n = nameValue();
 				return (env) => env.flushFile(n, context);
+			},
+		],
+		[
+			"flushDir",
+			() => {
+				const n = nameValue();
+				return (env) => env.flushDir(n, context);
 			},
 		],
 		[

@@ -29,8 +29,8 @@
 		"registry": "https://registry.npmjs.org"
 	},
 	"hasilanCode": {
-		"piVersion": "1.5.0",
-		"piCommit": "f9a26365568127461c47a07a37dcb42c140a3ac5"
+		"piVersion": "1.8.0",
+		"piCommit": "867444aa64f64a5dd69efe74a620530fa5fd37ea"
 	},
 	"engines": {
 		"node": ">=22.19.0"
@@ -45,9 +45,9 @@
 	},
 	"dependencies": {
 		"proper-lockfile": "4.1.2",
-		"@hasilan-code/pi-agent-core": "1.5.0",
-		"@hasilan-code/pi-ai": "1.5.0",
-		"@hasilan-code/pi-coding-agent": "1.5.0",
+		"@hasilan-code/pi-agent-core": "1.8.0",
+		"@hasilan-code/pi-ai": "1.8.0",
+		"@hasilan-code/pi-coding-agent": "1.8.0",
 		"@xterm/addon-serialize": "0.14.0",
 		"@xterm/headless": "6.0.0",
 		"music-metadata": "12.2.3",

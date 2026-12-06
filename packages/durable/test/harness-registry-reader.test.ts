@@ -1,4 +1,3 @@
-import { BACKGROUND_CONTEXT as context } from "@hasilan-code/chord/context";
 import {
 	arr,
 	createHost,
@@ -10,7 +9,8 @@ import {
 	type Native,
 	type RegistryTable,
 	str,
-} from "@hasilan-code/chord/next";
+} from "@hasilan-code/chord";
+import { BACKGROUND_CONTEXT as context } from "@hasilan-code/chord/context";
 import { createModels } from "@hasilan-code/pi-ai/models";
 import { describe, expect, it } from "vitest";
 import {

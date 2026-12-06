@@ -6,7 +6,6 @@
 // Run from packages/durable:
 //   node --conditions=source --experimental-strip-types test/examples/37-harness-registry.ts
 
-import { BACKGROUND_CONTEXT } from "@hasilan-code/chord/context";
 import {
 	arr,
 	createHost,
@@ -19,7 +18,8 @@ import {
 	type RegistryTable,
 	sqliteBackend,
 	str,
-} from "@hasilan-code/chord/next";
+} from "@hasilan-code/chord";
+import { BACKGROUND_CONTEXT } from "@hasilan-code/chord/context";
 import { openNodeSqliteDatabase } from "@hasilan-code/chord/sqlite/node";
 import { createModels } from "@hasilan-code/pi-ai";
 import {

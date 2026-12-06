@@ -1,6 +1,6 @@
 {
 	"name": "@hasilan-code/pi-agent-core",
-	"version": "1.5.0",
+	"version": "1.8.0",
 	"description": "General-purpose agent with transport abstraction, state management, and attachment support",
 	"type": "module",
 	"main": "./dist/index.js",
@@ -23,8 +23,8 @@
 		"prepublishOnly": "npm run build"
 	},
 	"dependencies": {
-		"@hasilan-code/pi-ai": "1.5.0",
-		"@hasilan-code/pi-schema": "1.5.0"
+		"@hasilan-code/pi-ai": "1.8.0",
+		"@hasilan-code/pi-schema": "1.8.0"
 	},
 	"keywords": [
 		"ai",

@@ -1,4 +1,4 @@
-import type { Context } from "@hasilan-code/chord";
+import type { Context } from "@hasilan-code/chord/context";
 import type { AssistantMessage, Message, ToolCall, ToolResultMessage } from "@hasilan-code/pi-ai";
 import { SystemEntry } from "../entries.ts";
 import { idFromNumber } from "../ids.ts";

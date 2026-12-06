@@ -1,5 +1,5 @@
-import { copyJson } from "@hasilan-code/chord";
 import { type Op, track } from "@hasilan-code/chord/delta";
+import { copyJson } from "@hasilan-code/chord/json";
 import {
 	type AssistantMessage,
 	type AssistantMessageEvent,

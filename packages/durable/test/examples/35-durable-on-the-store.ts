@@ -7,7 +7,6 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BACKGROUND_CONTEXT } from "@hasilan-code/chord/context";
 import {
 	createHost,
 	defineFacet,
@@ -17,7 +16,8 @@ import {
 	openStore,
 	sqliteBackend,
 	str,
-} from "@hasilan-code/chord/next";
+} from "@hasilan-code/chord";
+import { BACKGROUND_CONTEXT } from "@hasilan-code/chord/context";
 import { openNodeSqliteDatabase } from "@hasilan-code/chord/sqlite/node";
 import { createModels } from "@hasilan-code/pi-ai";
 import { createRegistry, Harness, ROOT_CONVERSATION_ID } from "../../src/index.ts";

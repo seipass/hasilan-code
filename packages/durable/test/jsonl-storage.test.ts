@@ -1,14 +1,15 @@
 import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import type { Context, JsonValue } from "@hasilan-code/chord";
+import type { Context } from "@hasilan-code/chord/context";
 import { BACKGROUND_CONTEXT } from "@hasilan-code/chord/context";
+import type { JsonValue } from "@hasilan-code/chord/json";
 import { registerStorageConformance } from "@hasilan-code/pi-durable/testing";
 import { afterEach, describe, expect, it } from "vitest";
 import { err, FileError, type FileSystem, type Result } from "../src/env/index.ts";
 import { NodeExecutionEnv } from "../src/env/node.ts";
 import { idFromNumber } from "../src/ids.ts";
-import { JsonlStorage } from "../src/storage/jsonl/index.ts";
+import { JsonlStorage, type JsonlStorageOptions, JsonlStorageReadOnlyError } from "../src/storage/jsonl/index.ts";
 import { openNodeJsonlStorage } from "../src/storage/jsonl/node.ts";
 import { commitWrites } from "../src/testing/commit-writes.ts";
 import type {
@@ -47,7 +48,7 @@ async function tempDirectory(prefix = "pi-durable-jsonl-"): Promise<string> {
 async function openStorage(
 	directory: string,
 	fs: FileSystem = new NodeExecutionEnv({ cwd: directory }),
-	options: { readonly fsync?: boolean } = {},
+	options: JsonlStorageOptions = {},
 ): Promise<JsonlStorage> {
 	const storage = await JsonlStorage.open(directory, fs, context, options);
 	openStorages.add(storage);
@@ -231,6 +232,15 @@ class InstrumentedEnv extends NodeExecutionEnv {
 		return err(new FileError("unknown", "injected post-append failure", path));
 	}
 
+	/** The directories flushed, in order. */
+	readonly flushedDirs: string[] = [];
+
+	override async flushDir(path: string, flushContext: Context): Promise<Result<void, FileError>> {
+		this.operations.push("flushDir");
+		this.flushedDirs.push(path);
+		return super.flushDir(path, flushContext);
+	}
+
 	override async flushFile(path: string, flushContext: Context): Promise<Result<void, FileError>> {
 		this.flushCalls++;
 		this.operations.push(`flush:${basename(path)}`);
@@ -309,6 +319,15 @@ class InstrumentedEnv extends NodeExecutionEnv {
 async function readLines(path: string): Promise<string[]> {
 	const text = await readFile(path, "utf8");
 	return text === "" ? [] : text.trimEnd().split("\n");
+}
+
+/** Every file of `directory` with its bytes, to show an open wrote nothing. */
+async function directoryBytes(directory: string): Promise<Record<string, string>> {
+	const files: Record<string, string> = {};
+	for (const name of (await readdir(directory)).sort()) {
+		files[name] = (await readFile(join(directory, name))).toString("base64");
+	}
+	return files;
 }
 
 async function fileExists(path: string): Promise<boolean> {
@@ -585,6 +604,52 @@ describe("Pico JsonlStorage publication and recovery", () => {
 		});
 	}
 
+	it("puts a new store's directories and main.jsonl on disk at its first writable open with fsync", async () => {
+		const base = await tempDirectory();
+		const directory = join(base, "a", "b", "store");
+		const env = new InstrumentedEnv({ cwd: base });
+		await openStorage(directory, env, { fsync: true });
+		// Without these flushes the directories the open made, and main.jsonl, had their names only in memory; a
+		// reclamation could then destroy records on the strength of markers in a file a power loss removes.
+		expect(env.flushedDirs).toEqual([join(base, "a", "b"), join(base, "a"), base, directory]);
+		expect(env.operations.slice(-2)).toEqual(["append:main.jsonl", "flushDir"]);
+		expect(await readdir(directory)).toContain("main.jsonl");
+		// Again: nothing made, only the storage directory itself flushed.
+		env.flushedDirs.length = 0;
+		await openStorage(directory, env, { fsync: true });
+		expect(env.flushedDirs).toEqual([directory]);
+	});
+
+	it("poisons when the directory flush fails and never writes a marker for the new sidecar", async () => {
+		const directory = await tempDirectory();
+		const failing = new (class extends InstrumentedEnv {
+			failDir = false;
+			override async flushDir(path: string, flushContext: Context): Promise<Result<void, FileError>> {
+				if (this.failDir) return err(new FileError("unknown", "injected directory flush failure", path));
+				return super.flushDir(path, flushContext);
+			}
+		})({ cwd: directory });
+		const storage = await openStorage(directory, failing, { fsync: true });
+		await createRoot(storage);
+		const id = await storage.mintId<DocumentId>();
+		failing.failDir = true;
+		await expect(
+			commitWrites(
+				storage,
+				[
+					{
+						type: "document.create",
+						record: sessionDocument(id, "dir.flush"),
+						content: { kind: "base", version: 1, value: {} },
+					},
+				],
+				context,
+			),
+		).rejects.toThrow("poisoned");
+		const reopened = await openStorage(directory);
+		expect(await reopened.document(id, "current", context)).toBeUndefined();
+	});
+
 	it("orders publication flushes exactly and flushes main only to authorize reclamation", async () => {
 		for (const fsync of [false, true]) {
 			const directory = await tempDirectory();
@@ -610,10 +675,11 @@ describe("Pico JsonlStorage publication and recovery", () => {
 				],
 				context,
 			);
+			// New sidecars: their names flushed with the directory before the marker (#12683).
 			const expected = [
 				`append:doc-${secondId}.jsonl`,
 				`append:doc-${firstId}.jsonl`,
-				...(fsync ? [`flush:doc-${secondId}.jsonl`, `flush:doc-${firstId}.jsonl`] : []),
+				...(fsync ? [`flush:doc-${secondId}.jsonl`, `flush:doc-${firstId}.jsonl`, "flushDir"] : []),
 				"append:main.jsonl",
 			];
 			expect(env.operations).toEqual(expected);
@@ -638,6 +704,32 @@ describe("Pico JsonlStorage publication and recovery", () => {
 				`write:doc-${firstId}.jsonl.reclaim`,
 				...(fsync ? [`flush:doc-${firstId}.jsonl.reclaim`] : []),
 				`rename:doc-${firstId}.jsonl.reclaim->doc-${firstId}.jsonl`,
+			]);
+
+			// The first append after the rename flushes the directory before its marker: the renamed name may not be on
+			// disk yet, and the marker would confirm records only the new file holds (#12683).
+			env.clear();
+			await commitWrites(
+				storage,
+				[{ type: "document.change", id: firstId, content: { kind: "delta", version: 1, ops: [] } }],
+				context,
+			);
+			expect(env.operations).toEqual([
+				`append:doc-${firstId}.jsonl`,
+				...(fsync ? [`flush:doc-${firstId}.jsonl`, "flushDir"] : []),
+				"append:main.jsonl",
+			]);
+			// Then not again.
+			env.clear();
+			await commitWrites(
+				storage,
+				[{ type: "document.change", id: firstId, content: { kind: "delta", version: 1, ops: [] } }],
+				context,
+			);
+			expect(env.operations).toEqual([
+				`append:doc-${firstId}.jsonl`,
+				...(fsync ? [`flush:doc-${firstId}.jsonl`] : []),
+				"append:main.jsonl",
 			]);
 
 			env.clear();
@@ -808,7 +900,8 @@ describe("Pico JsonlStorage publication and recovery", () => {
 			recoveryEnv.fail({ operation: "flush", call: 1, mode });
 			const deferred = await openStorage(directory, recoveryEnv, { fsync: true });
 			expect((await deferred.document(id, "current", context))?.value).toEqual({ count: 2 });
-			expect(recoveryEnv.operations).toEqual(["flush:main.jsonl"]);
+			// The open makes sure of main.jsonl, then flushes the directory once, so the names it listed are on disk (#12683).
+			expect(recoveryEnv.operations).toEqual(["append:main.jsonl", "flushDir", "flush:main.jsonl"]);
 			expect(await readLines(join(directory, `doc-${id}.jsonl`))).toHaveLength(2);
 			await deferred.close(context);
 
@@ -1272,7 +1365,7 @@ describe("JsonlStorage batches", () => {
 		// Reads wait for the append: a read started while it runs sees every batch durable.
 		const result = storage.commit(batches, () => {}, context);
 		const read = storage.entry(entries[2]!, context);
-		expect(await result).toEqual({ stored: 3 });
+		expect(await result).toEqual({ kind: "stored", stored: 3 });
 		expect(await read).toBeDefined();
 		const main = await readFile(mainPath, "utf8");
 		const markers = main
@@ -1301,3 +1394,119 @@ describe("JsonlStorage batches", () => {
 		expect((await again.document(documentId, "current", context))?.value).toEqual({ n: 9 });
 	});
 });
+
+// #11939: a viewer opens a directory another process drives without repairing or reclaiming anything.
+describe("JsonlStorage read-only open", () => {
+	it("skips torn lines, unconfirmed tails, and due reclamation in memory without writing", async () => {
+		const directory = await tempDirectory();
+		const env = new InstrumentedEnv({ cwd: directory });
+		const storage = await openStorage(directory, env);
+		await createRoot(storage);
+		const liveId = await storage.mintId<TaskId<JsonValue>>();
+		const endedId = await storage.mintId<TaskId<JsonValue>>();
+		await commitWrites(
+			storage,
+			[
+				{ type: "task", value: pendingTask(liveId) },
+				{ type: "task", value: pendingTask(endedId) },
+			],
+			context,
+		);
+		// The terminal task's sidecar stays behind: its reclamation is due at the next writable open.
+		env.fail({ operation: "remove", call: 1, mode: "before" });
+		await commitWrites(storage, [{ type: "task", value: terminalTask(endedId) }], context);
+		env.clear();
+		expect(await fileExists(join(directory, `task-${endedId}.jsonl`))).toBe(true);
+		const unconfirmed = JSON.stringify({
+			format: 1,
+			type: "record",
+			seq: 4,
+			ordinal: 0,
+			payload: { type: "task", value: pendingTask(liveId, "unconfirmed") },
+		});
+		await writeFile(join(directory, `task-${liveId}.jsonl`), `${unconfirmed}\n{"format":1`, { flag: "a" });
+		await writeFile(join(directory, "main.jsonl"), '{"format":1,"type":"commit"', { flag: "a" });
+		await writeFile(join(directory, `task-${liveId}.jsonl.reclaim`), "leftover");
+		const before = await directoryBytes(directory);
+
+		const viewer = await openStorage(directory, new NodeExecutionEnv({ cwd: directory }), { readOnly: true });
+		expect(await viewer.task(liveId, context)).toEqual(pendingTask(liveId));
+		expect(await viewer.task(endedId, context)).toEqual(terminalTask(endedId));
+		await expect(
+			commitWrites(viewer, [{ type: "task", value: pendingTask(liveId, "next") }], context),
+		).rejects.toBeInstanceOf(JsonlStorageReadOnlyError);
+		expect(await directoryBytes(directory)).toEqual(before);
+
+		// A writable open still repairs the same files.
+		await openStorage(directory);
+		expect(await directoryBytes(directory)).not.toEqual(before);
+		expect(await fileExists(join(directory, `task-${endedId}.jsonl`))).toBe(false);
+		expect(await fileExists(join(directory, `task-${liveId}.jsonl.reclaim`))).toBe(false);
+	});
+
+	it("keeps a torn-only main file", async () => {
+		const directory = await tempDirectory();
+		await writeFile(join(directory, "main.jsonl"), '{"format":1,"type":"commit"');
+		const viewer = await openStorage(directory, new NodeExecutionEnv({ cwd: directory }), { readOnly: true });
+		expect(await viewer.conversation(ROOT_CONVERSATION_ID, context)).toBeUndefined();
+		expect((await stat(join(directory, "main.jsonl"))).size).toBe(27);
+	});
+
+	it("creates no missing directory", async () => {
+		const directory = join(await tempDirectory(), "missing");
+		await expect(
+			JsonlStorage.open(directory, new NodeExecutionEnv({ cwd: directory }), context, { readOnly: true }),
+		).rejects.toThrow("directory listing");
+		expect(await fileExists(directory)).toBe(false);
+	});
+
+	it("retries a recovery that raced a writer's commit, and fails on corruption at once", async () => {
+		const directory = await tempDirectory();
+		const writer = await openStorage(directory);
+		await createRoot(writer);
+		const taskId = await writer.mintId<TaskId<JsonValue>>();
+		await commitWrites(writer, [{ type: "task", value: pendingTask(taskId) }], context);
+
+		// The writer ends the task between the viewer's read of main.jsonl and of the task's sidecar, so the sidecar the
+		// viewer's markers need is reclaimed when it reads it.
+		const env = new RacingEnv(directory, `task-${taskId}.jsonl`, () =>
+			commitWrites(writer, [{ type: "task", value: terminalTask(taskId) }], context),
+		);
+		const viewer = await openStorage(directory, env, { readOnly: true });
+		expect(await viewer.task(taskId, context)).toEqual(terminalTask(taskId));
+		expect(env.mainReads).toBe(2);
+
+		// Missing confirmed data while main.jsonl stays the same is corruption: no retry.
+		const brokenId = await writer.mintId<TaskId<JsonValue>>();
+		await commitWrites(writer, [{ type: "task", value: pendingTask(brokenId) }], context);
+		await writeFile(join(directory, `task-${brokenId}.jsonl`), "");
+		const counting = new RacingEnv(directory, "none", async () => {});
+		await expect(JsonlStorage.open(directory, counting, context, { readOnly: true })).rejects.toThrow(
+			"Missing confirmed sidecar record",
+		);
+		expect(counting.mainReads).toBe(1);
+	});
+});
+
+/** Runs `race` once, right before the first read of `file`, and counts reads of main.jsonl. */
+class RacingEnv extends NodeExecutionEnv {
+	mainReads = 0;
+	private readonly file: string;
+	private race: (() => Promise<unknown>) | undefined;
+
+	constructor(directory: string, file: string, race: () => Promise<unknown>) {
+		super({ cwd: directory });
+		this.file = file;
+		this.race = race;
+	}
+
+	override async readBinaryFile(path: string, readContext: Context): Promise<Result<Uint8Array, FileError>> {
+		if (basename(path) === "main.jsonl") this.mainReads++;
+		if (basename(path) === this.file && this.race !== undefined) {
+			const race = this.race;
+			this.race = undefined;
+			await race();
+		}
+		return super.readBinaryFile(path, readContext);
+	}
+}

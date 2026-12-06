@@ -1,8 +1,8 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { JsonValue } from "@hasilan-code/chord";
 import { applyImmutable, type Op } from "@hasilan-code/chord/delta";
+import type { JsonValue } from "@hasilan-code/chord/json";
 import {
 	type ConversationId,
 	type ConversationView,

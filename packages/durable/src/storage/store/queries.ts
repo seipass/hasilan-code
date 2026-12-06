@@ -2,8 +2,8 @@
 // into SQL over the declared tables: no SQL is rendered per call, and a read selects only the record cell (by id, an
 // entry's commit seq too; each column returned costs) and parses one JSON text per record, as `SqliteStorage`'s do.
 
-import type { Context } from "@hasilan-code/chord";
-import type { Order, OwnerTable, WhereNode } from "@hasilan-code/chord/next";
+import type { Order, OwnerTable, WhereNode } from "@hasilan-code/chord";
+import type { Context } from "@hasilan-code/chord/context";
 import type { SqliteExecutor, SqliteValue } from "@hasilan-code/chord/sqlite";
 import type { CommitTables } from "./commit.ts";
 

@@ -1,5 +1,5 @@
-import type { JsonValue } from "@hasilan-code/chord";
 import { BACKGROUND_CONTEXT } from "@hasilan-code/chord/context";
+import type { JsonValue } from "@hasilan-code/chord/json";
 import type {
 	ConversationId,
 	DocumentCreate,

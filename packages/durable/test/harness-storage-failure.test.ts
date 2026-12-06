@@ -1,5 +1,5 @@
 import { runInNewContext } from "node:vm";
-import type { Context } from "@hasilan-code/chord";
+import type { Context } from "@hasilan-code/chord/context";
 import { createModels } from "@hasilan-code/pi-ai";
 import {
 	createRegistry,

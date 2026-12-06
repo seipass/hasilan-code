@@ -1,4 +1,4 @@
-import type { Context } from "@hasilan-code/chord";
+import type { Context } from "@hasilan-code/chord/context";
 import { createModels, type Message } from "@hasilan-code/pi-ai";
 import {
 	type ContextView,

@@ -1,6 +1,6 @@
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
-import type { Context, WatchCall, WatchEnd } from "@hasilan-code/chord";
+import type { Context } from "@hasilan-code/chord/context";
 import {
 	BACKGROUND_CONTEXT,
 	createContextKey,
@@ -9,6 +9,7 @@ import {
 	withContextValue,
 } from "@hasilan-code/chord/context";
 import { applyImmutable } from "@hasilan-code/chord/delta";
+import type { WatchCall, WatchEnd } from "@hasilan-code/chord/watch";
 import { type DocumentWatch, defineDoc, defineDocFamily, MemoryStorage } from "@hasilan-code/pi-durable";
 import { describe, expect, it } from "vitest";
 import { SessionImpl } from "../src/session/session.ts";

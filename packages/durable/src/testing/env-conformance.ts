@@ -1,4 +1,4 @@
-import type { Context } from "@hasilan-code/chord";
+import type { Context } from "@hasilan-code/chord/context";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@hasilan-code/chord/context";
 import {
 	type ExecutionEnv,

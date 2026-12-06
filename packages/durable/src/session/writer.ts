@@ -1,5 +1,5 @@
 // The Session's writer: commits the mutation line admitted, stored in batches off the line and published in line order.
-import type { Context } from "@hasilan-code/chord";
+import type { Context } from "@hasilan-code/chord/context";
 import { withoutAbortSignal } from "@hasilan-code/chord/context";
 import { SessionFailed } from "../errors.ts";
 import type { CommitResult, Seq, StorageWrite } from "../types.ts";
@@ -229,7 +229,7 @@ export class Writer {
 				const error =
 					rejected !== undefined
 						? rejected.error
-						: index === result?.stored && "refused" in result
+						: index === result?.stored && result.kind === "refused"
 							? result.refused
 							: new Error("Storage committed without adopting the batch");
 				failing.push({ part, outcome: { kind: "own", error }, published: false });

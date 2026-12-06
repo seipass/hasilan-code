@@ -2,8 +2,8 @@
 // each kind of listener then sees.
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
-import type { JsonValue } from "@hasilan-code/chord";
 import { applyImmutable } from "@hasilan-code/chord/delta";
+import type { JsonValue } from "@hasilan-code/chord/json";
 import {
 	type CommitChange,
 	type CommitOptions,

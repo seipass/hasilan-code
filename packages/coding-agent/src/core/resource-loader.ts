@@ -27,8 +27,10 @@ import type {
 import { findGitPaths } from "./footer-data-provider.ts";
 import {
 	DefaultPackageManager,
+	type PackageCommandOutput,
 	type PackageInstallFailure,
 	type PathMetadata,
+	type ProgressCallback,
 	type ResolvedResource,
 } from "./package-manager.ts";
 import type { PromptTemplate } from "./prompt-templates.ts";
@@ -308,6 +310,10 @@ export interface DefaultResourceLoaderOptions {
 	projectConfigDirName?: string;
 	settingsManager?: SettingsManager;
 	eventBus?: EventBus;
+	/** Where git and npm output goes when packages are installed or refreshed. Default `inherit`. */
+	packageCommandOutput?: PackageCommandOutput;
+	/** Called when packages are installed or refreshed, e.g. to show `Installing npm:foo...`. */
+	onPackageProgress?: ProgressCallback;
 	additionalExtensionPaths?: string[];
 	additionalSkillPaths?: string[];
 	additionalPromptTemplatePaths?: string[];
@@ -420,7 +426,9 @@ export class DefaultResourceLoader implements ResourceLoader {
 			projectConfigDirName: this.projectConfigDirName,
 			settingsManager: this.settingsManager,
 			builtinExtensions: [...this.builtinExtensions.keys()],
+			commandOutput: options.packageCommandOutput,
 		});
+		this.packageManager.setProgressCallback(options.onPackageProgress);
 		this.additionalExtensionPaths = options.additionalExtensionPaths ?? [];
 		this.additionalSkillPaths = options.additionalSkillPaths ?? [];
 		this.additionalPromptTemplatePaths = options.additionalPromptTemplatePaths ?? [];

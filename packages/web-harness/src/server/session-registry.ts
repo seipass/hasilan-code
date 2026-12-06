@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { open, rm, unlink } from "node:fs/promises";
-import { basename, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import type { AgentMessage, ThinkingLevel } from "@hasilan-code/pi-agent-core";
 import { clampThinkingLevel, getSupportedThinkingLevels, type ImageContent } from "@hasilan-code/pi-ai";
 import {
@@ -794,7 +794,9 @@ export class SessionRegistry {
 			return undefined;
 		}
 		const manager =
-			materialized && descriptor.path ? SessionManager.open(descriptor.path) : this.newManager(descriptor);
+			materialized && descriptor.path
+				? SessionManager.open(descriptor.path, dirname(descriptor.path))
+				: this.newManager(descriptor);
 		if (manager.getSessionId() !== descriptor.sessionId)
 			throw new Error("Conversation ID differs from web-harness state");
 		descriptor.materialized = materialized;
@@ -851,7 +853,7 @@ export class SessionRegistry {
 				!this.live.has(id)
 			) {
 				try {
-					const manager = SessionManager.open(descriptor.path);
+					const manager = SessionManager.open(descriptor.path, dirname(descriptor.path));
 					if (manager.getSessionId() !== id) throw new Error("Conversation ID differs from web-harness state");
 					const usage = new SessionUsage(manager);
 					this.usageSummaries.set(id, usage.snapshot());
@@ -1123,7 +1125,7 @@ export class SessionRegistry {
 				} finally {
 					await importedFile.close();
 				}
-				const manager = SessionManager.open(path);
+				const manager = SessionManager.open(path, dirname(path));
 				this.state.sessions.push(descriptor);
 				this.addLive(descriptor, manager);
 				await this.persist();
@@ -2626,7 +2628,7 @@ export class SessionRegistry {
 			}
 			if (session.materialized && session.path && session.availability !== "missing" && existsSync(session.path)) {
 				try {
-					const manager = SessionManager.open(session.path);
+					const manager = SessionManager.open(session.path, dirname(session.path));
 					if (manager.getSessionId() === session.sessionId) {
 						const usage = new SessionUsage(manager);
 						const daily = usage.dailySnapshot();

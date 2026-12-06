@@ -1,5 +1,6 @@
-import type { Context, JsonValue } from "@hasilan-code/chord";
+import type { Context } from "@hasilan-code/chord/context";
 import { applyImmutableBatches, type Op } from "@hasilan-code/chord/delta";
+import type { JsonValue } from "@hasilan-code/chord/json";
 import { StorageRequestError } from "../errors.ts";
 import { idFromNumber, seqFromNumber } from "../ids.ts";
 import type {
@@ -289,7 +290,9 @@ export class MemoryStorage implements Storage {
 			// Also when a batch's apply throws: the batches applied before it are stored, and their receipts stand.
 			for (const [index, seq] of seqs.entries()) receive(index, seq);
 		}
-		return refused === undefined ? { stored: seqs.length } : { stored: seqs.length, refused: refused.error };
+		return refused === undefined
+			? { kind: "stored", stored: seqs.length }
+			: { kind: "refused", stored: seqs.length, refused: refused.error };
 	}
 
 	/** Validate and detach one commit without changing observable state. */

@@ -15,7 +15,6 @@ const internalPackagePrefix = "@hasilan-code/pi-";
 const internalPackageNames = new Set(["@hasilan-code/chord"]);
 const installPackageName = "@hasilan-code/pi-coding-agent-install";
 const allowedInstallScriptPackages = new Map([
-	["@google/genai@2.21.0", "preinstall is a no-op in the published package"],
 	["protobufjs@7.6.6", "postinstall only warns about protobufjs version scheme mismatches"],
 ]);
 

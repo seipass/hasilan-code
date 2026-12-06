@@ -1,6 +1,6 @@
 {
 	"name": "@hasilan-code/pi-env",
-	"version": "1.5.0",
+	"version": "1.8.0",
 	"description": "Remote execution environments for Pi Durable: a small daemon deployed over SSH and its ExecutionEnv client",
 	"type": "module",
 	"main": "./dist/index.js",
@@ -45,8 +45,8 @@
 		"node": ">=22.19.0"
 	},
 	"dependencies": {
-		"@hasilan-code/chord": "1.5.0",
-		"@hasilan-code/pi-durable": "1.5.0"
+		"@hasilan-code/chord": "1.8.0",
+		"@hasilan-code/pi-durable": "1.8.0"
 	},
 	"devDependencies": {
 		"vitest": "4.1.12"

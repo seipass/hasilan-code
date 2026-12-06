@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { JsonValue } from "@hasilan-code/chord";
+import type { JsonValue } from "@hasilan-code/chord/json";
 import {
 	type AssistantMessage,
 	fauxAssistantMessage,

@@ -1,4 +1,4 @@
-import type { Draft } from "@hasilan-code/chord";
+import type { Draft } from "@hasilan-code/chord/delta";
 import {
 	type ConversationId,
 	createSession,

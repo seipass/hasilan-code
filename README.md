@@ -302,8 +302,8 @@ Hasilan Code は [Pi](https://github.com/earendil-works/pi) を基盤とした�
 | --- | --- |
 | 本リポジトリ | [`seipass/hasilan-code`](https://github.com/seipass/hasilan-code) |
 | 上流リポジトリ | [`earendil-works/pi`](https://github.com/earendil-works/pi) |
-| 取り込み済みリリース | [Pi v1.5.0](https://github.com/earendil-works/pi/releases/tag/v1.5.0) |
-| 取り込み元コミット | `f9a26365568127461c47a07a37dcb42c140a3ac5` |
+| 取り込み済みリリース | [Pi v1.8.0](https://github.com/earendil-works/pi/releases/tag/v1.8.0) |
+| 取り込み元コミット | `867444aa64f64a5dd69efe74a620530fa5fd37ea` |
 
 Pi に由来する共有パッケージは、競合を防ぐため独自の `@hasilan-code/*` スコープで管理しています（例: `@hasilan-code/pi-ai`、`@hasilan-code/pi-agent-core`、`@hasilan-code/pi-coding-agent`）。SDK をインポートするコードや拡張機能の実装でも、こちらのパッケージ名を使用してください（旧スコープへの後方互換エイリアスは提供していません）。サードパーティ製ライブラリの名称および著作権表示はそのまま保持しています。
 

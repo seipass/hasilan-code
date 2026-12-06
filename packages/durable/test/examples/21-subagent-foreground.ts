@@ -5,7 +5,7 @@
 // Run from packages/durable:
 //   node --conditions=source --experimental-strip-types test/examples/21-subagent-foreground.ts
 
-import type { Context } from "@hasilan-code/chord";
+import type { Context } from "@hasilan-code/chord/context";
 import { BACKGROUND_CONTEXT } from "@hasilan-code/chord/context";
 import type { AssistantMessage, FauxResponseStep } from "@hasilan-code/pi-ai";
 import { createModels } from "@hasilan-code/pi-ai/models";

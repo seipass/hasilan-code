@@ -16,47 +16,14 @@
 			"@hasilan-code/chord/delta": [
 				"../../../packages/chord/src/delta/index.ts"
 			],
-			"@hasilan-code/chord/next": [
-				"../../../packages/chord/src/next/index.ts"
+			"@hasilan-code/chord/json": [
+				"../../../packages/chord/src/json.ts"
 			],
-			"@hasilan-code/chord/next/plugins": [
-				"../../../packages/chord/src/next-node/plugins/index.ts"
-			],
-			"@hasilan-code/chord/next/plugins/runtime": [
-				"../../../packages/chord/src/next-node/plugins/runtime.ts"
-			],
-			"@test/contracts/*": [
-				"../../../packages/chord/test/next-node/fixtures/plugins/contracts/*.ts"
-			],
-			"@example/contracts/*": [
-				"../../../packages/chord/test/next/examples/35-plugins/plugins/contracts/*.ts"
-			],
-			"@example/weather/*": [
-				"../../../packages/chord/test/next/examples/36-plugin-failures/plugins/weather/*.ts"
-			],
-			"@example/prices/*": [
-				"../../../packages/chord/test/next/examples/36-plugin-failures/plugins/prices/*.ts"
-			],
-			"@example/shapes/*": [
-				"../../../packages/chord/test/next/examples/37-plugin-imports/plugins/shapes/*.ts"
-			],
-			"@example/shared/*": [
-				"../../../packages/chord/test/next/examples/38-watch-and-rollout/plugins/contracts/*.ts"
-			],
-			"@hasilan-code/chord/next/http": [
-				"../../../packages/chord/src/next-node/http/index.ts"
-			],
-			"@hasilan-code/chord/next/workers": [
-				"../../../packages/chord/src/next-node/workers/index.ts"
-			],
-			"@hasilan-code/chord/node": [
-				"../../../packages/chord/src/node.ts"
+			"@hasilan-code/chord/watch": [
+				"../../../packages/chord/src/watch.ts"
 			],
 			"@hasilan-code/chord/output": [
 				"../../../packages/chord/src/output.ts"
-			],
-			"@hasilan-code/chord/telemetry-sqlite": [
-				"../../../packages/chord/src/telemetry-sqlite/index.ts"
 			],
 			"@hasilan-code/chord/sqlite": [
 				"../../../packages/chord/src/sqlite/index.ts"
@@ -66,6 +33,66 @@
 			],
 			"@hasilan-code/chord/sqlite/cloudflare": [
 				"../../../packages/chord/src/sqlite/cloudflare.ts"
+			],
+			"@hasilan-code/chord/telemetry-sqlite": [
+				"../../../packages/chord/src/telemetry-sqlite/index.ts"
+			],
+			"@hasilan-code/chord/http": [
+				"../../../packages/chord/src/node/http/index.ts"
+			],
+			"@hasilan-code/chord/workers": [
+				"../../../packages/chord/src/node/workers/index.ts"
+			],
+			"@hasilan-code/chord/workers/child": [
+				"../../../packages/chord/src/node/workers/child.ts"
+			],
+			"@hasilan-code/chord/plugins": [
+				"../../../packages/chord/src/node/plugins/index.ts"
+			],
+			"@hasilan-code/chord/plugins/runtime": [
+				"../../../packages/chord/src/node/plugins/runtime.ts"
+			],
+			"@hasilan-code/chord/app": [
+				"../../../packages/chord/src/node/app/index.ts"
+			],
+			"@hasilan-code/chord/app/files": [
+				"../../../packages/chord/src/node/app/files-entry.ts"
+			],
+			"@hasilan-code/chord/web": [
+				"../../../packages/chord/src/web/index.ts"
+			],
+			"@hasilan-code/chord/surfaces": [
+				"../../../packages/chord/src/node/surfaces/index.ts"
+			],
+			"@hasilan-code/chord/react": [
+				"../../../packages/chord/src/react/index.ts"
+			],
+			"@hasilan-code/chord/tui": [
+				"../../../packages/chord/src/tui/index.ts"
+			],
+			"@hasilan-code/chord/tui/launcher": [
+				"../../../packages/chord/src/node/tui/index.ts"
+			],
+			"@hasilan-code/chord/sync": [
+				"../../../packages/chord/src/sync/index.ts"
+			],
+			"@test/contracts/*": [
+				"../../chord/test/node/fixtures/plugins/contracts/*.ts"
+			],
+			"@example/contracts/*": [
+				"../../chord/test/examples/35-plugins/plugins/contracts/*.ts"
+			],
+			"@example/weather/*": [
+				"../../chord/test/examples/36-plugin-failures/plugins/weather/*.ts"
+			],
+			"@example/prices/*": [
+				"../../chord/test/examples/36-plugin-failures/plugins/prices/*.ts"
+			],
+			"@example/shapes/*": [
+				"../../chord/test/examples/37-plugin-imports/plugins/shapes/*.ts"
+			],
+			"@example/shared/*": [
+				"../../chord/test/examples/38-watch-and-rollout/plugins/contracts/*.ts"
 			],
 			"@hasilan-code/pi-telemetry": [
 				"../../../packages/telemetry/src/index.ts"
@@ -171,7 +198,8 @@
 	"include": [
 		"./extensions/**/*",
 		"../../*/src/**/*.d.ts",
-		"../test/suite/regressions/8261-subagent-project-trust.test.ts"
+		"../test/suite/regressions/8261-subagent-project-trust.test.ts",
+		"../test/subagent-extension.test.ts"
 	],
 	"exclude": [
 		"**/node_modules/**",

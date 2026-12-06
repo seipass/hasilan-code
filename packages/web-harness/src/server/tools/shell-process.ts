@@ -2,7 +2,7 @@ import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import { getShellConfig, type ToolDefinition } from "@hasilan-code/pi-coding-agent";
+import { getShellConfig, SHELL_COMMAND_ENV_VAR, type ToolDefinition } from "@hasilan-code/pi-coding-agent";
 import { Type } from "typebox";
 
 const schema = Type.Union([
@@ -66,7 +66,8 @@ export class ShellProcessManager {
 					if (processes.size >= 8)
 						throw new Error("Too many retained shell processes; poll completed processes or stop one.");
 					const config = getShellConfig(options?.shellPath);
-					if (config.commandTransport === "stdin")
+					const transport = config.commandTransport ?? "argv";
+					if (transport === "stdin")
 						throw new Error(
 							"This shell cannot accept both a command and later stdin; use the bash tool instead.",
 						);
@@ -83,7 +84,8 @@ export class ShellProcessManager {
 						env.PI_MODEL = ctx.model.id;
 					}
 					if (ctx?.thinkingLevel) env.PI_REASONING_LEVEL = ctx.thinkingLevel;
-					const child = spawn(config.shell, [...config.args, command], {
+					if (transport === "env") env[SHELL_COMMAND_ENV_VAR] = command;
+					const child = spawn(config.shell, transport === "argv" ? [...config.args, command] : [...config.args], {
 						cwd,
 						env,
 						detached: process.platform !== "win32",

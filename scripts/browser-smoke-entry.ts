@@ -1,4 +1,4 @@
-import { createHost, memoryLinkPair, replicatedState } from "@hasilan-code/chord";
+import { createHost, memoryLinkPair } from "@hasilan-code/chord";
 import { createAssistantMessageEventStream, validateToolArguments } from "@hasilan-code/pi-ai";
 import { complete, getModel, getProviders, streamSimple } from "@hasilan-code/pi-ai/compat";
 import { Agent, streamProxy } from "@hasilan-code/pi-agent-core";
@@ -28,5 +28,4 @@ console.log(
 	typeof streamProxy,
 	typeof createHost,
 	typeof memoryLinkPair,
-	replicatedState({ browser: true }).value.browser,
 );

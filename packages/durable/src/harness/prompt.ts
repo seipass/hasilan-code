@@ -1,4 +1,4 @@
-import type { Context } from "@hasilan-code/chord";
+import type { Context } from "@hasilan-code/chord/context";
 import type { Message, SystemMessage, Tool, ToolReference } from "@hasilan-code/pi-ai";
 import { declarationsEqual, getCurrentTools, toToolDeclaration } from "@hasilan-code/pi-ai/utils/transcript";
 import { SystemEntry } from "../entries.ts";

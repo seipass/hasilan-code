@@ -1,5 +1,5 @@
-import type { JsonValue } from "@hasilan-code/chord";
 import { appendText, type Draft } from "@hasilan-code/chord/delta";
+import type { JsonValue } from "@hasilan-code/chord/json";
 
 /** How `assignJson()` writes one value instead of assigning it leaf by leaf. */
 export type AssignPlan =
