@@ -231,6 +231,32 @@ export class ExternalTurnSession {
 		this.appendThinkingDelta(key, fullText);
 	}
 
+	private mergeToolArgs(entry: RecordedToolCall, rawArgs: unknown): boolean {
+		const incoming = asJsonObject(rawArgs);
+		const keys = Object.keys(incoming);
+		if (keys.length === 0) return false;
+		let changed = false;
+		const next: JsonObject = { ...entry.args };
+		for (const key of keys) {
+			const value = incoming[key];
+			if (value === undefined) continue;
+			if (next[key] !== value) changed = true;
+			next[key] = value;
+		}
+		if (changed) entry.args = next;
+		return changed;
+	}
+
+	private syncToolBlock(callId: string, name: string, args: JsonObject): void {
+		const part = this.assistant.content.find(
+			(item): item is ToolCall => item.type === "toolCall" && item.id === callId,
+		);
+		if (part) {
+			part.name = name;
+			part.arguments = structuredClone(args);
+		}
+	}
+
 	startTool(callId: string, toolName: string, rawArgs: unknown): void {
 		this.ensureAssistantStarted();
 		const args = asJsonObject(rawArgs);
@@ -245,7 +271,12 @@ export class ExternalTurnSession {
 				startedAtMs: Date.now(),
 			};
 			this.toolsById.set(callId, entry);
-			const callBlock: ToolCall = { type: "toolCall", id: callId, name: toolName, arguments: args };
+			const callBlock: ToolCall = {
+				type: "toolCall",
+				id: callId,
+				name: toolName,
+				arguments: structuredClone(args),
+			};
 			this.assistant.content.push(callBlock);
 			this.emit({
 				type: "tool_execution_start",
@@ -256,14 +287,8 @@ export class ExternalTurnSession {
 			return;
 		}
 		entry.name = toolName;
-		if (Object.keys(args).length > 0) entry.args = args;
-		const part = this.assistant.content.find(
-			(item): item is ToolCall => item.type === "toolCall" && item.id === callId,
-		);
-		if (part) {
-			part.name = toolName;
-			part.arguments = entry.args;
-		}
+		this.mergeToolArgs(entry, args);
+		this.syncToolBlock(callId, entry.name, entry.args);
 	}
 
 	updateTool(callId: string, toolName: string | undefined, partialResult: unknown, argsOverride?: unknown): void {
@@ -275,9 +300,9 @@ export class ExternalTurnSession {
 		if (!entry) return;
 		if (toolName) entry.name = toolName;
 		if (argsOverride !== undefined) {
-			const nextArgs = asJsonObject(argsOverride);
-			if (Object.keys(nextArgs).length > 0) entry.args = nextArgs;
+			this.mergeToolArgs(entry, argsOverride);
 		}
+		this.syncToolBlock(callId, entry.name, entry.args);
 		entry.result = partialResult;
 		this.emit({
 			type: "tool_execution_update",
@@ -288,14 +313,32 @@ export class ExternalTurnSession {
 		});
 	}
 
-	endTool(callId: string, toolName: string | undefined, result: unknown, isError: boolean): void {
+	endTool(
+		callId: string,
+		toolName: string | undefined,
+		result: unknown,
+		isError: boolean,
+		argsOverride?: unknown,
+	): void {
 		let entry = this.toolsById.get(callId);
 		if (!entry) {
-			this.startTool(callId, toolName ?? "tool", {});
+			this.startTool(callId, toolName ?? "tool", argsOverride ?? {});
 			entry = this.toolsById.get(callId);
 		}
 		if (!entry) return;
+		const prevName = entry.name;
 		if (toolName) entry.name = toolName;
+		const argsChanged = argsOverride !== undefined && this.mergeToolArgs(entry, argsOverride);
+		this.syncToolBlock(callId, entry.name, entry.args);
+		if (argsChanged || entry.name !== prevName) {
+			this.emit({
+				type: "tool_execution_update",
+				toolCallId: callId,
+				toolName: entry.name,
+				args: structuredClone(entry.args),
+				partialResult: structuredClone(result),
+			});
+		}
 		entry.result = result;
 		entry.isError = isError;
 		entry.settled = true;

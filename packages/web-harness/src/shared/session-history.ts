@@ -14,6 +14,8 @@ export interface HistoryMessage {
 	importedOrigin?: ImportedMessageOrigin;
 	/** ISO time from the Pi session entry; absent for live projections before persistence. */
 	timestamp?: string;
+	/** Elapsed wall time reported for this assistant turn, in milliseconds. */
+	durationMs?: number;
 	/** Token and cost totals reported for this assistant turn. */
 	usage?: { input: number; output: number; cacheRead: number; cacheWrite: number; cost: number };
 }

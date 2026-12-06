@@ -122,4 +122,39 @@ describe("Branching ThinkingTimeline", () => {
 		expect(html).toContain("is-merge");
 		expect(html).toContain("is-finish");
 	});
+
+	it("uses single-message durationMs and extracts fallback read citations from ACP tool results", () => {
+		const tools: ToolCall[] = [
+			{
+				key: "acp-read-1",
+				sessionId: "s1",
+				runId: "r1",
+				callId: "c1",
+				name: "read",
+				input: {},
+				result: { content: [{ type: "text", text: "Read file docs/eqnix-preview.png, lines 1-1" }] },
+				status: "success",
+			},
+		];
+		const messages: ChatMessage[] = [
+			{
+				messageId: "m1",
+				role: "assistant",
+				runId: "r1",
+				partial: false,
+				timestamp: "2026-12-06T06:24:25.736Z",
+				durationMs: 105_324,
+				content: [{ type: "toolCall", id: "c1", name: "read" }],
+			},
+		];
+		const [activity] = turnActivityRows(conversationRows(messages, tools));
+		if (activity.kind !== "activity") throw new Error("Expected activity row");
+		const graph = buildThinkingGraph(activity);
+		expect(graph.startedAtMs).toBe(Date.parse("2026-12-06T06:24:25.736Z"));
+		expect(graph.endedAtMs).toBe(Date.parse("2026-12-06T06:24:25.736Z") + 105_324);
+		const readNode = graph.nodes.find((node) => node.kind === "step");
+		expect(readNode?.citations).toEqual([
+			{ kind: "file", label: "eqnix-preview.png", ext: "PNG", path: "docs/eqnix-preview.png" },
+		]);
+	});
 });

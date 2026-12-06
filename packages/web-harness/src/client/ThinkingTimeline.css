@@ -1,5 +1,7 @@
 .tt-container {
 	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	min-width: 0;
 	gap: 6px;
 	padding: 4px 8px 6px;
 	border: 1px solid var(--stroke-tertiary);
@@ -7,7 +9,7 @@
 	background: var(--surface-panel);
 	box-shadow: none;
 }
-.tt-list { position: relative; display: grid; gap: 6px; padding-left: 34px; }
+.tt-list { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 6px; padding-left: 34px; }
 .tt-rail-svg {
 	position: absolute;
 	top: 0;
@@ -149,7 +151,7 @@
 }
 .tt-more-citations:hover { background: var(--surface-hover); color: var(--on-surface); }
 
-.tt-raw-toggle-wrap { display: grid; gap: 6px; padding-left: 34px; }
+.tt-raw-toggle-wrap { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 6px; padding-left: 34px; }
 .tt-raw-toggle {
 	justify-self: start;
 	padding: 2px 6px;

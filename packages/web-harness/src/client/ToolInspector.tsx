@@ -17,10 +17,13 @@ const toolVisuals = {
 	edit: { label: "Edit files", kind: "edit" },
 	write: { label: "Create file", kind: "write" },
 	bash: { label: "Run command", kind: "terminal" },
+	shell: { label: "Run command", kind: "terminal" },
 	terminal: { label: "Terminal", kind: "terminal" },
 	browser: { label: "Browser", kind: "browser" },
 	computer: { label: "Computer", kind: "browser" },
 	web_search: { label: "Web search", kind: "search" },
+	websearch: { label: "Web search", kind: "search" },
+	webfetch: { label: "Web fetch", kind: "search" },
 	team: { label: "Agent team", kind: "team" },
 } as const;
 
@@ -31,7 +34,53 @@ function countLabel(count: number, singular: string): string {
 function shortText(value: unknown): string | undefined {
 	if (typeof value !== "string") return undefined;
 	const line = value.trim().split(/\r?\n/, 1)[0];
+	if (!line) return undefined;
 	return line.length > 120 ? `${line.slice(0, 120)}…` : line;
+}
+
+function firstLocationPath(input: Record<string, unknown> | undefined): string | undefined {
+	if (!input || !Array.isArray(input.locations)) return undefined;
+	for (const loc of input.locations) {
+		if (record(loc)) {
+			const path = shortText(loc.path);
+			if (path) return path;
+		}
+	}
+	return undefined;
+}
+
+function extractResultText(result: Record<string, unknown> | undefined, details: Record<string, unknown> | undefined): string {
+	const raw = result && "content" in result ? result.content : undefined;
+	if (Array.isArray(raw)) {
+		const joined = raw
+			.map((part: unknown) => (record(part) && part.type === "text" && typeof part.text === "string" ? part.text : ""))
+			.join("\n");
+		if (joined) return joined;
+	} else if (typeof raw === "string" && raw) {
+		return raw;
+	}
+	return typeof details?.text === "string" ? details.text : "";
+}
+
+function extractInputPath(
+	name: string,
+	input: Record<string, unknown> | undefined,
+	result: Record<string, unknown> | undefined,
+	details: Record<string, unknown> | undefined,
+): string | undefined {
+	const direct =
+		shortText(input?.path) ??
+		shortText(input?.filePath) ??
+		shortText(input?.file_path) ??
+		firstLocationPath(input) ??
+		(Array.isArray(details?.paths) ? details.paths.map(shortText).find(Boolean) : undefined);
+	if (direct) return direct;
+	if (name === "read") {
+		const text = extractResultText(result, details).trim();
+		const match = /^Read file ([^\r\n,]+)/.exec(text);
+		if (match?.[1]) return shortText(match[1]);
+	}
+	return undefined;
 }
 
 function writeResultContent(value: unknown): unknown {
@@ -40,35 +89,44 @@ function writeResultContent(value: unknown): unknown {
 	return value;
 }
 
-function toolContext(name: string, input: Record<string, unknown> | undefined): string | undefined {
-	if (!input) return undefined;
+export function toolContext(
+	name: string,
+	input: Record<string, unknown> | undefined,
+	result?: Record<string, unknown>,
+	details?: Record<string, unknown>,
+): string | undefined {
 	if (name === "read") {
-		const path = shortText(input.path);
-		return [path, typeof input.offset === "number" ? `from line ${input.offset}` : undefined].filter(Boolean).join(" · ");
+		const path = extractInputPath(name, input, result, details);
+		return [path, typeof input?.offset === "number" ? `from line ${input.offset}` : undefined].filter(Boolean).join(" · ") || undefined;
 	}
-	if (name === "write") return shortText(input.path);
+	if (name === "write") return extractInputPath(name, input, result, details) ?? shortText(input?.title);
 	if (name === "edit") {
-		const patch = typeof input.input === "string" ? input.input : "";
+		const patch = typeof input?.input === "string" ? input.input : "";
 		const paths = [...patch.matchAll(/^\[([^\r\n#]+)#[A-F0-9]{4}\]$/gm)].map((match) => match[1]);
-		return paths.length ? `${paths.slice(0, 2).join(", ")}${paths.length > 2 ? ` +${paths.length - 2} more` : ""}` : shortText(input.input);
+		if (paths.length) return `${paths.slice(0, 2).join(", ")}${paths.length > 2 ? ` +${paths.length - 2} more` : ""}`;
+		return extractInputPath(name, input, result, details) ?? shortText(input?.title) ?? shortText(input?.input);
 	}
-	if (name === "bash" || name === "terminal") return shortText(input.command);
-	if (name === "web_search") return shortText(input.query);
+	if (name === "bash" || name === "terminal" || name === "shell") {
+		return shortText(input?.command) ?? shortText(input?.cmd) ?? shortText(input?.title);
+	}
+	if (name === "web_search" || name === "websearch") return shortText(input?.query) ?? shortText(input?.title);
+	if (name === "webfetch") return shortText(input?.url) ?? shortText(input?.title);
+	if (!input) return undefined;
 	if (name === "browser") {
 		const action = shortText(input.action);
 		const target = shortText(input.url) ?? shortText(input.selector) ?? shortText(input.tabId);
-		return [action, target].filter(Boolean).join(" · ");
+		return [action, target].filter(Boolean).join(" · ") || undefined;
 	}
-	if (name === "computer") return [shortText(input.action), typeof input.x === "number" && typeof input.y === "number" ? `${input.x}, ${input.y}` : shortText(input.key)].filter(Boolean).join(" · ");
+	if (name === "computer") return [shortText(input.action), typeof input.x === "number" && typeof input.y === "number" ? `${input.x}, ${input.y}` : shortText(input.key)].filter(Boolean).join(" · ") || undefined;
 	if (name === "team") {
 		const action = shortText(input.action);
 		const tasks = Array.isArray(input.tasks) ? input.tasks : undefined;
 		const names = tasks?.map((task: unknown) => record(task) ? shortText(task.name) : undefined).filter(Boolean);
 		const context = names?.length ? `${names.slice(0, 2).join(", ")}${names.length > 2 ? ` +${names.length - 2} more` : ""}`
 			: shortText(input.agentId) ?? (Array.isArray(input.agentIds) ? countLabel(input.agentIds.length, "agent") : undefined);
-		return [action, context].filter(Boolean).join(" · ");
+		return [action, context].filter(Boolean).join(" · ") || undefined;
 	}
-	return [input.path, input.query, input.action, input.command].map(shortText).find(Boolean);
+	return [input.path, input.filePath, input.file_path, input.url, input.query, input.action, input.command, input.cmd, input.title].map(shortText).find(Boolean);
 }
 
 export function ToolCard({ tool, onFile, expanded = false }: {
@@ -83,9 +141,9 @@ export function ToolCard({ tool, onFile, expanded = false }: {
 	const status = { running: "Running", success: "Success", error: "Error", cancelled: "Cancelled", incomplete: "未完了" }[tool.status];
 	const input = record(tool.input) ? tool.input : undefined;
 	const visual = toolVisuals[tool.name as keyof typeof toolVisuals];
-	const summary = toolContext(tool.name, input);
-	const resultNote = tool.name === "web_search" && Array.isArray(details?.results) ? countLabel(details.results.length, "result")
-		: (tool.name === "bash" || tool.name === "terminal") && typeof structured?.exit_code === "number" ? `Exit ${structured.exit_code}`
+	const summary = toolContext(tool.name, input, result, details);
+	const resultNote = (tool.name === "web_search" || tool.name === "websearch") && Array.isArray(details?.results) ? countLabel(details.results.length, "result")
+		: (tool.name === "bash" || tool.name === "terminal" || tool.name === "shell") && typeof structured?.exit_code === "number" ? `Exit ${structured.exit_code}`
 		: tool.name === "edit" && Array.isArray(details?.files) ? countLabel(details.files.length, "file")
 		: tool.name === "write" && typeof details?.totalLines === "number" ? countLabel(details.totalLines, "line") : undefined;
 	return <details className={`tool-card tool-kind-${visual?.kind ?? "generic"} status-${tool.status}`} open={open} onToggle={(event) => {
@@ -146,7 +204,11 @@ function ToolResult({ tool, onFile }: { tool: ToolCall; onFile: (path: string, l
 	const structured = result && record(result.structuredContent) ? result.structuredContent : undefined;
 	const input = record(tool.input) ? tool.input : undefined;
 	const filePaths = new Set<string>();
-	if (typeof input?.path === "string") filePaths.add(input.path);
+	const primaryPath = extractInputPath(tool.name, input, result, details);
+	if (primaryPath) filePaths.add(primaryPath);
+	if (Array.isArray(details?.paths)) {
+		for (const p of details.paths) if (typeof p === "string" && p.trim()) filePaths.add(p.trim());
+	}
 	if (typeof input?.input === "string") {
 		for (const match of input.input.matchAll(/^\[([^\r\n#]+)#[A-F0-9]{4}\]$/gm)) if (match[1]) filePaths.add(match[1]);
 	}
@@ -154,8 +216,8 @@ function ToolResult({ tool, onFile }: { tool: ToolCall; onFile: (path: string, l
 	const originalContent = result && "content" in result ? result.content : tool.result;
 	const content = tool.name === "write" ? writeResultContent(originalContent) : originalContent;
 	const textContent = Array.isArray(content) ? content.map((part: unknown) => record(part) && part.type === "text" && typeof part.text === "string" ? part.text : "").join("\n") : typeof content === "string" ? content : "";
-	const isShell = tool.name === "bash" || tool.name === "terminal";
-	const specialized = ["read", "write", "edit", "bash", "terminal", "browser", "computer", "web_search", "team"].includes(tool.name);
+	const isShell = tool.name === "bash" || tool.name === "terminal" || tool.name === "shell";
+	const specialized = ["read", "write", "edit", "bash", "shell", "terminal", "browser", "computer", "web_search", "team"].includes(tool.name);
 	const viewDetails: ToolDetails = { input, details, result: structured, text: textContent, content, status: tool.status, onFile };
 	const view: ToolView | undefined = isShell
 		? shellView(viewDetails)

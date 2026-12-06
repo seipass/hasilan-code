@@ -505,10 +505,11 @@ legend { font-weight: 600; padding: 0 .4rem; }
 .thinking-preview { display: flex; justify-content: flex-end; min-width: 0; overflow: hidden; color: var(--on-surface-muted); }
 .thinking-preview > span { flex: none; white-space: nowrap; }
 .thinking[open] .thinking-preview { display: none; }
-.run-error { border-left: 2px solid var(--danger); padding: 8px 15px; color: var(--danger); font-size: var(--text-sm); margin-bottom: 24px; overflow-wrap: anywhere; }
+.run-error { border-left: 2px solid var(--danger); padding: 8px 15px; color: var(--danger); font-size: var(--text-sm); margin-bottom: 24px; min-width: 0; overflow-wrap: anywhere; }
 .run-error p { margin: 6px 0; }
+.run-error pre { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .run-error > strong, .run-error > details > summary { user-select: none; }
-.back-to-bottom { position: absolute; bottom: 190px; align-self: center; z-index: 2; font-size: var(--text-xs); border-radius: 20px; box-shadow: 0 3px 12px #11111b66; }
+.back-to-bottom { position: absolute; bottom: 112px; align-self: center; z-index: 2; font-size: var(--text-xs); border-radius: 20px; box-shadow: 0 3px 12px #11111b66; }
 .right-panel { display: flex; flex-direction: column; flex-shrink: 0; min-width: 0; min-height: 0; border-left: 1px solid var(--border-panel); background: var(--surface); transform: translateX(0); visibility: visible; transition: margin-right var(--sidebar-motion) var(--motion-ease), transform var(--sidebar-motion) var(--motion-ease), visibility 0s; }
 .app-shell:not(.inspector-open) .right-panel { visibility: hidden; pointer-events: none; transition-delay: 0s, 0s, var(--sidebar-motion); }
 .detail-resize-slot { display: flex; flex-shrink: 0; width: 8px; overflow: hidden; transition: width var(--sidebar-motion) var(--motion-ease); }

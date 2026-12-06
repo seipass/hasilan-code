@@ -183,7 +183,7 @@ rl.on("line", async (line) => {
       method: "session/update",
       params: {
         sessionId: sid,
-        update: { sessionUpdate: "tool_call", toolCallId: "tc_1", title: "Write output file", kind: "edit", status: "pending" }
+        update: { sessionUpdate: "tool_call", toolCallId: "tc_1", title: "Write output file", kind: "edit", status: "pending", rawInput: {} }
       }
     });
 
@@ -217,6 +217,7 @@ rl.on("line", async (line) => {
           sessionUpdate: "tool_call_update",
           toolCallId: "tc_1",
           status: "completed",
+          rawInput: { filePath: "out.txt" },
           content: [{ type: "diff", path: "out.txt", oldText: "old", newText: "new" }]
         }
       }
@@ -332,7 +333,14 @@ describe("ACP (Agent Client Protocol) integration", () => {
 		const snap = registry.get(created.sessionId);
 		expect(snap.externalThreadId).toBe("acp-sess-1");
 		expect(snap.contextUsage?.tokens).toBe(420);
-		expect(snap.toolCalls.some((t) => t.name === "edit" && t.status === "success")).toBe(true);
+		const editTool = snap.toolCalls.find((t) => t.name === "edit" && t.status === "success");
+		expect(editTool).toBeDefined();
+		expect((editTool?.input as Record<string, unknown> | undefined)?.path).toBe("out.txt");
+		const assistantMsg = snap.messages.find((m) => m.role === "assistant");
+		expect(assistantMsg?.usage?.input).toBe(420);
+		expect(typeof assistantMsg?.durationMs).toBe("number");
+		expect((assistantMsg?.durationMs ?? -1) >= 0).toBe(true);
+		expect(snap.usage?.reduce((sum, item) => sum + item.input, 0)).toBe(420);
 
 		const logLines = (await readFile(logPath, "utf8"))
 			.trim()
@@ -351,6 +359,13 @@ describe("ACP (Agent Client Protocol) integration", () => {
 		const registry2 = new SessionRegistry({ agentDir, workspaceFiles: files2, externalAgents: externalAgents2 });
 		await registry2.initialize();
 		try {
+			const reloadedBeforeTurn2 = registry2.get(created.sessionId);
+			const reloadedEdit = reloadedBeforeTurn2.toolCalls.find((t) => t.callId === "tc_1");
+			expect((reloadedEdit?.input as Record<string, unknown> | undefined)?.path).toBe("out.txt");
+			const reloadedAssistant = reloadedBeforeTurn2.messages.find((m) => m.role === "assistant");
+			expect(reloadedAssistant?.usage?.input).toBe(420);
+			expect(typeof reloadedAssistant?.durationMs).toBe("number");
+
 			await registry2.setApprovalMode(created.sessionId, "auto");
 			const exec2 = await registry2.execute(created.sessionId, "run-2", "Turn 2", new AbortController().signal);
 			expect(exec2.error).toBeUndefined();

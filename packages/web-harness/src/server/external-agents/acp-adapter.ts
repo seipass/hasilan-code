@@ -179,6 +179,45 @@ function normalizeAcpToolName(kind: unknown, title: unknown, name: unknown): str
 	return "tool";
 }
 
+function extractAcpToolArgs(
+	update: Record<string, unknown>,
+	fallbackPaths?: readonly string[],
+): Record<string, unknown> | undefined {
+	const rawInput = asRecord(update.rawInput);
+	const args: Record<string, unknown> = rawInput ? { ...rawInput } : {};
+
+	if (typeof args.path !== "string" || !args.path.trim()) {
+		const candidate =
+			(typeof args.filePath === "string" && args.filePath.trim() ? args.filePath.trim() : undefined) ??
+			(typeof args.file_path === "string" && args.file_path.trim() ? args.file_path.trim() : undefined);
+		if (candidate) args.path = candidate;
+	}
+	if (typeof args.command !== "string" || !args.command.trim()) {
+		if (typeof args.cmd === "string" && args.cmd.trim()) args.command = args.cmd.trim();
+	}
+	if (Array.isArray(update.locations) && update.locations.length > 0) {
+		if (args.locations === undefined) args.locations = update.locations;
+		if (typeof args.path !== "string" || !args.path.trim()) {
+			const firstLoc = update.locations
+				.map((loc) => asRecord(loc)?.path)
+				.find((path): path is string => typeof path === "string" && path.trim().length > 0);
+			if (firstLoc) args.path = firstLoc.trim();
+		}
+	}
+	if ((typeof args.path !== "string" || !args.path.trim()) && fallbackPaths?.length) {
+		const firstPath = fallbackPaths.find((path) => path.trim().length > 0);
+		if (firstPath) args.path = firstPath.trim();
+	}
+	if (typeof update.title === "string" && update.title.trim() && args.title === undefined) {
+		args.title = update.title.trim();
+	}
+	if (typeof update.kind === "string" && update.kind.trim() && args.kind === undefined) {
+		args.kind = update.kind.trim();
+	}
+
+	return Object.keys(args).length > 0 ? args : undefined;
+}
+
 function extractAcpToolDetails(
 	update: Record<string, unknown>,
 	terminals: Map<string, ManagedTerminal>,
@@ -1131,8 +1170,17 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 		if (kind === "usage_update") {
 			const used = typeof update.used === "number" ? update.used : undefined;
 			const size = typeof update.size === "number" ? update.size : undefined;
+			const costRec = asRecord(update.cost);
+			const costAmount =
+				typeof costRec?.amount === "number" && Number.isFinite(costRec.amount) ? costRec.amount : undefined;
 			if (used !== undefined) {
-				turn?.updateUsage({ totalTokens: used });
+				turn?.updateUsage({
+					input: used,
+					totalTokens: used,
+					...(costAmount !== undefined
+						? { cost: { input: costAmount, output: 0, cacheRead: 0, cacheWrite: 0, total: costAmount } }
+						: {}),
+				});
 			}
 			if (used !== undefined && size && size > 0) {
 				this.contextUsage = { tokens: used, contextWindow: size, percent: (used / size) * 100 };
@@ -1163,15 +1211,17 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 			const callId = update.toolCallId;
 			const toolName = normalizeAcpToolName(update.kind, update.title, update.name);
 			this.toolNamesById.set(callId, toolName);
-			const args = update.rawInput ?? {
-				title: update.title,
-				kind: update.kind,
-				...(Array.isArray(update.locations) ? { locations: update.locations } : {}),
-			};
-			turn.startTool(callId, toolName, args);
+			const args = extractAcpToolArgs(update);
+			turn.startTool(callId, toolName, args ?? {});
 			if (update.status === "completed" || update.status === "failed") {
 				const details = extractAcpToolDetails(update, this.terminals);
-				turn.endTool(callId, toolName, details, update.status === "failed");
+				turn.endTool(
+					callId,
+					toolName,
+					details,
+					update.status === "failed",
+					extractAcpToolArgs(update, details.paths),
+				);
 			}
 			return;
 		}
@@ -1184,10 +1234,11 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 					: (this.toolNamesById.get(callId) ?? normalizeAcpToolName(update.kind, update.title, update.name));
 			this.toolNamesById.set(callId, toolName);
 			const details = extractAcpToolDetails(update, this.terminals);
+			const args = extractAcpToolArgs(update, details.paths);
 			if (update.status === "completed" || update.status === "failed") {
-				turn.endTool(callId, toolName, details, update.status === "failed");
+				turn.endTool(callId, toolName, details, update.status === "failed", args);
 			} else {
-				turn.updateTool(callId, toolName, details, update.rawInput);
+				turn.updateTool(callId, toolName, details, args);
 			}
 			return;
 		}

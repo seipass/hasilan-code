@@ -72,10 +72,14 @@ export class SessionUsage {
 				timestamp = entry.message.timestamp ?? entry.timestamp;
 			}
 			if (!usage) continue;
+			const componentTokens = usage.input + usage.output + usage.cacheRead + usage.cacheWrite;
+			const fallbackTotal = componentTokens === 0 && usage.totalTokens > 0 ? usage.totalTokens : 0;
+			const inputTokens = usage.input + fallbackTotal;
+			const totalTokens = componentTokens + fallbackTotal;
 			added.push({
 				provider,
 				model,
-				input: usage.input,
+				input: inputTokens,
 				output: usage.output,
 				cacheRead: usage.cacheRead,
 				cacheWrite: usage.cacheWrite,
@@ -84,7 +88,6 @@ export class SessionUsage {
 				failures,
 				auxiliary: responses ? 0 : 1,
 			});
-			const totalTokens = usage.input + usage.output + usage.cacheRead + usage.cacheWrite;
 			const date = entryDateKey(timestamp);
 			if (date) {
 				const bucket = this.daily.get(date);

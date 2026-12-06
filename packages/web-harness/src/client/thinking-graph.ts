@@ -47,7 +47,42 @@ function fileExt(path: string): string {
 }
 
 function isSearchTool(name: string): boolean {
-	return name === "grep" || name === "glob" || name === "find" || name === "web_search";
+	return name === "grep" || name === "glob" || name === "find" || name === "web_search" || name === "websearch";
+}
+
+function extractToolPath(tool: ToolCall): string | undefined {
+	const input = record(tool.input) ? tool.input : undefined;
+	if (typeof input?.path === "string" && input.path.trim()) return input.path.trim();
+	if (typeof input?.filePath === "string" && input.filePath.trim()) return input.filePath.trim();
+	if (typeof input?.file_path === "string" && input.file_path.trim()) return input.file_path.trim();
+	if (Array.isArray(input?.locations)) {
+		for (const loc of input.locations) {
+			if (record(loc) && typeof loc.path === "string" && loc.path.trim()) return loc.path.trim();
+		}
+	}
+	const result = record(tool.result) ? tool.result : undefined;
+	const details = result && record(result.details) ? result.details : result;
+	if (Array.isArray(details?.paths)) {
+		const first = details.paths.find((p): p is string => typeof p === "string" && p.trim().length > 0);
+		if (first) return first.trim();
+	}
+	if (tool.name === "read") {
+		const content = result && "content" in result ? result.content : tool.result;
+		const text = Array.isArray(content)
+			? content
+					.map((part: unknown) =>
+						record(part) && part.type === "text" && typeof part.text === "string" ? part.text : "",
+					)
+					.join("\n")
+			: typeof content === "string"
+				? content
+				: typeof details?.text === "string"
+					? details.text
+					: "";
+		const match = /^Read file ([^\r\n,]+)/.exec(text.trim());
+		if (match?.[1]?.trim()) return match[1].trim();
+	}
+	return undefined;
 }
 
 function isDeadEndText(text: string): boolean {
@@ -67,19 +102,19 @@ function summarizeThinkingLine(text: string): string {
 
 function extractCitationsFromTool(tool: ToolCall): ThinkingCitation[] {
 	const citations: ThinkingCitation[] = [];
-	const input = record(tool.input) ? tool.input : undefined;
 	const result = record(tool.result) ? tool.result : undefined;
 	const details = result && record(result.details) ? result.details : result;
 
-	if (typeof input?.path === "string" && input.path.trim()) {
+	const path = extractToolPath(tool);
+	if (path) {
 		citations.push({
 			kind: "file",
-			label: shortFileName(input.path),
-			ext: fileExt(input.path),
-			path: input.path,
+			label: shortFileName(path),
+			ext: fileExt(path),
+			path,
 		});
 	}
-	if (tool.name === "web_search" && Array.isArray(details?.results)) {
+	if ((tool.name === "web_search" || tool.name === "websearch") && Array.isArray(details?.results)) {
 		for (const item of details.results.slice(0, 6)) {
 			if (!record(item)) continue;
 			const url = typeof item.url === "string" ? item.url : undefined;
@@ -91,14 +126,14 @@ function extractCitationsFromTool(tool: ToolCall): ThinkingCitation[] {
 		const files = Array.isArray(details.files) ? details.files : undefined;
 		if (files) {
 			for (const entry of files.slice(0, 8)) {
-				const path =
+				const file =
 					typeof entry === "string"
 						? entry
 						: record(entry) && typeof entry.path === "string"
 							? entry.path
 							: undefined;
-				if (path) {
-					citations.push({ kind: "file", label: shortFileName(path), ext: fileExt(path), path });
+				if (file) {
+					citations.push({ kind: "file", label: shortFileName(file), ext: fileExt(file), path: file });
 				}
 			}
 		}
@@ -121,12 +156,20 @@ function dedupeCitations(list: readonly ThinkingCitation[]): ThinkingCitation[] 
 
 function describeTool(tool: ToolCall, active: boolean): string {
 	const input = record(tool.input) ? tool.input : undefined;
-	const path = typeof input?.path === "string" ? shortFileName(input.path) : undefined;
+	const extracted = extractToolPath(tool);
+	const path = extracted ? shortFileName(extracted) : undefined;
 	if (tool.name === "edit") return active ? `編集中: ${path ?? "ファイル"}` : `編集完了: ${path ?? "ファイル"}`;
 	if (tool.name === "write") return active ? `作成中: ${path ?? "ファイル"}` : `作成完了: ${path ?? "ファイル"}`;
-	if (tool.name === "bash" || tool.name === "shell_process") {
-		const cmd =
-			typeof input?.command === "string" ? input.command.trim().split(/\r?\n/, 1)[0].slice(0, 56) : undefined;
+	if (tool.name === "bash" || tool.name === "shell" || tool.name === "shell_process" || tool.name === "terminal") {
+		const rawCmd =
+			typeof input?.command === "string"
+				? input.command
+				: typeof input?.cmd === "string"
+					? input.cmd
+					: typeof input?.title === "string"
+						? input.title
+						: undefined;
+		const cmd = rawCmd ? rawCmd.trim().split(/\r?\n/, 1)[0].slice(0, 56) : undefined;
 		if (tool.status === "error") return `失敗: ${cmd ?? "コマンド実行"}`;
 		return active ? `実行中: ${cmd ?? "コマンド"}` : `実行完了: ${cmd ?? "コマンド"}`;
 	}
@@ -159,12 +202,14 @@ export function buildThinkingGraph(block: TurnActivity): ThinkingGraph {
 		return node;
 	};
 
-	const recordTimestamp = (ts?: string) => {
+	const recordTimestamp = (ts?: string, durationMs?: number) => {
 		if (!ts) return;
 		const ms = Date.parse(ts);
 		if (!Number.isFinite(ms)) return;
 		if (startedAtMs === undefined || ms < startedAtMs) startedAtMs = ms;
-		if (endedAtMs === undefined || ms > endedAtMs) endedAtMs = ms;
+		const end =
+			typeof durationMs === "number" && Number.isFinite(durationMs) && durationMs > 0 ? ms + durationMs : ms;
+		if (endedAtMs === undefined || end > endedAtMs) endedAtMs = end;
 	};
 
 	// Flatten ordered units: thinking blocks and tool call batches (preserving parallel call groups per message).
@@ -175,7 +220,7 @@ export function buildThinkingGraph(block: TurnActivity): ThinkingGraph {
 
 	for (const row of block.items) {
 		if (row.kind === "computer") continue;
-		recordTimestamp(row.message.timestamp);
+		recordTimestamp(row.message.timestamp, row.message.durationMs);
 		const parts = Array.isArray(row.message.content) ? row.message.content : [];
 		let toolCursor = 0;
 		const batchTools: ToolCall[] = [];

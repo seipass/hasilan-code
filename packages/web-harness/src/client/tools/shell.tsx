@@ -6,14 +6,35 @@ import { MetaChips, type ToolDetails, type ToolView } from "./tool-view.tsx";
  * a separate error card.
  */
 export function shellView({ input, details, result, text, status }: ToolDetails): ToolView {
-	const command = typeof input?.command === "string" ? input.command : undefined;
+	const command =
+		typeof input?.command === "string" && input.command.trim()
+			? input.command
+			: typeof input?.cmd === "string" && input.cmd.trim()
+				? input.cmd
+				: typeof input?.title === "string" && input.title.trim()
+					? input.title
+					: undefined;
 	const exitCode = result?.exit_code;
 	const seconds = result?.wall_time_seconds;
 	const truncated = result?.truncated === true;
-	const output = typeof result?.output === "string" ? result.output : text;
+	const output = typeof result?.output === "string" ? result.output : typeof details?.text === "string" && !text ? details.text : text;
 	const failed = status === "error" || (typeof exitCode === "number" && exitCode !== 0);
 	const hasOutput = output.trim().length > 0;
-	if (!command) return { meta: <MetaChips items={[typeof exitCode === "number" && `exit ${exitCode}`, typeof seconds === "number" && `${seconds}s`]} />, handlesResult: true };
+	if (!command) {
+		return {
+			meta: <MetaChips items={[typeof exitCode === "number" && `exit ${exitCode}`, typeof seconds === "number" && `${seconds}s`]} />,
+			...(hasOutput
+				? {
+						body: (
+							<div className="tool-shell" data-failed={failed || undefined}>
+								<pre className="tool-shell-output">{output}</pre>
+							</div>
+						),
+					}
+				: {}),
+			handlesResult: hasOutput,
+		};
+	}
 	return {
 		meta: (
 			<MetaChips

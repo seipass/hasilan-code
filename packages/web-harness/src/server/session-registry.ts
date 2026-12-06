@@ -258,19 +258,40 @@ function liveTimestamp(message: { timestamp?: number | string }): { timestamp?: 
 /** Token and cost totals of one live assistant message, when the provider reported them. */
 function liveUsage(message: {
 	role?: string;
-	usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; cost?: { total?: number } };
+	usage?: {
+		input?: number;
+		output?: number;
+		cacheRead?: number;
+		cacheWrite?: number;
+		totalTokens?: number;
+		cost?: { total?: number };
+	};
 }): { usage?: { input: number; output: number; cacheRead: number; cacheWrite: number; cost: number } } {
 	if (message.role !== "assistant" || !message.usage) return {};
 	const usage = message.usage;
+	const input = usage.input ?? 0;
+	const output = usage.output ?? 0;
+	const cacheRead = usage.cacheRead ?? 0;
+	const cacheWrite = usage.cacheWrite ?? 0;
+	const totalFallback =
+		input + output + cacheRead + cacheWrite === 0 && typeof usage.totalTokens === "number" && usage.totalTokens > 0
+			? usage.totalTokens
+			: 0;
 	return {
 		usage: {
-			input: usage.input ?? 0,
-			output: usage.output ?? 0,
-			cacheRead: usage.cacheRead ?? 0,
-			cacheWrite: usage.cacheWrite ?? 0,
+			input: input + totalFallback,
+			output,
+			cacheRead,
+			cacheWrite,
 			cost: usage.cost?.total ?? 0,
 		},
 	};
+}
+
+function liveDuration(message: { durationMs?: number }): { durationMs?: number } {
+	return typeof message.durationMs === "number" && Number.isFinite(message.durationMs) && message.durationMs >= 0
+		? { durationMs: message.durationMs }
+		: {};
 }
 
 export interface ExecutionOutcome {
@@ -891,36 +912,25 @@ export class SessionRegistry {
 		const projected = manager
 			.buildSessionProjection()
 			.entries.filter((entry) => boundary < 0 || !imported.messages.length || ownEntries.has(entry.sourceEntry.id));
-		const context = projected.flatMap(({ sourceEntry, messages }) =>
-			sourceEntry.type === "message" && sourceEntry.message.role === "toolResult" && messages.length
-				? [sourceEntry.message]
-				: messages,
-		);
-		// Keep one timestamp per projected message so the conversation can show when it happened.
-		const contextTimestamps = projected.flatMap((entry) => entry.messages.map(() => entry.sourceEntry.timestamp));
-		const contextUsage = projected.flatMap((entry) =>
-			entry.messages.map((message) => {
-				if (message.role !== "assistant" || !("usage" in message) || !message.usage) return undefined;
-				const usage = message.usage;
-				return {
-					input: usage.input,
-					output: usage.output,
-					cacheRead: usage.cacheRead,
-					cacheWrite: usage.cacheWrite,
-					cost: usage.cost?.total ?? 0,
-				};
-			}),
-		);
+		const contextEntries = projected.flatMap(({ sourceEntry, messages }) => {
+			const list =
+				sourceEntry.type === "message" && sourceEntry.message.role === "toolResult" && messages.length
+					? [sourceEntry.message]
+					: messages;
+			return list.map((message) => ({ message, timestamp: sourceEntry.timestamp }));
+		});
+		const context = contextEntries.map((entry) => entry.message);
 		const messages = [
 			...imported.messages,
-			...context
-				.filter((message) => message.role !== "custom" || message.display)
+			...contextEntries
+				.filter(({ message }) => message.role !== "custom" || message.display)
 				.map(
-					(message, index): ProjectedMessage => ({
+					({ message, timestamp }): ProjectedMessage => ({
 						messageId: randomUUID(),
 						role: message.role,
-						...(contextTimestamps[index] ? { timestamp: contextTimestamps[index] } : {}),
-						...(contextUsage[index] ? { usage: contextUsage[index] } : {}),
+						...(timestamp ? { timestamp } : {}),
+						...("durationMs" in message ? liveDuration(message) : {}),
+						...liveUsage(message),
 						content: structuredClone(
 							message.role === "user"
 								? projectAttachmentContent(message.content, descriptor.workspaceId)
@@ -2264,6 +2274,7 @@ export class SessionRegistry {
 				// The live projection needs the same metadata as a reloaded page, otherwise the
 				// timestamp and per-turn cost only appear after navigating away and back.
 				...liveTimestamp(event.message),
+				...("durationMs" in event.message ? liveDuration(event.message) : {}),
 				...liveUsage(event.message),
 				...(event.message.role === "custom" &&
 				event.message.customType === CONTEXT_INJECTION_CUSTOM_TYPE &&
@@ -2302,6 +2313,10 @@ export class SessionRegistry {
 				const tool = projection.toolCalls[index];
 				projection.toolCalls[index] = {
 					...tool,
+					name: event.toolName || tool.name,
+					...(event.type === "tool_execution_update" && event.args !== undefined
+						? { input: structuredClone(event.args) }
+						: {}),
 					result: structuredClone(event.type === "tool_execution_end" ? event.result : event.partialResult),
 					status: event.type === "tool_execution_end" ? (event.isError ? "error" : "success") : tool.status,
 				};

@@ -12,8 +12,70 @@ export function record(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+const CJK_AUTOLINK_BOUNDARY = /[\u3000-\u303F\u3040-\u309F\u30A0-\u30FF\u3400-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]/;
+
+interface MdastNode {
+	type: string;
+	url?: string;
+	value?: string;
+	children?: MdastNode[];
+}
+
+function safeDecodeUri(value: string): string {
+	try {
+		return decodeURI(value);
+	} catch {
+		return value;
+	}
+}
+
+/**
+ * Splits trailing CJK/fullwidth prose absorbed into bare GFM autolinks
+ * (e.g. `https://example.com/と確認` -> link `https://example.com/` + text `と確認`).
+ */
+export function remarkSplitCjkAutolink() {
+	const visit = (node: MdastNode) => {
+		const children = node.children;
+		if (!Array.isArray(children)) return;
+		for (let i = 0; i < children.length; i++) {
+			const child = children[i];
+			if (
+				child.type === "link" &&
+				typeof child.url === "string" &&
+				/^https?:\/\//i.test(child.url) &&
+				Array.isArray(child.children) &&
+				child.children.length === 1 &&
+				child.children[0]?.type === "text" &&
+				typeof child.children[0].value === "string"
+			) {
+				const textNode = child.children[0];
+				const text = textNode.value;
+				const decodedUrl = safeDecodeUri(child.url);
+				if (text === child.url || text === decodedUrl) {
+					const match = CJK_AUTOLINK_BOUNDARY.exec(text);
+					if (match && match.index > 0) {
+						const prefix = text.slice(0, match.index);
+						const suffix = text.slice(match.index);
+						if (/^https?:\/\/[^/\s]+/i.test(prefix)) {
+							child.url = prefix;
+							textNode.value = prefix;
+							children.splice(i + 1, 0, { type: "text", value: suffix });
+							i++;
+							continue;
+						}
+					}
+				}
+			}
+			visit(child);
+		}
+	};
+	return (tree: MdastNode) => {
+		visit(tree);
+	};
+}
+
 export function Markdown({ text, onFile, colorPreview = false }: { text: string; onFile: (path: string, line?: number) => void; colorPreview?: boolean }) {
-	return <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={colorPreview ? [rehypeColorPreview] : []} skipHtml components={{
+	return <ReactMarkdown remarkPlugins={[remarkGfm, remarkSplitCjkAutolink]} rehypePlugins={colorPreview ? [rehypeColorPreview] : []} skipHtml components={{
 		span: ColorPreviewSpan,
 		table: ({ children }) => <div className="markdown-table-scroll" tabIndex={0} role="region" aria-label="表"><table>{children}</table></div>,
 		a: ({ href, children }) => {
