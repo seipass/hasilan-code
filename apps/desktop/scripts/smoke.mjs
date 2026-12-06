@@ -52,12 +52,14 @@ try {
 		const chrome = await page.evaluate(() => {
 			const header = document.querySelector(".topbar");
 			const titlebar = document.querySelector(".desktop-titlebar");
+			const history = document.querySelector(".desktop-history-controls");
 			const controls = document.querySelector(".desktop-window-controls");
 			const details = document.querySelector(".topbar .quiet-button");
 			const sidebarToggle = document.querySelector(".sidebar-toggle");
 			const title = document.querySelector(".page-title");
 			return {
 				platform: document.documentElement.dataset.desktopPlatform,
+				history: history?.getBoundingClientRect().toJSON(),
 				controls: controls?.getBoundingClientRect().toJSON(),
 				buttons: controls
 					? [...controls.children].map((button) => ({
@@ -72,22 +74,25 @@ try {
 				title: title.getBoundingClientRect().toJSON(),
 				background: getComputedStyle(titlebar).backgroundColor,
 				text: titlebar.textContent.trim(),
-				drag: getComputedStyle(titlebar).getPropertyValue("-webkit-app-region"),
+				headerDrag: getComputedStyle(header).getPropertyValue("-webkit-app-region"),
 				buttonDrag: controls && getComputedStyle(controls).getPropertyValue("-webkit-app-region"),
 			};
 		});
 		assert.equal(chrome.platform, process.platform);
 		assert.equal(chrome.titlebar.height, 35);
-		assert.equal(chrome.header.top, chrome.titlebar.bottom);
-		assert.ok(chrome.details.top >= chrome.titlebar.bottom);
-		assert.ok(chrome.sidebarToggle.top >= chrome.titlebar.bottom);
-		assert.ok(chrome.title.top >= chrome.titlebar.bottom);
+		assert.equal(chrome.header.top, chrome.titlebar.top);
+		assert.equal(chrome.header.height, 35);
+		assert.ok(chrome.details.top >= chrome.header.top && chrome.details.bottom <= chrome.header.bottom);
+		assert.ok(chrome.sidebarToggle.top >= chrome.header.top && chrome.sidebarToggle.bottom <= chrome.header.bottom);
+		assert.ok(chrome.title.top >= chrome.header.top && chrome.title.bottom <= chrome.header.bottom);
+		if (chrome.history) assert.ok(chrome.sidebarToggle.left >= chrome.history.right);
 		assert.equal(chrome.background, "rgba(0, 0, 0, 0)");
 		assert.equal(chrome.text, "");
-		assert.equal(chrome.drag, "drag");
+		assert.equal(chrome.headerDrag, "drag");
 		if (process.platform !== "darwin") {
 			assert.equal(chrome.buttonDrag, "no-drag");
 			assert.equal(chrome.controls.height, 35);
+			assert.ok(chrome.details.right <= chrome.controls.left);
 			assert.deepEqual(
 				chrome.buttons,
 				Array.from({ length: 3 }, () => ({ width: 46, iconWidth: 16 })),
