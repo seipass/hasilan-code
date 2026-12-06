@@ -5,7 +5,7 @@ import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { ThinkingLevel } from "@hasilan-code/pi-agent-core";
-import type { ImageContent } from "@hasilan-code/pi-ai";
+import type { AssistantMessage, ImageContent } from "@hasilan-code/pi-ai";
 import {
 	type AgentSessionEvent,
 	estimateProjectedContextTokens,
@@ -24,7 +24,7 @@ import {
 	type ExternalModelConfig,
 	type ExternalSlashCommand,
 } from "../../shared/external-agents.ts";
-import type { ExternalApprovalChoice } from "../../shared/surfaces.ts";
+import type { ExternalApprovalChoice, ExternalApprovalQuestion } from "../../shared/surfaces.ts";
 import type { ContextUsageSnapshot, ExecutionAdapter, ModelSelection } from "../session-registry.ts";
 import type { SurfaceManager } from "../surface-manager.ts";
 import { JsonRpcResponseError, JsonRpcStdioTransport } from "./jsonrpc-stdio.ts";
@@ -34,7 +34,9 @@ import {
 	buildExternalResumePrompt,
 	ExternalTurnSession,
 	extractActiveGoalSection,
+	loadAcpMcpServers,
 	parseAcpAvailableCommands,
+	parseAcpPromptUsage,
 	parseAcpSessionDiscovery,
 } from "./message-builder.ts";
 
@@ -103,6 +105,7 @@ function extractMentionCandidates(text: string): string[] {
 
 export interface AcpAdapterOptions {
 	sessionId: string;
+	agentDir?: string;
 	cwd: string;
 	agent: AcpAgentConfig;
 	modelId: string;
@@ -227,10 +230,12 @@ function extractAcpToolDetails(
 	text: string;
 	paths: string[];
 	diff: string;
+	content?: Array<{ type: "text"; text: string } | { type: "image"; mimeType: string; data: string }>;
 } {
 	const texts: string[] = [];
 	const diffs: string[] = [];
 	const paths: string[] = [];
+	const images: Array<{ type: "image"; mimeType: string; data: string }> = [];
 
 	if (Array.isArray(update.locations)) {
 		for (const loc of update.locations) {
@@ -247,6 +252,20 @@ function extractAcpToolDetails(
 				const inner = asRecord(item.content);
 				if (inner?.type === "text" && typeof inner.text === "string" && inner.text) {
 					texts.push(inner.text);
+				} else if (
+					inner?.type === "image" &&
+					typeof inner.data === "string" &&
+					typeof inner.mimeType === "string" &&
+					/^image\/(png|jpeg|webp|gif)$/.test(inner.mimeType)
+				) {
+					images.push({ type: "image", mimeType: inner.mimeType, data: inner.data });
+				} else if (inner?.type === "resource_link" && typeof inner.uri === "string") {
+					const name = typeof inner.name === "string" && inner.name ? inner.name : inner.uri;
+					texts.push(`[${name}](${inner.uri})`);
+				} else if (inner?.type === "resource") {
+					const res = asRecord(inner.resource);
+					if (typeof res?.text === "string" && res.text) texts.push(res.text);
+					else if (typeof res?.uri === "string") texts.push(res.uri);
 				}
 			} else if (item.type === "diff") {
 				const filePath = typeof item.path === "string" ? item.path : "";
@@ -271,10 +290,16 @@ function extractAcpToolDetails(
 	if (texts.length === 0 && update.rawOutput !== undefined) {
 		texts.push(typeof update.rawOutput === "string" ? update.rawOutput : JSON.stringify(update.rawOutput, null, 2));
 	}
+	const joinedText = texts.join("\n");
+	const content: Array<{ type: "text"; text: string } | { type: "image"; mimeType: string; data: string }> = [
+		...(joinedText ? [{ type: "text" as const, text: joinedText }] : []),
+		...images,
+	];
 	return {
-		text: texts.join("\n"),
+		text: joinedText,
 		paths,
 		diff: diffs.join("\n").slice(0, 12_000),
+		...(images.length > 0 ? { content } : {}),
 	};
 }
 
@@ -317,8 +342,15 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 	private approvalMode: ExternalApprovalMode;
 	private canLoadSession = false;
 	private canResumeSession = false;
+	private canForkSession = false;
+	private canCloseSession = false;
+	private canDeleteSession = false;
 	private supportsImages = false;
+	private supportsAudio = false;
 	private supportsEmbeddedContext = false;
+	private supportsMcpHttp = false;
+	private supportsMcpSse = false;
+	private supportsSteering = false;
 	private suppressReplayUpdates = false;
 	private pendingHandoff?: string;
 	private lastRuntimeGoalSection?: string;
@@ -419,17 +451,35 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 					clientCapabilities: {
 						fs: { readTextFile: true, writeTextFile: true },
 						terminal: true,
+						elicitation: { form: {}, url: {} },
+						auth: { terminal: true },
+						_meta: { "terminal-auth": true },
 					},
 					clientInfo: { name: "hasilan-code", title: "Hasilan Code", version: "0.1.0" },
 				}),
 			);
 			const caps = asRecord(init?.agentCapabilities);
 			this.canLoadSession = caps?.loadSession === true;
-			const sessionCaps = asRecord(caps?.sessionCapabilities);
+			const sessionCaps = asRecord(caps?.sessionCapabilities ?? caps?.session_capabilities);
 			this.canResumeSession = Boolean(sessionCaps?.resume);
+			this.canForkSession = Boolean(sessionCaps?.fork);
+			this.canCloseSession = Boolean(sessionCaps?.close);
+			this.canDeleteSession = Boolean(sessionCaps?.delete);
 			const promptCaps = asRecord(caps?.promptCapabilities);
 			this.supportsImages = promptCaps?.image === true;
+			this.supportsAudio = promptCaps?.audio === true;
 			this.supportsEmbeddedContext = promptCaps?.embeddedContext === true;
+			const mcpCaps = asRecord(caps?.mcpCapabilities);
+			this.supportsMcpHttp = mcpCaps?.http === true;
+			this.supportsMcpSse = mcpCaps?.sse === true;
+			this.supportsSteering =
+				asRecord(asRecord(caps?._meta)?.steering)?.supported === true ||
+				asRecord(asRecord(init?._meta)?.steering)?.supported === true;
+
+			const mcpServers = await loadAcpMcpServers(this.options.agentDir, this.cwdRealPath, {
+				http: this.supportsMcpHttp,
+				sse: this.supportsMcpSse,
+			});
 
 			const storedSessionId = this.acpSessionId;
 			if (storedSessionId && this.canLoadSession) {
@@ -439,7 +489,7 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 						await transport.request("session/load", {
 							sessionId: storedSessionId,
 							cwd: this.cwdRealPath,
-							mcpServers: [],
+							mcpServers,
 						}),
 					);
 					this.pendingHandoff = undefined;
@@ -461,7 +511,7 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 						await transport.request("session/resume", {
 							sessionId: storedSessionId,
 							cwd: this.cwdRealPath,
-							mcpServers: [],
+							mcpServers,
 						}),
 					);
 					this.pendingHandoff = undefined;
@@ -486,7 +536,7 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 			const created = asRecord(
 				await transport.request("session/new", {
 					cwd: this.cwdRealPath,
-					mcpServers: [],
+					mcpServers,
 				}),
 			);
 			const newSessionId = typeof created?.sessionId === "string" ? created.sessionId : "";
@@ -739,6 +789,16 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 					continue;
 				}
 			}
+			if (this.supportsAudio && attachment.mimeType.startsWith("audio/") && existsSync(absPath)) {
+				const info = await stat(absPath).catch(() => undefined);
+				if (info?.isFile() && info.size <= 20 * 1024 * 1024) {
+					const bytes = await readFile(absPath).catch(() => undefined);
+					if (bytes) {
+						blocks.push({ type: "audio", mimeType: attachment.mimeType, data: bytes.toString("base64") });
+						continue;
+					}
+				}
+			}
 			if (existsSync(absPath)) {
 				const uri = pathToFileURL(absPath).href;
 				seenUris.add(uri);
@@ -848,11 +908,17 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 			.request("session/prompt", { sessionId: acpSessionId, prompt: blocks }, { timeoutMs: 0 })
 			.then((res) => {
 				const rec = asRecord(res);
+				const promptUsage = parseAcpPromptUsage(rec?.usage);
+				if (promptUsage) {
+					this.activeTurn?.updateUsage(promptUsage);
+				}
 				const stopReason = typeof rec?.stopReason === "string" ? rec.stopReason : "end_turn";
 				if (stopReason === "cancelled" || this.abortRequested) {
 					this.finishTurn({ aborted: true });
 				} else if (stopReason === "refusal") {
 					this.finishTurn({ aborted: false, errorMessage: "ACP agent refused the request" });
+				} else if (stopReason === "max_tokens" || stopReason === "max_turn_requests") {
+					this.finishTurn({ aborted: false, stopReason: "length" });
 				} else {
 					this.finishTurn({ aborted: false });
 				}
@@ -863,8 +929,31 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 			});
 	}
 
-	async deliverInput(text: string, _mode: "steer" | "followUp", inputId: string): Promise<void> {
-		// Standard ACP executes one prompt turn at a time; both steer & followUp run sequentially after current turn.
+	async deliverInput(text: string, mode: "steer" | "followUp", inputId: string): Promise<void> {
+		if (
+			mode === "steer" &&
+			this.runningTurn &&
+			this.supportsSteering &&
+			this.transport &&
+			!this.transport.isClosed &&
+			this.acpSessionId
+		) {
+			try {
+				const { blocks } = await this.buildPromptBlocks(text);
+				const res = asRecord(
+					await this.transport.request(
+						"session/steer",
+						{ sessionId: this.acpSessionId, prompt: blocks },
+						{ timeoutMs: 10_000 },
+					),
+				);
+				if (res?.outcome !== "promptRequired") {
+					return;
+				}
+			} catch {
+				// Fall back to sequential followUp queue if steering is rejected.
+			}
+		}
 		this.followUpQueue.push({ inputId, text });
 		this.emit({
 			type: "queue_update",
@@ -1105,6 +1194,32 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 		}
 	}
 
+	async forkExternalThread(): Promise<string | undefined> {
+		if (!this.canForkSession || !this.acpSessionId || !this.transport || this.transport.isClosed) {
+			return undefined;
+		}
+		const cwd = this.cwdRealPath ?? resolve(this.options.cwd);
+		const mcpServers = await loadAcpMcpServers(this.options.agentDir, cwd, {
+			http: this.supportsMcpHttp,
+			sse: this.supportsMcpSse,
+		});
+		const forked = asRecord(
+			await this.transport
+				.request("session/fork", { sessionId: this.acpSessionId, cwd, mcpServers }, { timeoutMs: 15_000 })
+				.catch(() => undefined),
+		);
+		return typeof forked?.sessionId === "string" && forked.sessionId.trim() ? forked.sessionId.trim() : undefined;
+	}
+
+	async deleteExternalThread(): Promise<void> {
+		if (!this.canDeleteSession || !this.acpSessionId || !this.transport || this.transport.isClosed) {
+			return;
+		}
+		await this.transport
+			.request("session/delete", { sessionId: this.acpSessionId }, { timeoutMs: 5_000 })
+			.catch(() => undefined);
+	}
+
 	dispose(): void {
 		this.disposed = true;
 		this.abortRequested = true;
@@ -1119,11 +1234,24 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 		}
 		this.terminals.clear();
 		this.finishTurn({ aborted: true });
-		this.transport?.dispose();
+		const transport = this.transport;
 		this.transport = undefined;
+		if (transport && !transport.isClosed && this.canCloseSession && this.acpSessionId) {
+			const sid = this.acpSessionId;
+			void transport
+				.request("session/close", { sessionId: sid }, { timeoutMs: 2_000 })
+				.catch(() => undefined)
+				.finally(() => transport.dispose());
+			return;
+		}
+		transport?.dispose();
 	}
 
-	private finishTurn(options: { aborted: boolean; errorMessage?: string }): void {
+	private finishTurn(options: {
+		aborted: boolean;
+		errorMessage?: string;
+		stopReason?: AssistantMessage["stopReason"];
+	}): void {
 		const turn = this.activeTurn;
 		this.activeTurn = undefined;
 		this.runningTurn = false;
@@ -1210,9 +1338,26 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 		if (!turn) return;
 		if (kind === "agent_message_chunk") {
 			const content = asRecord(update.content);
+			const msgId = typeof update.messageId === "string" ? update.messageId : "main";
 			if (content?.type === "text" && typeof content.text === "string") {
-				const msgId = typeof update.messageId === "string" ? update.messageId : "main";
 				turn.appendTextDelta(`text:${msgId}`, content.text);
+			} else if (
+				content?.type === "image" &&
+				typeof content.data === "string" &&
+				typeof content.mimeType === "string" &&
+				/^image\/(png|jpeg|webp|gif)$/.test(content.mimeType)
+			) {
+				turn.appendImageBlock(content.mimeType, content.data);
+			} else if (content?.type === "resource_link" && typeof content.uri === "string") {
+				const label = typeof content.name === "string" && content.name.trim() ? content.name.trim() : content.uri;
+				turn.appendTextDelta(`text:${msgId}`, `\n[${label}](${content.uri})\n`);
+			} else if (content?.type === "resource") {
+				const res = asRecord(content.resource);
+				if (typeof res?.text === "string" && res.text) {
+					turn.appendTextDelta(`text:${msgId}`, `\n${res.text}\n`);
+				} else if (typeof res?.uri === "string") {
+					turn.appendTextDelta(`text:${msgId}`, `\n${res.uri}\n`);
+				}
 			}
 			return;
 		}
@@ -1262,17 +1407,20 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 			return;
 		}
 
-		if (kind === "plan" && Array.isArray(update.entries)) {
-			const lines = update.entries
+		if ((kind === "plan" || kind === "plan_update") && Array.isArray(update.entries)) {
+			const entries = update.entries
 				.map((entry) => {
 					const item = asRecord(entry);
-					if (!item || typeof item.content !== "string") return undefined;
-					const status = typeof item.status === "string" ? item.status : "pending";
-					return `[${status}] ${item.content}`;
+					if (!item || typeof item.content !== "string" || !item.content.trim()) return undefined;
+					return {
+						content: item.content.trim(),
+						...(typeof item.status === "string" ? { status: item.status } : {}),
+						...(typeof item.priority === "string" ? { priority: item.priority } : {}),
+					};
 				})
-				.filter((line): line is string => Boolean(line));
-			if (lines.length > 0) {
-				turn.setFinalThinking("plan", lines.join("\n"));
+				.filter((entry): entry is { content: string; status?: string; priority?: string } => Boolean(entry));
+			if (entries.length > 0) {
+				this.options.surfaces.upsertExternalPlan(this.options.sessionId, { entries });
 			}
 		}
 	}
@@ -1281,6 +1429,9 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 		const rec = asRecord(params);
 		if (method === "session/request_permission") {
 			return this.handlePermissionRequest(rec);
+		}
+		if (method === "elicitation/create") {
+			return this.handleElicitationRequest(rec);
 		}
 		if (method === "fs/read_text_file") {
 			return this.handleReadTextFile(rec);
@@ -1382,6 +1533,172 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 			this.rememberedChoices.set(rememberKey, chosen.optionId);
 		}
 		return { outcome: { outcome: "selected", optionId: outcome.choiceId } };
+	}
+
+	private async handleElicitationRequest(rec: Record<string, unknown> | undefined): Promise<unknown> {
+		const mode = rec?.mode === "url" ? "url" : "form";
+		const message = typeof rec?.message === "string" && rec.message.trim() ? rec.message.trim() : undefined;
+
+		if (mode === "url") {
+			const url = typeof rec?.url === "string" && rec.url.trim() ? rec.url.trim() : undefined;
+			const outcome = await this.options.surfaces.requestExternalDecision(
+				this.options.sessionId,
+				{
+					runtime: "acp",
+					requestKind: "permission",
+					title: message ?? "外部 URL での操作が必要です",
+					...(url ? { reason: url } : {}),
+					choices: [
+						{ id: "accept", label: "完了して続行", kind: "allow_once" },
+						{ id: "decline", label: "拒否", kind: "reject_once" },
+						{ id: "cancel", label: "中断", kind: "reject_always" },
+					],
+				},
+				this.activeTurnAbort?.signal,
+			);
+			if (outcome.status === "choice" && outcome.choiceId === "accept") {
+				return { action: "accept" };
+			}
+			if (outcome.status === "choice" && outcome.choiceId === "decline") {
+				return { action: "decline" };
+			}
+			return { action: "cancel" };
+		}
+
+		const schema = asRecord(rec?.requestedSchema);
+		const properties = asRecord(schema?.properties);
+		const requiredSet = new Set(
+			Array.isArray(schema?.required)
+				? schema.required.filter((item): item is string => typeof item === "string")
+				: [],
+		);
+		const entries = properties ? Object.entries(properties) : [];
+
+		if (entries.length === 0) {
+			const outcome = await this.options.surfaces.requestExternalDecision(
+				this.options.sessionId,
+				{
+					runtime: "acp",
+					requestKind: "permission",
+					title: message ?? "確認",
+					choices: [
+						{ id: "accept", label: "許可", kind: "allow_once" },
+						{ id: "decline", label: "拒否", kind: "reject_once" },
+						{ id: "cancel", label: "中断", kind: "reject_always" },
+					],
+				},
+				this.activeTurnAbort?.signal,
+			);
+			if (outcome.status === "choice" && outcome.choiceId === "accept") {
+				return { action: "accept", content: {} };
+			}
+			if (outcome.status === "choice" && outcome.choiceId === "decline") {
+				return { action: "decline" };
+			}
+			return { action: "cancel" };
+		}
+
+		const questions: ExternalApprovalQuestion[] = [];
+		const propSchemas = new Map<string, Record<string, unknown>>();
+		for (const [key, rawProp] of entries) {
+			const prop = asRecord(rawProp) ?? {};
+			propSchemas.set(key, prop);
+			const title = typeof prop.title === "string" && prop.title.trim() ? prop.title.trim() : key;
+			const description =
+				typeof prop.description === "string" && prop.description.trim() ? prop.description.trim() : undefined;
+			const type = typeof prop.type === "string" ? prop.type : "string";
+			const options: Array<{ label: string; description?: string }> = [];
+			if (type === "boolean") {
+				options.push({ label: "true" }, { label: "false" });
+			} else if (Array.isArray(prop.enum)) {
+				for (const item of prop.enum) {
+					if (typeof item === "string" || typeof item === "number") {
+						options.push({ label: String(item) });
+					}
+				}
+			} else if (Array.isArray(prop.oneOf)) {
+				for (const item of prop.oneOf) {
+					const opt = asRecord(item);
+					if (opt && (typeof opt.const === "string" || typeof opt.const === "number")) {
+						options.push({
+							label: String(opt.const),
+							...(typeof opt.title === "string" && opt.title.trim() ? { description: opt.title.trim() } : {}),
+						});
+					}
+				}
+			} else if (type === "array") {
+				const items = asRecord(prop.items);
+				if (Array.isArray(items?.enum)) {
+					for (const item of items.enum) {
+						if (typeof item === "string" || typeof item === "number") {
+							options.push({ label: String(item) });
+						}
+					}
+				}
+			}
+
+			questions.push({
+				id: key,
+				header: title,
+				question: description ?? title,
+				...(prop.format === "password" || /secret|password|token|api[_-]?key/i.test(key) ? { isSecret: true } : {}),
+				...(options.length > 0 ? { options } : { isOther: true }),
+			});
+		}
+
+		const outcome = await this.options.surfaces.requestExternalDecision(
+			this.options.sessionId,
+			{
+				runtime: "acp",
+				requestKind: "user_input",
+				title: message ?? "追加の入力が必要です",
+				questions,
+			},
+			this.activeTurnAbort?.signal,
+		);
+
+		if (outcome.status !== "answers") {
+			return { action: "cancel" };
+		}
+
+		const content: Record<string, string | number | boolean | string[]> = {};
+		for (const [key, prop] of propSchemas.entries()) {
+			const rawValues = outcome.answers[key] ?? [];
+			const first = rawValues[0];
+			if (first === undefined || (first === "" && !requiredSet.has(key))) {
+				if (
+					typeof prop.default === "string" ||
+					typeof prop.default === "number" ||
+					typeof prop.default === "boolean"
+				) {
+					content[key] = prop.default;
+				}
+				continue;
+			}
+			const type = typeof prop.type === "string" ? prop.type : "string";
+			if (type === "boolean") {
+				const normalized = first.trim().toLowerCase();
+				content[key] = normalized === "true" || normalized === "1" || normalized === "yes";
+			} else if (type === "integer") {
+				const parsed = Number.parseInt(first, 10);
+				if (Number.isFinite(parsed)) content[key] = parsed;
+			} else if (type === "number") {
+				const parsed = Number(first);
+				if (Number.isFinite(parsed)) content[key] = parsed;
+			} else if (type === "array") {
+				content[key] =
+					rawValues.length > 1
+						? rawValues
+						: first
+								.split(",")
+								.map((part) => part.trim())
+								.filter(Boolean);
+			} else {
+				content[key] = first;
+			}
+		}
+
+		return { action: "accept", content };
 	}
 
 	private async handleReadTextFile(rec: Record<string, unknown> | undefined): Promise<{ content: string }> {

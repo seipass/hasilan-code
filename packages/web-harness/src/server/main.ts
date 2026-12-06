@@ -756,6 +756,19 @@ async function createHarness(
 					parts[1] === "external-agents" &&
 					parts[2] === "acp" &&
 					parts[3] &&
+					parts[4] === "sessions" &&
+					parts.length === 5 &&
+					method === "GET"
+				) {
+					const workspaceId = url.searchParams.get("workspaceId")?.trim();
+					const targetCwd = workspaceId ? registry.getWorkspaceRoot(workspaceId) : cwd;
+					const listed = await externalAgents.listAcpSessions(decodeURIComponent(parts[3]), targetCwd);
+					return reply(listed);
+				}
+				if (
+					parts[1] === "external-agents" &&
+					parts[2] === "acp" &&
+					parts[3] &&
 					parts.length === 4 &&
 					method === "DELETE"
 				) {

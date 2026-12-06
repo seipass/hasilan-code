@@ -412,6 +412,67 @@ export class SurfaceManager {
 		return structuredClone(copy);
 	}
 
+	upsertExternalPlan(
+		sessionId: string,
+		options: {
+			surfaceId?: string;
+			title?: string;
+			entries: readonly { content: string; status?: string; priority?: string }[];
+		},
+	): ActionPlanSurface {
+		const map = this.sessions.get(sessionId);
+		const existing =
+			(options.surfaceId ? map?.get(options.surfaceId) : undefined) ??
+			(map
+				? [...map.values()].findLast(
+						(entry): entry is ActionPlanSurface =>
+							entry.kind === "action_plan" && entry.surfaceId.startsWith("ext-plan-"),
+					)
+				: undefined);
+		const prevPlan = existing?.kind === "action_plan" ? existing : undefined;
+		const now = new Date().toISOString();
+		const steps: ActionPlanStep[] = options.entries.map((entry, index) => {
+			const rawStatus = (entry.status ?? "pending").toLowerCase();
+			const status: ActionPlanStep["status"] =
+				rawStatus === "in_progress" || rawStatus === "active"
+					? "active"
+					: rawStatus === "completed" || rawStatus === "done"
+						? "completed"
+						: rawStatus === "cancelled" || rawStatus === "skipped"
+							? "skipped"
+							: "pending";
+			const prevStep = prevPlan?.steps[index];
+			return {
+				id: prevStep?.id ?? `step_${index + 1}`,
+				title: entry.content,
+				status,
+				...(entry.priority ? { note: `priority: ${entry.priority}` } : {}),
+				tools: prevStep?.tools ?? [],
+				files: prevStep?.files ?? [],
+				...(prevStep?.tests ? { tests: prevStep.tests } : {}),
+			};
+		});
+		const allDone =
+			steps.length > 0 && steps.every((step) => step.status === "completed" || step.status === "skipped");
+		const activeStep = steps.find((step) => step.status === "active");
+		const surface: ActionPlanSurface = {
+			kind: "action_plan",
+			surfaceId: prevPlan?.surfaceId ?? options.surfaceId ?? `ext-plan-${randomUUID()}`,
+			sessionId,
+			runId: prevPlan?.runId ?? this.hooks.getRunId(sessionId),
+			phase: allDone ? "completed" : "executing",
+			title: options.title ?? prevPlan?.title ?? "実行プラン",
+			estimatedFiles: prevPlan?.estimatedFiles ?? 0,
+			steps,
+			...(activeStep ? { activeStepId: activeStep.id } : {}),
+			startedAt: prevPlan?.startedAt ?? now,
+			...(allDone ? { completedAt: prevPlan?.completedAt ?? now } : {}),
+			updatedAt: now,
+		};
+		this.upsert(sessionId, surface, true);
+		return structuredClone(surface);
+	}
+
 	getPrSurface(sessionId: string, surfaceId?: string): PrLifecycleSurface | undefined {
 		const map = this.sessions.get(sessionId);
 		if (!map) return undefined;

@@ -82,8 +82,16 @@ export interface AcpAuthMethod {
 	name: string;
 	description?: string;
 	type?: string;
+	command?: string;
 	args?: string[];
 	env?: Record<string, string>;
+}
+
+export interface AcpRemoteSessionSummary {
+	sessionId: string;
+	cwd?: string;
+	title?: string;
+	updatedAt?: string;
 }
 
 export const CODEX_BUILTIN_COMMANDS: readonly ExternalSlashCommand[] = [

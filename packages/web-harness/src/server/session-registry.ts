@@ -195,6 +195,8 @@ export interface ExecutionAdapter {
 	getServiceTier?(): string | undefined;
 	setServiceTier?(tier: string | undefined): void;
 	setApprovalMode?(mode: ExternalApprovalMode): void;
+	forkExternalThread?(): Promise<string | undefined>;
+	deleteExternalThread?(): Promise<void>;
 	setModel(selection: ModelSelection): Promise<void>;
 	dispose(): void;
 }
@@ -1060,6 +1062,11 @@ export class SessionRegistry {
 					await this.registerWorktree(descriptor);
 				}
 			}
+			const parentLive = this.live.get(parentSessionId);
+			if (parentLive?.adapter?.forkExternalThread) {
+				const forkedThreadId = await parentLive.adapter.forkExternalThread().catch(() => undefined);
+				if (forkedThreadId) descriptor.externalThreadId = forkedThreadId;
+			}
 			const manager = this.newManager(descriptor);
 			descriptor.path = manager.getSessionFile();
 			this.state.sessions.push(descriptor);
@@ -1428,6 +1435,9 @@ export class SessionRegistry {
 			for (const sessionId of ids) {
 				const live = this.live.get(sessionId);
 				live?.unsubscribe?.();
+				if (live?.adapter?.deleteExternalThread) {
+					await live.adapter.deleteExternalThread().catch(() => undefined);
+				}
 				live?.adapter?.dispose();
 				this.live.delete(sessionId);
 				this.surfaces.closeSession(sessionId);
@@ -1907,6 +1917,7 @@ export class SessionRegistry {
 						adapter = new AcpAgentAdapter({
 							sessionId: descriptor.sessionId,
 							cwd: descriptor.cwd,
+							agentDir: this.options.agentDir,
 							agent,
 							modelId: descriptor.model.id,
 							contextWindow: modelInfo?.contextWindow,

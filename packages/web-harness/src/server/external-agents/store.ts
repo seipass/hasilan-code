@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -10,6 +11,7 @@ import {
 	type AcpConfigOption,
 	type AcpInstallMethod,
 	type AcpModeOption,
+	type AcpRemoteSessionSummary,
 	acpProviderId,
 	CODEX_APP_SERVER_PROVIDER,
 	CODEX_BUILTIN_COMMANDS,
@@ -1275,10 +1277,81 @@ export class ExternalAgentsService {
 		);
 	}
 
+	private async runTerminalAuthCommand(
+		command: string,
+		args: readonly string[],
+		cwd: string,
+		env: Record<string, string> | undefined,
+		timeoutMs: number,
+	): Promise<{ ok: boolean; error?: string }> {
+		return new Promise((resolveRun) => {
+			const child = spawn(command, [...args], {
+				cwd,
+				env: { ...process.env, ...env },
+				stdio: ["ignore", "pipe", "pipe"],
+				shell: process.platform === "win32" && /\.(cmd|bat)$/i.test(command),
+			});
+			let output = "";
+			const append = (chunk: Buffer | string) => {
+				if (output.length >= 8192) return;
+				output += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+			};
+			child.stdout.on("data", append);
+			child.stderr.on("data", append);
+			let settled = false;
+			const timer = setTimeout(() => {
+				if (settled) return;
+				settled = true;
+				try {
+					child.kill("SIGTERM");
+				} catch {
+					// Ignore kill failure.
+				}
+				resolveRun({ ok: false, error: "認証コマンドがタイムアウトしました。" });
+			}, timeoutMs);
+			timer.unref();
+			child.on("error", (err) => {
+				if (settled) return;
+				settled = true;
+				clearTimeout(timer);
+				resolveRun({ ok: false, error: err.message });
+			});
+			child.on("close", (code) => {
+				if (settled) return;
+				settled = true;
+				clearTimeout(timer);
+				if (code === 0) {
+					resolveRun({ ok: true });
+				} else {
+					const detail = output.trim();
+					resolveRun({
+						ok: false,
+						error: detail
+							? `認証コマンドが終了コード ${code ?? -1} で失敗しました: ${detail}`
+							: `認証コマンドが終了コード ${code ?? -1} で失敗しました。`,
+					});
+				}
+			});
+		});
+	}
+
 	async authenticateAcpAgent(agentId: string, methodId: string, cwd: string): Promise<ExternalProbeResult> {
 		const agent = this.getAcpAgent(agentId);
 		if (!agent) {
 			throw new ExternalAgentsValidationError(`ACP エージェント (${agentId}) が見つかりません。`);
+		}
+		const cachedMethod = agent.authMethods?.find((method) => method.id === methodId);
+		if (
+			cachedMethod?.type === "terminal" &&
+			(cachedMethod.command || (cachedMethod.args && cachedMethod.args.length > 0))
+		) {
+			const cmd = cachedMethod.command ?? agent.command;
+			const args = cachedMethod.args ?? [];
+			const run = await this.runTerminalAuthCommand(cmd, args, cwd, { ...agent.env, ...cachedMethod.env }, 60_000);
+			if (!run.ok) {
+				return { ok: false, runtime: "acp", error: run.error ?? "認証に失敗しました。" };
+			}
+			return this.probe({ runtime: "acp", id: agent.id, save: true }, cwd, 30_000);
 		}
 		return this.probe(
 			{
@@ -1290,6 +1363,64 @@ export class ExternalAgentsService {
 			cwd,
 			60_000,
 		);
+	}
+
+	async listAcpSessions(
+		agentId: string,
+		cwd: string,
+		timeoutMs = 15_000,
+	): Promise<{ supported: boolean; sessions: AcpRemoteSessionSummary[] }> {
+		const agent = this.getAcpAgent(agentId);
+		if (!agent) {
+			throw new ExternalAgentsValidationError(`ACP エージェント (${agentId}) が見つかりません。`);
+		}
+		const transport = new JsonRpcStdioTransport({
+			command: agent.command,
+			args: [...agent.args],
+			cwd,
+			env: agent.env,
+			omitJsonrpcHeader: false,
+			defaultTimeoutMs: timeoutMs,
+		});
+		try {
+			const init = asRecord(
+				await transport.request("initialize", {
+					protocolVersion: 1,
+					clientCapabilities: {
+						fs: { readTextFile: true, writeTextFile: true },
+						terminal: true,
+						elicitation: { form: {}, url: {} },
+						auth: { terminal: true },
+						_meta: { "terminal-auth": true },
+					},
+					clientInfo: { name: "hasilan-code", title: "Hasilan Code", version: "0.1.0" },
+				}),
+			);
+			const capsRec = asRecord(init?.agentCapabilities);
+			const sessionCaps = asRecord(capsRec?.sessionCapabilities ?? capsRec?.session_capabilities);
+			if (!sessionCaps?.list) {
+				return { supported: false, sessions: [] };
+			}
+			const listed = asRecord(await transport.request("session/list", { cwd }, { timeoutMs }));
+			const rawSessions = Array.isArray(listed?.sessions) ? listed.sessions : [];
+			const sessions: AcpRemoteSessionSummary[] = [];
+			for (const entry of rawSessions) {
+				const rec = asRecord(entry);
+				const sessionId = typeof rec?.sessionId === "string" ? rec.sessionId.trim() : "";
+				if (!sessionId) continue;
+				sessions.push({
+					sessionId,
+					...(typeof rec?.cwd === "string" && rec.cwd.trim() ? { cwd: rec.cwd.trim() } : {}),
+					...(typeof rec?.title === "string" && rec.title.trim() ? { title: rec.title.trim() } : {}),
+					...(typeof rec?.updatedAt === "string" && rec.updatedAt.trim()
+						? { updatedAt: rec.updatedAt.trim() }
+						: {}),
+				});
+			}
+			return { supported: true, sessions };
+		} finally {
+			transport.dispose();
+		}
 	}
 
 	async probe(
@@ -1413,6 +1544,9 @@ export class ExternalAgentsService {
 					clientCapabilities: {
 						fs: { readTextFile: true, writeTextFile: true },
 						terminal: true,
+						elicitation: { form: {}, url: {} },
+						auth: { terminal: true },
+						_meta: { "terminal-auth": true },
 					},
 					clientInfo: { name: "hasilan-code", title: "Hasilan Code", version: "0.1.0" },
 				}),
@@ -1424,20 +1558,46 @@ export class ExternalAgentsService {
 			if (capsRec?.loadSession === true) capabilities.push("loadSession");
 			const sessionCaps = asRecord(capsRec?.sessionCapabilities ?? capsRec?.session_capabilities);
 			if (sessionCaps?.resume) capabilities.push("resume");
+			if (sessionCaps?.fork) capabilities.push("fork");
+			if (sessionCaps?.close) capabilities.push("close");
+			if (sessionCaps?.delete) capabilities.push("delete");
+			if (sessionCaps?.list) capabilities.push("list");
 			const promptCaps = asRecord(capsRec?.promptCapabilities);
 			const supportsImages = promptCaps?.image === true;
 			if (supportsImages) capabilities.push("image");
+			if (promptCaps?.audio === true) capabilities.push("audio");
 			if (promptCaps?.embeddedContext === true) capabilities.push("embeddedContext");
 			const mcpCaps = asRecord(capsRec?.mcpCapabilities);
 			if (mcpCaps?.http === true) capabilities.push("mcp:http");
 			if (mcpCaps?.sse === true) capabilities.push("mcp:sse");
+			const steeringSupported =
+				asRecord(asRecord(capsRec?._meta)?.steering)?.supported === true ||
+				asRecord(asRecord(init?._meta)?.steering)?.supported === true;
+			if (steeringSupported) capabilities.push("steering");
 
 			if (request.authenticateMethodId) {
-				await transport.request(
-					"authenticate",
-					{ methodId: request.authenticateMethodId },
-					{ timeoutMs: Math.max(45_000, timeoutMs) },
-				);
+				const liveMethod = authMethods.find((method) => method.id === request.authenticateMethodId);
+				if (
+					liveMethod?.type === "terminal" &&
+					(liveMethod.command || (liveMethod.args && liveMethod.args.length > 0))
+				) {
+					const run = await this.runTerminalAuthCommand(
+						liveMethod.command ?? command,
+						liveMethod.args ?? [],
+						cwd,
+						{ ...env, ...liveMethod.env },
+						Math.max(45_000, timeoutMs),
+					);
+					if (!run.ok) {
+						return { ok: false, runtime: "acp", error: run.error ?? "認証に失敗しました。" };
+					}
+				} else {
+					await transport.request(
+						"authenticate",
+						{ methodId: request.authenticateMethodId },
+						{ timeoutMs: Math.max(45_000, timeoutMs) },
+					);
+				}
 			}
 
 			let authRequired = false;

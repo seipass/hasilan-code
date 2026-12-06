@@ -7,6 +7,7 @@ import { ExternalAgentsService } from "../src/server/external-agents/store.ts";
 import { SessionRegistry } from "../src/server/session-registry.ts";
 import { TeamManager } from "../src/server/team-manager.ts";
 import { WorkspaceFiles } from "../src/server/workspace-files.ts";
+import { attachmentPrompt } from "../src/shared/attachments.ts";
 import { acpProviderId } from "../src/shared/external-agents.ts";
 
 const ACP_MOCK_SCRIPT = `
@@ -1045,4 +1046,485 @@ rl.on("line", (line) => {
 		expect(prompts[0]).not.toMatch(/^\/goal\b/);
 		expect(prompts[1]).toContain("Continue pursuing the active goal");
 	});
+
+	it("supports elicitation (form & url), plan surface, multimodal content, MCP forwarding, and prompt usage/stopReason", async () => {
+		const root = await mkdtemp(join(tmpdir(), "acp-full-proto-"));
+		const agentDir = join(root, "agent");
+		const workspaceDir = join(root, "ws");
+		await mkdir(agentDir, { recursive: true });
+		await mkdir(join(workspaceDir, ".hasilan-code", "attachments"), { recursive: true });
+		const audioHash = "a".repeat(64);
+		const audioRelPath = `.hasilan-code/attachments/${audioHash}-clip.wav`;
+		const audioBytes = Buffer.from("RIFFfakeaudio");
+		await writeFile(join(workspaceDir, audioRelPath), audioBytes);
+		await writeFile(
+			join(agentDir, "mcp.json"),
+			JSON.stringify({
+				mcpServers: {
+					localStdio: { command: "node", args: ["server.js"], env: { FOO: "bar" } },
+					httpSrv: { type: "http", url: "https://mcp.example.com/rpc", headers: { Authorization: "Bearer x" } },
+					sseSrv: { type: "sse", url: "https://mcp.example.com/sse" },
+					disabledSrv: { command: "node", args: ["off.js"], enabled: false },
+				},
+			}),
+			"utf8",
+		);
+		await writeFile(
+			join(workspaceDir, ".hasilan-code", "mcp.json"),
+			JSON.stringify({
+				mcpServers: {
+					wsStdio: { command: "npx", args: ["-y", "demo-mcp"] },
+				},
+			}),
+			"utf8",
+		);
+
+		const logPath = join(root, "proto.log.jsonl");
+		const scriptPath = join(root, "proto-acp.mjs");
+		await writeFile(
+			scriptPath,
+			`
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const logPath = process.env.PROTO_ACP_LOG;
+let nextId = 9000;
+const pending = new Map();
+function send(msg) { process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\\n"); }
+function callClient(method, params) {
+  const id = nextId++;
+  return new Promise((resolve) => { pending.set(id, resolve); send({ id, method, params }); });
+}
+const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on("line", async (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if ("id" in msg && !msg.method) {
+    const fn = pending.get(msg.id);
+    if (fn) { pending.delete(msg.id); fn(msg.result ?? { __error: msg.error }); }
+    return;
+  }
+  appendFileSync(logPath, JSON.stringify({ method: msg.method, params: msg.params }) + "\\n");
+  if (msg.method === "initialize") {
+    send({
+      id: msg.id,
+      result: {
+        protocolVersion: 1,
+        agentInfo: { name: "proto-acp", title: "Proto ACP", version: "1.0.0" },
+        agentCapabilities: {
+          loadSession: true,
+          promptCapabilities: { image: true, audio: true, embeddedContext: true },
+          mcpCapabilities: { http: true, sse: false },
+        },
+      },
+    });
+    return;
+  }
+  if (msg.method === "session/new") {
+    send({ id: msg.id, result: { sessionId: "proto-s1" } });
+    return;
+  }
+  if (msg.method === "session/prompt") {
+    const sid = msg.params.sessionId;
+    send({
+      method: "session/update",
+      params: {
+        sessionId: sid,
+        update: {
+          sessionUpdate: "plan",
+          entries: [
+            { content: "Inspect repository", status: "completed", priority: "high" },
+            { content: "Ask user for config", status: "in_progress", priority: "medium" },
+          ],
+        },
+      },
+    });
+    const formRes = await callClient("elicitation/create", {
+      sessionId: sid,
+      mode: "form",
+      message: "Configure deployment",
+      requestedSchema: {
+        type: "object",
+        properties: {
+          env: { type: "string", title: "Environment", enum: ["staging", "prod"] },
+          replicas: { type: "integer", title: "Replicas" },
+          dryRun: { type: "boolean", title: "Dry Run" },
+        },
+        required: ["env"],
+      },
+    });
+    appendFileSync(logPath, JSON.stringify({ formRes }) + "\\n");
+    const urlRes = await callClient("elicitation/create", {
+      sessionId: sid,
+      mode: "url",
+      message: "Complete OAuth in browser",
+      url: "https://example.com/oauth",
+      elicitationId: "el-url-1",
+    });
+    appendFileSync(logPath, JSON.stringify({ urlRes }) + "\\n");
+    send({
+      method: "session/update",
+      params: {
+        sessionId: sid,
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: {
+            type: "image",
+            mimeType: "image/png",
+            data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+          },
+        },
+      },
+    });
+    send({
+      method: "session/update",
+      params: {
+        sessionId: sid,
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "resource_link", uri: "file:///tmp/report.md", name: "report.md" },
+        },
+      },
+    });
+    send({
+      method: "session/update",
+      params: {
+        sessionId: sid,
+        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done with elicitation." } },
+      },
+    });
+    send({
+      id: msg.id,
+      result: {
+        stopReason: "max_tokens",
+        usage: {
+          inputTokens: 1200,
+          outputTokens: 350,
+          thoughtTokens: 100,
+          cachedReadTokens: 200,
+          cachedWriteTokens: 50,
+          totalTokens: 1900,
+        },
+      },
+    });
+    return;
+  }
+  send({ id: msg.id, result: {} });
+});
+`,
+			"utf8",
+		);
+
+		const files = new WorkspaceFiles();
+		const externalAgents = await ExternalAgentsService.open(agentDir);
+		await externalAgents.upsertAcpAgent({
+			id: "proto-acp",
+			name: "Proto ACP",
+			enabled: true,
+			command: process.execPath,
+			args: [scriptPath],
+			env: { PROTO_ACP_LOG: logPath },
+			defaultApprovalMode: "auto",
+		});
+
+		const registry = new SessionRegistry({ agentDir, workspaceFiles: files, externalAgents });
+		await registry.initialize();
+		const ws = await registry.addWorkspace(workspaceDir);
+		cleanups.push(async () => {
+			await registry.close();
+			await rm(root, { recursive: true, force: true });
+		});
+
+		const created = await registry.create({
+			workspaceId: ws.id,
+			model: { provider: acpProviderId("proto-acp"), id: "default" },
+		});
+
+		const audioPrompt = attachmentPrompt("Transcribe and deploy", [
+			{
+				name: "clip.wav",
+				path: audioRelPath,
+				mimeType: "audio/wav",
+				size: audioBytes.length,
+				revision: audioHash,
+			},
+		]);
+		const execPromise = registry.execute(created.sessionId, "run-proto", audioPrompt, new AbortController().signal);
+
+		const formCard = await waitFor(() =>
+			registry.surfaces
+				.list(created.sessionId)
+				.find((s) => s.kind === "external_approval" && s.requestKind === "user_input" && s.status === "pending"),
+		);
+		if (formCard.kind !== "external_approval") throw new Error("Expected form elicitation card");
+		const midPlan = registry.surfaces.list(created.sessionId).find((s) => s.kind === "action_plan");
+		expect(midPlan).toBeDefined();
+		if (midPlan?.kind === "action_plan") {
+			expect(midPlan.steps).toHaveLength(2);
+			expect(midPlan.steps[0]?.status).toBe("completed");
+			expect(midPlan.steps[1]?.status).toBe("active");
+		}
+		expect(formCard.questions?.map((q) => q.id)).toEqual(["env", "replicas", "dryRun"]);
+		registry.surfaces.handleAction(created.sessionId, formCard.surfaceId, {
+			type: "submit_external_input",
+			answers: { env: ["prod"], replicas: ["3"], dryRun: ["true"] },
+		});
+
+		const urlCard = await waitFor(() =>
+			registry.surfaces
+				.list(created.sessionId)
+				.find((s) => s.kind === "external_approval" && s.requestKind === "permission" && s.status === "pending"),
+		);
+		if (urlCard.kind !== "external_approval") throw new Error("Expected url elicitation card");
+		expect(urlCard.reason).toBe("https://example.com/oauth");
+		registry.surfaces.handleAction(created.sessionId, urlCard.surfaceId, {
+			type: "respond_external_approval",
+			choiceId: "accept",
+		});
+
+		const outcome = await execPromise;
+		expect(outcome.error).toBeUndefined();
+
+		const snap = registry.get(created.sessionId);
+		const planSurface = snap.surfaces?.find((s) => s.kind === "action_plan");
+		expect(planSurface).toBeDefined();
+		if (planSurface?.kind === "action_plan") {
+			expect(planSurface.steps).toHaveLength(2);
+			expect(planSurface.steps[0]?.status).toBe("completed");
+			expect(planSurface.steps[1]?.status).toBe("completed");
+		}
+		const assistant = snap.messages.find((m) => m.role === "assistant");
+		const blocks = Array.isArray(assistant?.content) ? (assistant.content as Array<Record<string, unknown>>) : [];
+		const textJoined = blocks
+			.filter((b) => b.type === "text" && typeof b.text === "string")
+			.map((b) => String(b.text))
+			.join("");
+		expect(blocks.some((b) => b.type === "image" && b.mimeType === "image/png")).toBe(true);
+		expect(textJoined).toContain("[report.md](file:///tmp/report.md)");
+		expect(textJoined).toContain("Done with elicitation.");
+		expect(assistant?.usage?.input).toBe(1200);
+		expect(assistant?.usage?.output).toBe(450);
+		expect(assistant?.usage?.cacheRead).toBe(200);
+		expect(assistant?.usage?.cacheWrite).toBe(50);
+
+		const logEntries = (await readFile(logPath, "utf8"))
+			.trim()
+			.split("\n")
+			.map((l) => JSON.parse(l) as Record<string, unknown>);
+		const sessionNew = logEntries.find((e) => e.method === "session/new")?.params as {
+			mcpServers?: Array<{ name?: string; type?: string }>;
+		};
+		const mcpNames = (sessionNew?.mcpServers ?? []).map((s) => s.name);
+		expect(mcpNames).toContain("localStdio");
+		expect(mcpNames).toContain("wsStdio");
+		expect(mcpNames).toContain("httpSrv");
+		expect(mcpNames).not.toContain("sseSrv");
+		expect(mcpNames).not.toContain("disabledSrv");
+
+		const promptCall = logEntries.find((e) => e.method === "session/prompt")?.params as {
+			prompt?: Array<{ type?: string; mimeType?: string }>;
+		};
+		expect(promptCall?.prompt?.some((b) => b.type === "audio" && b.mimeType === "audio/wav")).toBe(true);
+		expect(logEntries.find((e) => "formRes" in e)?.formRes).toEqual({
+			action: "accept",
+			content: { env: "prod", replicas: 3, dryRun: true },
+		});
+		expect(logEntries.find((e) => "urlRes" in e)?.urlRes).toEqual({ action: "accept" });
+	});
+
+	it("supports session/steer, session/fork, session/delete, session/close, session/list, and terminal-auth", async () => {
+		const root = await mkdtemp(join(tmpdir(), "acp-lifecycle-"));
+		const agentDir = join(root, "agent");
+		const workspaceDir = join(root, "ws");
+		await mkdir(agentDir, { recursive: true });
+		await mkdir(workspaceDir, { recursive: true });
+
+		const logPath = join(root, "lifecycle.log.jsonl");
+		const authMarkerPath = join(root, "authed.txt");
+		const scriptPath = join(root, "lifecycle-acp.mjs");
+		await writeFile(
+			scriptPath,
+			`
+import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+if (process.argv.includes("--do-terminal-login")) {
+  writeFileSync(process.env.AUTH_MARKER_PATH, "ok");
+  process.exit(0);
+}
+const logPath = process.env.LIFECYCLE_ACP_LOG;
+const authMarker = process.env.AUTH_MARKER_PATH;
+function send(msg) { process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\\n"); }
+let promptResolve = null;
+const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  appendFileSync(logPath, JSON.stringify({ method: msg.method, params: msg.params }) + "\\n");
+  if (msg.method === "initialize") {
+    send({
+      id: msg.id,
+      result: {
+        protocolVersion: 1,
+        agentInfo: { name: "lifecycle-acp", title: "Lifecycle ACP", version: "2.0.0" },
+        agentCapabilities: {
+          loadSession: true,
+          sessionCapabilities: { fork: {}, close: {}, delete: {}, list: {}, resume: {} },
+          _meta: { steering: { supported: true } },
+        },
+        authMethods: [
+          {
+            id: "term-login",
+            name: "Terminal Login",
+            description: "Run login CLI",
+            _meta: { "terminal-auth": { command: process.execPath, args: [process.argv[1], "--do-terminal-login"], label: "CLI Login" } },
+          },
+        ],
+      },
+    });
+    return;
+  }
+  if (msg.method === "session/new") {
+    if (!existsSync(authMarker)) {
+      send({ id: msg.id, error: { code: -32000, message: "Authentication required" } });
+      return;
+    }
+    send({ id: msg.id, result: { sessionId: "life-s1" } });
+    return;
+  }
+  if (msg.method === "session/list") {
+    send({
+      id: msg.id,
+      result: {
+        sessions: [
+          { sessionId: "life-s1", cwd: msg.params.cwd, title: "First Session", updatedAt: "2026-12-06T00:00:00Z" },
+        ],
+      },
+    });
+    return;
+  }
+  if (msg.method === "session/fork") {
+    send({ id: msg.id, result: { sessionId: "life-s1-fork" } });
+    return;
+  }
+  if (msg.method === "session/delete" || msg.method === "session/close") {
+    send({ id: msg.id, result: {} });
+    return;
+  }
+  if (msg.method === "session/prompt") {
+    const sid = msg.params.sessionId;
+    send({
+      method: "session/update",
+      params: { sessionId: sid, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Working..." } } },
+    });
+    promptResolve = () => {
+      send({
+        method: "session/update",
+        params: { sessionId: sid, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: " Steered!" } } },
+      });
+      send({ id: msg.id, result: { stopReason: "end_turn" } });
+    };
+    return;
+  }
+  if (msg.method === "session/steer") {
+    send({ id: msg.id, result: { outcome: "steered" } });
+    if (promptResolve) { const fn = promptResolve; promptResolve = null; fn(); }
+    return;
+  }
+  send({ id: msg.id, result: {} });
+});
+`,
+			"utf8",
+		);
+
+		const files = new WorkspaceFiles();
+		const externalAgents = await ExternalAgentsService.open(agentDir);
+		await externalAgents.upsertAcpAgent({
+			id: "lifecycle-acp",
+			name: "Lifecycle ACP",
+			enabled: true,
+			command: process.execPath,
+			args: [scriptPath],
+			env: { LIFECYCLE_ACP_LOG: logPath, AUTH_MARKER_PATH: authMarkerPath },
+			defaultApprovalMode: "auto",
+		});
+
+		const probeBefore = await externalAgents.probe({ runtime: "acp", id: "lifecycle-acp", save: true }, workspaceDir);
+		expect(probeBefore.ok).toBe(true);
+		expect(probeBefore.authRequired).toBe(true);
+		expect(probeBefore.capabilities).toEqual(expect.arrayContaining(["fork", "close", "delete", "list", "steering"]));
+		expect(probeBefore.authMethods?.[0]).toMatchObject({
+			id: "term-login",
+			type: "terminal",
+			command: process.execPath,
+		});
+
+		const authResult = await externalAgents.authenticateAcpAgent("lifecycle-acp", "term-login", workspaceDir);
+		expect(authResult.ok).toBe(true);
+		expect(authResult.authRequired).toBeUndefined();
+
+		const listed = await externalAgents.listAcpSessions("lifecycle-acp", workspaceDir);
+		expect(listed.supported).toBe(true);
+		expect(listed.sessions).toEqual([
+			{ sessionId: "life-s1", cwd: workspaceDir, title: "First Session", updatedAt: "2026-12-06T00:00:00Z" },
+		]);
+
+		const registry = new SessionRegistry({ agentDir, workspaceFiles: files, externalAgents });
+		await registry.initialize();
+		const ws = await registry.addWorkspace(workspaceDir);
+		cleanups.push(async () => {
+			await registry.close();
+			await rm(root, { recursive: true, force: true });
+		});
+
+		const created = await registry.create({
+			workspaceId: ws.id,
+			model: { provider: acpProviderId("lifecycle-acp"), id: "default" },
+		});
+
+		const execPromise = registry.execute(
+			created.sessionId,
+			"run-life",
+			"Start long task",
+			new AbortController().signal,
+		);
+		await waitFor(() => {
+			const snap = registry.get(created.sessionId);
+			return snap.messages.some(
+				(m) =>
+					m.role === "assistant" &&
+					Array.isArray(m.content) &&
+					m.content.some(
+						(b) =>
+							typeof b === "object" &&
+							b !== null &&
+							(b as { type?: unknown }).type === "text" &&
+							typeof (b as { text?: unknown }).text === "string" &&
+							(b as { text: string }).text.includes("Working..."),
+					),
+			);
+		});
+
+		await registry.deliver(created.sessionId, "Change direction now", "steer", "in-steer-1");
+		const outcome = await execPromise;
+		expect(outcome.error).toBeUndefined();
+		expect(outcome.result).toContain("Steered!");
+
+		const split = await registry.createSplitSession(created.sessionId, {
+			title: "Forked branch",
+			branchName: "fork-branch",
+		});
+		expect(split.externalThreadId).toBe("life-s1-fork");
+
+		await registry.deleteSession(created.sessionId);
+		// Give dispose's best-effort session/close a moment to flush to the log.
+		await new Promise((r) => setTimeout(r, 100));
+
+		const methods = (await readFile(logPath, "utf8"))
+			.trim()
+			.split("\n")
+			.map((l) => (JSON.parse(l) as { method?: string }).method);
+		expect(methods).toContain("session/steer");
+		expect(methods).toContain("session/fork");
+		expect(methods).toContain("session/delete");
+		expect(methods).toContain("session/close");
+	}, 15_000);
 });

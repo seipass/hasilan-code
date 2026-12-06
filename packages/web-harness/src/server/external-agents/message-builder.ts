@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { ThinkingLevel } from "@hasilan-code/pi-agent-core";
 import type {
 	AssistantMessage,
@@ -179,6 +181,23 @@ export class ExternalTurnSession {
 			}
 		}
 		if (fullText) this.appendTextDelta(key, fullText);
+	}
+
+	appendImageBlock(mimeType: string, data: string): void {
+		if (!mimeType || !data) return;
+		this.ensureAssistantStarted();
+		const block: ImageContent = { type: "image", mimeType, data };
+		this.assistant.content.push(block as unknown as AssistantMessage["content"][number]);
+		this.emit({
+			type: "message_update",
+			message: structuredClone(this.assistant),
+			assistantMessageEvent: {
+				type: "text_delta",
+				contentIndex: this.assistant.content.length - 1,
+				delta: "",
+				partial: structuredClone(this.assistant),
+			},
+		});
 	}
 
 	appendThinkingDelta(key: string, delta: string): void {
@@ -364,7 +383,7 @@ export class ExternalTurnSession {
 		};
 	}
 
-	settle(options: { aborted: boolean; errorMessage?: string }): void {
+	settle(options: { aborted: boolean; errorMessage?: string; stopReason?: AssistantMessage["stopReason"] }): void {
 		if (this.settled) return;
 		this.settled = true;
 		this.ensureAssistantStarted();
@@ -377,7 +396,7 @@ export class ExternalTurnSession {
 			this.assistant.stopReason = "error";
 			this.assistant.errorMessage = options.errorMessage;
 		} else {
-			this.assistant.stopReason = "stop";
+			this.assistant.stopReason = options.stopReason ?? "stop";
 		}
 
 		// Close out any tools that remained running when turn stopped.
@@ -1002,16 +1021,148 @@ export function parseAcpAuthMethods(initPayload: unknown): AcpAuthMethod[] {
 				if (k.trim() && typeof v === "string") env[k.trim()] = v;
 			}
 		}
+		const meta = asRecord(m?._meta);
+		const terminalAuth = asRecord(meta?.["terminal-auth"]);
+		const terminalCommand =
+			typeof terminalAuth?.command === "string" && terminalAuth.command.trim()
+				? terminalAuth.command.trim()
+				: undefined;
+		const terminalArgs = Array.isArray(terminalAuth?.args)
+			? terminalAuth.args.filter((item): item is string => typeof item === "string")
+			: undefined;
+		const rawArgs = Array.isArray(m?.args)
+			? m.args.filter((item): item is string => typeof item === "string")
+			: undefined;
+		const resolvedType =
+			typeof m?.type === "string" && m.type.trim() ? m.type.trim() : terminalCommand ? "terminal" : undefined;
+		const resolvedArgs = rawArgs && rawArgs.length > 0 ? rawArgs : terminalArgs;
 		out.push({
 			id,
-			name: typeof m?.name === "string" && m.name.trim() ? m.name.trim() : id,
+			name:
+				typeof m?.name === "string" && m.name.trim()
+					? m.name.trim()
+					: typeof terminalAuth?.label === "string" && terminalAuth.label.trim()
+						? terminalAuth.label.trim()
+						: id,
 			...(typeof m?.description === "string" && m.description.trim() ? { description: m.description.trim() } : {}),
-			...(typeof m?.type === "string" && m.type.trim() ? { type: m.type.trim() } : {}),
-			...(Array.isArray(m?.args) ? { args: m.args.filter((item): item is string => typeof item === "string") } : {}),
+			...(resolvedType ? { type: resolvedType } : {}),
+			...(terminalCommand ? { command: terminalCommand } : {}),
+			...(resolvedArgs && resolvedArgs.length > 0 ? { args: resolvedArgs } : {}),
 			...(Object.keys(env).length > 0 ? { env } : {}),
 		});
 	}
 	return out;
+}
+
+export function parseAcpPromptUsage(rawUsage: unknown): Partial<Usage> | undefined {
+	const rec = asRecord(rawUsage);
+	if (!rec) return undefined;
+	const num = (value: unknown): number | undefined =>
+		typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+	const inputTokens = num(rec.inputTokens ?? rec.input_tokens);
+	const outputTokens = num(rec.outputTokens ?? rec.output_tokens);
+	const thoughtTokens = num(rec.thoughtTokens ?? rec.thought_tokens) ?? 0;
+	const cacheRead = num(rec.cachedReadTokens ?? rec.cached_read_tokens) ?? 0;
+	const cacheWrite = num(rec.cachedWriteTokens ?? rec.cached_write_tokens) ?? 0;
+	const totalTokens = num(rec.totalTokens ?? rec.total_tokens);
+	if (
+		inputTokens === undefined &&
+		outputTokens === undefined &&
+		thoughtTokens === 0 &&
+		cacheRead === 0 &&
+		cacheWrite === 0 &&
+		totalTokens === undefined
+	) {
+		return undefined;
+	}
+	const output = (outputTokens ?? 0) + thoughtTokens;
+	const input =
+		inputTokens ??
+		(output === 0 && cacheRead === 0 && cacheWrite === 0 && totalTokens !== undefined ? totalTokens : 0);
+	const total = totalTokens ?? input + output + cacheRead + cacheWrite;
+	return {
+		input,
+		output,
+		cacheRead,
+		cacheWrite,
+		totalTokens: total,
+	};
+}
+
+export async function loadAcpMcpServers(
+	agentDir: string | undefined,
+	cwd: string,
+	caps: { http: boolean; sse: boolean },
+): Promise<unknown[]> {
+	const paths = [
+		...(agentDir ? [join(agentDir, "mcp.json")] : []),
+		join(cwd, ".pi", "mcp.json"),
+		join(cwd, ".hasilan-code", "mcp.json"),
+	];
+	const merged = new Map<string, Record<string, unknown>>();
+	for (const filePath of paths) {
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(await readFile(filePath, "utf8")) as unknown;
+		} catch {
+			continue;
+		}
+		const servers = asRecord(asRecord(parsed)?.mcpServers);
+		if (!servers) continue;
+		for (const [name, rawConfig] of Object.entries(servers)) {
+			const trimmedName = name.trim();
+			const cfg = asRecord(rawConfig);
+			if (!trimmedName || !cfg) continue;
+			const existing = merged.get(trimmedName);
+			merged.set(trimmedName, existing ? { ...existing, ...cfg } : { ...cfg });
+		}
+	}
+
+	const result: unknown[] = [];
+	for (const [name, cfg] of merged) {
+		if (cfg.enabled === false) continue;
+		if (typeof cfg.command === "string" && cfg.command.trim()) {
+			const args = Array.isArray(cfg.args)
+				? cfg.args.filter((item): item is string => typeof item === "string")
+				: [];
+			const envRec = asRecord(cfg.env);
+			const env = envRec
+				? Object.entries(envRec)
+						.filter(
+							(entry): entry is [string, string] => Boolean(entry[0].trim()) && typeof entry[1] === "string",
+						)
+						.map(([k, v]) => ({ name: k, value: v }))
+				: [];
+			result.push({
+				name,
+				command: cfg.command.trim(),
+				args,
+				env,
+			});
+			continue;
+		}
+		if (typeof cfg.url === "string" && cfg.url.trim()) {
+			const rawType = typeof cfg.type === "string" ? cfg.type.trim().toLowerCase() : "http";
+			const transportType = rawType === "sse" ? "sse" : "http";
+			if (transportType === "sse" && !caps.sse) continue;
+			if (transportType === "http" && !caps.http) continue;
+			const headersRec = asRecord(cfg.headers);
+			const headers = headersRec
+				? Object.entries(headersRec)
+						.filter(
+							(entry): entry is [string, string] => Boolean(entry[0].trim()) && typeof entry[1] === "string",
+						)
+						.map(([k, v]) => ({ name: k, value: v }))
+				: [];
+			result.push({
+				type: transportType,
+				name,
+				url: cfg.url.trim(),
+				headers,
+			});
+		}
+	}
+	return result;
 }
 
 export function parseAcpAvailableCommands(update: unknown): ExternalSlashCommand[] {
