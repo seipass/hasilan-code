@@ -18,13 +18,15 @@ import {
 	type ExternalApprovalMode,
 	type ExternalModelConfig,
 	type ExternalSlashCommand,
+	isPlaceholderExternalModelId,
 } from "../../shared/external-agents.ts";
-import type { ExternalApprovalChoice, ExternalApprovalQuestion } from "../../shared/surfaces.ts";
+import type { ExternalApprovalChoice } from "../../shared/surfaces.ts";
 import type { ContextUsageSnapshot, ExecutionAdapter, ModelSelection } from "../session-registry.ts";
 import type { SurfaceManager } from "../surface-manager.ts";
 import { JsonRpcResponseError, JsonRpcStdioTransport } from "./jsonrpc-stdio.ts";
 import {
 	asRecord,
+	buildElicitationResponseContent,
 	buildExternalContextHandoff,
 	buildExternalResumePrompt,
 	ExternalTurnSession,
@@ -33,6 +35,7 @@ import {
 	parseAcpAvailableCommands,
 	parseAcpPromptUsage,
 	parseAcpSessionDiscovery,
+	parseElicitationSchema,
 } from "./message-builder.ts";
 
 interface QueuedFollowUp {
@@ -548,7 +551,7 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 	}
 
 	private async applyPendingSelections(transport: JsonRpcStdioTransport, sessionId: string): Promise<void> {
-		if (this.modelId && this.modelId !== "default" && this.modelId !== this.currentServerModelId) {
+		if (!isPlaceholderExternalModelId(this.modelId) && this.modelId !== this.currentServerModelId) {
 			await this.applyModelSelection(transport, sessionId, this.modelId);
 		}
 		if (this.externalMode && this.externalMode !== this.currentServerModeId) {
@@ -605,7 +608,7 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 			this.extraConfigOptions = discovery.configOptions ? [...discovery.configOptions] : [];
 			this.options.onConfigOptionsUpdated?.(this.extraConfigOptions);
 		}
-		if ((this.modelId === "default" || !this.modelId) && (discovery.currentModelId || discovery.models[0]?.id)) {
+		if (isPlaceholderExternalModelId(this.modelId) && (discovery.currentModelId || discovery.models[0]?.id)) {
 			const resolved = discovery.currentModelId ?? discovery.models[0]!.id;
 			this.modelId = resolved;
 			this.options.onModelResolved?.(resolved);
@@ -636,7 +639,7 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 		sessionId: string,
 		modelId: string,
 	): Promise<void> {
-		if (!modelId || modelId === "default") return;
+		if (isPlaceholderExternalModelId(modelId)) return;
 		if (this.modelConfigId) {
 			try {
 				const res = asRecord(
@@ -1111,7 +1114,7 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 			this.transport &&
 			!this.transport.isClosed &&
 			this.acpSessionId &&
-			selection.id !== "default" &&
+			!isPlaceholderExternalModelId(selection.id) &&
 			selection.id !== this.currentServerModelId
 		) {
 			await this.applyModelSelection(this.transport, this.acpSessionId, selection.id);
@@ -1488,16 +1491,9 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 			return { action: "cancel" };
 		}
 
-		const schema = asRecord(rec?.requestedSchema);
-		const properties = asRecord(schema?.properties);
-		const requiredSet = new Set(
-			Array.isArray(schema?.required)
-				? schema.required.filter((item): item is string => typeof item === "string")
-				: [],
-		);
-		const entries = properties ? Object.entries(properties) : [];
+		const { fields, required } = parseElicitationSchema(rec?.requestedSchema);
 
-		if (entries.length === 0) {
+		if (fields.length === 0) {
 			const outcome = await this.options.surfaces.requestExternalDecision(
 				this.options.sessionId,
 				{
@@ -1521,61 +1517,13 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 			return { action: "cancel" };
 		}
 
-		const questions: ExternalApprovalQuestion[] = [];
-		const propSchemas = new Map<string, Record<string, unknown>>();
-		for (const [key, rawProp] of entries) {
-			const prop = asRecord(rawProp) ?? {};
-			propSchemas.set(key, prop);
-			const title = typeof prop.title === "string" && prop.title.trim() ? prop.title.trim() : key;
-			const description =
-				typeof prop.description === "string" && prop.description.trim() ? prop.description.trim() : undefined;
-			const type = typeof prop.type === "string" ? prop.type : "string";
-			const options: Array<{ label: string; description?: string }> = [];
-			if (type === "boolean") {
-				options.push({ label: "true" }, { label: "false" });
-			} else if (Array.isArray(prop.enum)) {
-				for (const item of prop.enum) {
-					if (typeof item === "string" || typeof item === "number") {
-						options.push({ label: String(item) });
-					}
-				}
-			} else if (Array.isArray(prop.oneOf)) {
-				for (const item of prop.oneOf) {
-					const opt = asRecord(item);
-					if (opt && (typeof opt.const === "string" || typeof opt.const === "number")) {
-						options.push({
-							label: String(opt.const),
-							...(typeof opt.title === "string" && opt.title.trim() ? { description: opt.title.trim() } : {}),
-						});
-					}
-				}
-			} else if (type === "array") {
-				const items = asRecord(prop.items);
-				if (Array.isArray(items?.enum)) {
-					for (const item of items.enum) {
-						if (typeof item === "string" || typeof item === "number") {
-							options.push({ label: String(item) });
-						}
-					}
-				}
-			}
-
-			questions.push({
-				id: key,
-				header: title,
-				question: description ?? title,
-				...(prop.format === "password" || /secret|password|token|api[_-]?key/i.test(key) ? { isSecret: true } : {}),
-				...(options.length > 0 ? { options } : { isOther: true }),
-			});
-		}
-
 		const outcome = await this.options.surfaces.requestExternalDecision(
 			this.options.sessionId,
 			{
 				runtime: "acp",
 				requestKind: "user_input",
 				title: message ?? "追加の入力が必要です",
-				questions,
+				questions: fields.map((field) => field.question),
 			},
 			this.activeTurnAbort?.signal,
 		);
@@ -1584,44 +1532,7 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 			return { action: "cancel" };
 		}
 
-		const content: Record<string, string | number | boolean | string[]> = {};
-		for (const [key, prop] of propSchemas.entries()) {
-			const rawValues = outcome.answers[key] ?? [];
-			const first = rawValues[0];
-			if (first === undefined || (first === "" && !requiredSet.has(key))) {
-				if (
-					typeof prop.default === "string" ||
-					typeof prop.default === "number" ||
-					typeof prop.default === "boolean"
-				) {
-					content[key] = prop.default;
-				}
-				continue;
-			}
-			const type = typeof prop.type === "string" ? prop.type : "string";
-			if (type === "boolean") {
-				const normalized = first.trim().toLowerCase();
-				content[key] = normalized === "true" || normalized === "1" || normalized === "yes";
-			} else if (type === "integer") {
-				const parsed = Number.parseInt(first, 10);
-				if (Number.isFinite(parsed)) content[key] = parsed;
-			} else if (type === "number") {
-				const parsed = Number(first);
-				if (Number.isFinite(parsed)) content[key] = parsed;
-			} else if (type === "array") {
-				content[key] =
-					rawValues.length > 1
-						? rawValues
-						: first
-								.split(",")
-								.map((part) => part.trim())
-								.filter(Boolean);
-			} else {
-				content[key] = first;
-			}
-		}
-
-		return { action: "accept", content };
+		return { action: "accept", content: buildElicitationResponseContent(fields, required, outcome.answers) };
 	}
 
 	private async handleReadTextFile(rec: Record<string, unknown> | undefined): Promise<{ content: string }> {

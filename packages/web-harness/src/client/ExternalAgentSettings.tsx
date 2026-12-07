@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
-import type {
-	AcpAgentConfig,
-	AcpInstallMethod,
-	AcpStoreCatalog,
-	AcpStoreItem,
-	CodexSandboxMode,
-	ExternalAgentsConfig,
-	ExternalApprovalMode,
-	ExternalProbeResult,
+import {
+	type AcpAgentConfig,
+	type AcpInstallMethod,
+	type AcpStoreCatalog,
+	type AcpStoreItem,
+	type CodexSandboxMode,
+	type ExternalAgentsConfig,
+	type ExternalApprovalMode,
+	type ExternalProbeResult,
+	isPlaceholderExternalModelId,
 } from "../shared/external-agents.ts";
 import { api, command, errorMessage } from "./api.ts";
 import { Icon } from "./Icon.tsx";
@@ -389,7 +390,7 @@ export function ExternalAgentSettings({
 			applyConfig(res.config);
 			onCatalogUpdated(res.catalog);
 			if (res.result.ok) {
-				const modelCount = (res.result.models ?? []).filter((entry) => entry.id !== "default").length;
+				const modelCount = (res.result.models ?? []).filter((entry) => !isPlaceholderExternalModelId(entry.id)).length;
 				const cmdCount = res.result.commands?.length ?? 0;
 				const modeCount = res.result.modes?.length ?? 0;
 				const details = [
@@ -762,7 +763,7 @@ export function ExternalAgentSettings({
 							{config?.acp.map((agent) => {
 								const probe = acpProbes[agent.id];
 								const discoveredModels = (probe?.models ?? agent.models ?? []).filter(
-									(entry) => entry.id !== "default",
+									(entry) => !isPlaceholderExternalModelId(entry.id),
 								);
 								const discoveredModes = probe?.modes ?? agent.modes ?? [];
 								const discoveredCommands = probe?.commands ?? agent.commands ?? [];
@@ -823,7 +824,9 @@ export function ExternalAgentSettings({
 										</div>
 										<div className="ext-acp-meta">
 											<span className="ext-chip">ID: {agent.id}</span>
-											<span className="ext-chip">承認: {formatApprovalLabel(agent.defaultApprovalMode)}</span>
+											{discoveredModes.length === 0 && (
+												<span className="ext-chip">承認: {formatApprovalLabel(agent.defaultApprovalMode)}</span>
+											)}
 											{discoveredModels.length > 0 && (
 												<span className="ext-chip">モデル: {discoveredModels.length}件</span>
 											)}

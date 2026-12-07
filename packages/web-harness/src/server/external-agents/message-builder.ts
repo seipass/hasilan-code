@@ -20,6 +20,7 @@ import type {
 	ExternalModelConfig,
 	ExternalSlashCommand,
 } from "../../shared/external-agents.ts";
+import type { ExternalApprovalQuestion } from "../../shared/surfaces.ts";
 
 export function emptyUsage(): Usage {
 	return {
@@ -1185,4 +1186,131 @@ export function parseAcpAvailableCommands(update: unknown): ExternalSlashCommand
 		});
 	}
 	return commands;
+}
+
+export interface ParsedElicitationField {
+	question: ExternalApprovalQuestion;
+	prop: Record<string, unknown>;
+}
+
+/**
+ * Converts an MCP / ACP / Codex JSON Schema `requestedSchema` object into
+ * ExternalApprovalQuestion entries for the shared approval/input card UI.
+ */
+export function parseElicitationSchema(requestedSchema: unknown): {
+	fields: ParsedElicitationField[];
+	required: Set<string>;
+} {
+	const schema = asRecord(requestedSchema);
+	const properties = asRecord(schema?.properties);
+	const required = new Set(
+		Array.isArray(schema?.required) ? schema.required.filter((item): item is string => typeof item === "string") : [],
+	);
+	if (!properties) return { fields: [], required };
+
+	const fields: ParsedElicitationField[] = [];
+	for (const [key, rawProp] of Object.entries(properties)) {
+		const prop = asRecord(rawProp);
+		if (!prop) continue;
+		const title = typeof prop.title === "string" && prop.title.trim() ? prop.title.trim() : key;
+		const description =
+			typeof prop.description === "string" && prop.description.trim() ? prop.description.trim() : undefined;
+		const type = typeof prop.type === "string" ? prop.type : "string";
+		const options: Array<{ label: string; description?: string }> = [];
+
+		if (type === "boolean") {
+			options.push({ label: "true" }, { label: "false" });
+		} else if (Array.isArray(prop.enum)) {
+			for (const item of prop.enum) {
+				if (
+					item !== null &&
+					item !== undefined &&
+					(typeof item === "string" || typeof item === "number" || typeof item === "boolean")
+				) {
+					options.push({ label: String(item) });
+				}
+			}
+		} else if (Array.isArray(prop.oneOf)) {
+			for (const item of prop.oneOf) {
+				const opt = asRecord(item);
+				const val = opt?.const ?? opt?.title;
+				if (val === undefined || val === null) continue;
+				options.push({
+					label: String(val),
+					...(typeof opt?.title === "string" && opt.title.trim() && opt.title.trim() !== String(val)
+						? { description: opt.title.trim() }
+						: {}),
+				});
+			}
+		} else if (type === "array") {
+			const items = asRecord(prop.items);
+			if (Array.isArray(items?.enum)) {
+				for (const item of items.enum) {
+					if (typeof item === "string" || typeof item === "number") {
+						options.push({ label: String(item) });
+					}
+				}
+			}
+		}
+
+		fields.push({
+			prop,
+			question: {
+				id: key,
+				header: title,
+				question: description ?? title,
+				...(prop.format === "password" || /secret|password|token|api[_-]?key/i.test(key) ? { isSecret: true } : {}),
+				...(options.length > 0 ? { options } : { isOther: true }),
+			},
+		});
+	}
+	return { fields, required };
+}
+
+/**
+ * Coerces UI form answers back into typed JSON values according to the elicitation schema.
+ */
+export function buildElicitationResponseContent(
+	fields: readonly ParsedElicitationField[],
+	required: ReadonlySet<string>,
+	answers: Record<string, string[]>,
+): Record<string, string | number | boolean | string[]> {
+	const content: Record<string, string | number | boolean | string[]> = {};
+	for (const { question, prop } of fields) {
+		const key = question.id;
+		const rawValues = answers[key] ?? [];
+		const first = rawValues[0];
+		if (first === undefined || (first === "" && !required.has(key))) {
+			if (
+				typeof prop.default === "string" ||
+				typeof prop.default === "number" ||
+				typeof prop.default === "boolean"
+			) {
+				content[key] = prop.default;
+			}
+			continue;
+		}
+		const type = typeof prop.type === "string" ? prop.type : "string";
+		if (type === "boolean") {
+			const normalized = first.trim().toLowerCase();
+			content[key] = normalized === "true" || normalized === "1" || normalized === "yes";
+		} else if (type === "integer") {
+			const parsed = Number.parseInt(first, 10);
+			if (Number.isFinite(parsed)) content[key] = parsed;
+		} else if (type === "number") {
+			const parsed = Number(first);
+			if (Number.isFinite(parsed)) content[key] = parsed;
+		} else if (type === "array") {
+			content[key] =
+				rawValues.length > 1
+					? rawValues
+					: first
+							.split(",")
+							.map((part) => part.trim())
+							.filter(Boolean);
+		} else {
+			content[key] = first;
+		}
+	}
+	return content;
 }

@@ -7,7 +7,7 @@ import {
 	type RateLimitSelection,
 } from "../shared/account-usage.ts";
 import type { CompactionSummaryResponse, ContextBreakdown } from "../shared/context-window.ts";
-import { isAcpProvider } from "../shared/external-agents.ts";
+import { runtimeSupportsCompaction } from "../shared/external-agents.ts";
 import { ACCOUNT_USAGE_ID } from "../shared/plugin-profile.ts";
 import type { ModelUsage, UsageAttribution } from "../shared/usage.ts";
 import { api, command, errorMessage } from "./api.ts";
@@ -234,7 +234,7 @@ export function ContextWindowPopover({
 		topModels[0] && weeklyModelTotal > 0 ? Math.round(weeklyLimitPct * (topModels[0].tokens / weeklyModelTotal)) : Math.round(weeklyLimitPct);
 	const model2Pct = topModels[1] ? Math.max(0, Math.round(weeklyLimitPct) - model1Pct) : 0;
 
-	const supportsCompaction = !isAcpProvider(session?.model?.provider);
+	const supportsCompaction = runtimeSupportsCompaction(session?.model?.provider);
 	const canCompact = supportsCompaction && !!session?.sessionId && !session.currentRun && !isCompacting && breakdown.messageCount >= 2;
 	const usageGroups: { id: string; label: string; usage?: ModelUsage[] }[] = session
 		? [{ id: session.sessionId, label: session.parentSessionId ? "子AI" : "親AI", usage: session.usage }]

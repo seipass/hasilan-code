@@ -3,6 +3,7 @@ import { Type } from "typebox";
 
 export const CODEX_APP_SERVER_PROVIDER = "codex-app-server";
 export const ACP_PROVIDER_PREFIX = "acp:";
+export const EXTERNAL_DEFAULT_MODEL_ID = "default";
 
 export type ExternalRuntimeKind = "codex-app-server" | "acp";
 export type ExternalApprovalMode = "ask" | "auto-edits" | "auto";
@@ -49,6 +50,14 @@ export function getExternalRuntimeLabel(runtime: string | undefined): "Codex" | 
 	if (runtime === "codex-app-server") return "Codex";
 	if (runtime === "acp") return "ACP";
 	return undefined;
+}
+
+export function isPlaceholderExternalModelId(modelId: string | undefined): boolean {
+	return !modelId || modelId === EXTERNAL_DEFAULT_MODEL_ID;
+}
+
+export function runtimeSupportsCompaction(provider: string | undefined): boolean {
+	return !isAcpProvider(provider);
 }
 
 export interface ExternalSlashCommand {

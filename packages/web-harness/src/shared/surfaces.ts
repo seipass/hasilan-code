@@ -3,6 +3,10 @@ import type { PrLifecycleSurface } from "./pr-lifecycle.ts";
 
 export const SURFACE_CUSTOM_TYPE = "harness-surface";
 
+export function buildActionPlanPrompt(task: string): string {
+	return `${task}\n\nまず関連ファイルを調査し、変更を加える前に action_plan ツールの propose で編集・承認可能なステップ一覧を提示してください。承認後は各ステップの前後で action_plan の start_step / complete_step を呼び出して進捗を記録してください。`;
+}
+
 export interface ActionPlanFileChange {
 	path: string;
 	added: number;

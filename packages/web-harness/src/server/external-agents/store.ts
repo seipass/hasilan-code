@@ -17,6 +17,7 @@ import {
 	CODEX_BUILTIN_COMMANDS,
 	type CodexAppServerConfig,
 	defaultExternalAgentsConfig,
+	EXTERNAL_DEFAULT_MODEL_ID,
 	type ExternalAgentsConfig,
 	type ExternalApprovalMode,
 	type ExternalModelConfig,
@@ -25,6 +26,7 @@ import {
 	type ExternalServiceTier,
 	type ExternalSlashCommand,
 	isCodexAppServerProvider,
+	isPlaceholderExternalModelId,
 	parseAcpProviderId,
 } from "../../shared/external-agents.ts";
 import { JsonRpcResponseError, JsonRpcStdioTransport } from "./jsonrpc-stdio.ts";
@@ -240,7 +242,7 @@ function normalizeCommandList(raw: unknown): ExternalSlashCommand[] | undefined 
 }
 
 function stripLegacyCodexPlaceholder(models: readonly ExternalModelConfig[]): ExternalModelConfig[] {
-	return models.filter((entry) => entry.id !== "default");
+	return models.filter((entry) => !isPlaceholderExternalModelId(entry.id));
 }
 
 function normalizeApprovalMode(value: unknown, fallback: ExternalApprovalMode): ExternalApprovalMode {
@@ -299,7 +301,7 @@ function normalizeStoredConfig(raw: unknown): ExternalAgentsConfig {
 			if (!id || !ACP_AGENT_ID_PATTERN.test(id) || seenIds.has(id) || !name || !command) continue;
 			seenIds.add(id);
 			const defaultModels: ExternalModelConfig[] = [
-				{ id: "default", name, contextWindow: 200_000, thinkingLevels: ["off"] },
+				{ id: EXTERNAL_DEFAULT_MODEL_ID, name, contextWindow: 200_000, thinkingLevels: ["off"] },
 			];
 			const modes = normalizeModeList(agent?.modes);
 			const configOptions = normalizeConfigOptions(agent?.configOptions);
@@ -591,7 +593,10 @@ export class ExternalAgentsService {
 			const parsed: unknown = JSON.parse(text);
 			config = normalizeStoredConfig(parsed);
 			const rawCodexModels = asRecord(asRecord(parsed)?.codex)?.models;
-			if (Array.isArray(rawCodexModels) && rawCodexModels.some((entry) => asRecord(entry)?.id === "default")) {
+			if (
+				Array.isArray(rawCodexModels) &&
+				rawCodexModels.some((entry) => asRecord(entry)?.id === EXTERNAL_DEFAULT_MODEL_ID)
+			) {
 				dirty = true;
 			}
 		} catch (error) {
@@ -682,8 +687,8 @@ export class ExternalAgentsService {
 	}
 
 	resolveCodexModelId(modelId: string): string {
-		if (modelId === "default") {
-			return this.resolveDefaultCodexModel()?.id ?? "default";
+		if (isPlaceholderExternalModelId(modelId)) {
+			return this.resolveDefaultCodexModel()?.id ?? EXTERNAL_DEFAULT_MODEL_ID;
 		}
 		return modelId;
 	}
@@ -775,7 +780,7 @@ export class ExternalAgentsService {
 			const commandChanged =
 				!!existing && (command !== existing.command || JSON.stringify(nextArgs) !== JSON.stringify(existing.args));
 			const defaultModels: ExternalModelConfig[] = [
-				{ id: "default", name, contextWindow: 200_000, thinkingLevels: ["off"] },
+				{ id: EXTERNAL_DEFAULT_MODEL_ID, name, contextWindow: 200_000, thinkingLevels: ["off"] },
 			];
 			const version = input.version ?? existing?.version;
 			const description = input.description ?? existing?.description;
@@ -871,14 +876,14 @@ export class ExternalAgentsService {
 	resolveAcpDefaultModel(agentId: string): ExternalModelConfig | undefined {
 		const agent = this.getAcpAgent(agentId);
 		if (!agent) return undefined;
-		const real = agent.models.filter((entry) => entry.id !== "default");
+		const real = agent.models.filter((entry) => !isPlaceholderExternalModelId(entry.id));
 		const candidates = real.length > 0 ? real : agent.models;
 		return candidates.find((entry) => entry.isDefault) ?? candidates[0];
 	}
 
 	resolveAcpModelId(agentId: string, modelId: string): string {
-		if (modelId === "default") {
-			return this.resolveAcpDefaultModel(agentId)?.id ?? "default";
+		if (isPlaceholderExternalModelId(modelId)) {
+			return this.resolveAcpDefaultModel(agentId)?.id ?? EXTERNAL_DEFAULT_MODEL_ID;
 		}
 		return modelId;
 	}
@@ -905,7 +910,7 @@ export class ExternalAgentsService {
 			const resolvedId = modelId ? this.resolveAcpModelId(acpId, modelId) : undefined;
 			if (
 				resolvedId &&
-				resolvedId !== "default" &&
+				!isPlaceholderExternalModelId(resolvedId) &&
 				agent.models.length > 0 &&
 				!agent.models.some((model) => model.id === resolvedId)
 			) {
@@ -1223,7 +1228,7 @@ export class ExternalAgentsService {
 
 	private acpNeedsDiscovery(agent: AcpAgentConfig): boolean {
 		if (!agent.enabled || !agent.command.trim()) return false;
-		const hasRealModels = agent.models.some((entry) => entry.id !== "default");
+		const hasRealModels = agent.models.some((entry) => !isPlaceholderExternalModelId(entry.id));
 		return !hasRealModels || agent.commands === undefined;
 	}
 

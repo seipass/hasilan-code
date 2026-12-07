@@ -9,11 +9,12 @@ import {
 	isAcpProvider,
 	isCodexAppServerProvider,
 	isExternalProvider,
+	isPlaceholderExternalModelId,
 } from "../shared/external-agents.ts";
 import type { Goal, GoalAction } from "../shared/goals.ts";
 import { GIT_REVIEW_ID, SESSION_IMPORT_ID, SESSION_SEARCH_ID, TERMINAL_ID, WORKSPACE_FILES_ID } from "../shared/plugin-profile.ts";
 import type { WorkspaceGitSummary } from "../shared/pr-lifecycle.ts";
-import type { SurfaceAction } from "../shared/surfaces.ts";
+import { buildActionPlanPrompt, type SurfaceAction } from "../shared/surfaces.ts";
 import type { ComposerDestination, ComposerSendResult } from "../shared/workspace-routing.ts";
 import { api, command, errorMessage } from "./api.ts";
 import { matchesAppKeybinding } from "./app-keybindings.ts";
@@ -244,7 +245,7 @@ export function App() {
 	}, [mode, gitSessionId, gitSessionAvailability, gitLatestSettledAt, gitCurrentRunId, workspaceId, filesVersion]);
 	const rawModel = session?.model ?? draftModel;
 	const resolvedLegacyExternal =
-		rawModel && isExternalProvider(rawModel.provider) && rawModel.id === "default"
+		rawModel && isExternalProvider(rawModel.provider) && isPlaceholderExternalModelId(rawModel.id)
 			? (catalog?.models.find((entry) => entry.provider === rawModel.provider && entry.isDefault) ??
 				catalog?.models.find((entry) => entry.provider === rawModel.provider))
 			: undefined;
@@ -681,7 +682,7 @@ export function App() {
 				};
 			} else if (parsed.kind === "plan") {
 				const target = await inputSession(revision);
-				const planPrompt = `${parsed.task}\n\nまず関連ファイルを調査し、変更を加える前に action_plan ツールの propose で編集・承認可能なステップ一覧を提示してください。承認後は各ステップの前後で action_plan の start_step / complete_step を呼び出して進捗を記録してください。`;
+				const planPrompt = buildActionPlanPrompt(parsed.task);
 				result = await command<{ runId: string; disposition: "queued" | "started" }>(`/api/sessions/${encodeURIComponent(target)}/prompt`, { text: planPrompt, mode: executionMode });
 				if (navRevision.current === revision) setSessionId(target);
 			} else if (parsed.kind === "split") {

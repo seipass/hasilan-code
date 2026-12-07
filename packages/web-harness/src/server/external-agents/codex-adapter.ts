@@ -19,6 +19,7 @@ import {
 	type ExternalApprovalMode,
 	type ExternalModelConfig,
 	type ExternalSlashCommand,
+	isPlaceholderExternalModelId,
 } from "../../shared/external-agents.ts";
 import type { ExternalApprovalChoice, ExternalApprovalQuestion } from "../../shared/surfaces.ts";
 import type { ContextUsageSnapshot, ExecutionAdapter, ModelSelection } from "../session-registry.ts";
@@ -26,10 +27,12 @@ import type { SurfaceManager } from "../surface-manager.ts";
 import { type JsonRpcNotificationHandler, JsonRpcStdioTransport } from "./jsonrpc-stdio.ts";
 import {
 	asRecord,
+	buildElicitationResponseContent,
 	buildExternalContextHandoff,
 	buildExternalResumePrompt,
 	ExternalTurnSession,
 	extractActiveGoalSection,
+	parseElicitationSchema,
 } from "./message-builder.ts";
 import {
 	listCodexModelsFromTransport,
@@ -153,68 +156,6 @@ function parseLeadingCodexSkill(
 	return { skill, rest: (match[2] ?? "").trim() };
 }
 
-function buildElicitationQuestions(
-	requestedSchema: unknown,
-): Array<{ question: ExternalApprovalQuestion; schemaType: string }> {
-	const schemaRec = asRecord(requestedSchema);
-	const props = asRecord(schemaRec?.properties);
-	if (!props) return [];
-	const results: Array<{ question: ExternalApprovalQuestion; schemaType: string }> = [];
-	for (const [key, rawProp] of Object.entries(props)) {
-		const prop = asRecord(rawProp);
-		if (!prop) continue;
-		const schemaType = typeof prop.type === "string" ? prop.type : "string";
-		const header = typeof prop.title === "string" && prop.title.trim() ? prop.title.trim() : key;
-		const prompt =
-			typeof prop.description === "string" && prop.description.trim()
-				? prop.description.trim()
-				: `値を選択または入力してください (${header})`;
-		let options: { label: string; description?: string }[] | undefined;
-		if (schemaType === "boolean") {
-			options = [{ label: "true" }, { label: "false" }];
-		} else if (Array.isArray(prop.enum)) {
-			options = prop.enum
-				.filter((val): val is string | number | boolean => val !== null && val !== undefined)
-				.map((val) => ({ label: String(val) }));
-		} else if (Array.isArray(prop.oneOf)) {
-			options = prop.oneOf
-				.map((item) => {
-					const o = asRecord(item);
-					const val = o?.const ?? o?.title;
-					if (val === undefined || val === null) return undefined;
-					return {
-						label: String(val),
-						...(typeof o?.title === "string" && o.title !== String(val) ? { description: o.title } : {}),
-					};
-				})
-				.filter((item): item is { label: string; description?: string } => item !== undefined);
-		}
-		results.push({
-			schemaType,
-			question: {
-				id: key,
-				header,
-				question: prompt,
-				...(options && options.length > 0 ? { options } : {}),
-				...(prop.format === "password" ? { isSecret: true } : {}),
-			},
-		});
-	}
-	return results;
-}
-
-function coerceElicitationValue(raw: string, schemaType: string): unknown {
-	if (schemaType === "boolean") {
-		const normalized = raw.trim().toLowerCase();
-		return normalized === "true" || normalized === "1" || normalized === "yes";
-	}
-	if (schemaType === "integer" || schemaType === "number") {
-		const parsed = Number(raw);
-		return Number.isFinite(parsed) ? parsed : raw;
-	}
-	return raw;
-}
-
 function sandboxPolicyFor(sandbox: CodexAppServerConfig["sandbox"], cwd: string): Record<string, unknown> {
 	if (sandbox === "read-only") return { type: "readOnly" };
 	if (sandbox === "danger-full-access") return { type: "dangerFullAccess" };
@@ -236,20 +177,6 @@ function extractDiffPreview(changes: unknown): { paths: string[]; diffPreview: s
 	return { paths, diffPreview: diffs.join("\n").slice(0, 12_000) };
 }
 
-function summarizePlanSteps(plan: unknown, explanation?: string | null): string {
-	const lines: string[] = [];
-	if (explanation?.trim()) lines.push(explanation.trim());
-	if (Array.isArray(plan)) {
-		for (const item of plan) {
-			const step = asRecord(item);
-			const text = typeof step?.step === "string" ? step.step : "";
-			const status = typeof step?.status === "string" ? step.status : "pending";
-			if (text) lines.push(`[${status}] ${text}`);
-		}
-	}
-	return lines.join("\n");
-}
-
 export class CodexAppServerAdapter implements ExecutionAdapter {
 	private readonly options: CodexAdapterOptions;
 	private readonly listeners = new Set<(event: AgentSessionEvent) => void>();
@@ -258,6 +185,7 @@ export class CodexAppServerAdapter implements ExecutionAdapter {
 	private readonly commandOutputBuffers = new Map<string, string>();
 	private readonly fileChangeOutputBuffers = new Map<string, string>();
 	private readonly mcpProgressBuffers = new Map<string, string[]>();
+	private readonly observedToolNames = new Set<string>();
 	private transport?: JsonRpcStdioTransport;
 	private initPromise?: Promise<void>;
 	private cwdRealPath?: string;
@@ -378,8 +306,8 @@ export class CodexAppServerAdapter implements ExecutionAdapter {
 				capabilities: { experimentalApi: true },
 			});
 
-			// Refresh Codex catalog if missing or if the session still holds legacy "default".
-			if (config.models.length === 0 || this.modelId === "default") {
+			// Refresh Codex catalog if missing or if the session still holds the placeholder model id.
+			if (config.models.length === 0 || isPlaceholderExternalModelId(this.modelId)) {
 				try {
 					const contextWindowById = new Map<string, number>();
 					for (const existing of config.models) {
@@ -388,7 +316,7 @@ export class CodexAppServerAdapter implements ExecutionAdapter {
 					const discovered = await listCodexModelsFromTransport(transport, contextWindowById);
 					if (discovered.length > 0) {
 						this.options.onModelsDiscovered?.(discovered);
-						if (this.modelId === "default") {
+						if (isPlaceholderExternalModelId(this.modelId)) {
 							const preferred = discovered.find((entry) => entry.isDefault) ?? discovered[0];
 							if (preferred) {
 								this.modelId = preferred.id;
@@ -418,7 +346,7 @@ export class CodexAppServerAdapter implements ExecutionAdapter {
 			}
 
 			const approvalPolicy = this.approvalMode === "auto" ? "never" : "on-request";
-			const modelOverride = this.modelId === "default" ? null : this.modelId;
+			const modelOverride = isPlaceholderExternalModelId(this.modelId) ? null : this.modelId;
 
 			if (this.threadId) {
 				try {
@@ -613,7 +541,7 @@ export class CodexAppServerAdapter implements ExecutionAdapter {
 							threadId: this.threadId,
 							input,
 							cwd: this.options.cwd,
-							...(this.modelId !== "default" ? { model: this.modelId } : {}),
+							...(!isPlaceholderExternalModelId(this.modelId) ? { model: this.modelId } : {}),
 							...(effort ? { effort } : {}),
 							...(this.serviceTier
 								? { serviceTier: this.serviceTier }
@@ -753,7 +681,7 @@ export class CodexAppServerAdapter implements ExecutionAdapter {
 	}
 
 	getActiveToolNames(): string[] {
-		return ["bash", "edit", "read", "write", "web_search"];
+		return [...this.observedToolNames].sort();
 	}
 
 	getCompactionLimits(): { reserveTokens: number; maxContextTokens?: number } {
@@ -1109,27 +1037,48 @@ export class CodexAppServerAdapter implements ExecutionAdapter {
 		}
 
 		if (method === "turn/plan/updated") {
-			const text = summarizePlanSteps(rec?.plan, typeof rec?.explanation === "string" ? rec.explanation : undefined);
-			if (text) turn.setFinalThinking(`plan:${typeof rec?.turnId === "string" ? rec.turnId : "current"}`, text);
+			const rawPlan = Array.isArray(rec?.plan) ? rec.plan : [];
+			const entries = rawPlan
+				.map((item) => {
+					const step = asRecord(item);
+					const content = typeof step?.step === "string" ? step.step.trim() : "";
+					if (!content) return undefined;
+					return {
+						content,
+						...(typeof step?.status === "string" ? { status: step.status } : {}),
+					};
+				})
+				.filter((entry): entry is { content: string; status?: string } => Boolean(entry));
+			if (entries.length > 0) {
+				const explanation =
+					typeof rec?.explanation === "string" && rec.explanation.trim() ? rec.explanation.trim() : undefined;
+				this.options.surfaces.upsertExternalPlan(this.options.sessionId, {
+					...(explanation ? { title: explanation } : {}),
+					entries,
+				});
+			}
 			return;
 		}
 
 		if (method === "item/started") {
 			const item = asRecord(rec?.item);
 			if (!item || typeof item.id !== "string") return;
+			const startObservedTool = (toolName: string, args: unknown) => {
+				this.observedToolNames.add(toolName);
+				turn.startTool(item.id as string, toolName, args);
+			};
 			switch (item.type) {
 				case "commandExecution":
-					turn.startTool(item.id, "bash", {
+					startObservedTool("bash", {
 						command: typeof item.command === "string" ? item.command : "",
 						...(typeof item.cwd === "string" ? { cwd: item.cwd } : {}),
 					});
 					return;
 				case "fileChange":
-					turn.startTool(item.id, "edit", { changes: item.changes });
+					startObservedTool("edit", { changes: item.changes });
 					return;
 				case "mcpToolCall":
-					turn.startTool(
-						item.id,
+					startObservedTool(
 						typeof item.tool === "string"
 							? item.tool
 							: typeof item.server === "string"
@@ -1139,29 +1088,29 @@ export class CodexAppServerAdapter implements ExecutionAdapter {
 					);
 					return;
 				case "dynamicToolCall":
-					turn.startTool(item.id, typeof item.tool === "string" ? item.tool : "dynamic_tool", item.arguments);
+					startObservedTool(typeof item.tool === "string" ? item.tool : "dynamic_tool", item.arguments);
 					return;
 				case "webSearch":
-					turn.startTool(item.id, "web_search", { query: item.query });
+					startObservedTool("web_search", { query: item.query });
 					return;
 				case "collabAgentToolCall":
-					turn.startTool(item.id, typeof item.tool === "string" ? item.tool : "collab", {
+					startObservedTool(typeof item.tool === "string" ? item.tool : "collab", {
 						prompt: item.prompt,
 						model: item.model,
 					});
 					return;
 				case "subAgentActivity":
-					turn.startTool(item.id, "subagent", {
+					startObservedTool("subagent", {
 						kind: item.kind,
 						agentPath: item.agentPath,
 						...(typeof item.model === "string" ? { model: item.model } : {}),
 					});
 					return;
 				case "imageView":
-					turn.startTool(item.id, "read", { path: item.path });
+					startObservedTool("read", { path: item.path });
 					return;
 				case "imageGeneration":
-					turn.startTool(item.id, "image_generation", {
+					startObservedTool("image_generation", {
 						...(typeof item.prompt === "string" ? { prompt: item.prompt } : {}),
 					});
 					return;
@@ -1500,7 +1449,7 @@ export class CodexAppServerAdapter implements ExecutionAdapter {
 						: "cancel";
 				return { action, content: null, _meta: null };
 			}
-			const fields = buildElicitationQuestions(rec?.requestedSchema);
+			const { fields, required } = parseElicitationSchema(rec?.requestedSchema);
 			if (fields.length > 0) {
 				const outcome = await this.options.surfaces.requestExternalDecision(
 					this.options.sessionId,
@@ -1516,14 +1465,11 @@ export class CodexAppServerAdapter implements ExecutionAdapter {
 				if (outcome.status !== "answers") {
 					return { action: "decline", content: null, _meta: null };
 				}
-				const content: Record<string, unknown> = {};
-				for (const field of fields) {
-					const raw = outcome.answers[field.question.id]?.[0];
-					if (raw !== undefined && raw !== "") {
-						content[field.question.id] = coerceElicitationValue(raw, field.schemaType);
-					}
-				}
-				return { action: "accept", content, _meta: null };
+				return {
+					action: "accept",
+					content: buildElicitationResponseContent(fields, required, outcome.answers),
+					_meta: null,
+				};
 			}
 			const outcome = await this.options.surfaces.requestExternalDecision(
 				this.options.sessionId,
