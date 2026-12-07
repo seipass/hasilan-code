@@ -11,6 +11,7 @@
 - Prefer concrete behavior and small illustrations over abstract summaries, dense terminology, or unexplained lists of changes.
 - When the user asks a question, answer it first before making edits or running implementation commands.
 - When responding to user feedback or an analysis, explicitly say whether you agree or disagree before saying what you changed.
+- When referring to UI components, panels, or features in conversation, use the shared Japanese names defined in [SHARED_VOCABULARY.md](SHARED_VOCABULARY.md). Update `SHARED_VOCABULARY.md` when adding new user-facing views or features.
 
 ## Code Quality
 
