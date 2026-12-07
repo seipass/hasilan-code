@@ -82,8 +82,10 @@
 	gap: 8px;
 }
 
+html body .settings-content .ext-store-search,
 .ext-store-search {
 	display: flex;
+	flex-direction: row;
 	align-items: center;
 	gap: 7px;
 	flex: 1 1 220px;
@@ -94,9 +96,16 @@
 	color: var(--on-surface-muted);
 }
 
+html body .settings-content .ext-store-search > svg,
+.ext-store-search > svg {
+	flex: none;
+}
+
+html body .settings-content .ext-store-search input,
 .ext-store-search input {
 	border: 0;
 	padding: 0;
+	min-height: 22px;
 	background: transparent;
 	width: 100%;
 	min-width: 0;

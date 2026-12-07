@@ -129,8 +129,11 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 	const [llmKeys, setLlmKeys] = useState<Record<string, string>>({});
 	const [activeAppearanceSection, setActiveAppearanceSection] = useState<string>(APPEARANCE_SECTIONS[0][0]);
 	const dialog = useRef<HTMLElement>(null);
+	const panelsRef = useRef<HTMLDivElement>(null);
+	const tabsListRef = useRef<HTMLDivElement>(null);
 	const appearancePanel = useRef<HTMLElement>(null);
 	const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
+	const [tabsOverflow, setTabsOverflow] = useState({ left: false, right: false });
 	const titleId = useId();
 	const tabsId = useId();
 	const keyId = useId();
@@ -229,16 +232,27 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 		<div className="settings-form-footer"><p className="settings-inline-status" role="status">{hasLlmKey ? "入力中 · 未保存" : selectedProvider.configured ? "認証設定あり" : "キー未設定"}</p><div className="settings-actions"><button type="submit" disabled={busy || loginActive || !hasLlmKey}>{busy ? "保存中…" : "API キーを保存"}</button></div></div>
 	</form>;
 
-	// On a phone the tab list scrolls; keep the selected category visible when it changes.
+	// On a phone the tab list scrolls; keep the selected category centered and track scroll edges.
 	useEffect(() => {
 		const index = tabs.findIndex((entry) => entry.id === tab);
-		tabRefs.current[index]?.scrollIntoView({ block: "nearest", inline: "nearest" });
+		tabRefs.current[index]?.scrollIntoView({ block: "nearest", inline: "center" });
 	}, [tab, tabs]);
 
-	// Track which Appearance card is closest to the top so the sticky jump-nav reflects scroll position.
+	useEffect(() => {
+		const element = tabsListRef.current;
+		if (!element) return;
+		const update = () => setTabsOverflow({ left: element.scrollLeft > 1, right: element.scrollLeft + element.clientWidth < element.scrollWidth - 1 });
+		const observer = new ResizeObserver(update);
+		observer.observe(element);
+		element.addEventListener("scroll", update, { passive: true });
+		update();
+		return () => { observer.disconnect(); element.removeEventListener("scroll", update); };
+	}, [tabs, isNarrow]);
+
+	// Track which Appearance card is closest to the top of the scrollable panels container.
 	useEffect(() => {
 		if (tab !== "appearance") return;
-		const root = appearancePanel.current;
+		const root = panelsRef.current ?? appearancePanel.current;
 		if (!root) return;
 		const onScroll = () => {
 			if (root.scrollTop + root.clientHeight >= root.scrollHeight - 8) {
@@ -281,7 +295,7 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 				</div>
 			</header>
 			<div className="settings-layout">
-			<div className="settings-tabs" role="tablist" aria-label="設定のカテゴリ" aria-orientation={isNarrow ? "horizontal" : "vertical"} onKeyDown={(event) => {
+			<div ref={tabsListRef} className="settings-tabs" data-overflow-left={tabsOverflow.left || undefined} data-overflow-right={tabsOverflow.right || undefined} role="tablist" aria-label="設定のカテゴリ" aria-orientation={isNarrow ? "horizontal" : "vertical"} onKeyDown={(event) => {
 				const index = tabs.findIndex((entry) => entry.id === tab);
 				let next: number;
 				if (event.key === (isNarrow ? "ArrowRight" : "ArrowDown")) next = (index + 1) % tabs.length;
@@ -297,7 +311,7 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 			<Presence show={!!error} collapse><div className="error" role="alert"><p>{error}</p>{!settings && <button type="button" onClick={() => setLoadAttempt((value) => value + 1)}>再読み込み</button>}</div></Presence>
 			<Presence show={!!notice} collapse><p className="settings-notice" role="status">{notice}</p></Presence>
 			<Presence show={!settings && !error && tab !== "updates" && tab !== "beta" && tab !== "appearance" && tab !== "archive" && tab !== "external"} collapse><p role="status">設定を読み込み中…</p></Presence>
-			<div className="settings-panels">
+			<div ref={panelsRef} className="settings-panels">
 			<Presence show={tab === "external"}><section className="settings-content" role="tabpanel" id={`${tabsId}-external-panel`} aria-labelledby={`${tabsId}-external-tab`}>
 				<ExternalAgentSettings
 					busy={busy}
@@ -384,7 +398,10 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 						setCatalog(models); setLlmProvider(provider.id); setProviderQuery(""); setAddingProvider(false);
 					}, "プロバイダーを追加しました。", "プロバイダーを追加できませんでした。"); }} /> : <p><button type="button" disabled={busy || loginActive} onClick={() => setAddingProvider(true)}>＋ プロバイダーを追加</button></p>}
 					<div className="settings-provider-layout"><div className="settings-section settings-provider-selector">
-						<p className="settings-provider-count">{catalog?.providers.filter((provider) => provider.configured).length ?? 0}件接続済み</p>
+						{(() => {
+							const configuredCount = catalog?.providers.filter((provider) => provider.configured).length ?? 0;
+							return <p className="settings-provider-count" data-empty={configuredCount === 0 || undefined}>{configuredCount}件接続済み</p>;
+						})()}
 						<label>プロバイダーを検索<input type="search" value={providerQuery} disabled={busy || loginActive} placeholder="名前または ID で検索" onChange={(event) => setProviderQuery(event.target.value)} /></label>
 						<div className="settings-provider-options" role="group" aria-label="プロバイダー">{matchingProviders.map((provider) => <button type="button" key={provider.id} disabled={busy || loginActive} aria-pressed={provider.id === llmProvider} onClick={() => { setLlmProvider(provider.id); setNotice(undefined); }}><span className="settings-provider-dot" data-configured={provider.configured} role="img" aria-label={provider.configured === true ? "接続済み" : provider.configured === false ? "未設定" : "状態不明"} /><span>{provider.name}</span>{provider.id === llmProvider && <Icon name="check" size="inline" />}</button>)}</div>
 						{providerQuery.trim() && <p className="settings-inline-status" role="status">{matchingProviders.length ? `${matchingProviders.length} 件が一致しました。` : "一致するプロバイダーはありません。"}</p>}

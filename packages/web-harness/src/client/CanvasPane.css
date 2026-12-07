@@ -10,6 +10,9 @@
 .canvas-icon-btn { display: grid; place-items: center; width: 30px; padding: 0 !important; }
 .canvas-icon-btn svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .canvas-view-controls output { color: var(--on-surface-muted); font-size: var(--text-xs); min-width: 36px; text-align: center; }
+.canvas-history-group,
+.canvas-zoom-group { display: inline-flex; align-items: center; flex-wrap: nowrap; gap: 3px; flex: none; }
+.canvas-use-short { display: none; }
 .canvas-destination { display: flex; align-items: center; }
 .canvas-destination select { padding: 4px 8px; min-height: 30px; font-size: var(--text-xs); }
 .canvas-title { flex: 1 1 160px; min-width: 120px; max-width: 240px; padding: 4px 8px; min-height: 30px; font-size: var(--text-sm); font-weight: 600; background: transparent; border-color: transparent; }
@@ -125,28 +128,35 @@
 .canvas-empty-import:hover:not(:disabled) { background: var(--cursor-bg-secondary, var(--surface-hover)); color: var(--on-surface); border-color: var(--primary); }
 @media (max-width: 700px) {
 	.canvas-pane { padding: 4px; }
-	.canvas-view-controls { gap: 4px; padding: 5px; }
+	.canvas-view-controls { gap: 4px; padding: 5px 6px; }
 	.canvas-view-controls button,
-	.canvas-properties > summary { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 38px; padding: 4px 9px; }
+	.canvas-properties > summary { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 34px; padding: 4px 8px; }
 	.canvas-properties > summary::-webkit-details-marker { display: none; }
 	.canvas-properties > summary::before { content: "▸"; font-size: 10px; color: var(--on-surface-muted); transition: transform 140ms ease; }
 	.canvas-properties[open] > summary::before { transform: rotate(90deg); }
 	.canvas-icon-btn,
-	.canvas-view-controls > button[aria-label="縮小"],
-	.canvas-view-controls > button[aria-label="拡大"] { width: 38px; min-width: 38px; }
-	.canvas-title { flex: 1 1 130px; min-width: 110px; max-width: none; min-height: 38px; font-size: 16px; }
+	.canvas-zoom-group > button { width: 32px; min-width: 32px; padding: 0 !important; }
+	.canvas-zoom-group output { min-width: 32px; }
+	.canvas-title { flex: 1 1 120px; min-width: 96px; max-width: none; min-height: 34px; font-size: 16px; }
+	.canvas-fit-btn,
+	.canvas-destination,
 	.canvas-toolbar-status { display: none; }
-	.canvas-style-panel { width: min(210px, calc(100% - 16px)); top: 60px; left: 8px; }
+	.canvas-use-full { display: none; }
+	.canvas-use-short { display: inline; }
+	.canvas-style-panel { width: min(210px, calc(100% - 16px)); top: 56px; left: 8px; }
 	.canvas-properties { position: static; }
 	.canvas-properties > div { left: 5px; right: 5px; width: auto; }
 	.canvas-file-menu > div { left: 5px; right: 5px; width: auto; }
-	.canvas-tool-dock { max-width: calc(100% - 16px); padding: 4px 12px 4px 4px; mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent); -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent); }
+	.canvas-tool-dock { max-width: calc(100% - 12px); padding: 3px 4px; gap: 2px; }
+	.canvas-tool-dock button { width: 32px; height: 34px; min-width: 32px; min-height: 34px; }
+	.canvas-tool-dock .canvas-tool-key { display: none; }
+	.canvas-tool-sep { margin-inline: 2px; }
 }
 @media (hover: none) {
 	.canvas-tool-dock .canvas-tool-key { display: none; }
 }
 @media (pointer: coarse) {
-	.canvas-tool-dock button { width: 40px; height: 40px; min-width: 40px; min-height: 40px; border-radius: 6px; }
+	.canvas-tool-dock button { width: 34px; height: 38px; min-width: 34px; min-height: 38px; border-radius: 6px; }
 	.canvas-style-toggle { width: 36px; height: 36px; min-width: 36px; min-height: 36px; }
 	.canvas-swatch { width: 30px; height: 30px; min-height: 30px; }
 	.canvas-style-buttons button,

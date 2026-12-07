@@ -1032,12 +1032,16 @@ function CanvasWorkspace({ workspaceId, destinationControl, onComposeDesign, onD
 					<div className="canvas-view-controls" aria-label="表示操作">
 						<input className="canvas-title" aria-label="設計タイトル" value={design.title} maxLength={CANVAS_LIMITS.title} placeholder="設計のタイトル" disabled={disabled} onChange={(event) => edit((current) => ({ ...current, title: event.target.value }))} />
 						<details className="canvas-properties canvas-description"><summary>概要</summary><div><label>目的・概要<textarea rows={4} value={design.description} maxLength={CANVAS_LIMITS.description} disabled={disabled} onChange={(event) => edit((current) => ({ ...current, description: event.target.value }))} /></label></div></details>
-						<button type="button" className="canvas-icon-btn" aria-label="元に戻す" title="元に戻す (Ctrl+Z)" disabled={disabled || !history.current.past.length} onClick={undo}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg></button>
-						<button type="button" className="canvas-icon-btn" aria-label="やり直す" title="やり直す (Ctrl+Y)" disabled={disabled || !history.current.future.length} onClick={redo}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 14 5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13" /></svg></button>
-						<button type="button" aria-label="縮小" onClick={() => zoomTo(view.zoom / 1.2)} disabled={view.zoom <= MIN_ZOOM}><Icon name="minus" size="inline" /></button>
-						<output aria-label="拡大率">{Math.round(view.zoom * 100)}%</output>
-						<button type="button" aria-label="拡大" onClick={() => zoomTo(view.zoom * 1.2)} disabled={view.zoom >= MAX_ZOOM}><Icon name="plus" size="inline" /></button>
-						<button type="button" onClick={fitDesign}>全体表示</button>
+						<div className="canvas-history-group" role="group" aria-label="履歴操作">
+							<button type="button" className="canvas-icon-btn" aria-label="元に戻す" title="元に戻す (Ctrl+Z)" disabled={disabled || !history.current.past.length} onClick={undo}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg></button>
+							<button type="button" className="canvas-icon-btn" aria-label="やり直す" title="やり直す (Ctrl+Y)" disabled={disabled || !history.current.future.length} onClick={redo}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 14 5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13" /></svg></button>
+						</div>
+						<div className="canvas-zoom-group" role="group" aria-label="拡大縮小">
+							<button type="button" aria-label="縮小" onClick={() => zoomTo(view.zoom / 1.2)} disabled={view.zoom <= MIN_ZOOM}><Icon name="minus" size="inline" /></button>
+							<output aria-label="拡大率">{Math.round(view.zoom * 100)}%</output>
+							<button type="button" aria-label="拡大" onClick={() => zoomTo(view.zoom * 1.2)} disabled={view.zoom >= MAX_ZOOM}><Icon name="plus" size="inline" /></button>
+						</div>
+						<button type="button" className="canvas-fit-btn" onClick={fitDesign}>全体表示</button>
 						<button className="canvas-add" type="button" onClick={() => addNode()} disabled={disabled}>＋ ノード</button>
 						<Presence show={!!node || !!edge}><details className="canvas-properties canvas-selection"><summary>選択項目</summary><div>
 							{node && <>
@@ -1054,7 +1058,7 @@ function CanvasWorkspace({ workspaceId, destinationControl, onComposeDesign, onD
 						<span key={`${!!connectionSource}:${ready}:${dirty}:${notice}`} className={`canvas-toolbar-status motion-label${dirty ? " warning" : ""}`} role="status" title={connectionSource ? `${connectionSource.title || "無題"} → 接続先を選択` : notice}>{connectionSource ? `${connectionSource.title || "無題"} → 接続先を選択` : !ready ? (busy ? "読み込み中…" : "未読み込み") : dirty ? "未保存" : notice || "保存済み"}</span>
 						<button type="button" onClick={() => { void perform("save"); }} disabled={disabled || !dirty}>{busy && pending === "save" ? "保存中…" : "保存"}</button>
 						{destinationControl}
-						<button className="canvas-use" type="button" onClick={() => { void perform("use"); }} disabled={disabled}>AI に相談する下書きへ</button>
+						<button className="canvas-use" type="button" onClick={() => { void perform("use"); }} disabled={disabled}><span className="canvas-use-full">AI に相談する下書きへ</span><span className="canvas-use-short" aria-hidden="true">AI 下書きへ</span></button>
 						<input
 							ref={importInputRef}
 							type="file"
@@ -1069,6 +1073,7 @@ function CanvasWorkspace({ workspaceId, destinationControl, onComposeDesign, onD
 							}}
 						/>
 						<details ref={fileMenuRef} className="canvas-properties canvas-file-menu"><summary>ファイル</summary><div>
+							<button type="button" onClick={() => { fileMenuRef.current?.removeAttribute("open"); fitDesign(); }}>全体表示</button>
 							<button
 								type="button"
 								onClick={() => {

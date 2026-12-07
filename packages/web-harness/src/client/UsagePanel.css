@@ -28,7 +28,7 @@
 .usage-popover-trigger > svg { flex: none; }
 .context-usage-percent { display: none; font-variant-numeric: tabular-nums; }
 .usage-popover-trigger:hover { background: var(--cursor-bg-secondary, var(--surface-hover)); color: var(--on-surface-secondary); }
-html body .usage-popover-content[role="dialog"] { position: fixed; z-index: 20; width: min(720px, calc(100vw - 32px)); max-height: min(65dvh, 560px); overflow: auto; border: 1px solid var(--stroke-tertiary); border-radius: 8px; background: var(--surface-elevated); box-shadow: var(--cursor-box-shadow-base); opacity: 1; transform: translateY(0) scale(1); transform-origin: bottom right; transition: opacity 170ms ease, transform 170ms var(--motion-exit), display 170ms allow-discrete; }
+html body .usage-popover-content[role="dialog"] { position: fixed; z-index: 20; width: min(520px, calc(100vw - 32px)); max-height: min(65dvh, 560px); overflow: auto; border: 1px solid var(--stroke-tertiary); border-radius: 8px; background: var(--surface-elevated); box-shadow: var(--cursor-box-shadow-base); opacity: 1; transform: translateY(0) scale(1); transform-origin: bottom right; transition: opacity 170ms ease, transform 170ms var(--motion-exit), display 170ms allow-discrete; }
 .usage-popover-content:not([hidden]) { transition-duration: var(--motion-base); transition-timing-function: var(--motion-ease); }
 .usage-popover-content[hidden] { display: none; opacity: 0; transform: translateY(6px) scale(.985); pointer-events: none; }
 @starting-style {
@@ -46,7 +46,6 @@ html body .usage-popover-content[role="dialog"] { position: fixed; z-index: 20; 
 .usage-popover-content .usage-table-scroll th, .usage-popover-content .usage-table-scroll td { padding-inline: 5px; }
 .usage-popover-content .usage-table-scroll td:nth-child(2) { min-width: 7rem; white-space: normal; overflow-wrap: anywhere; }
 .usage-popover-content .usage-table-scroll thead th { position: sticky; top: 0; z-index: 1; background: var(--surface-elevated); }
-.usage-popover-content { width: min(520px, calc(100vw - 32px)); }
 .usage-popover-header { padding: 16px 16px 0; font-size: 13px; line-height: 18px; }
 .usage-popover-header button { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; }
 .usage-popover-content > .usage-panel-body { padding: 0 16px 12px; }

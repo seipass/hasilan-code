@@ -8,6 +8,7 @@ import { tags } from "@lezer/highlight";
 import { basicSetup } from "codemirror";
 import { useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "../api.ts";
+import { usePreferenceState } from "../preferences.ts";
 import { discardDraft, draftKey, type FileDraft, getDraft, isDraftDirty, setDraft as updateDraft, subscribeDraft } from "./file-drafts.ts";
 import "./FileEditor.css";
 
@@ -33,13 +34,23 @@ export function FileEditor({ workspaceId, path, line, visible = true }: { worksp
 	const [draft, setDraft] = useState(() => getDraft(key));
 	const [error, setError] = useState<string>();
 	const [saving, setSaving] = useState(false);
+	const [wrapPreference, setWrapPreference] = usePreferenceState<boolean | null>("pi-web-editor-wrap", null);
+	const [narrowViewport, setNarrowViewport] = useState(() => typeof window !== "undefined" && window.innerWidth <= 640);
+	const wordWrap = wrapPreference ?? narrowViewport;
 	const host = useRef<HTMLDivElement>(null);
 	const editor = useRef<EditorView | undefined>(undefined);
-	const suspended = useRef<{ key: string; state: EditorState; language: Compartment; top: number; left: number } | undefined>(undefined);
+	const wrappingCompartment = useRef<Compartment | undefined>(undefined);
+	const suspended = useRef<{ key: string; state: EditorState; language: Compartment; wrapping: Compartment; top: number; left: number } | undefined>(undefined);
 	const appliedLine = useRef<{ key: string; line: number } | undefined>(undefined);
 	const savingRef = useRef(false);
 	const [read, setRead] = useState(0);
 	const saveRef = useRef<() => void>(() => {});
+	useEffect(() => {
+		if (typeof window === "undefined") return;
+		const onResize = () => setNarrowViewport(window.innerWidth <= 640);
+		window.addEventListener("resize", onResize);
+		return () => window.removeEventListener("resize", onResize);
+	}, []);
 	useEffect(() => {
 		return subscribeDraft(key, (next) => {
 			setDraft(next);
@@ -54,13 +65,24 @@ export function FileEditor({ workspaceId, path, line, visible = true }: { worksp
 		setError(undefined);
 		const existing = getDraft(key);
 		const unsaved = existing && existing.text !== existing.saved ? existing : undefined;
-		setDraft(unsaved);
+		// Keep an already-loaded clean draft visible while refreshing from disk, and always
+		// re-sync React state after updateDraft (which skips listeners when content is unchanged).
+		setDraft(existing);
+		setDirty(!!unsaved);
 		if (!unsaved) void api<{ text: string; revision: string }>(endpoint, { signal: controller.signal }).then(({ text, revision }) => {
 			if (controller.signal.aborted) return;
-			if (getDraft(key) !== existing) { setDraft(getDraft(key)); return; }
+			if (getDraft(key) !== existing) {
+				const latest = getDraft(key);
+				setDraft(latest);
+				setDirty(!!latest && latest.text !== latest.saved);
+				return;
+			}
 			const normalized = text.replace(/\r\n/g, "\n");
 			const value: FileDraft = { text: normalized, saved: normalized, revision, newline: text.includes("\r\n") ? "\r\n" : "\n" };
 			updateDraft(key, value);
+			const synced = getDraft(key) ?? value;
+			setDraft(synced);
+			setDirty(synced.text !== synced.saved);
 		}).catch((reason: unknown) => { if (!controller.signal.aborted) setError(errorMessage(reason)); });
 		return () => controller.abort();
 	}, [endpoint, key, read, visible]);
@@ -83,12 +105,14 @@ export function FileEditor({ workspaceId, path, line, visible = true }: { worksp
 		const previous = suspended.current;
 		const restored = previous?.key === key && previous.state.doc.toString() === current.text ? previous : undefined;
 		const language = restored?.language ?? new Compartment();
+		const wrapping = restored?.wrapping ?? new Compartment();
 		const view = new EditorView({
 			parent: host.current,
 			state: restored?.state ?? EditorState.create({ doc: current.text, extensions: [
 				basicSetup,
 				highlight,
 				language.of([]),
+				wrapping.of(wordWrap ? EditorView.lineWrapping : []),
 				EditorState.languageData.of(() => [{ autocomplete: completeAnyWord }]),
 				EditorView.contentAttributes.of({ "aria-label": `${path} を編集`, "aria-multiline": "true", spellcheck: "false" }),
 				Prec.highest(keymap.of([{ key: "Mod-s", run: () => { saveRef.current(); return true; } }, { key: "Tab", run: acceptCompletion }, indentWithTab])),
@@ -102,19 +126,30 @@ export function FileEditor({ workspaceId, path, line, visible = true }: { worksp
 			] }),
 		});
 		editor.current = view;
+		wrappingCompartment.current = wrapping;
 		suspended.current = undefined;
-		if (restored) view.requestMeasure({ read: () => undefined, write: () => { view.scrollDOM.scrollTop = restored.top; view.scrollDOM.scrollLeft = restored.left; } });
+		if (restored) {
+			view.dispatch({ effects: wrapping.reconfigure(wordWrap ? EditorView.lineWrapping : []) });
+			view.requestMeasure({ read: () => undefined, write: () => { view.scrollDOM.scrollTop = restored.top; view.scrollDOM.scrollLeft = restored.left; } });
+		}
 		const description = LanguageDescription.matchFilename(languages, path.split(/[\\/]/).at(-1) ?? path);
 		if (description) void description.load().then((support) => {
 			if (!disposed) view.dispatch({ effects: language.reconfigure(support) });
 		}).catch(() => { if (!disposed) setError("言語の読み込みに失敗しました。テキストは編集できます。"); });
 		return () => {
 			disposed = true;
-			suspended.current = { key, state: view.state, language, top: view.scrollDOM.scrollTop, left: view.scrollDOM.scrollLeft };
+			suspended.current = { key, state: view.state, language, wrapping, top: view.scrollDOM.scrollTop, left: view.scrollDOM.scrollLeft };
 			editor.current = undefined;
+			wrappingCompartment.current = undefined;
 			view.destroy();
 		};
 	}, [key, path, !!draft, visible]);
+	useEffect(() => {
+		const view = editor.current;
+		const wrapping = wrappingCompartment.current;
+		if (!view || !wrapping) return;
+		view.dispatch({ effects: wrapping.reconfigure(wordWrap ? EditorView.lineWrapping : []) });
+	}, [wordWrap]);
 	useEffect(() => {
 		const view = editor.current;
 		if (!line) { appliedLine.current = undefined; return; }
@@ -124,7 +159,7 @@ export function FileEditor({ workspaceId, path, line, visible = true }: { worksp
 		view.dispatch({ selection: { anchor: position }, effects: EditorView.scrollIntoView(position, { y: "center" }) });
 	}, [key, !!draft, line, visible]);
 	return <div className="file-editor">
-		<div className="file-editor-toolbar"><span role="status">{saving ? "保存中…" : !draft ? "読み込み中…" : dirty ? "未保存" : "保存済み"}</span><button type="button" disabled={!draft || saving || !dirty} onClick={() => { void save(); }}>保存</button><button type="button" disabled={!draft || saving || !dirty} title="保存せずにファイルの内容を読み直す" onClick={() => {
+		<div className="file-editor-toolbar"><button type="button" className="file-editor-wrap-toggle" aria-pressed={wordWrap} title={wordWrap ? "長い行の折り返しをオフにする" : "長い行を折り返して表示する"} onClick={() => setWrapPreference(!wordWrap)}>折り返し</button><span role="status">{saving ? "保存中…" : !draft ? "読み込み中…" : dirty ? "未保存" : "保存済み"}</span><button type="button" disabled={!draft || saving || !dirty} onClick={() => { void save(); }}>保存</button><button type="button" disabled={!draft || saving || !dirty} title="保存せずにファイルの内容を読み直す" onClick={() => {
 			if (!window.confirm("未保存の変更を破棄して、ファイルの内容を読み直しますか？")) return;
 			discardDraft(key); setDraft(undefined); setDirty(false); setRead((value) => value + 1);
 		}}>変更を破棄</button></div>

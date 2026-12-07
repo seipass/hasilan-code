@@ -338,6 +338,21 @@ html body .composer.is-compact .model-trigger-name {
 		line-height: 22px;
 	}
 }
+@media (max-width: 640px) {
+	html body .composer-footer .model-trigger {
+		height: auto;
+		min-height: 36px;
+		padding: 4px 8px;
+	}
+	html body .composer-footer .composer-attach-button,
+	html body .composer-footer .cw-trigger,
+	html body .composer-footer button:is(.send-button, .stop-button) {
+		width: 36px;
+		height: 36px;
+		min-width: 36px;
+		min-height: 36px;
+	}
+}
 @media (pointer: coarse) {
 	html body .composer-input-row,
 	html body .chat-pane form.composer .composer-input-row textarea {

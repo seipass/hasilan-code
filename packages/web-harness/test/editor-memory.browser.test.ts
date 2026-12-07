@@ -61,6 +61,18 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
 		await first.click();
 		await page.keyboard.press("Control+z");
 		expect(await first.textContent()).not.toContain("retained edit");
+		// Switching back to an unmodified tab must not get stuck on loading when disk contents are unchanged.
+		await page.getByRole("button", { name: "Switch", exact: true }).click();
+		const second = page.getByRole("textbox", { name: "second.ts を編集" });
+		await second.waitFor();
+		expect(await second.textContent()).toContain("const value = 1;");
+		await expect
+			.poll(() => page.locator(".file-editor-toolbar [role='status']").nth(1).textContent())
+			.toBe("保存済み");
+		const wrapToggle = page.getByRole("button", { name: "折り返し" });
+		const initialWrap = await wrapToggle.getAttribute("aria-pressed");
+		await wrapToggle.click();
+		expect(await wrapToggle.getAttribute("aria-pressed")).toBe(initialWrap === "true" ? "false" : "true");
 		expect(errors).toEqual([]);
 	} finally {
 		await browser.close();

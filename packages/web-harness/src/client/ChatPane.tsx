@@ -16,7 +16,7 @@ import { ContextWindowPopover } from "./ContextWindowPopover.tsx";
 import { Conversation } from "./Conversation.tsx";
 import { GitReview } from "./GitReview.tsx";
 import { fileChanges } from "./file-changes.ts";
-import { applyMention, findActiveMention, type MentionFileEntry } from "./mention.ts";
+import { applyMention, findActiveMention, type MentionFileEntry, sortMentionEntries } from "./mention.ts";
 import { MentionPicker } from "./MentionPicker.tsx";
 import { MotionItems, Presence, useLayoutMotion } from "./Motion.tsx";
 import { PrDockTray } from "./PrDockTray.tsx";
@@ -142,7 +142,7 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 			void api<MentionFileEntry[]>(endpoint, { signal: controller.signal })
 				.then((entries) => {
 					if (!controller.signal.aborted)
-						setMentionResult({ workspaceId, query: mentionQuery, entries: entries.slice(0, 14) });
+						setMentionResult({ workspaceId, query: mentionQuery, entries: sortMentionEntries(entries, mentionQuery).slice(0, 14) });
 				})
 				.catch(() => {
 					if (!controller.signal.aborted) setMentionResult({ workspaceId, query: mentionQuery, entries: [] });

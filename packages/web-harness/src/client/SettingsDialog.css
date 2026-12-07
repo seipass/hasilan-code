@@ -302,7 +302,7 @@ html body .settings-dialog .settings-section > p.fine-print {
 .settings-form-footer > .settings-actions { margin-inline-start: auto; }
 
 /* Unified form labels & inputs */
-html body .settings-content label:not(.settings-toggle):not(.theme-color-card):not(.theme-range):not(.font-size-control) {
+html body .settings-content label:not(.settings-toggle):not(.theme-color-card):not(.theme-range):not(.font-size-control):not(.ext-store-search) {
 	display: grid;
 	gap: 6px;
 	min-width: 0;
@@ -519,6 +519,10 @@ html body .settings-dialog .settings-provider-selector {
 	height: 6px;
 	border-radius: 50%;
 	background: var(--success);
+}
+.settings-provider-count[data-empty="true"]::before {
+	background: var(--on-surface-muted);
+	opacity: 0.5;
 }
 .settings-provider-options {
 	display: grid;
@@ -767,13 +771,12 @@ html body .settings-dialog .appearance-stack .appearance-jump-nav button {
 	white-space: nowrap;
 }
 html body .settings-dialog .appearance-stack .appearance-jump-nav button:hover {
-	background: var(--cursor-bg-secondary, var(--surface-hover));
-	border-color: var(--stroke-secondary);
+	background: var(--cursor-bg-quaternary);
 	color: var(--on-surface);
 }
 html body .settings-dialog .appearance-stack .appearance-jump-nav button[aria-current="true"] {
 	background: var(--cursor-bg-secondary);
-	border-color: transparent;
+	box-shadow: inset 0 0 0 1px var(--stroke-secondary);
 	color: var(--on-surface);
 	font-weight: 500;
 }
@@ -837,12 +840,26 @@ html body .settings-content .keybinding-controls kbd {
 		flex-direction: row;
 		flex-wrap: nowrap;
 		gap: 4px;
-		padding: 8px 12px;
+		padding: 8px 20px 8px 12px;
 		border-right: 0;
 		border-bottom: 1px solid var(--stroke-tertiary);
 		overflow-x: auto;
 		overflow-y: hidden;
 		scrollbar-width: none;
+		mask-image: none;
+		-webkit-mask-image: none;
+	}
+	html body .app-shell .settings-dialog .settings-layout .settings-tabs[data-overflow-right="true"] {
+		mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent);
+		-webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent);
+	}
+	html body .app-shell .settings-dialog .settings-layout .settings-tabs[data-overflow-left="true"] {
+		mask-image: linear-gradient(90deg, transparent, #000 24px);
+		-webkit-mask-image: linear-gradient(90deg, transparent, #000 24px);
+	}
+	html body .app-shell .settings-dialog .settings-layout .settings-tabs[data-overflow-left="true"][data-overflow-right="true"] {
+		mask-image: linear-gradient(90deg, transparent, #000 24px, #000 calc(100% - 28px), transparent);
+		-webkit-mask-image: linear-gradient(90deg, transparent, #000 24px, #000 calc(100% - 28px), transparent);
 	}
 	html body .app-shell .settings-dialog .settings-tabs button {
 		width: auto;

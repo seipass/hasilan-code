@@ -163,6 +163,7 @@ export function App() {
 	const [expandedWorkspaces, setExpandedWorkspaces] = usePreferenceState<Record<string, boolean>>("pi-web-expanded-workspaces", {});
 	const [viewport, setViewport] = useState({ width: window.innerWidth, height: window.innerHeight });
 	const narrowViewport = viewport.width <= 900;
+	const compactDesktop = !narrowViewport && viewport.width <= 1180;
 	const [desktopSidebarOpen, setDesktopSidebarOpen] = usePreferenceState("pi-web-sidebar-open", () => window.innerWidth >= 900);
 	const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 	const [historyQuery, setHistoryQuery] = useState("");
@@ -181,8 +182,12 @@ export function App() {
 			});
 			return;
 		}
-		setDesktopSidebarOpen(next);
-	}, [narrowViewport, setDesktopSidebarOpen]);
+		setDesktopSidebarOpen((previous) => {
+			const value = typeof next === "function" ? next(previous) : next;
+			if (compactDesktop && value) setDesktopRightOpen(false);
+			return value;
+		});
+	}, [narrowViewport, compactDesktop, setDesktopSidebarOpen, setDesktopRightOpen]);
 	const setRightOpen = useCallback((next: boolean | ((previous: boolean) => boolean)) => {
 		if (narrowViewport) {
 			setMobileRightOpen((previous) => {
@@ -192,13 +197,20 @@ export function App() {
 			});
 			return;
 		}
-		setDesktopRightOpen(next);
-	}, [narrowViewport, setDesktopRightOpen]);
+		setDesktopRightOpen((previous) => {
+			const value = typeof next === "function" ? next(previous) : next;
+			if (compactDesktop && value) setDesktopSidebarOpen(false);
+			return value;
+		});
+	}, [narrowViewport, compactDesktop, setDesktopRightOpen, setDesktopSidebarOpen]);
+	useEffect(() => {
+		if (compactDesktop && desktopSidebarOpen && desktopRightOpen) setDesktopSidebarOpen(false);
+	}, [compactDesktop, desktopSidebarOpen, desktopRightOpen, setDesktopSidebarOpen]);
 	const [rightResizing, setRightResizing] = useState(false);
 	const [rightSettledClosed, setRightSettledClosed] = useState(() => !rightOpen);
 	const [notificationsEnabled, setNotificationsEnabled] = usePreferenceState("pi-web-notifications", false);
 	const [homeDashboardEnabled] = usePreferenceState("pi-web-home-dashboard", true);
-	const [rightWidth, setRightWidth] = usePreferenceState("pi-web-right-width", 660);
+	const [rightWidth, setRightWidth] = usePreferenceState("pi-web-right-width", 560);
 	const [mainWidth, setMainWidth] = useState(0);
 	const [fileTarget, setFileTarget] = useState<FileTarget>();
 	const [browserTarget, setBrowserTarget] = useState<{ id: string; url: string }>();
@@ -425,9 +437,9 @@ export function App() {
 			if (filesEnabled && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "p") { event.preventDefault(); setRightTab("tabs"); setRightOpen(true); window.dispatchEvent(new Event("hasilan:quick-open")); }
 			if (event.key !== "Escape") return;
 			if (modelOpen) setModelOpen(false);
-			// Overlays cover the page below 900px, so Escape is the only pointer-free way out.
-			else if (rightOpen && window.innerWidth < 900) setRightOpen(false);
-			else if (sidebarOpen && window.innerWidth < 900) setSidebarOpen(false);
+			// Overlays cover the page at or below 900px, so Escape is the only pointer-free way out.
+			else if (rightOpen && window.innerWidth <= 900) setRightOpen(false);
+			else if (sidebarOpen && window.innerWidth <= 900) setSidebarOpen(false);
 		};
 		window.addEventListener("keydown", keydown); return () => window.removeEventListener("keydown", keydown);
 	}, [settingsOpen, workOpen, importOpen, layoutSwitcherOpen, modelOpen, rightOpen, sidebarOpen, searchEnabled, filesEnabled]);
@@ -498,7 +510,7 @@ export function App() {
 		if (targetWorkspaceId) setExpandedWorkspaces((previous) => ({ ...previous, [targetWorkspaceId]: true }));
 		setMode("chat");
 		setSessionId(id); setError(undefined); setFileTarget(undefined); setModelOpen(false);
-		if (window.innerWidth < 900) setSidebarOpen(false);
+		if (window.innerWidth <= 900) setSidebarOpen(false);
 		return true;
 	}
 	function selectWorkspace(id: string) {
@@ -516,7 +528,7 @@ export function App() {
 		setWorkspaceId(targetWorkspaceId);
 		setExpandedWorkspaces((previous) => Object.fromEntries(workspaces.map((entry) => [entry.workspaceId, previous[entry.workspaceId] ?? entry.workspaceId === workspaceId])));
 		setHistoryQuery(""); setMode("chat"); setSessionId(undefined); draftSession.current = undefined; setDraftInsertion(undefined); setDraftModel(model); setDraftThinking(session?.thinkingLevel ?? draftThinking); setRightOpen(false); setFileTarget(undefined); setError(undefined);
-		if (window.innerWidth < 900) setSidebarOpen(false);
+		if (window.innerWidth <= 900) setSidebarOpen(false);
 	}
 	async function renameSession(id: string, title: string) {
 		await command(`/api/sessions/${encodeURIComponent(id)}`, { title }, "PATCH");
@@ -638,7 +650,7 @@ export function App() {
 				setWorkspaceId(routed.workspace.workspaceId); setSessionId(routed.sessionId);
 				setExpandedWorkspaces((previous) => ({ ...previous, [routed.workspace.workspaceId]: true }));
 				setFileTarget(undefined); setDraftInsertion(undefined); setHistoryQuery(""); setModelOpen(false);
-				if (window.innerWidth < 900) setSidebarOpen(false);
+				if (window.innerWidth <= 900) setSidebarOpen(false);
 				result = { disposition: routed.disposition };
 			} else if (parsed.kind === "hyakki") {
 				await startSwarm(parsed.objective, revision);
@@ -899,11 +911,11 @@ export function App() {
 			{workspaces.map((entry) => <option key={entry.workspaceId} value={entry.workspaceId}>{workspaceLabel(entry.path, workspaces.map((item) => item.path))}</option>)}
 		</Select>
 	</div>;
-	const fallbackMainWidth = viewport.width - (sidebarOpen ? viewport.width <= 1100 ? 230 : 300 : 0);
+	const fallbackMainWidth = viewport.width - (sidebarOpen ? viewport.width <= 1100 ? 230 : 260 : 0);
 	const effectiveMainWidth = mainWidth > 0 ? mainWidth : fallbackMainWidth;
-	const rightMaximum = Math.max(480, effectiveMainWidth - 320);
+	const rightMaximum = Math.max(380, effectiveMainWidth - 420);
 	const actualRightWidth = Math.min(rightWidth, rightMaximum);
-	const panelWidth = `min(${rightWidth}px, max(480px, calc(100cqw - 320px)))`;
+	const panelWidth = `min(${rightWidth}px, max(380px, calc(100cqw - 420px)))`;
 	const canvasMode = mode === canvasPanel.id;
 	const pluginManagerMode = mode === pluginManagerPanel.id;
 	const hideComposer = canvasMode || pluginManagerMode;
@@ -961,6 +973,7 @@ export function App() {
 	const showStatusBar = mode === "chat";
 	const pageTitleText = activePanel ? activePanel.title : selectedAgent && workspaceTeam?.teamId === selectedAgent.teamId ? selectedAgent.parentAgentId ? selectedAgent.name : "マネージャー" : session?.parentSessionId ? "エージェントの会話" : session?.title?.replace(/\s+/g, " ").slice(0, 70) ?? "新しい会話";
 	const activeWorkspaceLabel = workspace ? workspaceLabel(workspace.path, workspaces.map((item) => item.path)) : undefined;
+	const filteredWorkspaces = workspaces.filter((entry) => !historyQuery.trim() || entry.path.toLowerCase().includes(historyQuery.toLowerCase()) || history.some((item) => item.workspaceId === entry.workspaceId));
 	return <div className={`app-shell ${sidebarOpen ? "sidebar-open" : "sidebar-closed"} ${rightOpen ? "inspector-open" : ""}${showStatusBar ? " has-status-bar" : ""}`} data-home-background={homeBackgroundVisible || undefined}>
 		<header className="topbar" inert={settingsOpen}>
 			<div className="topbar-leading">
@@ -998,7 +1011,7 @@ export function App() {
 						</button>
 					</Tooltip>
 				)}
-				{hideComposer && <button type="button" className="quiet-button" onClick={() => setMode("chat")}><Icon name="chevronLeft" size="inline" />会話に戻る</button>}
+				{hideComposer && <button type="button" className="quiet-button topbar-back-chat" aria-label="会話に戻る" onClick={() => setMode("chat")}><Icon name="chevronLeft" size="inline" /><span className="topbar-back-chat-full">会話に戻る</span><span className="topbar-back-chat-short" aria-hidden="true">戻る</span></button>}
 				{activeConversationReady && <Tooltip label="会話内を検索"><button type="button" className="quiet-button detail-toggle" aria-label="会話内を検索" onClick={() => window.dispatchEvent(new Event("hasilan:conversation-find"))}><Icon name="search" size="control" /></button></Tooltip>}
 				{narrowViewport && activeConversationReady && !rightOpen && gitReviewEnabled && <button type="button" className="quiet-button detail-toggle" aria-label="変更をレビュー" onClick={() => window.dispatchEvent(new Event("hasilan:git-review"))}><Icon name="pencil" size="control" /></button>}
 				{!canvasMode && <Tooltip label="作業一覧"><button type="button" className="quiet-button detail-toggle" aria-label="作業一覧" onClick={() => setWorkOpen(true)}><Icon name="list" size="control" /></button></Tooltip>}
@@ -1021,7 +1034,7 @@ export function App() {
 			{searchEnabled && <label className="history-search"><span className="sr-only">会話を検索</span><input ref={searchInput} value={historyQuery} onChange={(event) => setHistoryQuery(event.target.value)} placeholder="会話を検索" /><kbd>⌘ / Ctrl K</kbd></label>}
 			<div className="history-heading"><span>会話</span><span className="history-heading-actions"><Presence show={runningCount > 0}><button className="icon-button history-stop-all" aria-label="実行中の会話をすべて停止" title="実行中の会話をすべて停止" onClick={() => { void stopAll(); }}><Icon name="stop" size="inline" /></button></Presence><button className="icon-button workspace-add-button" aria-label="ワークスペースを追加" title="フォルダーを選択してワークスペースを追加" disabled={addingWorkspace} onClick={() => { void addWorkspace(); }}>{addingWorkspace ? "…" : <Icon name="plus" size="control" />}</button></span></div>
 			<nav className="history-navigation" aria-label="ワークスペースと会話">
-				<MotionItems items={workspaces.filter((entry) => !historyQuery.trim() || entry.path.toLowerCase().includes(historyQuery.toLowerCase()) || history.some((item) => item.workspaceId === entry.workspaceId))} itemKey={(entry) => entry.workspaceId}>{(entry) => {
+				<MotionItems items={filteredWorkspaces} itemKey={(entry) => entry.workspaceId}>{(entry) => {
 					const conversations = history.filter((item) => item.workspaceId === entry.workspaceId);
 					const open = !!historyQuery.trim() || (expandedWorkspaces[entry.workspaceId] ?? workspaceId === entry.workspaceId);
 					return <details className="workspace-accordion" key={entry.workspaceId} data-workspace-id={entry.workspaceId} data-selected={workspaceId === entry.workspaceId} open={open}>
@@ -1041,6 +1054,7 @@ export function App() {
 						{bodyMatches.filter((match) => conversations.some((entry) => entry.sessionId === match.sessionId)).slice(0, 6).map((match, index) => <button key={`${match.sessionId}-${index}`} type="button" className="history-body-match" onClick={() => selectSession(match.sessionId)} title={match.snippet}><span className="history-body-role">{match.role === "user" ? "あなた" : "AI"}</span>{match.snippet}</button>)}
 					</details>;
 				}}</MotionItems>
+				<Presence show={filteredWorkspaces.length === 0 && !!historyQuery.trim()}><p className="history-empty" role="status">一致する会話がありません</p></Presence>
 			</nav>
 			<div className="sidebar-bottom"><button onClick={() => { if (narrowViewport) setSidebarOpen(false); openSettings(); }}><Icon name="settings" size="control" />設定{(updater.state?.status === "available" || updater.state?.status === "downloaded") && <span className="update-sidebar-dot" aria-label="アップデートがあります" />}</button></div>
 		</aside>
@@ -1054,7 +1068,7 @@ export function App() {
 				</div></Presence>)}
 				<MotionSwap identity={`${workspaceId}:${sessionId ?? "new"}:${mode}`} ready={!sessionId || !!session} hidden={hideComposer} className={`chat-page-transition${activePanel ? " is-surface" : ""}`}><ChatPane commands={commands} loading={!!sessionId && !session} key={sessionId ?? `new:${workspaceId ?? "loading"}`} draftKey={sessionId ?? `new:${workspaceId ?? "loading"}`} workspaceId={workspaceId} workspacePath={workspace?.path} workspaceControl={workspaceControl} session={session} parentSessionTitle={session?.parentSessionId ? summaries.find((entry) => entry.sessionId === session.parentSessionId)?.title : undefined} team={team} surface={mode !== "chat"} gitRefreshToken={filesVersion} gitSummary={gitSummary} gitSummaryManaged draftInsertion={draftInsertion} onDraftInserted={clearDraftInsertion} contextWindow={catalog?.models.find((entry) => entry.provider === model?.provider && entry.id === model.id)?.contextWindow} connected={sessionId ? sessionChannel.connection === "connected" : workspaceChannel.connection === "connected"} modelSetup={modelSetup} modelControl={modelControl} composerDock={composerDock} homeDashboard={homeDashboardEnabled && !sessionId && mode === "chat" ? <HomeDashboard sessions={summaries} workspaces={workspaces} onSession={selectSession} /> : undefined} goalControl={goalEnabled && session?.goal && !session.parentSessionId && <GoalControl session={session} connected={sessionChannel.connection === "connected"} onAction={async (action) => { await goalAction(action); }} />} swarmControl={swarmEnabled && session?.swarm && !session.parentSessionId && <HyakkiControl session={session} team={team} connected={sessionChannel.connection === "connected"} onPause={() => pauseSwarm(session.sessionId)} onContinue={() => continueSwarm(session.sessionId)} onOpenBoard={() => { setRightTab("team"); setRightOpen(true); setTeamBoardRequest((value) => value + 1); }} />} onSend={send} onPendingInputAction={mutatePendingInput} onSurfaceAction={actOnSurface} onCreatePr={createPr} onFile={openFile} onStop={() => { if (sessionId) void stop(sessionId); }} onParent={selectSession} onModelSelect={() => setModelOpen(true)} onProviderSettings={() => openSettings(isExternalProvider(model?.provider) ? "external" : "providers")} onLoadOlder={sessionChannel.loadOlder} historyLoading={sessionChannel.historyLoading} historyError={sessionChannel.historyError} onRetry={() => { void retryLast().catch((reason: unknown) => setError(errorMessage(reason))); }} /></MotionSwap>
 				<Presence show={!hideComposer && modelOpen}><div className="motion-contents"><ModelMenu catalog={catalog} value={model} thinkingLevel={session?.thinkingLevel ?? draftThinking} serviceTier={effectiveServiceTier} externalConfigOptions={effectiveConfigOptions} onChange={changeModel} onThinkingChange={changeThinking} onServiceTierChange={selectedRuntime === "codex-app-server" ? changeServiceTier : undefined} onConfigOptionChange={selectedRuntime === "acp" ? changeConfigOption : undefined} onSettings={() => { setModelOpen(false); setSettingsOpen(true); }} onClose={() => setModelOpen(false)} disabled={!!session?.currentRun} /></div></Presence>
-			</main><div className="detail-resize-slot" aria-hidden={!rightOpen} inert={!rightOpen}><PanelResize value={actualRightWidth} minimum={480} maximum={rightMaximum} label="詳細パネルの幅" onChange={setRightWidth} onResizingChange={setRightResizing} /></div>
+			</main><div className="detail-resize-slot" aria-hidden={!rightOpen} inert={!rightOpen}><PanelResize value={actualRightWidth} minimum={380} maximum={rightMaximum} label="詳細パネルの幅" onChange={setRightWidth} onResizingChange={setRightResizing} /></div>
 				<aside ref={rightPanelRef} id="detail-sidebar" className="right-panel" aria-hidden={!rightOpen} inert={!rightOpen} data-resizing={rightResizing || undefined} data-settled-closed={(!rightOpen && rightSettledClosed) || undefined} style={{ width: viewport.width > 900 ? panelWidth : undefined, marginRight: viewport.width > 900 ? rightOpen ? 0 : `calc(-1 * ${panelWidth})` : undefined }}>
 					<div className="right-panel-body detail-panel-body">
 						<MotionSwap identity={workspaceId ?? "loading"} className="detail-content-transition">{workspaceId && <DetailPane key={workspaceId} workspaceId={workspaceId} filesEnabled={filesEnabled} terminalEnabled={terminalEnabled} target={fileTarget} browserTarget={browserTarget} refreshToken={filesVersion} visible={rightOpen} view={rightTab} onViewChange={setRightTab}
@@ -1100,7 +1114,7 @@ export function App() {
 			setExpandedWorkspaces((previous) => ({ ...previous, [folder.workspaceId]: true }));
 			draftSession.current = undefined; setDraftInsertion(undefined); setWorkspaceId(folder.workspaceId); setSessionId(imported.sessionId); setMode("chat"); setHistoryQuery(""); setFileTarget(undefined); setError(undefined); setModelOpen(false); setImportOpen(false);
 			if (folder.workspaceId !== workspaceId) { setDirtyPanels([]); setOpenedPanels([]); }
-			if (window.innerWidth < 900) setSidebarOpen(false);
+			if (window.innerWidth <= 900) setSidebarOpen(false);
 		}} />}</div></Presence>}
 	</div>;
 }

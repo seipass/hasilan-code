@@ -260,5 +260,5 @@ function ToolResult({ tool, onFile }: { tool: ToolCall; onFile: (path: string, l
 }
 
 export function ToolInspector({ tools, onFile }: { tools: ToolCall[]; onFile: (path: string, line?: number) => void }) {
-	return <section className="inspector">{tools.length === 0 && <p className="muted">No tool calls.</p>}{tools.map((tool) => <ToolCard key={tool.key} tool={tool} onFile={onFile} />)}</section>;
+	return <section className="inspector">{tools.length === 0 && <p className="muted">ツールの実行履歴はありません。</p>}{tools.map((tool) => <ToolCard key={tool.key} tool={tool} onFile={onFile} />)}</section>;
 }

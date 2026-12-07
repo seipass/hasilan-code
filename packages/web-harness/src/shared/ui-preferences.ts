@@ -143,6 +143,7 @@ export function uiPreferenceLimit(key: string): number | undefined {
 			"pi-web-notifications",
 			"pi-web-auto-update-check",
 			"pi-web-beta-turn-activity",
+			"pi-web-editor-wrap",
 			"pi-web-home-dashboard",
 			"pi-web-ui-font",
 			"pi-web-appearance",
@@ -189,7 +190,8 @@ export function validUiPreference(key: string, value: unknown): value is string 
 			key === "pi-web-notifications" ||
 			key === "pi-web-auto-update-check" ||
 			key === "pi-web-home-dashboard" ||
-			key === "pi-web-beta-turn-activity"
+			key === "pi-web-beta-turn-activity" ||
+			key === "pi-web-editor-wrap"
 		)
 			return typeof parsed === "boolean";
 		if (key === "pi-web-right-width") return typeof parsed === "number" && parsed >= 320 && parsed <= 10_000;

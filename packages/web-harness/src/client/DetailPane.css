@@ -4,6 +4,11 @@
 html body .detail-toolbar { display: flex; align-items: center; flex: none; min-width: 0; min-height: var(--detail-toolbar-height); border-bottom: 0; box-shadow: inset 0 -1px 0 var(--stroke-tertiary); background: var(--surface-panel); height: var(--detail-toolbar-height); }
 .detail-tab-strip { display: flex; align-items: stretch; flex: 0 1 auto; min-width: 0; height: var(--detail-toolbar-height); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; align-self: flex-start; }
 .detail-tab-strip::-webkit-scrollbar { display: none; }
+.detail-tab-strip[data-overflow-right="true"] { mask-image: linear-gradient(90deg, #000 calc(100% - 20px), transparent); -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 20px), transparent); }
+.detail-tab-strip[data-overflow-left="true"] { mask-image: linear-gradient(90deg, transparent, #000 18px); -webkit-mask-image: linear-gradient(90deg, transparent, #000 18px); }
+.detail-tab-strip[data-overflow-left="true"][data-overflow-right="true"] { mask-image: linear-gradient(90deg, transparent, #000 18px, #000 calc(100% - 20px), transparent); -webkit-mask-image: linear-gradient(90deg, transparent, #000 18px, #000 calc(100% - 20px), transparent); }
+.detail-tab-overflow { position: relative; z-index: 2; display: flex; align-items: center; flex: none; height: 100%; border-left: 1px solid var(--stroke-tertiary); background: var(--surface-panel); }
+html body .detail-toolbar .detail-tab-overflow .select-control .select-trigger { display: grid; place-items: center; padding: 0; border: 0; border-radius: 0; background: transparent; }
 .detail-tabs { display: flex; align-items: stretch; flex: none; min-width: 0; gap: 0; }
 .detail-tab { position: relative; display: flex; align-items: center; flex: none; max-width: 240px; min-height: var(--detail-toolbar-height); border: 0; border-right: 1px solid var(--stroke-tertiary); border-radius: 0; background: transparent; transition: background-color var(--motion-quick) ease; }
 .right-panel .detail-workspace .detail-tab { border-right-color: var(--stroke-tertiary); }

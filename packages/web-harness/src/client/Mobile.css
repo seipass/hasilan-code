@@ -194,7 +194,7 @@ html {
 @supports (padding: env(safe-area-inset-top)) {
 	@media (max-width: 900px) {
 		.topbar { height: calc(56px + env(safe-area-inset-top)); padding-top: env(safe-area-inset-top); }
-		.sidebar { padding-top: calc(18px + env(safe-area-inset-top)); padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+		.sidebar { padding-top: 8px; padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
 		.sidebar-toggle { top: calc(12px + env(safe-area-inset-top)); }
 		.right-panel { inset: 0 0 0 auto; }
 		.detail-workspace { padding-bottom: env(safe-area-inset-bottom); }
@@ -216,19 +216,28 @@ html {
 	.detail-workspace { --detail-toolbar-height: 40px; }
 }
 
-/* Detail panel toolbar & subagent breadcrumb on narrow phones:
+/* Detail panel toolbar, composer hit targets & subagent breadcrumb on narrow phones:
    keep tab titles readable with zero button overlap and stack breadcrumb cleanly. */
 @media (max-width: 640px) {
-	html body .detail-toolbar { min-height: 44px; padding: 0 4px 0 0; gap: 2px; }
+	html body .composer-footer .model-trigger { height: auto; min-height: 36px; padding: 4px 8px; }
+	html body .composer-footer .composer-attach-button,
+	html body .composer-footer .cw-trigger,
+	html body .composer-footer .send-button,
+	html body .composer-footer .stop-button { width: 36px; height: 36px; min-width: 36px; min-height: 36px; }
+	html body .topbar .quiet-button { min-height: 34px; }
+
+	html body .detail-toolbar { min-height: 44px; height: 44px; padding: 0 4px 0 0; gap: 2px; }
 	html body .detail-tab-strip { flex: 1 1 0; height: 44px; }
-	html body .detail-tab { min-height: 44px; max-width: 220px; }
+	html body .detail-tab { min-height: 44px; max-width: 156px; }
 	html body .detail-tab > [role="tab"] { min-height: 44px; padding: 6px 4px 6px 10px; }
-	html body .detail-tab-close { width: 34px; min-width: 34px; height: 44px; min-height: 44px; margin: 0; }
+	html body .detail-tab:not([data-active="true"]) > [role="tab"] { padding-right: 10px; }
+	html body .detail-tab:not([data-active="true"]) > .detail-tab-close { display: none; }
+	html body .detail-tab-close { width: 32px; min-width: 32px; height: 44px; min-height: 44px; margin: 0; }
 	html body .detail-tab-overflow > button { display: none; }
-	html body .detail-tab-overflow .select-trigger { width: 36px; min-width: 36px; height: 40px; min-height: 40px; }
-	html body .detail-tab-new { width: 40px; min-width: 40px; height: 44px; min-height: 44px; margin: 0; }
+	html body .detail-tab-overflow .select-trigger { width: 34px; min-width: 34px; height: 44px; min-height: 44px; }
+	html body .detail-tab-new { width: 36px; min-width: 36px; height: 44px; min-height: 44px; margin: 0; }
 	html body .detail-toolbar > .detail-panel-actions { height: 44px; margin-left: 0; padding-inline: 0; gap: 0; }
-	html body .detail-panel-icon { width: 40px; min-width: 40px; height: 44px; min-height: 44px; padding: 0; }
+	html body .detail-panel-icon { width: 36px; min-width: 36px; height: 44px; min-height: 44px; padding: 0; }
 
 	html body .subagent-breadcrumb { flex-direction: column; align-items: stretch; gap: 4px; padding: 6px 12px; }
 	html body .subagent-breadcrumb-trail { min-height: 36px; }

@@ -286,6 +286,15 @@ html body .app-shell > .topbar .detail-toggle[aria-expanded="true"] {
 .topbar :is(.quiet-button, .icon-button):hover {
 	background: var(--cursor-bg-secondary);
 }
+.topbar .topbar-back-chat {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	white-space: nowrap;
+}
+.topbar .topbar-back-chat-short {
+	display: none;
+}
 .topbar .topbar-update-pill {
 	display: inline-flex;
 	align-items: center;
@@ -354,6 +363,15 @@ html body .app-shell > .topbar .detail-toggle[aria-expanded="true"] {
 	}
 	.topbar .topbar-update-pill {
 		padding: 0 6px;
+	}
+	.topbar .topbar-back-chat {
+		padding: 0 7px;
+	}
+	.topbar .topbar-back-chat-full {
+		display: none;
+	}
+	.topbar .topbar-back-chat-short {
+		display: inline;
 	}
 }
 @media (max-width: 900px) and (min-width: 641px) {

@@ -45,3 +45,19 @@ export function splitRelativePath(path: string): { name: string; dir: string } {
 	if (slash < 0) return { name: normalized, dir: "" };
 	return { name: normalized.slice(slash + 1), dir: normalized.slice(0, slash) };
 }
+
+function isHiddenEntry(entry: MentionFileEntry): boolean {
+	return entry.name.startsWith(".") || entry.path.split("/").some((segment) => segment.startsWith("."));
+}
+
+/** Pushes dotfiles/dotdirs below regular entries unless the user explicitly queries a dot-prefixed name. */
+export function sortMentionEntries(entries: readonly MentionFileEntry[], query: string): MentionFileEntry[] {
+	if (query.trim().startsWith(".")) return [...entries];
+	const visible: MentionFileEntry[] = [];
+	const hidden: MentionFileEntry[] = [];
+	for (const entry of entries) {
+		if (isHiddenEntry(entry)) hidden.push(entry);
+		else visible.push(entry);
+	}
+	return [...visible, ...hidden];
+}

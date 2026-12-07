@@ -81,44 +81,48 @@ export function KeybindingSettings() {
 								{editing === action.id ? (
 									<>
 										<kbd aria-live="polite">{capture || "キーを押してください"}</kbd>
-										<button type="button" className="appearance-primary-btn" onClick={() => save(action.id)} disabled={!capture}>
-											保存
-										</button>
-										<button
-											type="button"
-											className="appearance-ghost-btn"
-											onClick={() => {
-												setEditing(undefined);
-												setCapture("");
-											}}
-										>
-											取消
-										</button>
+										<span className="keybinding-actions">
+											<button type="button" className="appearance-primary-btn" onClick={() => save(action.id)} disabled={!capture}>
+												保存
+											</button>
+											<button
+												type="button"
+												className="appearance-ghost-btn"
+												onClick={() => {
+													setEditing(undefined);
+													setCapture("");
+												}}
+											>
+												取消
+											</button>
+										</span>
 									</>
 								) : (
 									<>
 										<kbd>{current.join(" / ")}</kbd>
-										<button
-											type="button"
-											className="appearance-ghost-btn"
-											onClick={() => {
-												setEditing(action.id);
-												setCapture("");
-												setError(undefined);
-											}}
-										>
-											変更
-										</button>
-										<button
-											type="button"
-											className="appearance-ghost-btn"
-											disabled={stringArraysEqual(current, DEFAULT_APP_KEYBINDINGS[action.id])}
-											onClick={() =>
-												setBindings({ ...bindings, [action.id]: [...DEFAULT_APP_KEYBINDINGS[action.id]] })
-											}
-										>
-											既定に戻す
-										</button>
+										<span className="keybinding-actions">
+											<button
+												type="button"
+												className="appearance-ghost-btn"
+												onClick={() => {
+													setEditing(action.id);
+													setCapture("");
+													setError(undefined);
+												}}
+											>
+												変更
+											</button>
+											<button
+												type="button"
+												className="appearance-ghost-btn"
+												disabled={stringArraysEqual(current, DEFAULT_APP_KEYBINDINGS[action.id])}
+												onClick={() =>
+													setBindings({ ...bindings, [action.id]: [...DEFAULT_APP_KEYBINDINGS[action.id]] })
+												}
+											>
+												既定に戻す
+											</button>
+										</span>
 									</>
 								)}
 							</div>
