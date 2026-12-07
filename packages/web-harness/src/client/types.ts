@@ -12,6 +12,7 @@ import type {
 	ExternalSlashCommand,
 } from "../shared/external-agents.ts";
 import type { Goal } from "../shared/goals.ts";
+import type { HarnessMode, MinimalModeSettings } from "../shared/harness-mode.ts";
 import type { SessionActivity } from "../shared/session-activity.ts";
 import type { HistoryMessage, HistoryPosition, HistoryTool } from "../shared/session-history.ts";
 import type { SessionSurface } from "../shared/surfaces.ts";
@@ -87,6 +88,7 @@ export interface SessionSummary {
 	approvalMode?: ExternalApprovalMode;
 	externalMode?: string;
 	serviceTier?: string;
+	harnessMode?: HarnessMode;
 	externalThreadId?: string;
 	availableCommands?: readonly ExternalSlashCommand[];
 	availableModes?: readonly AcpModeOption[];
@@ -144,6 +146,7 @@ export interface Settings {
 		configured: { brave: boolean; tavily: boolean; exa: boolean; firecrawl: boolean; rustxng: boolean };
 	};
 	teams: { maxConcurrentAgents: number; maxDepth: number };
+	minimalMode: MinimalModeSettings;
 	browser?: { ready: boolean; error?: string };
 	computer?: ComputerStatus;
 }

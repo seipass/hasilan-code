@@ -11,6 +11,7 @@ import {
 	sessionConfigOptionSchema,
 	sessionCreateSchema,
 	sessionExternalModeSchema,
+	sessionHarnessModeSchema,
 	sessionRenameSchema,
 	sessionServiceTierSchema,
 	sessionSplitSchema,
@@ -195,6 +196,11 @@ export async function handleSessionsRoute(ctx: SessionsRouteContext): Promise<bo
 	if (parts[3] === "service-tier" && parts.length === 4 && method === "PATCH") {
 		const { serviceTier } = await readJson(request, sessionServiceTierSchema);
 		await registry.setServiceTier(id, serviceTier);
+		return reply(registry.page(id));
+	}
+	if (parts[3] === "harness-mode" && parts.length === 4 && method === "PATCH") {
+		const { harnessMode } = await readJson(request, sessionHarnessModeSchema);
+		await registry.setHarnessMode(id, harnessMode);
 		return reply(registry.page(id));
 	}
 	if (parts[3] === "compact" && parts.length === 4 && method === "POST") {

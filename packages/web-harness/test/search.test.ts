@@ -116,6 +116,7 @@ describe("Search provider consumer boundaries", () => {
 				configured: { brave: false, tavily: false, exa: false, firecrawl: false, rustxng: true },
 			},
 			teams: { maxConcurrentAgents: 4, maxDepth: 3 },
+			minimalMode: { tools: ["bash"] },
 		};
 		const search = new SearchService({ get: () => snapshot, getSearchKey: () => undefined }, fetcher);
 		expect((await search.search({ query: "query" })).provider).toBe("rustxng");
@@ -233,6 +234,7 @@ describe("Search provider consumer boundaries", () => {
 				configured: { brave: false, tavily: true, exa: false, firecrawl: false, rustxng: true },
 			},
 			teams: { maxConcurrentAgents: 4, maxDepth: 3 },
+			minimalMode: { tools: ["bash"] },
 		};
 		const keys: { brave?: string; tavily?: string; exa?: string; firecrawl?: string; rustxng?: string } = {
 			tavily: "private-secret",

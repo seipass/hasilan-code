@@ -1,6 +1,7 @@
 import { type Static, Type } from "typebox";
 import { ATTACHMENT_LIMITS, attachmentUploadSchema } from "./attachments.ts";
 import { externalApprovalModeSchema } from "./external-agents.ts";
+import { harnessModeSchema } from "./harness-mode.ts";
 
 export const workspaceCreateSchema = Type.Object(
 	{ path: Type.String({ minLength: 1 }) },
@@ -33,6 +34,7 @@ export const sessionCreateSchema = Type.Object(
 		approvalMode: Type.Optional(externalApprovalModeSchema),
 		externalMode: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
 		serviceTier: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
+		harnessMode: Type.Optional(harnessModeSchema),
 	},
 	{ additionalProperties: false },
 );
@@ -106,6 +108,12 @@ export const terminalCreateSchema = Type.Object(
 export const sessionApprovalModeSchema = Type.Object(
 	{
 		approvalMode: externalApprovalModeSchema,
+	},
+	{ additionalProperties: false },
+);
+export const sessionHarnessModeSchema = Type.Object(
+	{
+		harnessMode: harnessModeSchema,
 	},
 	{ additionalProperties: false },
 );

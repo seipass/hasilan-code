@@ -3,6 +3,12 @@ import { AgentModelSettings } from "./AgentModelSettings.tsx";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { AGENT_CATEGORIES, type AgentModels } from "../shared/agent-categories.ts";
 import { isExternalRuntime } from "../shared/external-agents.ts";
+import {
+	DEFAULT_MINIMAL_TOOLS,
+	MINIMAL_TOOL_CATALOG,
+	normalizeMinimalTools,
+	sameMinimalTools,
+} from "../shared/harness-mode.ts";
 import { encodeModelKey, parseModelKey } from "../shared/object-utils.ts";
 import { SESSION_ARCHIVE_ID, STORAGE_USAGE_ID } from "../shared/plugin-profile.ts";
 import { SessionArchivePanel } from "./SessionArchivePanel.tsx";
@@ -185,6 +191,7 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 	const matchingProviders = nativeProviders.filter((provider) => `${provider.name} ${provider.id}`.toLocaleLowerCase().includes(providerQuery.trim().toLocaleLowerCase()));
 	const searchChanged = settings?.search.defaultProvider !== savedSettings?.search.defaultProvider || (settings?.search.defaultProvider === "rustxng" && settings.search.rustxngUrl !== savedSettings?.search.rustxngUrl);
 	const teamsChanged = settings?.teams.maxConcurrentAgents !== savedSettings?.teams.maxConcurrentAgents || settings?.teams.maxDepth !== savedSettings?.teams.maxDepth;
+	const minimalToolsChanged = !sameMinimalTools(settings?.minimalMode?.tools, savedSettings?.minimalMode?.tools);
 	const selectedJev = settings?.jev?.model;
 	const jevProvider = catalog?.providers.find((provider) => provider.id === selectedJev?.provider);
 	const jevProviders = catalog?.providers.filter((provider) => catalog.classifiers?.some((model) => model.provider === provider.id)) ?? [];
@@ -457,6 +464,56 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 					</fieldset>
 				</section></Presence>
 				<Presence show={tab === "agents"} keepMounted><section className="settings-content" role="tabpanel" id={`${tabsId}-agents-panel`} aria-labelledby={`${tabsId}-agents-tab`}>
+					<h3>Minimal モード（ネイティブプロバイダー）</h3>
+					<form onSubmit={(event) => {
+						event.preventDefault();
+						if (busy || !minimalToolsChanged) return;
+						const nextTools = normalizeMinimalTools(settings.minimalMode?.tools);
+						void perform(async () => {
+							const saved = await command<Settings>("/api/settings", { minimalMode: { tools: nextTools } }, "PATCH");
+							setSettings((current) => current && ({ ...current, minimalMode: saved.minimalMode }));
+							setSavedSettings((current) => current && ({ ...current, minimalMode: saved.minimalMode }));
+						}, "Minimal モードの許可ツールを保存しました。", "Minimal モードの許可ツールを保存できませんでした。");
+					}}>
+						<fieldset disabled={busy} className="settings-section"><legend>Minimal モードで許可するツール</legend>
+							<p>ホーム画面でネイティブプロバイダーを Minimal モードに切り替えたときに AI が呼び出せるツールを選びます。既定は <code>bash</code> のみです。</p>
+							<div className="harness-mode-tool-list">
+								{MINIMAL_TOOL_CATALOG.map((tool) => {
+									const currentTools = normalizeMinimalTools(settings.minimalMode?.tools);
+									const checked = currentTools.includes(tool.id);
+									return (
+										<label key={tool.id} className="harness-mode-tool-row">
+											<input
+												type="checkbox"
+												checked={checked}
+												onChange={() => {
+													const next = checked
+														? currentTools.filter((id) => id !== tool.id)
+														: normalizeMinimalTools([...currentTools, tool.id]);
+													setSettings((current) => current && ({ ...current, minimalMode: { tools: next } }));
+													setNotice(undefined);
+												}}
+											/>
+											<span className="harness-mode-tool-copy">
+												<code>{tool.label}</code>
+												<span>{tool.description}</span>
+											</span>
+										</label>
+									);
+								})}
+							</div>
+							<div className="settings-form-footer">
+								<p className="settings-inline-status" role="status">{minimalToolsChanged ? "未保存 · " : ""}{normalizeMinimalTools(settings.minimalMode?.tools).length} 件選択中</p>
+								<div className="settings-actions">
+									<button type="button" disabled={sameMinimalTools(settings.minimalMode?.tools, DEFAULT_MINIMAL_TOOLS)} onClick={() => {
+										setSettings((current) => current && ({ ...current, minimalMode: { tools: [...DEFAULT_MINIMAL_TOOLS] } }));
+										setNotice(undefined);
+									}}>既定に戻す (bash)</button>
+									<button type="submit" disabled={!minimalToolsChanged}>許可ツールを保存</button>
+								</div>
+							</div>
+						</fieldset>
+					</form>
 					<h3>サブエージェント</h3>
 					<AgentModelSettings models={settings.agentModels ?? {}} catalog={catalog} busy={busy}
 						changed={!sameAgentModels(settings.agentModels, savedSettings?.agentModels)}

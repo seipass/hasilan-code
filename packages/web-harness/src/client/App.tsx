@@ -11,6 +11,7 @@ import {
 	isPlaceholderExternalModelId,
 } from "../shared/external-agents.ts";
 import type { Goal, GoalAction } from "../shared/goals.ts";
+import { DEFAULT_MINIMAL_TOOLS, type HarnessMode, normalizeMinimalTools } from "../shared/harness-mode.ts";
 import { GIT_REVIEW_ID, SESSION_IMPORT_ID, SESSION_SEARCH_ID, TERMINAL_ID, WORKSPACE_FILES_ID } from "../shared/plugin-profile.ts";
 import type { WorkspaceGitSummary } from "../shared/pr-lifecycle.ts";
 import { buildActionPlanPrompt, type SurfaceAction } from "../shared/surfaces.ts";
@@ -26,6 +27,7 @@ import { ChatStatusBar } from "./ChatStatusBar.tsx";
 import { ComposerModelControl } from "./ComposerModelControl.tsx";
 import { DetailPane, type DetailView } from "./DetailPane.tsx";
 import type { FileTarget } from "./files/FilePane.tsx";
+import { HarnessModeControl } from "./HarnessModeControl.tsx";
 import { HomeBackdrop, useHomeBackground } from "./HomeAppearance.tsx";
 import { HomeDashboard } from "./HomeDashboard.tsx";
 import { nextClientId } from "./ids.ts";
@@ -61,7 +63,7 @@ import { useUpdateState } from "./updates.ts";
 import { WorkOverview } from "./WorkOverview.tsx";
 import { workspaceLabel } from "./workspace-label.ts";
 import { sendWorkspacePrompt } from "./workspace-send.ts";
-import type { Model, ModelCatalog, PendingInputAction, SessionDetail, SessionSummary, Workspace, WorkspaceProjection } from "./types.ts";
+import type { Model, ModelCatalog, PendingInputAction, SessionDetail, SessionSummary, Settings, Workspace, WorkspaceProjection } from "./types.ts";
 import "./WorkspaceModes.css";
 
 const workspacePanels: readonly WorkspacePanel[] = [canvasPanel, pluginManagerPanel];
@@ -125,17 +127,22 @@ export function App() {
 		approvalMode?: ExternalApprovalMode;
 		externalMode?: string;
 		serviceTier?: string;
+		harnessMode?: HarnessMode;
 	}>("pi-web-model-selection", {});
 	const draftModel = draftSelection.model;
 	const draftThinking = draftSelection.thinkingLevel;
 	const draftApprovalMode = draftSelection.approvalMode;
 	const draftExternalMode = draftSelection.externalMode;
 	const draftServiceTier = draftSelection.serviceTier;
+	const draftHarnessMode: HarnessMode = draftSelection.harnessMode ?? "standard";
+	const [minimalTools, setMinimalTools] = useState<string[]>(() => [...DEFAULT_MINIMAL_TOOLS]);
+	const [savingMinimalTools, setSavingMinimalTools] = useState(false);
 	function setDraftModel(model: Model | undefined) { setDraftSelection((previous) => ({ ...previous, model: model ? { provider: model.provider, id: model.id } : undefined })); }
 	function setDraftThinking(thinkingLevel: ThinkingLevel | undefined) { setDraftSelection((previous) => ({ ...previous, thinkingLevel })); }
 	function setDraftApprovalMode(approvalMode: ExternalApprovalMode | undefined) { setDraftSelection((previous) => ({ ...previous, approvalMode })); }
 	function setDraftExternalMode(externalMode: string | undefined) { setDraftSelection((previous) => ({ ...previous, externalMode: externalMode?.trim() || undefined })); }
 	function setDraftServiceTier(serviceTier: string | undefined) { setDraftSelection((previous) => ({ ...previous, serviceTier: serviceTier?.trim() || undefined })); }
+	function setDraftHarnessMode(harnessMode: HarnessMode) { setDraftSelection((previous) => ({ ...previous, harnessMode })); }
 	const updater = useUpdateState();
 	const [settingsOpen, setSettingsOpen] = useState(false);
 	const navRevision = useRef(0);
@@ -397,7 +404,14 @@ export function App() {
 	useEffect(() => {
 		if (!workspaceId) return;
 		const controller = new AbortController();
-		api<ModelCatalog>("/api/models", { signal: controller.signal }).then(setCatalog).catch((reason: unknown) => { if (!controller.signal.aborted) setError(errorMessage(reason)); });
+		Promise.all([
+			api<ModelCatalog>("/api/models", { signal: controller.signal }),
+			api<Settings>("/api/settings", { signal: controller.signal }).catch(() => undefined),
+		]).then(([models, loadedSettings]) => {
+			if (controller.signal.aborted) return;
+			setCatalog(models);
+			if (loadedSettings?.minimalMode) setMinimalTools(normalizeMinimalTools(loadedSettings.minimalMode.tools));
+		}).catch((reason: unknown) => { if (!controller.signal.aborted) setError(errorMessage(reason)); });
 		return () => controller.abort();
 	}, [catalogVersion, workspaceId]);
 	useEffect(() => {
@@ -590,6 +604,7 @@ export function App() {
 				...(isExternalProvider(model.provider) && draftApprovalMode ? { approvalMode: draftApprovalMode } : {}),
 				...(isAcpProvider(model.provider) && draftExternalMode ? { externalMode: draftExternalMode } : {}),
 				...(isCodexAppServerProvider(model.provider) && draftServiceTier ? { serviceTier: draftServiceTier } : {}),
+				...(!isExternalProvider(model.provider) ? { harnessMode: draftHarnessMode } : {}),
 			});
 			target = created.sessionId;
 			if (navRevision.current === revision) draftSession.current = target;
@@ -635,6 +650,7 @@ export function App() {
 					approvalMode: draftApprovalMode,
 					externalMode: draftExternalMode,
 					serviceTier: draftServiceTier,
+					harnessMode: draftHarnessMode,
 					beforeStart: (folder, target) => {
 						if (target.kind === "new") {
 							if (modelNeedsAuthentication) { openSettings(isExternalProvider(model?.provider) ? "external" : "providers"); throw new Error("プロバイダーの認証を設定してください。"); }
@@ -866,6 +882,31 @@ export function App() {
 			await command<SessionDetail>(`/api/sessions/${encodeURIComponent(sessionId)}/service-tier`, { serviceTier }, "PATCH");
 		}
 	}
+	async function changeHarnessMode(nextMode: HarnessMode) {
+		setDraftHarnessMode(nextMode);
+		if (sessionId) {
+			try {
+				await command<SessionDetail>(`/api/sessions/${encodeURIComponent(sessionId)}/harness-mode`, { harnessMode: nextMode }, "PATCH");
+			} catch (reason) {
+				setError(errorMessage(reason));
+			}
+		}
+	}
+	async function changeMinimalTools(nextTools: string[]) {
+		const normalized = normalizeMinimalTools(nextTools);
+		const previous = minimalTools;
+		setMinimalTools(normalized);
+		setSavingMinimalTools(true);
+		try {
+			const saved = await command<Settings>("/api/settings", { minimalMode: { tools: normalized } }, "PATCH");
+			if (saved.minimalMode) setMinimalTools(normalizeMinimalTools(saved.minimalMode.tools));
+		} catch (reason) {
+			setMinimalTools(previous);
+			setError(errorMessage(reason));
+		} finally {
+			setSavingMinimalTools(false);
+		}
+	}
 	const thinking = session?.thinkingLevel ?? draftThinking;
 	const externalModelSelected = isExternalProvider(model?.provider);
 	const effectiveApprovalMode: ExternalApprovalMode = session?.approvalMode ?? draftApprovalMode ?? "ask";
@@ -911,6 +952,18 @@ export function App() {
 			{workspaces.map((entry) => <option key={entry.workspaceId} value={entry.workspaceId}>{workspaceLabel(entry.path, workspaces.map((item) => item.path))}</option>)}
 		</Select>
 	</div>;
+	const effectiveHarnessMode: HarnessMode = session?.harnessMode ?? draftHarnessMode;
+	const harnessModeControl = (
+		<HarnessModeControl
+			mode={effectiveHarnessMode}
+			minimalTools={minimalTools}
+			isExternal={externalModelSelected}
+			disabled={!!session?.currentRun}
+			savingTools={savingMinimalTools}
+			onChangeMode={(next) => { void changeHarnessMode(next); }}
+			onChangeMinimalTools={(next) => { void changeMinimalTools(next); }}
+		/>
+	);
 	const fallbackMainWidth = viewport.width - (sidebarOpen ? viewport.width <= 1100 ? 230 : 260 : 0);
 	const effectiveMainWidth = mainWidth > 0 ? mainWidth : fallbackMainWidth;
 	const rightMaximum = Math.max(380, effectiveMainWidth - 420);
@@ -1066,7 +1119,7 @@ export function App() {
 				{activePanels?.map(({ id, View }) => <Presence key={id} show={mode === id} keepMounted><div className="mode-page" inert={mode !== id}>
 					<View workspaceId={workspaceId} opened={openedPanels.includes(id)} onDraft={insertPanelDraft} onDirtyChange={(dirty) => setDirtyPanels((previous) => dirty === previous.includes(id) ? previous : dirty ? [...previous, id] : previous.filter((entry) => entry !== id))} />
 				</div></Presence>)}
-				<MotionSwap identity={`${workspaceId}:${sessionId ?? "new"}:${mode}`} ready={!sessionId || !!session} hidden={hideComposer} className={`chat-page-transition${activePanel ? " is-surface" : ""}`}><ChatPane commands={commands} loading={!!sessionId && !session} key={sessionId ?? `new:${workspaceId ?? "loading"}`} draftKey={sessionId ?? `new:${workspaceId ?? "loading"}`} workspaceId={workspaceId} workspacePath={workspace?.path} workspaceControl={workspaceControl} session={session} parentSessionTitle={session?.parentSessionId ? summaries.find((entry) => entry.sessionId === session.parentSessionId)?.title : undefined} team={team} surface={mode !== "chat"} gitRefreshToken={filesVersion} gitSummary={gitSummary} gitSummaryManaged draftInsertion={draftInsertion} onDraftInserted={clearDraftInsertion} contextWindow={catalog?.models.find((entry) => entry.provider === model?.provider && entry.id === model.id)?.contextWindow} connected={sessionId ? sessionChannel.connection === "connected" : workspaceChannel.connection === "connected"} modelSetup={modelSetup} modelControl={modelControl} composerDock={composerDock} homeDashboard={homeDashboardEnabled && !sessionId && mode === "chat" ? <HomeDashboard sessions={summaries} workspaces={workspaces} onSession={selectSession} /> : undefined} goalControl={goalEnabled && session?.goal && !session.parentSessionId && <GoalControl session={session} connected={sessionChannel.connection === "connected"} onAction={async (action) => { await goalAction(action); }} />} swarmControl={swarmEnabled && session?.swarm && !session.parentSessionId && <HyakkiControl session={session} team={team} connected={sessionChannel.connection === "connected"} onPause={() => pauseSwarm(session.sessionId)} onContinue={() => continueSwarm(session.sessionId)} onOpenBoard={() => { setRightTab("team"); setRightOpen(true); setTeamBoardRequest((value) => value + 1); }} />} onSend={send} onPendingInputAction={mutatePendingInput} onSurfaceAction={actOnSurface} onCreatePr={createPr} onFile={openFile} onStop={() => { if (sessionId) void stop(sessionId); }} onParent={selectSession} onModelSelect={() => setModelOpen(true)} onProviderSettings={() => openSettings(isExternalProvider(model?.provider) ? "external" : "providers")} onLoadOlder={sessionChannel.loadOlder} historyLoading={sessionChannel.historyLoading} historyError={sessionChannel.historyError} onRetry={() => { void retryLast().catch((reason: unknown) => setError(errorMessage(reason))); }} /></MotionSwap>
+				<MotionSwap identity={`${workspaceId}:${sessionId ?? "new"}:${mode}`} ready={!sessionId || !!session} hidden={hideComposer} className={`chat-page-transition${activePanel ? " is-surface" : ""}`}><ChatPane commands={commands} loading={!!sessionId && !session} key={sessionId ?? `new:${workspaceId ?? "loading"}`} draftKey={sessionId ?? `new:${workspaceId ?? "loading"}`} workspaceId={workspaceId} workspacePath={workspace?.path} workspaceControl={workspaceControl} harnessModeControl={harnessModeControl} session={session} parentSessionTitle={session?.parentSessionId ? summaries.find((entry) => entry.sessionId === session.parentSessionId)?.title : undefined} team={team} surface={mode !== "chat"} gitRefreshToken={filesVersion} gitSummary={gitSummary} gitSummaryManaged draftInsertion={draftInsertion} onDraftInserted={clearDraftInsertion} contextWindow={catalog?.models.find((entry) => entry.provider === model?.provider && entry.id === model.id)?.contextWindow} connected={sessionId ? sessionChannel.connection === "connected" : workspaceChannel.connection === "connected"} modelSetup={modelSetup} modelControl={modelControl} composerDock={composerDock} homeDashboard={homeDashboardEnabled && !sessionId && mode === "chat" ? <HomeDashboard sessions={summaries} workspaces={workspaces} onSession={selectSession} /> : undefined} goalControl={goalEnabled && session?.goal && !session.parentSessionId && <GoalControl session={session} connected={sessionChannel.connection === "connected"} onAction={async (action) => { await goalAction(action); }} />} swarmControl={swarmEnabled && session?.swarm && !session.parentSessionId && <HyakkiControl session={session} team={team} connected={sessionChannel.connection === "connected"} onPause={() => pauseSwarm(session.sessionId)} onContinue={() => continueSwarm(session.sessionId)} onOpenBoard={() => { setRightTab("team"); setRightOpen(true); setTeamBoardRequest((value) => value + 1); }} />} onSend={send} onPendingInputAction={mutatePendingInput} onSurfaceAction={actOnSurface} onCreatePr={createPr} onFile={openFile} onStop={() => { if (sessionId) void stop(sessionId); }} onParent={selectSession} onModelSelect={() => setModelOpen(true)} onProviderSettings={() => openSettings(isExternalProvider(model?.provider) ? "external" : "providers")} onLoadOlder={sessionChannel.loadOlder} historyLoading={sessionChannel.historyLoading} historyError={sessionChannel.historyError} onRetry={() => { void retryLast().catch((reason: unknown) => setError(errorMessage(reason))); }} /></MotionSwap>
 				<Presence show={!hideComposer && modelOpen}><div className="motion-contents"><ModelMenu catalog={catalog} value={model} thinkingLevel={session?.thinkingLevel ?? draftThinking} serviceTier={effectiveServiceTier} externalConfigOptions={effectiveConfigOptions} onChange={changeModel} onThinkingChange={changeThinking} onServiceTierChange={selectedRuntime === "codex-app-server" ? changeServiceTier : undefined} onConfigOptionChange={selectedRuntime === "acp" ? changeConfigOption : undefined} onSettings={() => { setModelOpen(false); setSettingsOpen(true); }} onClose={() => setModelOpen(false)} disabled={!!session?.currentRun} /></div></Presence>
 			</main><div className="detail-resize-slot" aria-hidden={!rightOpen} inert={!rightOpen}><PanelResize value={actualRightWidth} minimum={380} maximum={rightMaximum} label="詳細パネルの幅" onChange={setRightWidth} onResizingChange={setRightResizing} /></div>
 				<aside ref={rightPanelRef} id="detail-sidebar" className="right-panel" aria-hidden={!rightOpen} inert={!rightOpen} data-resizing={rightResizing || undefined} data-settled-closed={(!rightOpen && rightSettledClosed) || undefined} style={{ width: viewport.width > 900 ? panelWidth : undefined, marginRight: viewport.width > 900 ? rightOpen ? 0 : `calc(-1 * ${panelWidth})` : undefined }}>

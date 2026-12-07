@@ -14,6 +14,12 @@ import type {
 	ExternalServiceTier,
 	ExternalSlashCommand,
 } from "../shared/external-agents.ts";
+import {
+	MINIMAL_TOOL_IDS,
+	type MinimalModeSettings,
+	minimalModeSettingsSchema,
+	normalizeMinimalTools,
+} from "../shared/harness-mode.ts";
 import { type JevSelection, type JevStatus, jevSelectionSchema } from "../shared/workspace-routing.ts";
 import type { ExternalAgentsService } from "./external-agents/store.ts";
 
@@ -81,6 +87,7 @@ export const settingsPatchSchema = Type.Object(
 				{ additionalProperties: false },
 			),
 		),
+		minimalMode: Type.Optional(minimalModeSettingsSchema),
 	},
 	{ additionalProperties: false },
 );
@@ -92,10 +99,12 @@ export interface HarnessSettings {
 	translation?: { language: string; model?: JevSelection };
 	search: { defaultProvider: SearchProviderId; rustxngUrl?: string };
 	teams: { maxConcurrentAgents: number; maxDepth: number };
+	minimalMode?: MinimalModeSettings;
 }
 export interface SettingsSnapshot extends HarnessSettings {
 	search: HarnessSettings["search"] & { configured: Record<SearchProviderId, boolean> };
 	jev: JevStatus;
+	minimalMode: MinimalModeSettings;
 }
 export interface ModelCatalog {
 	classifiers: { provider: string; id: string; name: string }[];
@@ -159,6 +168,7 @@ const settingsFileSchema = Type.Object(
 			},
 			{ additionalProperties: false },
 		),
+		minimalMode: Type.Optional(minimalModeSettingsSchema),
 	},
 	{ additionalProperties: true },
 );
@@ -170,6 +180,7 @@ const KNOWN_SETTINGS_KEYS: ReadonlySet<string> = new Set([
 	"translation",
 	"search",
 	"teams",
+	"minimalMode",
 ]);
 const credentialsSchema = Type.Object(
 	{
@@ -271,6 +282,9 @@ export class SettingsService {
 						search: savedSettings.search,
 						...(savedSettings.translation ? { translation: savedSettings.translation } : {}),
 						teams: savedSettings.teams,
+						...(savedSettings.minimalMode
+							? { minimalMode: { tools: normalizeMinimalTools(savedSettings.minimalMode.tools) } }
+							: {}),
 						...(savedSettings.jev ? { jev: savedSettings.jev } : {}),
 						...(savedSettings.jevComputer ? { jevComputer: savedSettings.jevComputer } : {}),
 					};
@@ -314,6 +328,7 @@ export class SettingsService {
 				},
 			},
 			teams: { ...this.settings.teams },
+			minimalMode: { tools: normalizeMinimalTools(this.settings.minimalMode?.tools) },
 			...(this.settings.jevComputer
 				? { jevComputer: { textModel: { ...this.settings.jevComputer.textModel } } }
 				: {}),
@@ -375,6 +390,8 @@ export class SettingsService {
 					.some((model) => model.provider === patch.jev?.model?.provider && model.id === patch.jev?.model?.id)
 			)
 				throw new SettingsValidationError("利用できる判断モデルを選択してください。");
+			if (patch.minimalMode?.tools.some((tool) => !MINIMAL_TOOL_IDS.has(tool)))
+				throw new SettingsValidationError("Minimal モードに指定できないツールが含まれています。");
 			const next: HarnessSettings = {
 				...(patch.agentModels
 					? { agentModels: patch.agentModels }
@@ -395,6 +412,11 @@ export class SettingsService {
 				...(this.settings.jevComputer ? { jevComputer: this.settings.jevComputer } : {}),
 				search: { ...this.settings.search, ...patch.search, ...(rustxngUrl !== undefined ? { rustxngUrl } : {}) },
 				teams: { ...this.settings.teams, ...patch.teams },
+				...(patch.minimalMode
+					? { minimalMode: { tools: normalizeMinimalTools(patch.minimalMode.tools) } }
+					: this.settings.minimalMode
+						? { minimalMode: { tools: normalizeMinimalTools(this.settings.minimalMode.tools) } }
+						: {}),
 			};
 			if (patch.jev) {
 				if (patch.jev.model) next.jev = { model: { ...patch.jev.model } };

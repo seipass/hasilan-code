@@ -39,6 +39,7 @@ import {
 	parseAcpProviderId,
 } from "../shared/external-agents.ts";
 import type { Goal } from "../shared/goals.ts";
+import { type HarnessMode, normalizeMinimalTools } from "../shared/harness-mode.ts";
 import { nextId } from "../shared/ids.ts";
 import type { SessionActivity } from "../shared/session-activity.ts";
 import type { ArchivedSession } from "../shared/session-archive.ts";
@@ -122,6 +123,7 @@ export interface SessionDescriptor {
 	approvalMode?: ExternalApprovalMode;
 	externalMode?: string;
 	serviceTier?: string;
+	harnessMode?: HarnessMode;
 	externalThreadId?: string;
 	tools?: string[];
 	goal?: Goal;
@@ -210,6 +212,7 @@ export interface RegistryOptions {
 	pluginOwnedTools?: readonly string[];
 	goalEnabled?: boolean;
 	swarmEnabled?: boolean;
+	getMinimalTools?: () => readonly string[];
 	readAttachments?: (workspaceId: string, attachments: PromptAttachment[]) => Promise<ImageContent[]>;
 	/** An execution seam for deterministic boundary tests; production uses the Pi SDK. */
 	adapterFactory?: (descriptor: SessionDescriptor, manager: SessionManager) => Promise<ExecutionAdapter>;
@@ -245,6 +248,8 @@ interface LiveSession {
 	cachedBreakdown?: { key: string; value: ContextBreakdown };
 	/** Implementation grants retained while the manager uses a read-only orchestration loadout. */
 	delegatedTools?: string[];
+	/** Set when switching a session from minimal back to standard so transcript tool state is reset. */
+	resetStandardTools?: boolean;
 }
 /** Live messages carry epoch milliseconds; the projection stores ISO strings like saved history. */
 function liveTimestamp(message: { timestamp?: number | string }): { timestamp?: string } {
@@ -488,6 +493,8 @@ export function validateState(value: unknown): asserts value is HarnessState {
 			throw new Error("Invalid session external mode");
 		if (session.serviceTier !== undefined && typeof session.serviceTier !== "string")
 			throw new Error("Invalid session service tier");
+		if (session.harnessMode !== undefined && session.harnessMode !== "standard" && session.harnessMode !== "minimal")
+			throw new Error("Invalid session harness mode");
 		if (session.swarm) {
 			const swarm = session.swarm;
 			const legacy = swarm.status === undefined && swarm.updatedAt === undefined && swarm.reason === undefined;
@@ -1024,6 +1031,7 @@ export class SessionRegistry {
 		approvalMode?: ExternalApprovalMode;
 		externalMode?: string;
 		serviceTier?: string;
+		harnessMode?: HarnessMode;
 		tools?: string[];
 	}): Promise<SessionDescriptor> {
 		return this.mutate(() => this.createWithinMutation(options));
@@ -1048,6 +1056,7 @@ export class SessionRegistry {
 				...(parent.approvalMode ? { approvalMode: parent.approvalMode } : {}),
 				...(parent.externalMode ? { externalMode: parent.externalMode } : {}),
 				...(parent.serviceTier ? { serviceTier: parent.serviceTier } : {}),
+				...(parent.harnessMode ? { harnessMode: parent.harnessMode } : {}),
 			};
 			if (this.options.agentWorktrees) {
 				const worktree = await this.options.agentWorktrees.create(
@@ -1190,6 +1199,7 @@ export class SessionRegistry {
 		approvalMode?: ExternalApprovalMode;
 		externalMode?: string;
 		serviceTier?: string;
+		harnessMode?: HarnessMode;
 		tools?: string[];
 	}): Promise<SessionDescriptor> {
 		if (!this.accepting) throw new HarnessError("Host is shutting down", 503);
@@ -1222,6 +1232,8 @@ export class SessionRegistry {
 			model && isCodexAppServerProvider(model.provider)
 				? options.serviceTier?.trim() || externalInfo?.defaultServiceTier
 				: undefined;
+		const resolvedHarnessMode =
+			model && isExternalProvider(model.provider) ? undefined : (options.harnessMode ?? undefined);
 		const descriptor: SessionDescriptor = {
 			...options,
 			sessionId: options.parentSessionId ? nextId("s", this.state.sessions, "sessionId") : randomUUID(),
@@ -1231,6 +1243,7 @@ export class SessionRegistry {
 			model: model ? { ...model } : undefined,
 			externalMode: resolvedExternalMode,
 			serviceTier: resolvedServiceTier,
+			harnessMode: resolvedHarnessMode,
 			...(model && isExternalProvider(model.provider)
 				? {
 						approvalMode:
@@ -1995,13 +2008,21 @@ export class SessionRegistry {
 										images: [...(event.images ?? []), ...images],
 									};
 								});
+								const minimalMode = descriptor.harnessMode === "minimal";
+								const minimalTools = minimalMode
+									? normalizeMinimalTools(descriptor.tools ?? this.options.getMinimalTools?.())
+									: undefined;
+								const minimalToolSet = minimalTools ? new Set(minimalTools) : undefined;
 								pi.on("before_agent_start", (event, ctx) => {
-									event.systemPromptOptions.defaultPreamble =
-										"You are an expert coding assistant. You help users by reading files, executing commands, editing code, and writing new files.";
+									event.systemPromptOptions.defaultPreamble = minimalMode
+										? "You are a concise, capable coding assistant. Use the available tools directly to accomplish the user's task."
+										: "You are an expert coding assistant. You help users by reading files, executing commands, editing code, and writing new files.";
 									event.systemPromptOptions.includeDocumentation = false;
+									const includeActionPlanGuide =
+										!descriptor.parentSessionId && (!minimalMode || minimalToolSet?.has("action_plan"));
 									event.systemPromptOptions.promptGuidelines.push(
 										...modelGuidance(ctx.model?.id),
-										...(!descriptor.parentSessionId
+										...(includeActionPlanGuide
 											? [
 													"When the user asks for an interactive plan (e.g. via /plan) or requests planning before implementation of a multi-step change, explore the relevant files first and then call the action_plan tool with action 'propose' so the user can edit, reorder, and approve the steps before editing files. After approval, call action_plan start_step and complete_step around each approved step.",
 												]
@@ -2022,19 +2043,32 @@ export class SessionRegistry {
 						: undefined;
 					if (descriptor.model && !model)
 						throw new HarnessError("Configured model is unavailable; select a model in the composer");
+					const minimalMode = descriptor.harnessMode === "minimal";
+					const minimalTools = minimalMode
+						? normalizeMinimalTools(descriptor.tools ?? this.options.getMinimalTools?.())
+						: undefined;
+					const minimalToolSet = minimalTools ? new Set(minimalTools) : undefined;
 					// SDK `tools` is a registration allowlist, not merely the active loadout.
 					// Coordination can become active when a conversation joins a workspace team.
-					const selectedTools = descriptor.tools?.includes("bash")
-						? [...new Set([...descriptor.tools, "shell_process"])]
-						: descriptor.tools;
-					const reserved = selectedTools
-						? ["team", ...(!descriptor.parentSessionId ? ["goal"] : [])].filter(
-								(name) => !selectedTools.includes(name),
-							)
-						: [];
-					const pluginTools = this.options.customTools?.(descriptor) ?? [];
+					const selectedTools = minimalMode
+						? minimalTools
+						: descriptor.tools?.includes("bash")
+							? [...new Set([...descriptor.tools, "shell_process"])]
+							: descriptor.tools;
+					const reserved =
+						minimalMode || !selectedTools
+							? []
+							: ["team", ...(!descriptor.parentSessionId ? ["goal"] : [])].filter(
+									(name) => !selectedTools.includes(name),
+								);
+					const rawPluginTools = this.options.customTools?.(descriptor) ?? [];
+					const pluginTools = minimalToolSet
+						? rawPluginTools.filter((tool) => minimalToolSet.has(tool.name))
+						: rawPluginTools;
+					const allowActionPlan =
+						!descriptor.parentSessionId && (!minimalToolSet || minimalToolSet.has("action_plan"));
 					const customTools =
-						!descriptor.parentSessionId && !pluginTools.some((tool) => tool.name === "action_plan")
+						allowActionPlan && !pluginTools.some((tool) => tool.name === "action_plan")
 							? [...pluginTools, this.surfaces.createActionPlanTool(descriptor.sessionId)]
 							: pluginTools;
 					// Do not fall back to Pi's unrestricted implementation for a tool owned by a disabled plugin.
@@ -2051,7 +2085,13 @@ export class SessionRegistry {
 						resourceLoader: loader,
 						customTools,
 						excludeTools,
-						tools: selectedTools ? [...selectedTools, ...reserved] : undefined,
+						noTools: minimalMode && minimalTools!.length === 0 ? "all" : undefined,
+						tools:
+							minimalMode && minimalTools!.length === 0
+								? undefined
+								: selectedTools
+									? [...selectedTools, ...reserved]
+									: undefined,
 					});
 					if (descriptor.thinkingLevel) session.setThinkingLevel(descriptor.thinkingLevel);
 					await session.bindExtensions({});
@@ -2066,6 +2106,17 @@ export class SessionRegistry {
 						return messages === context.messages ? prepared : { ...prepared, context: { ...context, messages } };
 					};
 					if (reserved.length) session.setActiveToolsByName(selectedTools!);
+					if (live.resetStandardTools && !minimalMode && !selectedTools) {
+						live.resetStandardTools = false;
+						const defaultBuiltins = settingsManager.getDefaultTools() ?? ["read", "bash", "edit", "write"];
+						const standardTools = [
+							...new Set([
+								...defaultBuiltins.filter((name) => !excludeTools?.includes(name)),
+								...customTools.map((tool) => tool.name),
+							]),
+						].sort();
+						session.setActiveToolsByName(standardTools);
+					}
 					const managedSession = session as unknown as {
 						queueManagedInput(text: string, mode: "steer" | "followUp", inputId: string): Promise<unknown>;
 						hasQueuedInput(inputId: string): boolean;
@@ -2093,6 +2144,9 @@ export class SessionRegistry {
 						settingsManager.applyOverrides({
 							retry: { enabled: activeGoal || activeSwarm ? false : retryEnabled },
 						});
+						if (minimalMode && !activeSwarm) {
+							return;
+						}
 						if (activeSwarm || manager) {
 							// The active set can already be restricted here: a resumed transcript restores
 							// the manager's loadout, so capture what the session registered instead.
@@ -2636,6 +2690,46 @@ export class SessionRegistry {
 			await this.persist();
 			this.changed(id);
 		});
+	}
+	async setHarnessMode(id: string, harnessMode: HarnessMode): Promise<void> {
+		await this.mutate(async () => {
+			if (this.get(id).currentRun) throw new HarnessError("実行中はハーネスモードを変更できません。", 409);
+			const descriptor = this.descriptor(id);
+			if (descriptor.model && isExternalProvider(descriptor.model.provider)) {
+				throw new HarnessError("外部エージェントではハーネスモードを切り替えられません。", 400);
+			}
+			const previousMode = descriptor.harnessMode ?? "standard";
+			if (previousMode === harnessMode) return;
+			descriptor.harnessMode = harnessMode;
+			const live = this.live.get(id);
+			if (live && previousMode === "minimal" && harnessMode === "standard") {
+				live.resetStandardTools = true;
+			}
+			if (live?.adapter && !live.runId) {
+				live.unsubscribe?.();
+				live.adapter.dispose();
+				live.adapter = undefined;
+				live.unsubscribe = undefined;
+				live.delegatedTools = undefined;
+				live.cachedBreakdown = undefined;
+			}
+			await this.persist();
+			this.changed(id);
+		});
+	}
+	/** Dispose idle adapters for minimal-mode sessions so updated tool settings apply on next turn. */
+	resetIdleMinimalAdapters(): void {
+		for (const descriptor of this.state.sessions) {
+			if (descriptor.harnessMode !== "minimal") continue;
+			const live = this.live.get(descriptor.sessionId);
+			if (!live?.adapter || live.runId) continue;
+			live.unsubscribe?.();
+			live.adapter.dispose();
+			live.adapter = undefined;
+			live.unsubscribe = undefined;
+			live.delegatedTools = undefined;
+			live.cachedBreakdown = undefined;
+		}
 	}
 	dailyUsage(): DailyUsagePoint[] {
 		const groups: DailyUsagePoint[][] = [];

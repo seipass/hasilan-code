@@ -39,7 +39,7 @@ function destinationKey(candidate: ConversationCandidate): string {
 
 const annotationDrafts = new Map<string, BrowserAnnotation[]>();
 
-export function ChatPane({ session, parentSessionTitle, team, loading = false, workspaceId, workspacePath, workspaceControl, contextWindow, connected, modelSetup, draftKey, modelControl, goalControl, swarmControl, composerDock, homeDashboard, surface, gitRefreshToken = 0, gitSummary: externalGitSummary, gitSummaryManaged = false, commands = COMPOSER_COMMANDS, draftInsertion, onDraftInserted, onSend, onPendingInputAction, onSurfaceAction, onCreatePr, onFile, onStop, onParent, onModelSelect, onProviderSettings, onLoadOlder, historyLoading, historyError, onRetry }: {
+export function ChatPane({ session, parentSessionTitle, team, loading = false, workspaceId, workspacePath, workspaceControl, harnessModeControl, contextWindow, connected, modelSetup, draftKey, modelControl, goalControl, swarmControl, composerDock, homeDashboard, surface, gitRefreshToken = 0, gitSummary: externalGitSummary, gitSummaryManaged = false, commands = COMPOSER_COMMANDS, draftInsertion, onDraftInserted, onSend, onPendingInputAction, onSurfaceAction, onCreatePr, onFile, onStop, onParent, onModelSelect, onProviderSettings, onLoadOlder, historyLoading, historyError, onRetry }: {
 	session?: SessionDetail;
 	parentSessionTitle?: string;
 	team?: TeamSnapshot;
@@ -47,6 +47,7 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 	workspaceId?: string;
 	workspacePath?: string;
 	workspaceControl?: ReactNode;
+	harnessModeControl?: ReactNode;
 	contextWindow?: number;
 	connected: boolean;
 	modelSetup?: "selection" | "authentication";
@@ -511,7 +512,7 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 			<Presence show={!surface && empty} collapse><div className="composer-heading" data-component="environment-row">
 				{workspaceControl ?? (workspacePath && <span className="composer-env-pill is-workspace" title={workspacePath} aria-label={workspacePath}><Icon name="folder" size="inline" className="composer-env-icon" /><code className="composer-workspace">{workspaceLabel(workspacePath, [])}</code></span>)}
 				{gitSummary?.branch && <span className="composer-env-pill is-branch" title={`ブランチ: ${gitSummary.branch}`}><Icon name="gitBranch" size="inline" className="composer-env-icon" /><span>{gitSummary.branch}</span></span>}
-				<span className="composer-env-pill is-location" title="ローカル環境で実行"><Icon name="laptop" size="inline" className="composer-env-icon" /><span>ローカル</span></span>
+				{harnessModeControl}
 			</div></Presence>
 			<Presence show={!!goalControl}><div className="motion-contents">{goalControl}</div></Presence>
 			<Presence show={!!swarmControl}><div className="motion-contents">{swarmControl}</div></Presence>

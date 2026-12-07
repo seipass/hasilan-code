@@ -81,6 +81,7 @@
 | --- | --- | --- | --- |
 | **コンポーザー** | 入力欄、チャット入力ボックス | テキスト入力、添付、モデル選択、送信・停止を行う下部フォーム | `ChatPane.tsx`, `ComposerLayout.css` |
 | **ワークスペース選択** | 入力欄上のフォルダー名プルダウン | 送信先の作業フォルダーを切り替え | `App.tsx` (`.composer-workspace`) |
+| **ハーネスモード切替** | ホーム画面の `Standard / Minimal` 切替と許可ツール設定 | ネイティブプロバイダーの通常ハーネス（Standard）と軽量・指定ツール限定（Minimal、既定 `bash` のみ）を切り替え | `HarnessModeControl.tsx`, `shared/harness-mode.ts` |
 | **ファイル添付** | 入力欄左下の `+`、ドラッグ＆ドロップ、画像貼付 | 画像・ファイル添付とプレビューチップ | `ComposerAttachments.tsx`, `ComposerAttachmentImage.tsx` |
 | **モデル選択チップ** | `モデルを選択` / 現在のモデル名＋推論強度 | モデル・Thinking 強度・外部エージェントモード/承認設定を開くトリガー | `ComposerModelControl.tsx` |
 | **モデルメニュー** | モデル選択チップを押すと出るポップオーバー | プロバイダー/モデル検索、Thinking 強度、Service Tier、ACP Config Option 設定 | `ModelMenu.tsx`, `ModelPicker.tsx` |

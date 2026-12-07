@@ -22,10 +22,11 @@ export function standardRuntimeSections(
 	modes = { goal: true, swarm: true },
 ): string[] {
 	const sections: string[] = [];
+	const minimal = descriptor.harnessMode === "minimal";
 	const swarm = modes.swarm ? descriptor.swarm : undefined;
 	const member = state?.agents.find((agent) => agent.sessionId === descriptor.sessionId);
 	const team = state?.teams.find((entry) => entry.teamId === member?.teamId && entry.scope === "workspace");
-	if (member && team && state) {
+	if (member && team && state && !minimal) {
 		const manager = state.agents.find((agent) => agent.agentId === team.rootAgentId)!;
 		const objective = modes.swarm
 			? state.sessions.find((session) => session.sessionId === manager.sessionId)?.swarm

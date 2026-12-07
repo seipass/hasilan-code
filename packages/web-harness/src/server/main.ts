@@ -280,6 +280,7 @@ async function createHarness(
 		persistence: plugins.takePersistence(),
 		goalEnabled: plugins.isBuiltinActive("goal"),
 		swarmEnabled: plugins.isBuiltinActive("hyakki"),
+		getMinimalTools: () => settings.get().minimalMode.tools,
 		readAttachments: (workspaceId, attachments) => readAttachmentImages(files, workspaceId, attachments),
 		pluginOwnedTools: ["read", "edit", "write"],
 		customTools: (descriptor) => plugins.toolsForSession(pluginSession(descriptor)),
@@ -457,7 +458,12 @@ async function createHarness(
 							computer: await computer.status(),
 						});
 					}
-					if (method === "PATCH") return reply(await settings.patch(await readJson(request, settingsPatchSchema)));
+					if (method === "PATCH") {
+						const patch = await readJson(request, settingsPatchSchema);
+						const saved = await settings.patch(patch);
+						if (patch.minimalMode) registry.resetIdleMinimalAdapters();
+						return reply(saved);
+					}
 				}
 				if (url.pathname === "/api/updates" && method === "GET") {
 					return reply(updateChecker.getState());

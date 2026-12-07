@@ -6,6 +6,7 @@ import {
 	isCodexAppServerProvider,
 	isExternalProvider,
 } from "../shared/external-agents.ts";
+import type { HarnessMode } from "../shared/harness-mode.ts";
 import {
 	type ComposerDestination,
 	type ConversationDestination,
@@ -26,6 +27,7 @@ export async function sendWorkspacePrompt(input: {
 	approvalMode?: ExternalApprovalMode;
 	externalMode?: string;
 	serviceTier?: string;
+	harnessMode?: HarnessMode;
 	beforeStart: (workspace: Workspace, destination: ConversationDestination) => void;
 }): Promise<
 	| Extract<WorkspaceRouteResult, { kind: "candidates" }>
@@ -73,6 +75,7 @@ export async function sendWorkspacePrompt(input: {
 			...(isCodexAppServerProvider(input.model.provider) && input.serviceTier
 				? { serviceTier: input.serviceTier }
 				: {}),
+			...(!isExternalProvider(input.model.provider) && input.harnessMode ? { harnessMode: input.harnessMode } : {}),
 		});
 		sessionId = created.sessionId;
 	}
