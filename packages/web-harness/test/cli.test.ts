@@ -92,7 +92,7 @@ describe("CLI startup boundaries", () => {
 		// Windows and macOS ship prebuilds, so a failure there means a broken install, not a build step.
 		for (const platform of ["win32", "darwin"] as const) {
 			const broken = terminalSupportFailure(missing, platform);
-			expect(broken?.message).toContain("Reinstall Hasilan Code");
+			expect(broken?.message).toContain("Reinstall hCode");
 			expect(broken?.message).not.toContain("--build-pty");
 		}
 	});

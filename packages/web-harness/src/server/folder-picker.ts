@@ -26,10 +26,10 @@ export async function pickWorkspaceFolder(cwd: string, signal: AbortSignal): Pro
 		];
 	} else if (process.platform === "darwin") {
 		command = "/usr/bin/osascript";
-		args = ["-e", 'POSIX path of (choose folder with prompt "Hasilan Code - ワークスペースを選択")'];
+		args = ["-e", 'POSIX path of (choose folder with prompt "hCode - ワークスペースを選択")'];
 	} else {
 		command = "zenity";
-		args = ["--file-selection", "--directory", "--title=Hasilan Code - ワークスペースを選択", `--filename=${cwd}/`];
+		args = ["--file-selection", "--directory", "--title=hCode - ワークスペースを選択", `--filename=${cwd}/`];
 	}
 	try {
 		const { stdout } = await execute(command, args, {
@@ -61,7 +61,7 @@ export async function pickWorkspaceFolder(cwd: string, signal: AbortSignal): Pro
 			try {
 				const { stdout } = await execute(
 					"kdialog",
-					["--getexistingdirectory", cwd, "--title", "Hasilan Code - ワークスペースを選択"],
+					["--getexistingdirectory", cwd, "--title", "hCode - ワークスペースを選択"],
 					{ encoding: "utf8", signal, maxBuffer: 64 * 1024 },
 				);
 				return stdout.trim() || undefined;

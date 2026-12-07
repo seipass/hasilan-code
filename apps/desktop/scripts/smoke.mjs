@@ -214,14 +214,14 @@ try {
 				.items[0].submenu.items.find((item) => item.label === "更新を確認…")
 				.click(),
 		);
-		await expect(page.getByText("お使いの Hasilan Code は最新のバージョンです。")).toBeVisible({ timeout: 10_000 });
+		await expect(page.getByText("お使いの hCode は最新のバージョンです。")).toBeVisible({ timeout: 10_000 });
 		available = true;
 		await application.evaluate(({ Menu }) =>
 			Menu.getApplicationMenu()
 				.items[0].submenu.items.find((item) => item.label === "更新を確認…")
 				.click(),
 		);
-		await expect(page.getByText("Hasilan Code v999.0.0")).toBeVisible({ timeout: 10_000 });
+		await expect(page.getByText("hCode v999.0.0")).toBeVisible({ timeout: 10_000 });
 		await expect.poll(() => page.evaluate(() => window.__desktopUpdateState?.status)).toBe("available");
 		assert.equal(
 			requests,

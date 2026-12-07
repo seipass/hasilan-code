@@ -69,7 +69,7 @@ export function HomeAppearance({ background, onChange }: { background?: HomeBack
 						<HomeBackdrop background={background} />
 						{!background && <span>背景画像なし</span>}
 						<div className="home-background-preview-composer" aria-hidden="true">
-							<span>Hasilan Code</span>
+							<span>hCode</span>
 							<i />
 						</div>
 					</div>

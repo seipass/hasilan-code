@@ -18,7 +18,7 @@ function terminalModuleFailure() {
 
 try {
 	if (args.length === 1 && (args[0] === "--version" || args[0] === "-v")) {
-		console.log(`Hasilan Code ${manifest.version} (Pi ${manifest.hasilanCode.piVersion})`);
+		console.log(`hCode ${manifest.version} (Pi ${manifest.hasilanCode.piVersion})`);
 	} else if (args[0] === "update") {
 		await runSelfUpdate({
 			packageRoot: root,
@@ -72,7 +72,7 @@ try {
 					throw new Error("Chromium installation failed. Check the Playwright platform dependencies.");
 			}
 		}
-		console.log("Hasilan Code setup completed.");
+		console.log("hCode setup completed.");
 		if (process.platform === "linux" && !args.includes("--build-pty") && terminalModuleFailure())
 			console.log(
 				"Terminal support is not built yet. Run hsc setup --build-pty before starting the server; the terminal feature needs a C++ compiler, make and Python.",

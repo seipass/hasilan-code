@@ -631,7 +631,7 @@ async function main() {
 			process.exitCode = 1;
 		});
 	});
-	console.log(`Hasilan Code: ${launch.url}`);
+	console.log(`hCode: ${launch.url}`);
 	if (!(await openBrowser(launch.launchUrl, { noOpen: options.noOpen })))
 		console.log(
 			`${options.development ? "Open development URL" : "Open authenticated launch URL"}: ${launch.launchUrl}`,

@@ -68,12 +68,12 @@ export function UpdateSettings({ updater }: { updater: UpdateController }) {
 		<>
 			<h3>アップデート</h3>
 			<p className="settings-description">
-				Hasilan Code のバージョン確認、自動アップデート設定、および最新リリースの適用を行えます。
+				hCode のバージョン確認、自動アップデート設定、および最新リリースの適用を行えます。
 			</p>
 			<section className="settings-section update-status-card">
 				<div className="settings-env-header">
 					<div className="update-version-meta">
-						<h4>Hasilan Code {state ? `v${state.currentVersion}` : "—"}</h4>
+						<h4>hCode {state ? `v${state.currentVersion}` : "—"}</h4>
 						<p className="fine-print">
 							{state?.runtime === "desktop" ? "デスクトップアプリ" : "Web / CLI"}
 							{state?.piVersion ? ` · Pi v${state.piVersion}` : ""}
@@ -92,7 +92,7 @@ export function UpdateSettings({ updater }: { updater: UpdateController }) {
 				{!state && !updater.loading && (
 					<p className="error" role="alert">更新情報を取得できませんでした{updater.loadError && `。詳細: ${updater.loadError}`}</p>
 				)}
-				{state?.status === "up-to-date" && <p>お使いの Hasilan Code は最新のバージョンです。</p>}
+				{state?.status === "up-to-date" && <p>お使いの hCode は最新のバージョンです。</p>}
 				{state?.status === "checking" && <p role="status">新しいバージョンを確認しています…</p>}
 				{state?.status === "unsupported" && (
 					<p className="fine-print">
@@ -108,7 +108,7 @@ export function UpdateSettings({ updater }: { updater: UpdateController }) {
 				{state?.status === "available" && (
 					<div className="update-available-block">
 						<p>
-							<strong>Hasilan Code v{state.latestVersion}</strong> が公開されています。
+							<strong>hCode v{state.latestVersion}</strong> が公開されています。
 						</p>
 						{!state.canAutoInstall && (
 							<div className="update-cli-command">
@@ -156,7 +156,7 @@ export function UpdateSettings({ updater }: { updater: UpdateController }) {
 				{state?.status === "downloaded" && (
 					<div className="update-ready-block" role="status">
 						<p>
-							<strong>Hasilan Code v{state.latestVersion}</strong>{" "}
+							<strong>hCode v{state.latestVersion}</strong>{" "}
 							のダウンロードが完了しました。アプリを再起動して更新を適用できます。
 						</p>
 						<p className="fine-print">実行中の AI 作業や端末がある場合は、終了前に確認ダイアログを表示します。</p>

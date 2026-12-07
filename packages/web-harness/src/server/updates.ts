@@ -63,7 +63,7 @@ export async function fetchLatestRelease(
 			assets?: unknown;
 		};
 		if (typeof payload.tag_name !== "string" || payload.draft === true) {
-			throw new Error("有効な Hasilan Code リリースが見つかりませんでした。");
+			throw new Error("有効な hCode リリースが見つかりませんでした。");
 		}
 		const match = TAG_PATTERN.exec(payload.tag_name);
 		if (!match) throw new Error(`想定外のリリース形式です: ${payload.tag_name}`);

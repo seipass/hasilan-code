@@ -58,7 +58,7 @@ public static class FolderChooser {
             uint options;
             dialog.GetOptions(out options);
             dialog.SetOptions(options | 0x20u | 0x40u); // FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM
-            dialog.SetTitle("Hasilan Code - ワークスペースを選択");
+            dialog.SetTitle("hCode - ワークスペースを選択");
             Guid iid = typeof(IShellItem).GUID;
             SHCreateItemFromParsingName(initialPath, IntPtr.Zero, ref iid, out folder);
             dialog.SetFolder(folder);

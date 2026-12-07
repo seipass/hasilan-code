@@ -12,7 +12,7 @@ export interface AttentionOptions {
 const ACTIVE = new Set(["running", "waiting", "queued", "cancelling"]);
 
 export function attentionTitle(running: number, unread: number, title?: string): string {
-	const base = title?.replace(/\s+/g, " ").trim() || "Hasilan Code";
+	const base = title?.replace(/\s+/g, " ").trim() || "hCode";
 	const prefix = running > 0 ? `(${running}) 実行中 · ` : unread > 0 ? `(${unread}) 完了 · ` : "";
 	return `${prefix}${base}`;
 }

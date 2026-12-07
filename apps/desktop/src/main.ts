@@ -31,7 +31,7 @@ import {
 } from "./protocol.ts";
 import { DesktopUpdater } from "./updater.ts";
 
-app.setName("Hasilan Code");
+app.setName("hCode");
 if (process.env.HASILAN_CODE_DESKTOP_DATA_DIR) {
 	const directory = process.env.HASILAN_CODE_DESKTOP_DATA_DIR;
 	if (!isAbsolute(directory)) throw new Error("HASILAN_CODE_DESKTOP_DATA_DIR must be absolute");
@@ -46,7 +46,7 @@ else
 		.then(start)
 		.catch((error: unknown) => {
 			dialog.showErrorBox(
-				"Hasilan Codeを起動できませんでした",
+				"hCodeを起動できませんでした",
 				error instanceof Error ? error.message : "起動に失敗しました",
 			);
 			quitting = true;
@@ -256,7 +256,7 @@ async function start(): Promise<void> {
 		minWidth: MIN_WINDOW_WIDTH,
 		minHeight: MIN_WINDOW_HEIGHT,
 		show: false,
-		title: "Hasilan Code",
+		title: "hCode",
 		backgroundColor: "#141414",
 		titleBarStyle: "hidden",
 		titleBarOverlay: process.platform === "darwin" ? { height: 35 } : false,
@@ -356,7 +356,7 @@ async function start(): Promise<void> {
 	// The web UI puts run counts and the conversation name in document.title.
 	window.on("page-title-updated", (event, title) => {
 		event.preventDefault();
-		const label = title.trim() || "Hasilan Code";
+		const label = title.trim() || "hCode";
 		window.setTitle(label);
 		tray?.setToolTip(label);
 		// The web UI prefixes "(n) 実行中" or "(n) 完了"; mirror that count on the dock/taskbar.
@@ -551,7 +551,7 @@ async function start(): Promise<void> {
 		const updateItem = buildUpdateMenuItem(state);
 		const menu: Electron.MenuItemConstructorOptions[] = [
 			{
-				label: "Hasilan Code",
+				label: "hCode",
 				submenu: [
 					{ label: "ウィンドウを表示", click: showWindow },
 					updateItem,
@@ -586,7 +586,7 @@ async function start(): Promise<void> {
 		if (process.platform !== "darwin") window.setMenuBarVisibility(false);
 		tray?.setContextMenu(
 			Menu.buildFromTemplate([
-				{ label: "Hasilan Codeを開く", click: showWindow },
+				{ label: "hCodeを開く", click: showWindow },
 				updateItem,
 				{ type: "separator" },
 				{ label: "表示", submenu: viewSubmenu },
@@ -601,7 +601,7 @@ async function start(): Promise<void> {
 	};
 	try {
 		tray = new Tray(icon.resize({ width: 20, height: 20 }));
-		tray.setToolTip("Hasilan Code — ウィンドウを閉じても作業を続けます");
+		tray.setToolTip("hCode — ウィンドウを閉じても作業を続けます");
 		tray.on("click", showWindow);
 	} catch {
 		tray = undefined;
@@ -665,7 +665,7 @@ if (
 	app.isPackaged &&
 	!existsSync(join(process.resourcesPath, "harness/node_modules/hasilan-code/dist/server/desktop-host.js"))
 ) {
-	dialog.showErrorBox("Hasilan Code", "サーバーファイルが見つかりません。アプリを再インストールしてください。");
+	dialog.showErrorBox("hCode", "サーバーファイルが見つかりません。アプリを再インストールしてください。");
 	quitting = true;
 	app.quit();
 }

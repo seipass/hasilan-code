@@ -46,7 +46,7 @@ export class DesktopHost extends EventEmitter {
 		this.child.once("exit", () => {
 			this.url = undefined;
 			exited.resolve();
-			fail(new Error("Hasilan Codeサーバーが終了しました。再起動してください。"));
+			fail(new Error("hCodeサーバーが終了しました。再起動してください。"));
 			if (!this.expectedExit) this.emit("crashed");
 		});
 		this.child.on("message", (message: unknown) => {

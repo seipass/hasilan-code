@@ -124,7 +124,7 @@ export class AgentWorktrees {
 			const commit = (
 				await this.git(repository, [
 					"-c",
-					"user.name=Hasilan Code",
+					"user.name=hCode",
 					"-c",
 					"user.email=worktree@hasilan.invalid",
 					"commit-tree",
@@ -264,7 +264,7 @@ export class AgentWorktrees {
 			const nextCommit = (
 				await this.git(repository, [
 					"-c",
-					"user.name=Hasilan Code",
+					"user.name=hCode",
 					"-c",
 					"user.email=worktree@hasilan.invalid",
 					"commit-tree",
@@ -294,7 +294,7 @@ export class AgentWorktrees {
 			const backupCommit = (
 				await this.git(checkout, [
 					"-c",
-					"user.name=Hasilan Code",
+					"user.name=hCode",
 					"-c",
 					"user.email=worktree@hasilan.invalid",
 					"commit-tree",

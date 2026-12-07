@@ -52,7 +52,7 @@ const BUILTIN_META: Readonly<Record<string, PluginMeta>> = {
 	"session-archive": { label: "会話アーカイブ", description: "古い会話を設定画面からアーカイブ・復元します。", category: "sessions" },
 	"storage-usage": { label: "ストレージ使用量", description: "設定画面で会話や添付データの容量確認と整理を行います。", category: "sessions" },
 	"account-usage": { label: "アカウント利用量", description: "プロバイダーごとの使用量・クォータを設定画面に表示します。", category: "sessions" },
-	"workspace-ui": { label: "ワークスペースUI", description: "Hasilan Code の標準Webインターフェースを提供します。", category: "core" },
+	"workspace-ui": { label: "ワークスペースUI", description: "hCode の標準Webインターフェースを提供します。", category: "core" },
 	"model-providers": { label: "標準モデルプロバイダー", description: "組み込みAIプロバイダーと標準モデル定義を読み込みます。", category: "core" },
 	"theme-default": { label: "標準テーマ", description: "カスタマイズ可能な標準ダーク・ライト配色を提供します。", category: "core" },
 	"runtime-context": { label: "実行時コンテキスト", description: "進行中の目標や作業状態をエージェントの文脈に補完します。", category: "core" },

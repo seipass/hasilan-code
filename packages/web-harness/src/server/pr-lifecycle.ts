@@ -850,7 +850,7 @@ export class PrLifecycleManager {
 							"--base",
 							baseBranch,
 							"--body",
-							`Created from Hasilan Code (${branch} -> ${baseBranch}).`,
+							`Created from hCode (${branch} -> ${baseBranch}).`,
 						];
 						if (options.draft) createArgs.push("--draft");
 						const createRes = await runGh(cwd, createArgs, 20_000);

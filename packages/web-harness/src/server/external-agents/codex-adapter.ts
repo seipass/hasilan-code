@@ -265,7 +265,7 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 
 		try {
 			await transport.request("initialize", {
-				clientInfo: { name: "hasilan-code", title: "Hasilan Code", version: "0.1.0" },
+				clientInfo: { name: "hasilan-code", title: "hCode", version: "0.1.0" },
 				capabilities: { experimentalApi: true },
 			});
 

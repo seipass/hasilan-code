@@ -231,7 +231,7 @@ describe("CLI self-update helpers", () => {
 		subprocess.mockReturnValue({
 			pid: 1,
 			output: [],
-			stdout: "Hasilan Code 0.4.0 (pi)",
+			stdout: "hCode 0.4.0 (pi)",
 			stderr: "",
 			status: 0,
 			signal: null,

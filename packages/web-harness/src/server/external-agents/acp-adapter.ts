@@ -429,7 +429,7 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 						auth: { terminal: true },
 						_meta: { "terminal-auth": true },
 					},
-					clientInfo: { name: "hasilan-code", title: "Hasilan Code", version: "0.1.0" },
+					clientInfo: { name: "hasilan-code", title: "hCode", version: "0.1.0" },
 				}),
 			);
 			const caps = asRecord(init?.agentCapabilities);

@@ -61,12 +61,12 @@ export interface UpdateCliOptions {
 	help: boolean;
 }
 
-export const UPDATE_HELP = `Hasilan Code Update
+export const UPDATE_HELP = `hCode Update
 
 Usage: hsc update [--check] [--version <X.Y.Z>] [--force] [--setup] [--build-pty]
 
   --check      Check for updates without installing
-  --version    Install a specific Hasilan Code version
+  --version    Install a specific hCode version
   --force      Reinstall even if already on the latest version
   --setup      Run hsc setup after updating
   --build-pty  Run hsc setup --build-pty after updating (Linux terminals)
@@ -175,11 +175,11 @@ export async function runSelfUpdate(options: RunSelfUpdateOptions): Promise<void
 
 	if (parsed.checkOnly) {
 		if (newer) {
-			log(`Update available: Hasilan Code ${options.currentVersion} -> ${release.version}`);
+			log(`Update available: hCode ${options.currentVersion} -> ${release.version}`);
 			log(`Release: ${release.releaseUrl}`);
 			log("Run `hsc update` to install.");
 		} else if (same) {
-			log(`Hasilan Code ${options.currentVersion} is up to date.`);
+			log(`hCode ${options.currentVersion} is up to date.`);
 		} else {
 			log(`Installed version (${options.currentVersion}) is newer than latest release (${release.version}).`);
 		}
@@ -187,11 +187,11 @@ export async function runSelfUpdate(options: RunSelfUpdateOptions): Promise<void
 	}
 
 	if (!parsed.force && !parsed.version && !newer) {
-		log(`Hasilan Code ${options.currentVersion} is already up to date.`);
+		log(`hCode ${options.currentVersion} is already up to date.`);
 		return;
 	}
 	if (!parsed.force && parsed.version && same) {
-		log(`Hasilan Code ${options.currentVersion} is already installed. Use --force to reinstall.`);
+		log(`hCode ${options.currentVersion} is already installed. Use --force to reinstall.`);
 		return;
 	}
 
@@ -216,7 +216,7 @@ export async function runSelfUpdate(options: RunSelfUpdateOptions): Promise<void
 		}
 	}
 
-	log(`Updating Hasilan Code ${options.currentVersion} -> ${release.version}...`);
+	log(`Updating hCode ${options.currentVersion} -> ${release.version}...`);
 	const checksumsUrl = assets.get("SHA256SUMS");
 	const tarballUrl = assets.get(filename);
 	if (!checksumsUrl || !tarballUrl) throw new Error("Release asset URLs missing");
@@ -295,7 +295,11 @@ export async function runSelfUpdate(options: RunSelfUpdateOptions): Promise<void
 			timeout: 15_000,
 			killSignal: "SIGKILL",
 		});
-		if (check.status !== 0 || !check.stdout.startsWith(`Hasilan Code ${release.version} `)) {
+		if (
+			check.status !== 0 ||
+			(!check.stdout.startsWith(`hCode ${release.version} `) &&
+				!check.stdout.startsWith(`Hasilan Code ${release.version} `))
+		) {
 			throw new Error("Updated command verification failed");
 		}
 		if (parsed.setup) {

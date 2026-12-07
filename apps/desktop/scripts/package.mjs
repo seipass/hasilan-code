@@ -78,7 +78,7 @@ try {
 		publish: "never",
 		config: {
 			appId: "dev.hasilan.code",
-			productName: "Hasilan Code",
+			productName: "hCode",
 			directories: { app: appDirectory, output },
 			extraMetadata: { version: web.version },
 			electronVersion: shell.devDependencies.electron,

@@ -79,12 +79,12 @@ async function acquireProcessLease(profile: string): Promise<() => Promise<void>
 		});
 		if (owner !== undefined)
 			throw new Error(
-				`このデータを使うHasilan Codeが既に起動しています（PID: ${owner}）。Web版または別のデスクトップ版を終了してください。`,
+				`このデータを使うhCodeが既に起動しています（PID: ${owner}）。Web版または別のデスクトップ版を終了してください。`,
 			);
 		throw new Error(
 			process.platform === "win32"
-				? "起動確認用の通信経路が使用中です。Hasilan Codeの起動状態を確認できません。"
-				: `起動確認用ポート ${port} が別のプロセスに使われています。Hasilan Codeの起動状態を確認できません。`,
+				? "起動確認用の通信経路が使用中です。hCodeの起動状態を確認できません。"
+				: `起動確認用ポート ${port} が別のプロセスに使われています。hCodeの起動状態を確認できません。`,
 		);
 	}
 	server.unref();

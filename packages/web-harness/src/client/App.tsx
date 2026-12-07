@@ -1041,7 +1041,7 @@ export function App() {
 			</div>
 			<div className="topbar-actions">
 				{updater.state?.status === "downloaded" && (
-					<Tooltip label={`Hasilan Code v${updater.state.latestVersion ?? ""} を再起動して適用`}>
+					<Tooltip label={`hCode v${updater.state.latestVersion ?? ""} を再起動して適用`}>
 						<button type="button" className="topbar-update-pill is-ready" onClick={updater.install}>
 							<Icon name="refresh" size="inline" />
 							<span>再起動して更新</span>
@@ -1049,7 +1049,7 @@ export function App() {
 					</Tooltip>
 				)}
 				{updater.state?.status === "downloading" && (
-					<Tooltip label={`Hasilan Code v${updater.state.latestVersion ?? ""} をダウンロード中`}>
+					<Tooltip label={`hCode v${updater.state.latestVersion ?? ""} をダウンロード中`}>
 						<button type="button" className="topbar-update-pill is-downloading" onClick={() => openSettings("updates")}>
 							<Icon name="refresh" size="inline" />
 							<span>更新中 {Math.round(updater.state.progress?.percent ?? 0)}%</span>
@@ -1057,7 +1057,7 @@ export function App() {
 					</Tooltip>
 				)}
 				{updater.state?.status === "available" && (
-					<Tooltip label={`Hasilan Code v${updater.state.latestVersion ?? ""} が利用可能です`}>
+					<Tooltip label={`hCode v${updater.state.latestVersion ?? ""} が利用可能です`}>
 						<button type="button" className="topbar-update-pill is-available" onClick={() => openSettings("updates")}>
 							<Icon name="refresh" size="inline" />
 							<span>v{updater.state.latestVersion} あり</span>

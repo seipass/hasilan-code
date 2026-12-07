@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 function terminalSupportRemedy(platform: NodeJS.Platform): string {
 	return platform === "linux"
 		? "No prebuilt binary is bundled for Linux. Install a C++ compiler, make and Python, then run: hsc setup --build-pty"
-		: "Reinstall Hasilan Code with the command you used before, then run: hsc setup";
+		: "Reinstall hCode with the command you used before, then run: hsc setup";
 }
 
 /**
@@ -33,7 +33,7 @@ export interface CliOptions {
 	development: boolean;
 }
 
-export const CLI_HELP = `Hasilan Code
+export const CLI_HELP = `hCode
 
 Usage: hsc [--lan] [--dev] [--no-open] [--port <0..65535>] [--cwd <directory>]
 
@@ -43,9 +43,9 @@ Usage: hsc [--lan] [--dev] [--no-open] [--port <0..65535>] [--cwd <directory>]
   --lan      Share on private LAN and Tailscale IPv4 addresses; print authenticated links and QR codes
   --dev      Skip local launch authentication; requires NODE_ENV=development and cannot use --lan
   --help     Show this help
-  --version  Show the Hasilan Code and bundled Pi versions
+  --version  Show the hCode and bundled Pi versions
   setup      Install Chromium; --build-pty explicitly builds the terminal addon
-  update     Check for or install the latest Hasilan Code release (--check, --version, --setup)
+  update     Check for or install the latest hCode release (--check, --version, --setup)
 
 Source checkout: npm run web -- [options]
 Local development without launch authentication: npm run web:dev -- [options]
