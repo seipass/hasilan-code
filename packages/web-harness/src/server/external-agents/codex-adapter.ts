@@ -1,17 +1,11 @@
 import { existsSync } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
-import { basename, isAbsolute, relative, resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import type { ThinkingLevel } from "@hasilan-code/pi-agent-core";
 import type { ImageContent } from "@hasilan-code/pi-ai";
-import {
-	type AgentSessionEvent,
-	estimateProjectedContextTokens,
-	type SessionManager,
-} from "@hasilan-code/pi-coding-agent";
+import { estimateProjectedContextTokens, type SessionManager } from "@hasilan-code/pi-coding-agent";
 import { isVisionImage, type PromptAttachment, parseAttachmentPrompt } from "../../shared/attachments.ts";
-import { CONTEXT_INJECTION_CUSTOM_TYPE, type ContextInjection } from "../../shared/context-injection.ts";
 import type { CompactionSummaryResponse } from "../../shared/context-window.ts";
-import type { PendingInputAction } from "../../shared/contracts.ts";
 import {
 	CODEX_APP_SERVER_PROVIDER,
 	CODEX_BUILTIN_COMMANDS,
@@ -22,16 +16,15 @@ import {
 	isPlaceholderExternalModelId,
 } from "../../shared/external-agents.ts";
 import type { ExternalApprovalChoice, ExternalApprovalQuestion } from "../../shared/surfaces.ts";
-import type { ContextUsageSnapshot, ExecutionAdapter, ModelSelection } from "../session-registry.ts";
+import type { ExecutionAdapter, ModelSelection } from "../session-registry.ts";
 import type { SurfaceManager } from "../surface-manager.ts";
+import { BaseExternalAdapter, extractMentionCandidates, isInsideRoot } from "./base-adapter.ts";
 import { type JsonRpcNotificationHandler, JsonRpcStdioTransport } from "./jsonrpc-stdio.ts";
 import {
 	asRecord,
 	buildElicitationResponseContent,
 	buildExternalContextHandoff,
-	buildExternalResumePrompt,
 	ExternalTurnSession,
-	extractActiveGoalSection,
 	parseElicitationSchema,
 } from "./message-builder.ts";
 import {
@@ -40,11 +33,6 @@ import {
 	mapThinkingLevelToCodexEffort,
 	readCodexAccountEmailFromTransport,
 } from "./store.ts";
-
-interface QueuedFollowUp {
-	inputId: string;
-	text: string;
-}
 
 interface PendingCompaction {
 	tokensBefore: number;
@@ -83,26 +71,6 @@ export interface CodexAdapterOptions {
 }
 
 const MAX_MENTION_ITEMS = 10;
-
-function extractMentionCandidates(text: string): string[] {
-	const candidates: string[] = [];
-	const seen = new Set<string>();
-	const pattern = /(?:^|\s)@([^\s@]+)/g;
-	for (;;) {
-		const match = pattern.exec(text);
-		if (!match) break;
-		const raw = match[1]?.trim();
-		if (!raw || seen.has(raw)) continue;
-		seen.add(raw);
-		candidates.push(raw);
-	}
-	return candidates;
-}
-
-function isInsideRoot(rootRealPath: string, candidateRealPath: string): boolean {
-	const rel = relative(rootRealPath, candidateRealPath);
-	return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
-}
 
 async function resolveExistingConfinedPath(rootRealPath: string, rawPath: string): Promise<string | undefined> {
 	if (!rawPath) return undefined;
@@ -177,67 +145,62 @@ function extractDiffPreview(changes: unknown): { paths: string[]; diffPreview: s
 	return { paths, diffPreview: diffs.join("\n").slice(0, 12_000) };
 }
 
-export class CodexAppServerAdapter implements ExecutionAdapter {
+export class CodexAppServerAdapter extends BaseExternalAdapter implements ExecutionAdapter {
 	private readonly options: CodexAdapterOptions;
-	private readonly listeners = new Set<(event: AgentSessionEvent) => void>();
-	private readonly followUpQueue: QueuedFollowUp[] = [];
-	private readonly pendingContextInjections: string[] = [];
 	private readonly commandOutputBuffers = new Map<string, string>();
 	private readonly fileChangeOutputBuffers = new Map<string, string>();
 	private readonly mcpProgressBuffers = new Map<string, string[]>();
-	private readonly observedToolNames = new Set<string>();
 	private transport?: JsonRpcStdioTransport;
 	private initPromise?: Promise<void>;
 	private cwdRealPath?: string;
 	private threadId?: string;
 	private modelId: string;
-	private modelContextWindow: number;
 	private thinkingLevel?: ThinkingLevel;
 	private serviceTier?: string;
 	private serviceTierExplicitlyCleared = false;
 	private discoveredSkills: ExternalSlashCommand[];
 	private approvalMode: ExternalApprovalMode;
-	private pendingHandoff?: string;
-	private lastRuntimeGoalSection?: string;
-	private activeTurn?: ExternalTurnSession;
 	private activeTurnId?: string;
-	private activeTurnAbort?: AbortController;
 	private sawAgentMessageInTurn = false;
-	private idlePromise: Promise<void> = Promise.resolve();
-	private resolveIdle?: () => void;
-	private abortRequested = false;
 	private lastTurnError?: string;
-	private contextUsage?: ContextUsageSnapshot;
 	private pendingCompaction?: PendingCompaction;
 	private activeAutoCompaction = false;
-	private disposed = false;
 
 	constructor(options: CodexAdapterOptions) {
+		super({
+			manager: options.manager,
+			getRuntimeSections: options.getRuntimeSections,
+			modelContextWindow: options.contextWindow ?? 200_000,
+		});
 		this.options = options;
 		this.threadId = options.externalThreadId;
 		this.modelId = options.modelId;
-		this.modelContextWindow = options.contextWindow ?? 200_000;
 		this.thinkingLevel = options.thinkingLevel;
 		this.serviceTier = options.serviceTier;
 		this.discoveredSkills = options.config.skills ? [...options.config.skills] : [];
 		this.approvalMode = options.approvalMode;
 	}
 
-	subscribe(listener: (event: AgentSessionEvent) => void): () => void {
-		this.listeners.add(listener);
-		return () => {
-			this.listeners.delete(listener);
-		};
+	protected isTurnRunning(): boolean {
+		return Boolean(this.activeTurn && this.activeTurnId && this.threadId && this.transport);
 	}
 
-	private emit(event: AgentSessionEvent): void {
-		for (const listener of this.listeners) {
-			try {
-				listener(event);
-			} catch {
-				// Keep event dispatch resilient across listeners.
-			}
-		}
+	protected ensureConnected(): Promise<void> {
+		return this.ensureReady();
+	}
+
+	protected runTurn(rawText: string, options?: { suppressUserEntry?: boolean }): Promise<void> {
+		return this.startSingleTurn(rawText, options);
+	}
+
+	protected async trySteerActiveTurn(text: string): Promise<boolean> {
+		if (!this.activeTurn || !this.activeTurnId || !this.threadId || !this.transport) return false;
+		await this.transport.request("turn/steer", {
+			threadId: this.threadId,
+			expectedTurnId: this.activeTurnId,
+			input: [{ type: "text", text }],
+		});
+		return true;
 	}
 
 	setApprovalMode(mode: ExternalApprovalMode): void {
@@ -469,22 +432,6 @@ export class CodexAppServerAdapter implements ExecutionAdapter {
 		await this.startSingleTurn(text);
 	}
 
-	private resolveTurnHandoff(suppressUserEntry?: boolean): string | undefined {
-		const goalSection = extractActiveGoalSection(this.options.getRuntimeSections?.());
-		if (this.pendingHandoff) {
-			this.lastRuntimeGoalSection = goalSection;
-			return this.pendingHandoff;
-		}
-		if (!suppressUserEntry && goalSection && goalSection !== this.lastRuntimeGoalSection) {
-			this.lastRuntimeGoalSection = goalSection;
-			return `<session_runtime_context>\n${goalSection}\n</session_runtime_context>`;
-		}
-		if (!goalSection) {
-			this.lastRuntimeGoalSection = undefined;
-		}
-		return undefined;
-	}
-
 	private async startSingleTurn(rawText: string, options?: { suppressUserEntry?: boolean }): Promise<void> {
 		if (!this.transport || !this.threadId) throw new Error("Codex App Server session is not connected");
 		this.lastTurnError = undefined;
@@ -516,9 +463,7 @@ export class CodexAppServerAdapter implements ExecutionAdapter {
 			modelId: this.modelId,
 			api: "codex-app-server",
 		});
-		this.idlePromise = new Promise<void>((resolvePromise) => {
-			this.resolveIdle = resolvePromise;
-		});
+		this.beginIdleWait();
 		if (!options?.suppressUserEntry) {
 			this.activeTurn.beginUserPrompt(rawText, images);
 		} else {
@@ -576,65 +521,7 @@ export class CodexAppServerAdapter implements ExecutionAdapter {
 			});
 			return;
 		}
-		this.followUpQueue.push({ inputId, text });
-		this.emit({
-			type: "queue_update",
-			steering: [],
-			followUp: this.followUpQueue.map((entry) => entry.text),
-		});
-	}
-
-	async injectContext(injection: ContextInjection, activeOnly = false): Promise<boolean> {
-		if (activeOnly && (!this.activeTurn || !this.activeTurnId || !this.threadId || !this.transport)) {
-			return false;
-		}
-		this.options.manager.appendCustomMessageEntry(CONTEXT_INJECTION_CUSTOM_TYPE, injection.content, true, injection);
-		if (this.activeTurn && this.activeTurnId && this.threadId && this.transport) {
-			await this.transport.request("turn/steer", {
-				threadId: this.threadId,
-				expectedTurnId: this.activeTurnId,
-				input: [{ type: "text", text: injection.content }],
-			});
-			return true;
-		}
-		this.pendingContextInjections.push(injection.content);
-		return true;
-	}
-
-	async resumeContext(): Promise<void> {
-		const runtimeSections = this.options.getRuntimeSections?.() ?? [];
-		const parts = [...this.pendingContextInjections.splice(0)];
-		const promptText = buildExternalResumePrompt(parts, runtimeSections);
-		if (!promptText) return;
-		this.lastRuntimeGoalSection = extractActiveGoalSection(runtimeSections);
-		this.abortRequested = false;
-		await this.ensureReady();
-		await this.startSingleTurn(promptText, { suppressUserEntry: true });
-	}
-
-	hasQueuedInput(inputId: string): boolean {
-		return this.followUpQueue.some((entry) => entry.inputId === inputId);
-	}
-
-	mutateQueuedInput(inputId: string, action: PendingInputAction): boolean {
-		const index = this.followUpQueue.findIndex((entry) => entry.inputId === inputId);
-		if (index === -1) return false;
-		if (action.type === "delete") {
-			this.followUpQueue.splice(index, 1);
-		} else if (action.type === "edit") {
-			this.followUpQueue[index] = { inputId, text: action.text };
-		} else if (action.type === "sendNow") {
-			const [entry] = this.followUpQueue.splice(index, 1);
-			if (entry && this.activeTurn && this.activeTurnId && this.threadId && this.transport) {
-				void this.deliverInput(entry.text, "steer", entry.inputId).catch(() => undefined);
-			}
-		}
-		this.emit({
-			type: "queue_update",
-			steering: [],
-			followUp: this.followUpQueue.map((entry) => entry.text),
-		});
-		return true;
+		this.enqueueFollowUp({ inputId, text });
 	}
 
 	async abort(): Promise<void> {
@@ -656,43 +543,6 @@ export class CodexAppServerAdapter implements ExecutionAdapter {
 		if (this.pendingCompaction) {
 			this.failCompaction("コンテキスト圧縮が中断されました。", true);
 		}
-	}
-
-	async waitForIdle(): Promise<void> {
-		for (;;) {
-			await this.idlePromise;
-			if (this.abortRequested || this.followUpQueue.length === 0 || this.disposed) break;
-			const next = this.followUpQueue.shift();
-			this.emit({
-				type: "queue_update",
-				steering: [],
-				followUp: this.followUpQueue.map((entry) => entry.text),
-			});
-			if (!next) break;
-			await this.startSingleTurn(next.text);
-		}
-	}
-
-	clearQueue(): unknown {
-		const cleared = [...this.followUpQueue];
-		this.followUpQueue.length = 0;
-		this.emit({ type: "queue_update", steering: [], followUp: [] });
-		return cleared;
-	}
-
-	getActiveToolNames(): string[] {
-		return [...this.observedToolNames].sort();
-	}
-
-	getCompactionLimits(): { reserveTokens: number; maxContextTokens?: number } {
-		const window = this.contextUsage?.contextWindow ?? this.modelContextWindow;
-		return {
-			reserveTokens: Math.max(16_384, Math.round(window * 0.05)),
-		};
-	}
-
-	getContextUsage(): ContextUsageSnapshot | undefined {
-		return this.contextUsage;
 	}
 
 	async compact(_customInstructions?: string): Promise<CompactionSummaryResponse> {
@@ -837,8 +687,7 @@ export class CodexAppServerAdapter implements ExecutionAdapter {
 		this.activeTurnId = undefined;
 		this.activeTurnAbort = undefined;
 		if (turn) turn.settle(options);
-		this.resolveIdle?.();
-		this.resolveIdle = undefined;
+		this.settleIdleWait();
 	}
 
 	private handleNotification(method: string, params: unknown): void {

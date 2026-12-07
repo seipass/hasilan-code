@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { stringArraysEqual } from "../shared/object-utils.ts";
 import { DEFAULT_APP_KEYBINDINGS } from "./app-keybindings.ts";
 import { errorMessage } from "./api.ts";
 import { preferences, usePreferenceState } from "./preferences.ts";
@@ -111,7 +112,7 @@ export function KeybindingSettings() {
 										<button
 											type="button"
 											className="appearance-ghost-btn"
-											disabled={JSON.stringify(current) === JSON.stringify(DEFAULT_APP_KEYBINDINGS[action.id])}
+											disabled={stringArraysEqual(current, DEFAULT_APP_KEYBINDINGS[action.id])}
 											onClick={() =>
 												setBindings({ ...bindings, [action.id]: [...DEFAULT_APP_KEYBINDINGS[action.id]] })
 											}

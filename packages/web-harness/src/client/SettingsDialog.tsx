@@ -1,7 +1,9 @@
 import { Select } from "./Select.tsx";
 import { AgentModelSettings } from "./AgentModelSettings.tsx";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { AGENT_CATEGORIES, type AgentModels } from "../shared/agent-categories.ts";
 import { isExternalRuntime } from "../shared/external-agents.ts";
+import { encodeModelKey, parseModelKey } from "../shared/object-utils.ts";
 import { SESSION_ARCHIVE_ID, STORAGE_USAGE_ID } from "../shared/plugin-profile.ts";
 import { SessionArchivePanel } from "./SessionArchivePanel.tsx";
 import { AccountUsagePanel } from "./AccountUsagePanel.tsx";
@@ -24,6 +26,22 @@ import { Icon } from "./Icon.tsx";
 import { UpdateSettings } from "./UpdateSettings.tsx";
 import type { UpdateController } from "./updates.ts";
 import type { ModelCatalog, Settings } from "./types.ts";
+
+function sameAgentModels(a: AgentModels | undefined, b: AgentModels | undefined): boolean {
+	if (a === b) return true;
+	for (const category of Object.keys(AGENT_CATEGORIES) as (keyof typeof AGENT_CATEGORIES)[]) {
+		const left = a?.[category];
+		const right = b?.[category];
+		if (
+			left?.provider !== right?.provider ||
+			left?.id !== right?.id ||
+			left?.thinkingLevel !== right?.thinkingLevel
+		) {
+			return false;
+		}
+	}
+	return true;
+}
 
 const TABS = [
 	{ id: "providers", label: "プロバイダー", icon: "graph" },
@@ -171,7 +189,10 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 	const jevChanged = selectedJev?.provider !== savedSettings?.jev?.model?.provider || selectedJev?.id !== savedSettings?.jev?.model?.id;
 	const textModel = settings?.jevComputer?.textModel;
 	const textModelChanged = textModel?.provider !== savedSettings?.jevComputer?.textModel.provider || textModel?.id !== savedSettings?.jevComputer?.textModel.id;
-	const translationChanged = JSON.stringify(settings?.translation) !== JSON.stringify(savedSettings?.translation);
+	const translationChanged =
+		settings?.translation.language !== savedSettings?.translation.language ||
+		settings?.translation.model?.provider !== savedSettings?.translation.model?.provider ||
+		settings?.translation.model?.id !== savedSettings?.translation.model?.id;
 	const translationModel = settings?.translation.model;
 	const translationModelAvailable = !!translationModel && !!catalog?.providers.some((provider) => provider.id === translationModel.provider && provider.configured === true) && !!catalog.models.some((model) => model.provider === translationModel.provider && model.id === translationModel.id);
 
@@ -335,12 +356,15 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 						<fieldset disabled={busy} className="settings-section"><legend>出力の設定</legend>
 							<div className="settings-field-grid">
 								<label>母国語<input required maxLength={80} value={settings.translation.language} onChange={(event) => { setSettings({ ...settings, translation: { ...settings.translation, language: event.target.value } }); setNotice(undefined); }} /></label>
-								<label>翻訳・要約モデル<Select value={translationModelAvailable && translationModel ? JSON.stringify([translationModel.provider, translationModel.id]) : ""} onChange={(value) => {
-									const model = catalog?.models.find((entry) => nativeProviders.some((provider) => provider.id === entry.provider && provider.configured === true) && JSON.stringify([entry.provider, entry.id]) === value);
+								<label>翻訳・要約モデル<Select value={translationModelAvailable && translationModel ? encodeModelKey(translationModel.provider, translationModel.id) : ""} onChange={(value) => {
+									const parsed = parseModelKey(value);
+									const model = parsed
+										? catalog?.models.find((entry) => entry.provider === parsed.provider && entry.id === parsed.id && nativeProviders.some((provider) => provider.id === entry.provider && provider.configured === true))
+										: undefined;
 									setSettings({ ...settings, translation: { ...settings.translation, model: model ? { provider: model.provider, id: model.id } : undefined } }); setNotice(undefined);
 								}}><option value="">選択してください</option>{nativeProviders.filter((provider) => provider.configured === true).map((provider) => {
 									const models = catalog?.models.filter((model) => model.provider === provider.id) ?? [];
-									return models.length ? <optgroup key={provider.id} label={provider.name}>{models.map((model) => <option key={`${model.provider}/${model.id}`} value={JSON.stringify([model.provider, model.id])}>{model.name ?? model.id}</option>)}</optgroup> : null;
+									return models.length ? <optgroup key={provider.id} label={provider.name}>{models.map((model) => <option key={`${model.provider}/${model.id}`} value={encodeModelKey(model.provider, model.id)}>{model.name ?? model.id}</option>)}</optgroup> : null;
 								})}</Select></label>
 							</div>
 							{translationModel && !translationModelAvailable && <p className="settings-next-action">保存済みのモデルは利用できません。プロバイダーの認証を確認するか、別のモデルを選択してください。</p>}
@@ -418,7 +442,7 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 				<Presence show={tab === "agents"} keepMounted><section className="settings-content" role="tabpanel" id={`${tabsId}-agents-panel`} aria-labelledby={`${tabsId}-agents-tab`}>
 					<h3>サブエージェント</h3>
 					<AgentModelSettings models={settings.agentModels ?? {}} catalog={catalog} busy={busy}
-						changed={JSON.stringify(settings.agentModels ?? {}) !== JSON.stringify(savedSettings?.agentModels ?? {})}
+						changed={!sameAgentModels(settings.agentModels, savedSettings?.agentModels)}
 						onChange={(agentModels) => setSettings((current) => current && ({ ...current, agentModels }))}
 						onSave={() => { void perform(async () => {
 							const saved = await command<Settings>("/api/settings", { agentModels: settings.agentModels ?? {} }, "PATCH");
@@ -471,13 +495,16 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 						<fieldset disabled={busy} className="settings-section"><legend>入力する文章の生成</legend>
 							<p>判断モデルが操作を選び、文章を作る必要があるときだけこのモデルを使います。指定された文字はそのまま入力します。</p>
 							<p className="fine-print">Computer Useでは画面や操作候補を選択した判断モデルの接続先に送信します。</p>
-							<label>文章生成モデル<Select value={textModel ? JSON.stringify([textModel.provider, textModel.id]) : ""} onChange={(value) => {
-								const selected = catalog?.models.find((model) => JSON.stringify([model.provider, model.id]) === value);
+							<label>文章生成モデル<Select value={textModel ? encodeModelKey(textModel.provider, textModel.id) : ""} onChange={(value) => {
+								const parsed = parseModelKey(value);
+								const selected = parsed
+									? catalog?.models.find((model) => model.provider === parsed.provider && model.id === parsed.id)
+									: undefined;
 								setSettings((current) => current && ({ ...current, jevComputer: selected ? { textModel: { provider: selected.provider, id: selected.id } } : undefined }));
 								setNotice(undefined);
-							}}><option value="">選択してください</option>{textModel && !catalog?.models.some((model) => model.provider === textModel.provider && model.id === textModel.id) && <option value={JSON.stringify([textModel.provider, textModel.id])}>{textModel.provider} / {textModel.id}（利用不可）</option>}{nativeProviders.map((provider) => {
+							}}><option value="">選択してください</option>{textModel && !catalog?.models.some((model) => model.provider === textModel.provider && model.id === textModel.id) && <option value={encodeModelKey(textModel.provider, textModel.id)}>{textModel.provider} / {textModel.id}（利用不可）</option>}{nativeProviders.map((provider) => {
 								const models = catalog?.models.filter((model) => model.provider === provider.id) ?? [];
-								return models.length ? <optgroup key={provider.id} label={provider.name}>{models.map((model) => <option key={`${model.provider}/${model.id}`} value={JSON.stringify([model.provider, model.id])}>{model.name ?? model.id}</option>)}</optgroup> : null;
+								return models.length ? <optgroup key={provider.id} label={provider.name}>{models.map((model) => <option key={`${model.provider}/${model.id}`} value={encodeModelKey(model.provider, model.id)}>{model.name ?? model.id}</option>)}</optgroup> : null;
 							})}</Select></label>
 							<div className="settings-form-footer">
 								<p className="settings-inline-status">{textModelChanged ? "未保存 · " : ""}{textModel ? catalog?.providers.find((provider) => provider.id === textModel.provider)?.configured ? "認証設定あり" : "プロバイダーの認証が必要です。" : "文章生成モデル未選択"}</p>

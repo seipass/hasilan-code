@@ -12,6 +12,7 @@ import type {
 	ExternalSlashCommand,
 } from "../shared/external-agents.ts";
 import type { Goal } from "../shared/goals.ts";
+import type { SessionActivity } from "../shared/session-activity.ts";
 import type { HistoryMessage, HistoryPosition, HistoryTool } from "../shared/session-history.ts";
 import type { SessionSurface } from "../shared/surfaces.ts";
 import type { Swarm } from "../shared/swarm.ts";
@@ -108,7 +109,7 @@ export interface SessionDetail extends SessionSummary {
 	messages: ChatMessage[];
 	toolCalls: ToolCall[];
 	surfaces?: SessionSurface[];
-	activity: { queue?: { steering: string[]; followUp: string[] }; retry?: unknown; compaction?: unknown };
+	activity: SessionActivity;
 }
 export interface TeamAgent {
 	agentId: string;

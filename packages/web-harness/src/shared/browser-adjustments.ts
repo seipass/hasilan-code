@@ -1,3 +1,5 @@
+import { sameKeySet } from "./object-utils.ts";
+
 export type BrowserStyles = Record<string, string | null>;
 
 export type BrowserControl =
@@ -67,10 +69,11 @@ export function parseBrowserControls(input: unknown): BrowserControl[] {
 				return name && styles && Object.keys(styles).length ? [{ label: name, styles }] : [];
 			});
 			// Each preset must replace the same declarations so switching never leaves stale styles behind.
-			const keys = JSON.stringify(Object.keys(options[0]?.styles ?? {}).sort());
+			const firstStyles = options[0]?.styles;
 			if (
+				firstStyles &&
 				(kind === "toggle" ? options.length === 2 : options.length >= 2) &&
-				options.every(({ styles }) => JSON.stringify(Object.keys(styles).sort()) === keys)
+				options.every(({ styles }) => sameKeySet(styles, firstStyles))
 			)
 				control = { kind, label, options };
 		}

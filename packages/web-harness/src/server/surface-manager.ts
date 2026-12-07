@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import type { AgentSessionEvent, SessionManager, ToolDefinition } from "@hasilan-code/pi-coding-agent";
 import { Type } from "typebox";
+import { asRecord } from "../shared/object-utils.ts";
 import type { PrLifecycleSurface } from "../shared/pr-lifecycle.ts";
 import {
 	type ActionPlanFileChange,
@@ -46,12 +47,6 @@ export type ExternalApprovalOutcome =
 
 interface ExternalWaiter {
 	resolve: (outcome: ExternalApprovalOutcome) => void;
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-	return typeof value === "object" && value !== null && !Array.isArray(value)
-		? (value as Record<string, unknown>)
-		: undefined;
 }
 
 function toolTraceTarget(name: string, args: unknown): { label: string; target?: string } {

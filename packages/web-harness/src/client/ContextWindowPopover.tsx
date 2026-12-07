@@ -80,11 +80,7 @@ export function ContextWindowPopover({
 		};
 	}, [session?.contextBreakdown, session?.contextUsage?.tokens, session?.messages.length, limit]);
 
-	const serverCompacting =
-		typeof session?.activity.compaction === "object" &&
-		session.activity.compaction !== null &&
-		"type" in session.activity.compaction &&
-		session.activity.compaction.type === "compaction_start";
+	const serverCompacting = session?.activity.compaction?.type === "compaction_start";
 	const isCompacting = compacting || serverCompacting;
 
 	useEffect(() => {

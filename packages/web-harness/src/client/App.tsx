@@ -5,7 +5,6 @@ import type { CompactionSummaryResponse } from "../shared/context-window.ts";
 import {
 	type ExternalApprovalMode,
 	getExternalRuntimeKind,
-	getExternalRuntimeLabel,
 	isAcpProvider,
 	isCodexAppServerProvider,
 	isExternalProvider,
@@ -24,6 +23,7 @@ import { LayoutSwitcherOverlay, type WorkbenchLayoutPreset } from "./LayoutSwitc
 import { userText } from "./MessageActions.tsx";
 import { ChatPane } from "./ChatPane.tsx";
 import { ChatStatusBar } from "./ChatStatusBar.tsx";
+import { ComposerModelControl } from "./ComposerModelControl.tsx";
 import { DetailPane, type DetailView } from "./DetailPane.tsx";
 import type { FileTarget } from "./files/FilePane.tsx";
 import { HomeBackdrop, useHomeBackground } from "./HomeAppearance.tsx";
@@ -855,30 +855,14 @@ export function App() {
 		}
 	}
 	const thinking = session?.thinkingLevel ?? draftThinking;
-	const thinkingLabel = thinking ?? "自動";
 	const externalModelSelected = isExternalProvider(model?.provider);
 	const effectiveApprovalMode: ExternalApprovalMode = session?.approvalMode ?? draftApprovalMode ?? "ask";
-	const nextApprovalMode: ExternalApprovalMode =
-		effectiveApprovalMode === "ask" ? "auto-edits" : effectiveApprovalMode === "auto-edits" ? "auto" : "ask";
-	const approvalModeLabel =
-		effectiveApprovalMode === "auto"
-			? "自動承認"
-			: effectiveApprovalMode === "auto-edits"
-				? "編集のみ自動"
-				: "確認あり";
-	const approvalModeTooltip =
-		effectiveApprovalMode === "auto"
-			? "自動承認中（クリックで確認ありへ切替）"
-			: effectiveApprovalMode === "auto-edits"
-				? "編集のみ自動承認・コマンドは確認（クリックで全自動承認へ切替）"
-				: "毎回確認（クリックで編集のみ自動承認へ切替）";
 	const availableExternalModes =
 		selectedRuntime === "acp" ? (session?.availableModes ?? selectedCatalogProvider?.modes ?? []) : [];
 	const effectiveExternalMode =
 		selectedRuntime === "acp"
 			? (session?.externalMode ?? draftExternalMode ?? selectedCatalogProvider?.defaultModeId ?? availableExternalModes[0]?.id)
 			: undefined;
-	const activeExternalModeInfo = availableExternalModes.find((entry) => entry.id === effectiveExternalMode);
 	const effectiveConfigOptions =
 		selectedRuntime === "acp"
 			? (session?.externalConfigOptions ?? selectedCatalogProvider?.configOptions ?? [])
@@ -890,46 +874,26 @@ export function App() {
 	const supportsThinkingControl = catalogModel?.thinkingLevels
 		? catalogModel.thinkingLevels.length > 1
 		: !externalModelSelected;
-	const runtimeTag = getExternalRuntimeLabel(selectedRuntime);
-	const showExternalModeSelect = selectedRuntime === "acp" && availableExternalModes.length > 0;
-	const showApprovalModeChip = externalModelSelected && !showExternalModeSelect;
-	const modelControl = <div className="model-control">
-		<button className="composer-chip model-trigger" type="button" aria-haspopup="dialog" aria-expanded={modelOpen} disabled={!!session?.currentRun} data-unselected={!selectedModel ? "true" : undefined} aria-label={`モデル・Thinkingを選択: ${selectedModel?.name ?? selectedModel?.id ?? "未選択"} · ${thinkingLabel}`} title={`${selectedModel?.name ?? selectedModel?.id ?? "モデルを選択"} · ${thinkingLabel}`} onClick={() => setModelOpen((value) => !value)}>
-			<Icon name="sparkles" size="inline" className="model-trigger-leading" />
-			<span className="model-trigger-name">{selectedModel?.name ?? selectedModel?.id ?? "モデルを選択"}</span>
-			{runtimeTag && <span className="model-runtime-badge">{runtimeTag}</span>}
-			{supportsThinkingControl && <span className="model-trigger-thinking" data-custom={thinking ? "true" : undefined}>{thinkingLabel}</span>}
-			<Icon name="chevronDown" className="model-trigger-chevron" size="inline" />
-		</button>
-		{showExternalModeSelect && (
-			<div className="ext-mode-select" title={activeExternalModeInfo?.description ?? "ACP モード"}>
-				<Select
-					aria-label="ACP モード"
-					value={effectiveExternalMode ?? ""}
-					disabled={!!session?.currentRun}
-					onChange={(val) => { void changeExternalMode(val).catch((reason: unknown) => setError(errorMessage(reason))); }}
-				>
-					{availableExternalModes.map((entry) => (
-						<option key={entry.id} value={entry.id}>
-							{entry.name}
-						</option>
-					))}
-				</Select>
-			</div>
-		)}
-		{showApprovalModeChip && (
-			<Tooltip label={approvalModeTooltip} placement="top">
-				<button
-					type="button"
-					className={`composer-chip ext-approval-mode-chip is-${effectiveApprovalMode}`}
-					aria-pressed={effectiveApprovalMode !== "ask"}
-					onClick={() => { void changeApprovalMode(nextApprovalMode); }}
-				>
-					<span>{approvalModeLabel}</span>
-				</button>
-			</Tooltip>
-		)}
-	</div>;
+	const modelControl = (
+		<ComposerModelControl
+			selectedModel={selectedModel}
+			selectedRuntime={selectedRuntime}
+			thinking={thinking}
+			supportsThinkingControl={supportsThinkingControl}
+			modelOpen={modelOpen}
+			disabled={!!session?.currentRun}
+			availableExternalModes={availableExternalModes}
+			effectiveExternalMode={effectiveExternalMode}
+			effectiveApprovalMode={effectiveApprovalMode}
+			onToggleModelMenu={() => setModelOpen((value) => !value)}
+			onChangeExternalMode={(val) => {
+				void changeExternalMode(val).catch((reason: unknown) => setError(errorMessage(reason)));
+			}}
+			onChangeApprovalMode={(next) => {
+				void changeApprovalMode(next);
+			}}
+		/>
+	);
 	const workspaceControl = workspace && <div className="composer-workspace" title={workspace.path}>
 		<Select aria-label="作業フォルダー" leading={<Icon name="folder" size="inline" className="composer-env-icon" />} value={workspace.workspaceId} onChange={selectWorkspace}>
 			{workspaces.map((entry) => <option key={entry.workspaceId} value={entry.workspaceId}>{workspaceLabel(entry.path, workspaces.map((item) => item.path))}</option>)}

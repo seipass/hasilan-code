@@ -1510,6 +1510,25 @@ rl.on("line", (line) => {
 		expect(outcome.error).toBeUndefined();
 		expect(outcome.result).toContain("Steered!");
 
+		// Queue follow-ups and test edit / delete / sendNow through BaseExternalAdapter
+		const exec2 = registry.execute(created.sessionId, "run-life-2", "Second long task", new AbortController().signal);
+		await waitFor(() => {
+			const snap = registry.get(created.sessionId);
+			return snap.messages.filter((m) => m.role === "assistant").length >= 2;
+		});
+		await registry.deliver(created.sessionId, "Queued 1", "followUp", "q-1");
+		await registry.deliver(created.sessionId, "Queued 2", "followUp", "q-2");
+		expect(registry.hasQueuedInput(created.sessionId, "q-1")).toBe(true);
+		expect(registry.mutateQueuedInput(created.sessionId, "q-1", { type: "edit", text: "Queued 1 edited" })).toBe(
+			true,
+		);
+		expect(registry.mutateQueuedInput(created.sessionId, "q-2", { type: "delete" })).toBe(true);
+		expect(registry.hasQueuedInput(created.sessionId, "q-2")).toBe(false);
+		expect(registry.mutateQueuedInput(created.sessionId, "q-1", { type: "sendNow" })).toBe(true);
+		const outcome2 = await exec2;
+		expect(outcome2.error).toBeUndefined();
+		expect(outcome2.result).toContain("Steered!");
+
 		const split = await registry.createSplitSession(created.sessionId, {
 			title: "Forked branch",
 			branchName: "fork-branch",

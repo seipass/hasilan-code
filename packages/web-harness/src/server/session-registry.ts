@@ -40,6 +40,7 @@ import {
 } from "../shared/external-agents.ts";
 import type { Goal } from "../shared/goals.ts";
 import { nextId } from "../shared/ids.ts";
+import type { SessionActivity } from "../shared/session-activity.ts";
 import type { ArchivedSession } from "../shared/session-archive.ts";
 import {
 	HistoryCursorError,
@@ -149,11 +150,7 @@ export interface SessionSnapshot extends SessionDescriptor {
 	availableCommands?: readonly ExternalSlashCommand[];
 	availableModes?: readonly AcpModeOption[];
 	externalConfigOptions?: readonly AcpConfigOption[];
-	activity: {
-		queue?: { steering: readonly string[]; followUp: readonly string[] };
-		retry?: unknown;
-		compaction?: unknown;
-	};
+	activity: SessionActivity;
 	currentRun?: RunRecord;
 	latestRun?: RunRecord;
 	pendingInput: PendingInputProjection[];

@@ -20,7 +20,10 @@ import type {
 	ExternalModelConfig,
 	ExternalSlashCommand,
 } from "../../shared/external-agents.ts";
+import { asRecord } from "../../shared/object-utils.ts";
 import type { ExternalApprovalQuestion } from "../../shared/surfaces.ts";
+
+export { asRecord };
 
 export function emptyUsage(): Usage {
 	return {
@@ -37,12 +40,6 @@ export function emptyUsage(): Usage {
 			total: 0,
 		},
 	};
-}
-
-export function asRecord(value: unknown): Record<string, unknown> | undefined {
-	return typeof value === "object" && value !== null && !Array.isArray(value)
-		? (value as Record<string, unknown>)
-		: undefined;
 }
 
 export function asJsonObject(value: unknown): JsonObject {

@@ -2,14 +2,12 @@ import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
-import { basename, dirname, extname, isAbsolute, relative, resolve } from "node:path";
+import { basename, dirname, extname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { ThinkingLevel } from "@hasilan-code/pi-agent-core";
 import type { AssistantMessage, ImageContent } from "@hasilan-code/pi-ai";
-import type { AgentSessionEvent, SessionManager } from "@hasilan-code/pi-coding-agent";
+import type { SessionManager } from "@hasilan-code/pi-coding-agent";
 import { isVisionImage, type PromptAttachment, parseAttachmentPrompt } from "../../shared/attachments.ts";
-import { CONTEXT_INJECTION_CUSTOM_TYPE, type ContextInjection } from "../../shared/context-injection.ts";
-import type { PendingInputAction } from "../../shared/contracts.ts";
 import {
 	type AcpAgentConfig,
 	type AcpConfigOption,
@@ -21,28 +19,21 @@ import {
 	isPlaceholderExternalModelId,
 } from "../../shared/external-agents.ts";
 import type { ExternalApprovalChoice } from "../../shared/surfaces.ts";
-import type { ContextUsageSnapshot, ExecutionAdapter, ModelSelection } from "../session-registry.ts";
+import type { ExecutionAdapter, ModelSelection } from "../session-registry.ts";
 import type { SurfaceManager } from "../surface-manager.ts";
+import { BaseExternalAdapter, extractMentionCandidates, isInsideRoot } from "./base-adapter.ts";
 import { JsonRpcResponseError, JsonRpcStdioTransport } from "./jsonrpc-stdio.ts";
 import {
 	asRecord,
 	buildElicitationResponseContent,
 	buildExternalContextHandoff,
-	buildExternalResumePrompt,
 	ExternalTurnSession,
-	extractActiveGoalSection,
 	loadAcpMcpServers,
 	parseAcpAvailableCommands,
 	parseAcpPromptUsage,
 	parseAcpSessionDiscovery,
 	parseElicitationSchema,
 } from "./message-builder.ts";
-
-interface QueuedFollowUp {
-	inputId: string;
-	text: string;
-	suppressUserEntry?: boolean;
-}
 
 interface AcpPermissionOption {
 	optionId: string;
@@ -86,21 +77,6 @@ const MENTION_MIME_BY_EXT: Record<string, string> = {
 	".sql": "text/x-sql",
 };
 
-function extractMentionCandidates(text: string): string[] {
-	const candidates: string[] = [];
-	const seen = new Set<string>();
-	const pattern = /(?:^|\s)@([^\s@]+)/g;
-	for (;;) {
-		const match = pattern.exec(text);
-		if (!match) break;
-		const raw = match[1]?.trim();
-		if (!raw || seen.has(raw)) continue;
-		seen.add(raw);
-		candidates.push(raw);
-	}
-	return candidates;
-}
-
 export interface AcpAdapterOptions {
 	sessionId: string;
 	agentDir?: string;
@@ -134,11 +110,6 @@ export interface AcpAdapterOptions {
 		commands?: ExternalSlashCommand[];
 	}) => void;
 	onCommandsUpdated?: (commands: readonly ExternalSlashCommand[]) => void;
-}
-
-function isInsideRoot(rootRealPath: string, candidateRealPath: string): boolean {
-	const rel = relative(rootRealPath, candidateRealPath);
-	return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
 }
 
 async function resolveConfinedPath(rootRealPath: string, rawPath: string): Promise<string> {
@@ -310,11 +281,8 @@ function truncateToUtf8ByteLimit(text: string, limit: number): { output: string;
 	return { output: buf.subarray(start).toString("utf8"), truncated: true };
 }
 
-export class AcpAgentAdapter implements ExecutionAdapter {
+export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAdapter {
 	private readonly options: AcpAdapterOptions;
-	private readonly listeners = new Set<(event: AgentSessionEvent) => void>();
-	private readonly followUpQueue: QueuedFollowUp[] = [];
-	private readonly pendingContextInjections: string[] = [];
 	private readonly rememberedChoices = new Map<string, string>();
 	private readonly terminals = new Map<string, ManagedTerminal>();
 	private readonly toolNamesById = new Map<string, string>();
@@ -336,7 +304,6 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 	private currentServerModeId?: string;
 	private extraConfigOptions: AcpConfigOption[];
 	private availableCommands: ExternalSlashCommand[];
-	private readonly modelContextWindow: number;
 	private approvalMode: ExternalApprovalMode;
 	private canLoadSession = false;
 	private canResumeSession = false;
@@ -350,18 +317,14 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 	private supportsMcpSse = false;
 	private supportsSteering = false;
 	private suppressReplayUpdates = false;
-	private pendingHandoff?: string;
-	private lastRuntimeGoalSection?: string;
-	private activeTurn?: ExternalTurnSession;
-	private activeTurnAbort?: AbortController;
 	private runningTurn = false;
-	private idlePromise: Promise<void> = Promise.resolve();
-	private resolveIdle?: () => void;
-	private abortRequested = false;
-	private contextUsage?: ContextUsageSnapshot;
-	private disposed = false;
 
 	constructor(options: AcpAdapterOptions) {
+		super({
+			manager: options.manager,
+			getRuntimeSections: options.getRuntimeSections,
+			modelContextWindow: options.contextWindow ?? 200_000,
+		});
 		this.options = options;
 		this.acpSessionId = options.externalThreadId;
 		this.modelId = options.modelId;
@@ -373,25 +336,40 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 		this.externalMode = options.externalMode ?? options.agent.defaultModeId;
 		this.extraConfigOptions = options.agent.configOptions ? structuredClone(options.agent.configOptions) : [];
 		this.availableCommands = options.agent.commands ? [...options.agent.commands] : [];
-		this.modelContextWindow = options.contextWindow ?? 200_000;
 		this.approvalMode = options.approvalMode;
 	}
 
-	subscribe(listener: (event: AgentSessionEvent) => void): () => void {
-		this.listeners.add(listener);
-		return () => {
-			this.listeners.delete(listener);
-		};
+	protected isTurnRunning(): boolean {
+		return this.runningTurn;
 	}
 
-	private emit(event: AgentSessionEvent): void {
-		for (const listener of this.listeners) {
-			try {
-				listener(event);
-			} catch {
-				// Isolate listener failures.
-			}
+	protected ensureConnected(): Promise<void> {
+		return this.ensureSession();
+	}
+
+	protected runTurn(rawText: string, options?: { suppressUserEntry?: boolean }): Promise<void> {
+		return this.runSingleTurn(rawText, options);
+	}
+
+	protected async trySteerActiveTurn(text: string): Promise<boolean> {
+		if (
+			!this.runningTurn ||
+			!this.supportsSteering ||
+			!this.transport ||
+			this.transport.isClosed ||
+			!this.acpSessionId
+		) {
+			return false;
 		}
+		const { blocks } = await this.buildPromptBlocks(text);
+		const res = asRecord(
+			await this.transport.request(
+				"session/steer",
+				{ sessionId: this.acpSessionId, prompt: blocks },
+				{ timeoutMs: 10_000 },
+			),
+		);
+		return res?.outcome !== "promptRequired";
 	}
 
 	setApprovalMode(mode: ExternalApprovalMode): void {
@@ -857,22 +835,6 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 		await this.runSingleTurn(text);
 	}
 
-	private resolveTurnHandoff(suppressUserEntry?: boolean): string | undefined {
-		const goalSection = extractActiveGoalSection(this.options.getRuntimeSections?.());
-		if (this.pendingHandoff) {
-			this.lastRuntimeGoalSection = goalSection;
-			return this.pendingHandoff;
-		}
-		if (!suppressUserEntry && goalSection && goalSection !== this.lastRuntimeGoalSection) {
-			this.lastRuntimeGoalSection = goalSection;
-			return `<session_runtime_context>\n${goalSection}\n</session_runtime_context>`;
-		}
-		if (!goalSection) {
-			this.lastRuntimeGoalSection = undefined;
-		}
-		return undefined;
-	}
-
 	private async runSingleTurn(rawText: string, options?: { suppressUserEntry?: boolean }): Promise<void> {
 		if (!this.transport || !this.acpSessionId) throw new Error("ACP agent session is not connected");
 		const handoffToSend = this.resolveTurnHandoff(options?.suppressUserEntry);
@@ -887,9 +849,7 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 			modelId: this.modelId,
 			api: "acp",
 		});
-		this.idlePromise = new Promise<void>((resolve) => {
-			this.resolveIdle = resolve;
-		});
+		this.beginIdleWait();
 		if (!options?.suppressUserEntry) {
 			this.activeTurn.beginUserPrompt(rawText, images);
 		} else {
@@ -925,78 +885,14 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 	}
 
 	async deliverInput(text: string, mode: "steer" | "followUp", inputId: string): Promise<void> {
-		if (
-			mode === "steer" &&
-			this.runningTurn &&
-			this.supportsSteering &&
-			this.transport &&
-			!this.transport.isClosed &&
-			this.acpSessionId
-		) {
+		if (mode === "steer") {
 			try {
-				const { blocks } = await this.buildPromptBlocks(text);
-				const res = asRecord(
-					await this.transport.request(
-						"session/steer",
-						{ sessionId: this.acpSessionId, prompt: blocks },
-						{ timeoutMs: 10_000 },
-					),
-				);
-				if (res?.outcome !== "promptRequired") {
-					return;
-				}
+				if (await this.trySteerActiveTurn(text)) return;
 			} catch {
 				// Fall back to sequential followUp queue if steering is rejected.
 			}
 		}
-		this.followUpQueue.push({ inputId, text });
-		this.emit({
-			type: "queue_update",
-			steering: [],
-			followUp: this.followUpQueue.map((entry) => entry.text),
-		});
-	}
-
-	async injectContext(injection: ContextInjection, activeOnly = false): Promise<boolean> {
-		if (activeOnly && !this.runningTurn) return false;
-		this.options.manager.appendCustomMessageEntry(CONTEXT_INJECTION_CUSTOM_TYPE, injection.content, true, injection);
-		if (this.runningTurn) {
-			this.followUpQueue.push({ inputId: randomUUID(), text: injection.content, suppressUserEntry: true });
-			return true;
-		}
-		this.pendingContextInjections.push(injection.content);
-		return true;
-	}
-
-	async resumeContext(): Promise<void> {
-		const runtimeSections = this.options.getRuntimeSections?.() ?? [];
-		const parts = [...this.pendingContextInjections.splice(0)];
-		const promptText = buildExternalResumePrompt(parts, runtimeSections);
-		if (!promptText) return;
-		this.lastRuntimeGoalSection = extractActiveGoalSection(runtimeSections);
-		this.abortRequested = false;
-		await this.ensureSession();
-		await this.runSingleTurn(promptText, { suppressUserEntry: true });
-	}
-
-	hasQueuedInput(inputId: string): boolean {
-		return this.followUpQueue.some((entry) => entry.inputId === inputId);
-	}
-
-	mutateQueuedInput(inputId: string, action: PendingInputAction): boolean {
-		const index = this.followUpQueue.findIndex((entry) => entry.inputId === inputId);
-		if (index === -1) return false;
-		if (action.type === "delete") {
-			this.followUpQueue.splice(index, 1);
-		} else if (action.type === "edit") {
-			this.followUpQueue[index] = { inputId, text: action.text };
-		}
-		this.emit({
-			type: "queue_update",
-			steering: [],
-			followUp: this.followUpQueue.map((entry) => entry.text),
-		});
-		return true;
+		this.enqueueFollowUp({ inputId, text });
 	}
 
 	async abort(): Promise<void> {
@@ -1006,43 +902,6 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 		if (this.transport && !this.transport.isClosed && this.acpSessionId) {
 			this.transport.notify("session/cancel", { sessionId: this.acpSessionId });
 		}
-	}
-
-	async waitForIdle(): Promise<void> {
-		for (;;) {
-			await this.idlePromise;
-			if (this.abortRequested || this.followUpQueue.length === 0 || this.disposed) break;
-			const next = this.followUpQueue.shift();
-			this.emit({
-				type: "queue_update",
-				steering: [],
-				followUp: this.followUpQueue.filter((entry) => !entry.suppressUserEntry).map((entry) => entry.text),
-			});
-			if (!next) break;
-			await this.runSingleTurn(next.text, { suppressUserEntry: next.suppressUserEntry });
-		}
-	}
-
-	clearQueue(): unknown {
-		const cleared = [...this.followUpQueue];
-		this.followUpQueue.length = 0;
-		this.emit({ type: "queue_update", steering: [], followUp: [] });
-		return cleared;
-	}
-
-	getActiveToolNames(): string[] {
-		return [...new Set(this.toolNamesById.values())].sort();
-	}
-
-	getCompactionLimits(): { reserveTokens: number; maxContextTokens?: number } {
-		const window = this.contextUsage?.contextWindow ?? this.modelContextWindow;
-		return {
-			reserveTokens: Math.max(16_384, Math.round(window * 0.05)),
-		};
-	}
-
-	getContextUsage(): ContextUsageSnapshot | undefined {
-		return this.contextUsage;
 	}
 
 	getThinkingLevel(): ThinkingLevel {
@@ -1184,8 +1043,7 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 		this.runningTurn = false;
 		this.activeTurnAbort = undefined;
 		if (turn) turn.settle(options);
-		this.resolveIdle?.();
-		this.resolveIdle = undefined;
+		this.settleIdleWait();
 	}
 
 	private handleNotification(method: string, params: unknown): void {
@@ -1301,6 +1159,7 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 			const callId = update.toolCallId;
 			const toolName = normalizeAcpToolName(update.kind, update.title, update.name);
 			this.toolNamesById.set(callId, toolName);
+			this.observedToolNames.add(toolName);
 			const args = extractAcpToolArgs(update);
 			turn.startTool(callId, toolName, args ?? {});
 			if (update.status === "completed" || update.status === "failed") {
@@ -1323,6 +1182,7 @@ export class AcpAgentAdapter implements ExecutionAdapter {
 					? update.name.trim()
 					: (this.toolNamesById.get(callId) ?? normalizeAcpToolName(update.kind, update.title, update.name));
 			this.toolNamesById.set(callId, toolName);
+			this.observedToolNames.add(toolName);
 			const details = extractAcpToolDetails(update, this.terminals);
 			const args = extractAcpToolArgs(update, details.paths);
 			if (update.status === "completed" || update.status === "failed") {

@@ -1,7 +1,5 @@
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
+import { readFile, rm } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { ThinkingLevel } from "@hasilan-code/pi-agent-core";
 import {
@@ -29,542 +27,47 @@ import {
 	isPlaceholderExternalModelId,
 	parseAcpProviderId,
 } from "../../shared/external-agents.ts";
-import { JsonRpcResponseError, JsonRpcStdioTransport } from "./jsonrpc-stdio.ts";
+import { asRecord, stringArraysEqual } from "../../shared/object-utils.ts";
 import {
-	asRecord,
-	parseAcpAuthMethods,
-	parseAcpAvailableCommands,
-	parseAcpSessionDiscovery,
-} from "./message-builder.ts";
+	listCodexModelsFromTransport,
+	listCodexSkillsFromTransport,
+	mapCodexEffortToThinkingLevel,
+	mapCodexServerModel,
+	mapThinkingLevelToCodexEffort,
+	readCodexAccountEmailFromTransport,
+	readCodexLocalModelsCache,
+	resolveDefaultCodexHome,
+} from "./codex-discovery.ts";
+import {
+	normalizeAuthMethods,
+	normalizeCommandList,
+	normalizeConfigOptions,
+	normalizeEnv,
+	normalizeModeList,
+	normalizeModelList,
+	normalizeSandbox,
+	normalizeStoredConfig,
+	normalizeStringArray,
+	stripLegacyCodexPlaceholder,
+	writeAtomicJson,
+} from "./config-normalizer.ts";
+import { JsonRpcResponseError, JsonRpcStdioTransport } from "./jsonrpc-stdio.ts";
+import { parseAcpAuthMethods, parseAcpAvailableCommands, parseAcpSessionDiscovery } from "./message-builder.ts";
+
+export {
+	listCodexModelsFromTransport,
+	listCodexSkillsFromTransport,
+	mapCodexEffortToThinkingLevel,
+	mapCodexServerModel,
+	mapThinkingLevelToCodexEffort,
+	readCodexAccountEmailFromTransport,
+};
 
 export class ExternalAgentsValidationError extends Error {
 	constructor(message: string) {
 		super(message);
 		this.name = "ExternalAgentsValidationError";
 	}
-}
-
-const VALID_THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
-
-export function mapCodexEffortToThinkingLevel(effort: unknown): ThinkingLevel | undefined {
-	if (typeof effort !== "string") return undefined;
-	if (effort === "none") return "off";
-	return VALID_THINKING_LEVELS.includes(effort as ThinkingLevel) ? (effort as ThinkingLevel) : undefined;
-}
-
-export function mapThinkingLevelToCodexEffort(level: ThinkingLevel | undefined): string | undefined {
-	if (!level) return undefined;
-	if (level === "off") return "none";
-	if (level === "max") return "xhigh";
-	return level;
-}
-
-function normalizeModelList(raw: unknown, fallback: readonly ExternalModelConfig[]): ExternalModelConfig[] {
-	if (!Array.isArray(raw)) {
-		return fallback.map((entry) => structuredClone(entry));
-	}
-	const models: ExternalModelConfig[] = [];
-	const seen = new Set<string>();
-	for (const entry of raw) {
-		const rec = asRecord(entry);
-		const id = typeof rec?.id === "string" ? rec.id.trim() : "";
-		if (!id || seen.has(id)) continue;
-		seen.add(id);
-		const thinkingLevels = Array.isArray(rec?.thinkingLevels)
-			? rec.thinkingLevels.filter(
-					(item): item is ThinkingLevel =>
-						typeof item === "string" && VALID_THINKING_LEVELS.includes(item as ThinkingLevel),
-				)
-			: undefined;
-		const defaultThinking =
-			typeof rec?.defaultThinkingLevel === "string" &&
-			VALID_THINKING_LEVELS.includes(rec.defaultThinkingLevel as ThinkingLevel)
-				? (rec.defaultThinkingLevel as ThinkingLevel)
-				: undefined;
-		const input = Array.isArray(rec?.input)
-			? rec.input.filter((item): item is "text" | "image" => item === "text" || item === "image")
-			: undefined;
-		const serviceTiers = normalizeServiceTiers(rec?.serviceTiers);
-		const defaultServiceTier =
-			typeof rec?.defaultServiceTier === "string" && rec.defaultServiceTier.trim()
-				? rec.defaultServiceTier.trim()
-				: undefined;
-		models.push({
-			id,
-			...(typeof rec?.name === "string" && rec.name.trim() ? { name: rec.name.trim() } : { name: id }),
-			...(typeof rec?.description === "string" && rec.description.trim()
-				? { description: rec.description.trim() }
-				: {}),
-			...(rec?.isDefault === true ? { isDefault: true } : {}),
-			...(thinkingLevels && thinkingLevels.length > 0 ? { thinkingLevels } : {}),
-			...(defaultThinking ? { defaultThinkingLevel: defaultThinking } : {}),
-			...(serviceTiers && serviceTiers.length > 0 ? { serviceTiers } : {}),
-			...(defaultServiceTier ? { defaultServiceTier } : {}),
-			...(typeof rec?.contextWindow === "number" && Number.isInteger(rec.contextWindow) && rec.contextWindow > 0
-				? { contextWindow: rec.contextWindow }
-				: {}),
-			...(input && input.length > 0 ? { input } : {}),
-		});
-	}
-	return models.length > 0 ? models : fallback.map((entry) => structuredClone(entry));
-}
-
-function normalizeServiceTiers(raw: unknown): ExternalServiceTier[] | undefined {
-	if (!Array.isArray(raw)) return undefined;
-	const tiers: ExternalServiceTier[] = [];
-	const seen = new Set<string>();
-	for (const entry of raw) {
-		if (typeof entry === "string" && entry.trim()) {
-			const id = entry.trim();
-			if (seen.has(id)) continue;
-			seen.add(id);
-			tiers.push({ id, name: id });
-			continue;
-		}
-		const rec = asRecord(entry);
-		const id = typeof rec?.id === "string" ? rec.id.trim() : "";
-		if (!id || seen.has(id)) continue;
-		seen.add(id);
-		tiers.push({
-			id,
-			name: typeof rec?.name === "string" && rec.name.trim() ? rec.name.trim() : id,
-			...(typeof rec?.description === "string" && rec.description.trim()
-				? { description: rec.description.trim() }
-				: {}),
-		});
-	}
-	return tiers.length > 0 ? tiers : undefined;
-}
-
-function normalizeModeList(raw: unknown): AcpModeOption[] | undefined {
-	if (!Array.isArray(raw)) return undefined;
-	const modes: AcpModeOption[] = [];
-	const seen = new Set<string>();
-	for (const entry of raw) {
-		const rec = asRecord(entry);
-		const id = typeof rec?.id === "string" ? rec.id.trim() : "";
-		if (!id || seen.has(id)) continue;
-		seen.add(id);
-		modes.push({
-			id,
-			name: typeof rec?.name === "string" && rec.name.trim() ? rec.name.trim() : id,
-			...(typeof rec?.description === "string" && rec.description.trim()
-				? { description: rec.description.trim() }
-				: {}),
-		});
-	}
-	return modes.length > 0 ? modes : undefined;
-}
-
-function normalizeConfigOptions(raw: unknown): AcpConfigOption[] | undefined {
-	if (!Array.isArray(raw)) return undefined;
-	const out: AcpConfigOption[] = [];
-	const seen = new Set<string>();
-	for (const entry of raw) {
-		const rec = asRecord(entry);
-		const id = typeof rec?.id === "string" ? rec.id.trim() : "";
-		if (!id || seen.has(id)) continue;
-		seen.add(id);
-		const name = typeof rec?.name === "string" && rec.name.trim() ? rec.name.trim() : id;
-		const description =
-			typeof rec?.description === "string" && rec.description.trim() ? rec.description.trim() : undefined;
-		const category = typeof rec?.category === "string" && rec.category.trim() ? rec.category.trim() : undefined;
-		if (rec?.type === "boolean" || typeof rec?.currentValue === "boolean") {
-			out.push({
-				id,
-				name,
-				...(description ? { description } : {}),
-				...(category ? { category } : {}),
-				type: "boolean",
-				currentValue: Boolean(rec?.currentValue),
-			});
-		} else if (Array.isArray(rec?.options)) {
-			const choices: { value: string; name: string; description?: string }[] = [];
-			for (const opt of rec.options) {
-				const o = asRecord(opt);
-				const value = typeof o?.value === "string" ? o.value.trim() : "";
-				if (!value) continue;
-				choices.push({
-					value,
-					name: typeof o?.name === "string" && o.name.trim() ? o.name.trim() : value,
-					...(typeof o?.description === "string" && o.description.trim()
-						? { description: o.description.trim() }
-						: {}),
-				});
-			}
-			if (choices.length > 0) {
-				out.push({
-					id,
-					name,
-					...(description ? { description } : {}),
-					...(category ? { category } : {}),
-					type: "select",
-					currentValue:
-						typeof rec.currentValue === "string" && rec.currentValue.trim()
-							? rec.currentValue.trim()
-							: choices[0].value,
-					options: choices,
-				});
-			}
-		}
-	}
-	return out.length > 0 ? out : undefined;
-}
-
-function normalizeAuthMethods(raw: unknown): AcpAuthMethod[] | undefined {
-	if (!Array.isArray(raw)) return undefined;
-	const out = parseAcpAuthMethods({ authMethods: raw });
-	return out.length > 0 ? out : undefined;
-}
-
-function normalizeCommandList(raw: unknown): ExternalSlashCommand[] | undefined {
-	if (!Array.isArray(raw)) return undefined;
-	const commands: ExternalSlashCommand[] = [];
-	const seen = new Set<string>();
-	for (const entry of raw) {
-		const rec = asRecord(entry);
-		const name = typeof rec?.name === "string" ? rec.name.trim().replace(/^\/+/, "") : "";
-		if (!name || seen.has(name)) continue;
-		seen.add(name);
-		const source =
-			rec?.source === "acp" || rec?.source === "codex-builtin" || rec?.source === "codex-skill"
-				? rec.source
-				: undefined;
-		commands.push({
-			name,
-			description: typeof rec?.description === "string" ? rec.description.trim() : "",
-			...(typeof rec?.inputHint === "string" && rec.inputHint.trim() ? { inputHint: rec.inputHint.trim() } : {}),
-			...(source ? { source } : {}),
-			...(typeof rec?.path === "string" && rec.path.trim() ? { path: rec.path.trim() } : {}),
-		});
-	}
-	return commands.length > 0 ? commands : undefined;
-}
-
-function stripLegacyCodexPlaceholder(models: readonly ExternalModelConfig[]): ExternalModelConfig[] {
-	return models.filter((entry) => !isPlaceholderExternalModelId(entry.id));
-}
-
-function normalizeApprovalMode(value: unknown, fallback: ExternalApprovalMode): ExternalApprovalMode {
-	return value === "auto" || value === "auto-edits" || value === "ask" ? value : fallback;
-}
-
-function normalizeSandbox(value: unknown): CodexAppServerConfig["sandbox"] {
-	return value === "read-only" || value === "workspace-write" || value === "danger-full-access"
-		? value
-		: "workspace-write";
-}
-
-function normalizeStringArray(value: unknown): string[] {
-	if (!Array.isArray(value)) return [];
-	return value.filter((item): item is string => typeof item === "string" && item.length > 0);
-}
-
-function normalizeEnv(value: unknown): Record<string, string> | undefined {
-	const rec = asRecord(value);
-	if (!rec) return undefined;
-	const out: Record<string, string> = {};
-	for (const [key, val] of Object.entries(rec)) {
-		if (key.trim() && typeof val === "string") out[key.trim()] = val;
-	}
-	return Object.keys(out).length > 0 ? out : undefined;
-}
-
-function normalizeStoredConfig(raw: unknown): ExternalAgentsConfig {
-	const defaults = defaultExternalAgentsConfig();
-	const rec = asRecord(raw);
-	if (!rec) return defaults;
-	const rawCodex = asRecord(rec.codex);
-	const codexSkills = normalizeCommandList(rawCodex?.skills);
-	const codex: CodexAppServerConfig = {
-		enabled: Boolean(rawCodex?.enabled),
-		command: typeof rawCodex?.command === "string" && rawCodex.command.trim() ? rawCodex.command.trim() : "codex",
-		args: normalizeStringArray(rawCodex?.args),
-		sandbox: normalizeSandbox(rawCodex?.sandbox),
-		defaultApprovalMode: normalizeApprovalMode(rawCodex?.defaultApprovalMode, "ask"),
-		models: stripLegacyCodexPlaceholder(normalizeModelList(rawCodex?.models, [])),
-		...(codexSkills ? { skills: codexSkills } : {}),
-		...(typeof rawCodex?.accountEmail === "string" && rawCodex.accountEmail.trim()
-			? { accountEmail: rawCodex.accountEmail.trim() }
-			: {}),
-		...(typeof rawCodex?.lastProbedAt === "string" ? { lastProbedAt: rawCodex.lastProbedAt } : {}),
-	};
-
-	const acp: AcpAgentConfig[] = [];
-	const seenIds = new Set<string>();
-	if (Array.isArray(rec.acp)) {
-		for (const item of rec.acp) {
-			const agent = asRecord(item);
-			const id = typeof agent?.id === "string" ? agent.id.trim() : "";
-			const name = typeof agent?.name === "string" ? agent.name.trim() : "";
-			const command = typeof agent?.command === "string" ? agent.command.trim() : "";
-			if (!id || !ACP_AGENT_ID_PATTERN.test(id) || seenIds.has(id) || !name || !command) continue;
-			seenIds.add(id);
-			const defaultModels: ExternalModelConfig[] = [
-				{ id: EXTERNAL_DEFAULT_MODEL_ID, name, contextWindow: 200_000, thinkingLevels: ["off"] },
-			];
-			const modes = normalizeModeList(agent?.modes);
-			const configOptions = normalizeConfigOptions(agent?.configOptions);
-			const commands = normalizeCommandList(agent?.commands);
-			const authMethods = normalizeAuthMethods(agent?.authMethods);
-			acp.push({
-				id,
-				name,
-				enabled: agent?.enabled !== false,
-				command,
-				args: normalizeStringArray(agent?.args),
-				env: normalizeEnv(agent?.env),
-				defaultApprovalMode: normalizeApprovalMode(agent?.defaultApprovalMode, "ask"),
-				models: normalizeModelList(agent?.models, defaultModels),
-				...(typeof agent?.modelConfigId === "string" ? { modelConfigId: agent.modelConfigId } : {}),
-				...(typeof agent?.thoughtConfigId === "string" ? { thoughtConfigId: agent.thoughtConfigId } : {}),
-				...(typeof agent?.modeConfigId === "string" ? { modeConfigId: agent.modeConfigId } : {}),
-				...(modes ? { modes } : {}),
-				...(typeof agent?.defaultModeId === "string" && agent.defaultModeId.trim()
-					? { defaultModeId: agent.defaultModeId.trim() }
-					: {}),
-				...(configOptions ? { configOptions } : {}),
-				...(commands ? { commands } : {}),
-				...(authMethods ? { authMethods } : {}),
-				...(agent?.authRequired === true ? { authRequired: true } : {}),
-				...(typeof agent?.lastProbedAt === "string" ? { lastProbedAt: agent.lastProbedAt } : {}),
-				...(typeof agent?.version === "string" ? { version: agent.version } : {}),
-				...(typeof agent?.description === "string" ? { description: agent.description } : {}),
-				...(typeof agent?.icon === "string" ? { icon: agent.icon } : {}),
-				...(typeof agent?.website === "string" ? { website: agent.website } : {}),
-				...(typeof agent?.repository === "string" ? { repository: agent.repository } : {}),
-				...(Array.isArray(agent?.authors)
-					? { authors: agent.authors.filter((item): item is string => typeof item === "string") }
-					: {}),
-				...(typeof agent?.license === "string" ? { license: agent.license } : {}),
-				...(agent?.installSource === "registry" || agent?.installSource === "custom"
-					? { installSource: agent.installSource }
-					: {}),
-				...(agent?.installMethod === "binary" ||
-				agent?.installMethod === "npx" ||
-				agent?.installMethod === "uvx" ||
-				agent?.installMethod === "custom"
-					? { installMethod: agent.installMethod }
-					: {}),
-				...(typeof agent?.installDir === "string" ? { installDir: agent.installDir } : {}),
-			});
-		}
-	}
-	return { version: 1, codex, acp };
-}
-
-async function writeAtomicJson(path: string, data: unknown): Promise<void> {
-	await mkdir(dirname(path), { recursive: true });
-	const temporary = `${path}.${randomUUID()}.tmp`;
-	try {
-		await writeFile(temporary, `${JSON.stringify(data, null, 2)}\n`, { flag: "wx", mode: 0o600 });
-		await chmod(temporary, 0o600);
-		await rename(temporary, path);
-	} catch (error) {
-		await rm(temporary, { force: true }).catch(() => undefined);
-		throw error;
-	}
-}
-
-function resolveDefaultCodexHome(explicit?: string): string | undefined {
-	if (explicit !== undefined) return explicit || undefined;
-	if (process.env.VITEST) return undefined;
-	return process.env.CODEX_HOME?.trim() || join(homedir(), ".codex");
-}
-
-async function readCodexLocalModelsCache(codexHome?: string): Promise<{
-	models: ExternalModelConfig[];
-	contextWindowById: Map<string, number>;
-}> {
-	const contextWindowById = new Map<string, number>();
-	if (!codexHome) return { models: [], contextWindowById };
-	try {
-		const raw = JSON.parse(await readFile(join(codexHome, "models_cache.json"), "utf8"));
-		const rec = asRecord(raw);
-		const rawModels = Array.isArray(rec?.models) ? rec.models : [];
-		const ranked: Array<{ priority: number; model: ExternalModelConfig }> = [];
-		const seen = new Set<string>();
-		for (const item of rawModels) {
-			const m = asRecord(item);
-			const id =
-				typeof m?.slug === "string" && m.slug.trim() ? m.slug.trim() : typeof m?.id === "string" ? m.id.trim() : "";
-			if (!id || seen.has(id)) continue;
-			seen.add(id);
-			const ctx =
-				typeof m?.context_window === "number" && Number.isInteger(m.context_window) && m.context_window > 0
-					? m.context_window
-					: undefined;
-			if (ctx) contextWindowById.set(id, ctx);
-			if (m?.visibility === "hide" || m?.visibility === "hidden") continue;
-			const rawLevels = Array.isArray(m?.supported_reasoning_levels) ? m.supported_reasoning_levels : [];
-			const efforts: ThinkingLevel[] = [];
-			for (const entry of rawLevels) {
-				const mapped = mapCodexEffortToThinkingLevel(asRecord(entry)?.effort);
-				if (mapped && !efforts.includes(mapped)) efforts.push(mapped);
-			}
-			const defaultThinkingLevel = mapCodexEffortToThinkingLevel(m?.default_reasoning_level);
-			if (defaultThinkingLevel && !efforts.includes(defaultThinkingLevel)) {
-				efforts.unshift(defaultThinkingLevel);
-			}
-			const input = Array.isArray(m?.input_modalities)
-				? m.input_modalities.filter((v): v is "text" | "image" => v === "text" || v === "image")
-				: (["text", "image"] as const);
-			ranked.push({
-				priority:
-					typeof m?.priority === "number" && Number.isFinite(m.priority) ? m.priority : Number.MAX_SAFE_INTEGER,
-				model: {
-					id,
-					name: typeof m?.display_name === "string" && m.display_name.trim() ? m.display_name.trim() : id,
-					...(typeof m?.description === "string" && m.description.trim()
-						? { description: m.description.trim() }
-						: {}),
-					...(efforts.length > 0 ? { thinkingLevels: efforts } : {}),
-					...(defaultThinkingLevel ? { defaultThinkingLevel } : {}),
-					contextWindow: ctx ?? 200_000,
-					input: input.length > 0 ? [...input] : ["text"],
-				},
-			});
-		}
-		ranked.sort((a, b) => a.priority - b.priority);
-		const models = ranked.map((entry, index) => (index === 0 ? { ...entry.model, isDefault: true } : entry.model));
-		return { models, contextWindowById };
-	} catch {
-		return { models: [], contextWindowById };
-	}
-}
-
-export function mapCodexServerModel(
-	raw: unknown,
-	contextWindowById?: ReadonlyMap<string, number>,
-): ExternalModelConfig | undefined {
-	const rec = asRecord(raw);
-	if (!rec) return undefined;
-	const id =
-		typeof rec.model === "string" && rec.model.trim()
-			? rec.model.trim()
-			: typeof rec.id === "string" && rec.id.trim()
-				? rec.id.trim()
-				: "";
-	if (!id) return undefined;
-	const name = typeof rec.displayName === "string" && rec.displayName.trim() ? rec.displayName.trim() : id;
-	const description =
-		typeof rec.description === "string" && rec.description.trim() ? rec.description.trim() : undefined;
-	const rawEfforts = Array.isArray(rec.supportedReasoningEfforts) ? rec.supportedReasoningEfforts : [];
-	const efforts: ThinkingLevel[] = [];
-	for (const entry of rawEfforts) {
-		const option = asRecord(entry);
-		const mapped = mapCodexEffortToThinkingLevel(option?.reasoningEffort);
-		if (mapped && !efforts.includes(mapped)) efforts.push(mapped);
-	}
-	const defaultThinkingLevel = mapCodexEffortToThinkingLevel(rec.defaultReasoningEffort);
-	if (defaultThinkingLevel && !efforts.includes(defaultThinkingLevel)) {
-		efforts.unshift(defaultThinkingLevel);
-	}
-	const input: ("text" | "image")[] = Array.isArray(rec.inputModalities)
-		? rec.inputModalities.filter((item): item is "text" | "image" => item === "text" || item === "image")
-		: ["text", "image"];
-	const rawWindow =
-		typeof rec.contextWindow === "number" && Number.isInteger(rec.contextWindow) && rec.contextWindow > 0
-			? rec.contextWindow
-			: (contextWindowById?.get(id) ?? 200_000);
-	const serviceTiers = normalizeServiceTiers(rec.serviceTiers) ?? normalizeServiceTiers(rec.additionalSpeedTiers);
-	const defaultServiceTier =
-		typeof rec.defaultServiceTier === "string" && rec.defaultServiceTier.trim()
-			? rec.defaultServiceTier.trim()
-			: undefined;
-	return {
-		id,
-		name,
-		...(description ? { description } : {}),
-		...(rec.isDefault === true ? { isDefault: true } : {}),
-		...(efforts.length > 0 ? { thinkingLevels: efforts } : {}),
-		...(defaultThinkingLevel ? { defaultThinkingLevel } : {}),
-		...(serviceTiers && serviceTiers.length > 0 ? { serviceTiers } : {}),
-		...(defaultServiceTier ? { defaultServiceTier } : {}),
-		contextWindow: rawWindow,
-		input: input.length > 0 ? input : ["text"],
-	};
-}
-
-export async function listCodexSkillsFromTransport(
-	transport: JsonRpcStdioTransport,
-	cwd: string,
-	timeoutMs = 6_000,
-): Promise<ExternalSlashCommand[]> {
-	try {
-		const resp = asRecord(await transport.request("skills/list", { cwds: [cwd] }, { timeoutMs }));
-		const entries = Array.isArray(resp?.data) ? resp.data : [];
-		const out: ExternalSlashCommand[] = [];
-		const seen = new Set<string>();
-		for (const entry of entries) {
-			const rec = asRecord(entry);
-			const skills = Array.isArray(rec?.skills) ? rec.skills : [];
-			for (const rawSkill of skills) {
-				const skill = asRecord(rawSkill);
-				if (!skill || skill.enabled === false) continue;
-				const name = typeof skill.name === "string" ? skill.name.trim().replace(/^\/+/, "") : "";
-				const path = typeof skill.path === "string" ? skill.path.trim() : "";
-				if (!name || seen.has(name)) continue;
-				seen.add(name);
-				const iface = asRecord(skill.interface);
-				const description =
-					typeof iface?.shortDescription === "string" && iface.shortDescription.trim()
-						? iface.shortDescription.trim()
-						: typeof skill.shortDescription === "string" && skill.shortDescription.trim()
-							? skill.shortDescription.trim()
-							: typeof skill.description === "string"
-								? skill.description.trim()
-								: "";
-				out.push({
-					name,
-					description,
-					source: "codex-skill",
-					...(path ? { path } : {}),
-				});
-			}
-		}
-		return out;
-	} catch {
-		return [];
-	}
-}
-
-export async function readCodexAccountEmailFromTransport(
-	transport: JsonRpcStdioTransport,
-	timeoutMs = 4_000,
-): Promise<string | undefined> {
-	try {
-		const resp = asRecord(await transport.request("account/read", {}, { timeoutMs }));
-		const account = asRecord(resp?.account);
-		if (typeof account?.email === "string" && account.email.trim()) return account.email.trim();
-		if (typeof account?.type === "string" && account.type.trim()) return account.type.trim();
-		return undefined;
-	} catch {
-		return undefined;
-	}
-}
-
-export async function listCodexModelsFromTransport(
-	transport: JsonRpcStdioTransport,
-	contextWindowById?: ReadonlyMap<string, number>,
-): Promise<ExternalModelConfig[]> {
-	const discovered: ExternalModelConfig[] = [];
-	let cursor: string | undefined;
-	for (let page = 0; page < 5; page++) {
-		const resp = asRecord(await transport.request("model/list", cursor ? { cursor } : {}));
-		const items = Array.isArray(resp?.data) ? resp.data : [];
-		for (const item of items) {
-			const rec = asRecord(item);
-			if (rec?.hidden === true) continue;
-			const mapped = mapCodexServerModel(rec, contextWindowById);
-			if (mapped && !discovered.some((existing) => existing.id === mapped.id)) {
-				discovered.push(mapped);
-			}
-		}
-		cursor = typeof resp?.nextCursor === "string" && resp.nextCursor ? resp.nextCursor : undefined;
-		if (!cursor) break;
-	}
-	return discovered;
 }
 
 export class ExternalAgentsService {
@@ -711,8 +214,7 @@ export class ExternalAgentsService {
 			if (!command) throw new ExternalAgentsValidationError("Codex コマンドを入力してください。");
 			const nextArgs = patch.args !== undefined ? normalizeStringArray(patch.args) : [...current.args];
 			const nextEnabled = patch.enabled ?? current.enabled;
-			const commandChanged =
-				command !== current.command || JSON.stringify(nextArgs) !== JSON.stringify(current.args);
+			const commandChanged = command !== current.command || !stringArraysEqual(nextArgs, current.args);
 			const nextModels =
 				patch.models !== undefined
 					? stripLegacyCodexPlaceholder(normalizeModelList(patch.models, []))
@@ -778,7 +280,7 @@ export class ExternalAgentsService {
 			const existing = this.config.acp.find((entry) => entry.id === id);
 			const nextArgs = normalizeStringArray(input.args);
 			const commandChanged =
-				!!existing && (command !== existing.command || JSON.stringify(nextArgs) !== JSON.stringify(existing.args));
+				!!existing && (command !== existing.command || !stringArraysEqual(nextArgs, existing.args));
 			const defaultModels: ExternalModelConfig[] = [
 				{ id: EXTERNAL_DEFAULT_MODEL_ID, name, contextWindow: 200_000, thinkingLevels: ["off"] },
 			];
