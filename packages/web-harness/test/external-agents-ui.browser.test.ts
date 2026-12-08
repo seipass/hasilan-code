@@ -657,7 +657,7 @@ createRoot(document.getElementById("root")).render(<Harness />);
 		}
 	}, 20_000);
 
-	it("shows approval mode chip alongside ACP mode selector, supports cancelling user_input cards, and allows clearing serviceTier to standard", async () => {
+	it("defers composer approval chip to ACP modes when modes exist, supports cancelling user_input cards, and allows clearing serviceTier to standard", async () => {
 		const inputSurface: ExternalApprovalSurface = {
 			kind: "external_approval",
 			surfaceId: "ext-cancel-1",
@@ -767,8 +767,9 @@ createRoot(document.getElementById("root")).render(<Harness />);
 			await page.setContent('<div id="root"></div>');
 			await page.addScriptTag({ content: bundle.outputFiles[0].text });
 
-			// Approval chip must remain visible alongside ACP mode select.
-			await page.getByRole("button", { name: "確認あり" }).click();
+			// When ACP modes exist, the ACP mode selector handles it and the approval chip stays hidden.
+			await page.getByLabel("ACP モード").waitFor({ state: "visible" });
+			expect(await page.getByRole("button", { name: "確認あり" }).count()).toBe(0);
 			// Optional option must start unchecked, and cancel button must dispatch cancel_external_approval.
 			const trueRadio = page.getByRole("radio", { name: "true" });
 			expect(await trueRadio.getAttribute("aria-checked")).toBe("false");
@@ -779,7 +780,6 @@ createRoot(document.getElementById("root")).render(<Harness />);
 
 			const events = await page.evaluate(() => (window as unknown as { __events: unknown[] }).__events);
 			expect(events).toEqual([
-				["approval", "auto-edits"],
 				["surface", "ext-cancel-1", { type: "cancel_external_approval" }],
 				["tier", null],
 			]);
