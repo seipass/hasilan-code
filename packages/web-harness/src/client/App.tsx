@@ -126,7 +126,7 @@ export function App() {
 		thinkingLevel?: ThinkingLevel;
 		approvalMode?: ExternalApprovalMode;
 		externalMode?: string;
-		serviceTier?: string;
+		serviceTier?: string | null;
 		harnessMode?: HarnessMode;
 	}>("pi-web-model-selection", {});
 	const draftModel = draftSelection.model;
@@ -141,7 +141,12 @@ export function App() {
 	function setDraftThinking(thinkingLevel: ThinkingLevel | undefined) { setDraftSelection((previous) => ({ ...previous, thinkingLevel })); }
 	function setDraftApprovalMode(approvalMode: ExternalApprovalMode | undefined) { setDraftSelection((previous) => ({ ...previous, approvalMode })); }
 	function setDraftExternalMode(externalMode: string | undefined) { setDraftSelection((previous) => ({ ...previous, externalMode: externalMode?.trim() || undefined })); }
-	function setDraftServiceTier(serviceTier: string | undefined) { setDraftSelection((previous) => ({ ...previous, serviceTier: serviceTier?.trim() || undefined })); }
+	function setDraftServiceTier(serviceTier: string | null | undefined) {
+		setDraftSelection((previous) => ({
+			...previous,
+			serviceTier: serviceTier === null ? null : serviceTier?.trim() || undefined,
+		}));
+	}
 	function setDraftHarnessMode(harnessMode: HarnessMode) { setDraftSelection((previous) => ({ ...previous, harnessMode })); }
 	const updater = useUpdateState();
 	const [settingsOpen, setSettingsOpen] = useState(false);
@@ -603,7 +608,9 @@ export function App() {
 				...(draftThinking ? { thinkingLevel: draftThinking } : {}),
 				...(isExternalProvider(model.provider) && draftApprovalMode ? { approvalMode: draftApprovalMode } : {}),
 				...(isAcpProvider(model.provider) && draftExternalMode ? { externalMode: draftExternalMode } : {}),
-				...(isCodexAppServerProvider(model.provider) && draftServiceTier ? { serviceTier: draftServiceTier } : {}),
+				...(isCodexAppServerProvider(model.provider) && draftServiceTier !== undefined
+					? { serviceTier: draftServiceTier }
+					: {}),
 				...(!isExternalProvider(model.provider) ? { harnessMode: draftHarnessMode } : {}),
 			});
 			target = created.sessionId;
@@ -837,11 +844,11 @@ export function App() {
 		draftSession.current = undefined;
 		const chosen = catalog?.models.find((entry) => entry.provider === selection.provider && entry.id === selection.id);
 		const chosenProvider = catalog?.providers.find((entry) => entry.id === selection.provider);
-		const levels = chosen?.thinkingLevels;
+		const levels = updated?.availableThinkingLevels?.length ? updated.availableThinkingLevels : chosen?.thinkingLevels;
 		const thinking =
 			updated?.thinkingLevel ??
 			(draftThinking && levels?.includes(draftThinking) ? draftThinking : chosen?.defaultThinkingLevel);
-		setDraftThinking(thinking && levels?.includes(thinking) ? thinking : undefined);
+		setDraftThinking(thinking && (!levels?.length || levels.includes(thinking)) ? thinking : undefined);
 		setDraftExternalMode(
 			isAcpProvider(selection.provider)
 				? (updated?.externalMode ?? chosenProvider?.defaultModeId ?? chosenProvider?.modes?.[0]?.id)
@@ -849,7 +856,7 @@ export function App() {
 		);
 		setDraftServiceTier(
 			isCodexAppServerProvider(selection.provider)
-				? (updated?.serviceTier ?? chosen?.defaultServiceTier)
+				? (updated?.serviceTier !== undefined ? updated.serviceTier : chosen?.defaultServiceTier)
 				: undefined,
 		);
 	}
@@ -860,15 +867,27 @@ export function App() {
 		draftSession.current = undefined;
 	}
 	async function changeApprovalMode(next: ExternalApprovalMode) {
+		const previous = draftApprovalMode;
 		setDraftApprovalMode(next);
 		if (sessionId) {
-			await command<SessionDetail>(`/api/sessions/${encodeURIComponent(sessionId)}/approval-mode`, { approvalMode: next }, "PATCH");
+			try {
+				await command<SessionDetail>(`/api/sessions/${encodeURIComponent(sessionId)}/approval-mode`, { approvalMode: next }, "PATCH");
+			} catch (reason) {
+				setDraftApprovalMode(previous);
+				throw reason;
+			}
 		}
 	}
 	async function changeExternalMode(modeId: string) {
+		const previous = draftExternalMode;
 		setDraftExternalMode(modeId);
 		if (sessionId) {
-			await command<SessionDetail>(`/api/sessions/${encodeURIComponent(sessionId)}/external-mode`, { modeId }, "PATCH");
+			try {
+				await command<SessionDetail>(`/api/sessions/${encodeURIComponent(sessionId)}/external-mode`, { modeId }, "PATCH");
+			} catch (reason) {
+				setDraftExternalMode(previous);
+				throw reason;
+			}
 		}
 	}
 	async function changeConfigOption(configId: string, value: string | boolean) {
@@ -877,9 +896,15 @@ export function App() {
 		await command<SessionDetail>(`/api/sessions/${encodeURIComponent(target)}/config-option`, { configId, value }, "PATCH");
 	}
 	async function changeServiceTier(serviceTier: string | null) {
-		setDraftServiceTier(serviceTier ?? undefined);
+		const previous = draftServiceTier;
+		setDraftServiceTier(serviceTier);
 		if (sessionId) {
-			await command<SessionDetail>(`/api/sessions/${encodeURIComponent(sessionId)}/service-tier`, { serviceTier }, "PATCH");
+			try {
+				await command<SessionDetail>(`/api/sessions/${encodeURIComponent(sessionId)}/service-tier`, { serviceTier }, "PATCH");
+			} catch (reason) {
+				setDraftServiceTier(previous);
+				throw reason;
+			}
 		}
 	}
 	async function changeHarnessMode(nextMode: HarnessMode) {
@@ -922,7 +947,11 @@ export function App() {
 			: [];
 	const effectiveServiceTier =
 		selectedRuntime === "codex-app-server"
-			? (session?.serviceTier ?? draftServiceTier ?? catalogModel?.defaultServiceTier)
+			? (session?.serviceTier !== undefined
+					? session.serviceTier
+					: draftServiceTier !== undefined
+						? draftServiceTier
+						: catalogModel?.defaultServiceTier)
 			: undefined;
 	const effectiveThinkingLevels =
 		selectedRuntime === "acp" && session?.availableThinkingLevels?.length
@@ -947,7 +976,7 @@ export function App() {
 				void changeExternalMode(val).catch((reason: unknown) => setError(errorMessage(reason)));
 			}}
 			onChangeApprovalMode={(next) => {
-				void changeApprovalMode(next);
+				void changeApprovalMode(next).catch((reason: unknown) => setError(errorMessage(reason)));
 			}}
 		/>
 	);

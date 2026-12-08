@@ -24,6 +24,7 @@ interface AcpDraft {
 	name: string;
 	command: string;
 	argsText: string;
+	envText: string;
 	defaultApprovalMode: ExternalApprovalMode;
 	enabled: boolean;
 }
@@ -34,9 +35,31 @@ function emptyAcpDraft(): AcpDraft {
 		name: "",
 		command: "",
 		argsText: "",
+		envText: "",
 		defaultApprovalMode: "ask",
 		enabled: true,
 	};
+}
+
+function formatEnvText(env?: Record<string, string>): string {
+	if (!env) return "";
+	return Object.entries(env)
+		.map(([k, v]) => `${k}=${v}`)
+		.join("\n");
+}
+
+function parseEnvText(envText: string): Record<string, string> {
+	const out: Record<string, string> = {};
+	for (const rawLine of envText.split(/\r?\n/)) {
+		const line = rawLine.trim();
+		if (!line || line.startsWith("#")) continue;
+		const eq = line.indexOf("=");
+		if (eq <= 0) continue;
+		const key = line.slice(0, eq).trim();
+		const value = line.slice(eq + 1);
+		if (key) out[key] = value;
+	}
+	return out;
 }
 
 function splitArgs(argsText: string): string[] {
@@ -119,6 +142,7 @@ export function ExternalAgentSettings({
 	const [codexProbe, setCodexProbe] = useState<ExternalProbeResult>();
 
 	const [acpDraft, setAcpDraft] = useState<AcpDraft>(emptyAcpDraft);
+	const [editingAcpId, setEditingAcpId] = useState<string>();
 	const [acpProbes, setAcpProbes] = useState<Record<string, ExternalProbeResult>>({});
 	const [showCustomForm, setShowCustomForm] = useState(false);
 
@@ -303,6 +327,7 @@ export function ExternalAgentSettings({
 					enabled: acpDraft.enabled,
 					command: acpDraft.command.trim(),
 					args: splitArgs(acpDraft.argsText),
+					env: parseEnvText(acpDraft.envText),
 					defaultApprovalMode: acpDraft.defaultApprovalMode,
 				},
 				"POST",
@@ -310,6 +335,7 @@ export function ExternalAgentSettings({
 			applyConfig(res.config);
 			onCatalogUpdated(res.catalog);
 			setAcpDraft(emptyAcpDraft());
+			setEditingAcpId(undefined);
 			setShowCustomForm(false);
 			onNotice("ACP エージェントを保存しました。");
 			const updatedStore = await api<AcpStoreCatalog>("/api/external-agents/acp/store").catch(() => undefined);
@@ -333,9 +359,7 @@ export function ExternalAgentSettings({
 					enabled,
 					command: agent.command,
 					args: agent.args,
-					...(agent.env ? { env: agent.env } : {}),
 					defaultApprovalMode: agent.defaultApprovalMode,
-					models: agent.models,
 				},
 				"POST",
 			);
@@ -675,6 +699,7 @@ export function ExternalAgentSettings({
 							disabled={disabled}
 							onClick={() => {
 								setAcpDraft(emptyAcpDraft());
+								setEditingAcpId(undefined);
 								setShowCustomForm((value) => !value);
 							}}
 						>
@@ -688,11 +713,13 @@ export function ExternalAgentSettings({
 							<fieldset disabled={disabled} className="ext-fieldset">
 								<div className="settings-field-grid">
 									<label>
-										識別子 (ID)
+										識別子 (ID){editingAcpId ? "（変更不可）" : ""}
 										<input
 											required
 											pattern="[a-z0-9][a-z0-9-]*"
 											value={acpDraft.id}
+											readOnly={editingAcpId !== undefined}
+											disabled={editingAcpId !== undefined}
 											placeholder="例: custom-acp"
 											onChange={(event) => setAcpDraft({ ...acpDraft, id: event.currentTarget.value })}
 										/>
@@ -742,9 +769,25 @@ export function ExternalAgentSettings({
 									</Select>
 								</label>
 
+								<label>
+									環境変数（1行につき KEY=VALUE）
+									<textarea
+										rows={3}
+										value={acpDraft.envText}
+										placeholder="例: API_KEY=..."
+										onChange={(event) => setAcpDraft({ ...acpDraft, envText: event.currentTarget.value })}
+									/>
+								</label>
+
 								<div className="settings-form-footer">
 									<div className="settings-actions">
-										<button type="button" onClick={() => setShowCustomForm(false)}>
+										<button
+											type="button"
+											onClick={() => {
+												setEditingAcpId(undefined);
+												setShowCustomForm(false);
+											}}
+										>
 											キャンセル
 										</button>
 										<button type="submit">保存</button>
@@ -809,9 +852,11 @@ export function ExternalAgentSettings({
 															name: agent.name,
 															command: agent.command,
 															argsText: formatArgs(agent.args),
+															envText: formatEnvText(agent.env),
 															defaultApprovalMode: agent.defaultApprovalMode,
 															enabled: agent.enabled,
 														});
+														setEditingAcpId(agent.id);
 														setShowCustomForm(true);
 													}}
 												>
@@ -824,9 +869,7 @@ export function ExternalAgentSettings({
 										</div>
 										<div className="ext-acp-meta">
 											<span className="ext-chip">ID: {agent.id}</span>
-											{discoveredModes.length === 0 && (
-												<span className="ext-chip">承認: {formatApprovalLabel(agent.defaultApprovalMode)}</span>
-											)}
+											<span className="ext-chip">承認: {formatApprovalLabel(agent.defaultApprovalMode)}</span>
 											{discoveredModels.length > 0 && (
 												<span className="ext-chip">モデル: {discoveredModels.length}件</span>
 											)}

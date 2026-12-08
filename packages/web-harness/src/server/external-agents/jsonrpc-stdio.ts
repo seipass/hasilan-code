@@ -53,6 +53,30 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+export function spawnExternalCommand(
+	command: string,
+	args: readonly string[],
+	options: { cwd: string; env: NodeJS.ProcessEnv },
+): ChildProcessWithoutNullStreams {
+	if (process.platform === "win32" && /\.(?:cmd|bat)$/i.test(command)) {
+		const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
+		const commandLine = [quote(command), ...args.map(quote)].join(" ");
+		return spawn(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", `"${commandLine}"`], {
+			cwd: options.cwd,
+			env: options.env,
+			stdio: ["pipe", "pipe", "pipe"],
+			windowsHide: true,
+			windowsVerbatimArguments: true,
+		});
+	}
+	return spawn(command, [...args], {
+		cwd: options.cwd,
+		env: options.env,
+		stdio: ["pipe", "pipe", "pipe"],
+		windowsHide: true,
+	});
+}
+
 /**
  * Bidirectional newline-delimited JSON-RPC transport over child process stdio.
  * Tolerates both strict JSON-RPC 2.0 (`"jsonrpc": "2.0"`) and Codex wire payloads without that field.
@@ -77,30 +101,14 @@ export class JsonRpcStdioTransport {
 		this.omitJsonrpcHeader = options.omitJsonrpcHeader ?? false;
 		this.defaultTimeoutMs = options.defaultTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
 		const env: NodeJS.ProcessEnv = { ...process.env, ...options.env };
-		if (process.platform === "win32" && /\.(?:cmd|bat)$/i.test(options.command)) {
-			const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
-			const commandLine = [quote(options.command), ...options.args.map(quote)].join(" ");
-			this.child = spawn(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", `"${commandLine}"`], {
-				cwd: options.cwd,
-				env,
-				stdio: ["pipe", "pipe", "pipe"],
-				windowsHide: true,
-				windowsVerbatimArguments: true,
-			});
-		} else {
-			this.child = spawn(options.command, [...options.args], {
-				cwd: options.cwd,
-				env,
-				stdio: ["pipe", "pipe", "pipe"],
-				windowsHide: true,
-			});
-		}
+		this.child = spawnExternalCommand(options.command, options.args, { cwd: options.cwd, env });
 		this.child.stdout.setEncoding("utf8");
 		this.child.stderr.setEncoding("utf8");
 		this.child.stdin.on("error", () => {
 			// Broken pipe errors are surfaced via pending request rejection / child close.
 		});
 		this.child.stdout.on("data", (chunk: string) => this.handleStdout(chunk));
+		this.child.stdout.on("end", () => this.flushStdout());
 		this.child.stderr.on("data", (chunk: string) => this.handleStderr(chunk));
 		this.child.on("error", (error: Error) => this.handleProcessClose(null, null, error));
 		this.child.on("close", (code: number | null, signal: NodeJS.Signals | null) =>
@@ -183,7 +191,11 @@ export class JsonRpcStdioTransport {
 		const payload: Record<string, unknown> = this.omitJsonrpcHeader
 			? { method, ...(params !== undefined ? { params } : {}) }
 			: { jsonrpc: "2.0", method, ...(params !== undefined ? { params } : {}) };
-		this.writeLine(payload);
+		try {
+			this.writeLine(payload);
+		} catch {
+			// Ignore write failures if child stdin closed concurrently.
+		}
 	}
 
 	private respondResult(id: JsonRpcId, result: unknown): void {
@@ -191,7 +203,11 @@ export class JsonRpcStdioTransport {
 		const payload: Record<string, unknown> = this.omitJsonrpcHeader
 			? { id, result: result ?? null }
 			: { jsonrpc: "2.0", id, result: result ?? null };
-		this.writeLine(payload);
+		try {
+			this.writeLine(payload);
+		} catch {
+			// Ignore write failures if child closed while handling an incoming request.
+		}
 	}
 
 	private respondError(id: JsonRpcId, code: number, message: string, data?: unknown): void {
@@ -200,7 +216,11 @@ export class JsonRpcStdioTransport {
 		const payload: Record<string, unknown> = this.omitJsonrpcHeader
 			? { id, error: errorObj }
 			: { jsonrpc: "2.0", id, error: errorObj };
-		this.writeLine(payload);
+		try {
+			this.writeLine(payload);
+		} catch {
+			// Ignore write failures if child closed while handling an incoming request.
+		}
 	}
 
 	private writeLine(payload: Record<string, unknown>): void {
@@ -219,14 +239,25 @@ export class JsonRpcStdioTransport {
 			const rawLine = this.stdoutBuffer.slice(0, newline).replace(/\r$/, "").trim();
 			this.stdoutBuffer = this.stdoutBuffer.slice(newline + 1);
 			if (!rawLine) continue;
-			let parsed: unknown;
-			try {
-				parsed = JSON.parse(rawLine);
-			} catch {
-				continue;
-			}
-			this.dispatchMessage(parsed);
+			this.parseAndDispatchLine(rawLine);
 		}
+	}
+
+	private flushStdout(): void {
+		const remaining = this.stdoutBuffer.replace(/\r$/, "").trim();
+		this.stdoutBuffer = "";
+		if (!remaining) return;
+		this.parseAndDispatchLine(remaining);
+	}
+
+	private parseAndDispatchLine(rawLine: string): void {
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(rawLine);
+		} catch {
+			return;
+		}
+		this.dispatchMessage(parsed);
 	}
 
 	private handleStderr(chunk: string): void {
@@ -334,6 +365,11 @@ export class JsonRpcStdioTransport {
 	dispose(): void {
 		if (this.disposed) return;
 		this.disposed = true;
+		for (const [id, entry] of this.pending) {
+			if (entry.timer) clearTimeout(entry.timer);
+			entry.reject(new Error(`External agent transport disposed (during "${entry.method}")`));
+			this.pending.delete(id);
+		}
 		if (!this.closed) {
 			try {
 				this.child.stdin.end();

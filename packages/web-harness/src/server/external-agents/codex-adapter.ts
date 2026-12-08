@@ -52,7 +52,7 @@ export interface CodexAdapterOptions {
 	modelId: string;
 	contextWindow?: number;
 	thinkingLevel?: ThinkingLevel;
-	serviceTier?: string;
+	serviceTier?: string | null;
 	approvalMode: ExternalApprovalMode;
 	externalThreadId?: string;
 	role?: string;
@@ -140,13 +140,28 @@ function extractDiffPreview(changes: unknown): { paths: string[]; diffPreview: s
 		const path = typeof rec.path === "string" ? rec.path : "";
 		const diff = typeof rec.diff === "string" ? rec.diff : "";
 		if (path) paths.push(path);
-		if (diff) diffs.push(path ? `--- ${path}\n${diff}` : diff);
+		if (diff) {
+			if (path && !/^--- .+\r?\n\+\+\+ /m.test(diff)) {
+				diffs.push(`--- a/${path}\n+++ b/${path}\n${diff}`);
+			} else {
+				diffs.push(diff);
+			}
+		}
 	}
 	return { paths, diffPreview: diffs.join("\n").slice(0, 12_000) };
 }
 
+function formatCodexCommand(raw: unknown): string {
+	if (typeof raw === "string") return raw;
+	if (Array.isArray(raw)) {
+		return raw.filter((item): item is string => typeof item === "string").join(" ");
+	}
+	return "";
+}
+
 export class CodexAppServerAdapter extends BaseExternalAdapter implements ExecutionAdapter {
 	private readonly options: CodexAdapterOptions;
+	private readonly disposeAbort = new AbortController();
 	private readonly commandOutputBuffers = new Map<string, string>();
 	private readonly fileChangeOutputBuffers = new Map<string, string>();
 	private readonly mcpProgressBuffers = new Map<string, string[]>();
@@ -156,8 +171,7 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 	private threadId?: string;
 	private modelId: string;
 	private thinkingLevel?: ThinkingLevel;
-	private serviceTier?: string;
-	private serviceTierExplicitlyCleared = false;
+	private serviceTier?: string | null;
 	private discoveredSkills: ExternalSlashCommand[];
 	private approvalMode: ExternalApprovalMode;
 	private activeTurnId?: string;
@@ -258,7 +272,7 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 							? `Codex App Server terminated (${signal})`
 							: code && code !== 0
 								? `Codex App Server exited with code ${code}`
-								: undefined));
+								: "Codex App Server が応答完了前に予期せず終了しました。"));
 				this.finishTurn({ aborted: this.abortRequested, errorMessage: errMsg });
 			}
 		});
@@ -268,6 +282,7 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 				clientInfo: { name: "hasilan-code", title: "hCode", version: "0.1.0" },
 				capabilities: { experimentalApi: true },
 			});
+			transport.notify("initialized", {});
 
 			// Refresh Codex catalog if missing or if the session still holds the placeholder model id.
 			if (config.models.length === 0 || isPlaceholderExternalModelId(this.modelId)) {
@@ -318,7 +333,7 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 							threadId: this.threadId,
 							cwd: this.options.cwd,
 							model: modelOverride,
-							...(this.serviceTier ? { serviceTier: this.serviceTier } : {}),
+							...(this.serviceTier !== undefined ? { serviceTier: this.serviceTier } : {}),
 							approvalPolicy,
 							sandbox: config.sandbox,
 						}),
@@ -346,7 +361,7 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 				await transport.request("thread/start", {
 					cwd: this.options.cwd,
 					model: modelOverride,
-					...(this.serviceTier ? { serviceTier: this.serviceTier } : {}),
+					...(this.serviceTier !== undefined ? { serviceTier: this.serviceTier } : {}),
 					approvalPolicy,
 					sandbox: config.sandbox,
 				}),
@@ -389,16 +404,18 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 			}
 		}
 
+		const root = this.cwdRealPath ?? (await realpath(this.options.cwd).catch(() => resolve(this.options.cwd)));
+
 		for (const attachment of attachments) {
-			const absPath = resolve(this.options.cwd, attachment.path);
-			if (isVisionImage(attachment.mimeType) && existsSync(absPath)) {
-				input.push({ type: "localImage", path: absPath });
+			const confinedPath = await resolveExistingConfinedPath(root, attachment.path);
+			if (!confinedPath) continue;
+			if (isVisionImage(attachment.mimeType) && existsSync(confinedPath)) {
+				input.push({ type: "localImage", path: confinedPath });
 			} else {
-				extraRefs.push(absPath);
+				extraRefs.push(confinedPath);
 			}
 		}
 
-		const root = this.cwdRealPath ?? (await realpath(this.options.cwd).catch(() => resolve(this.options.cwd)));
 		const seenMentions = new Set<string>();
 		let mentionCount = 0;
 		for (const rawCandidate of extractMentionCandidates(bodyText)) {
@@ -456,18 +473,19 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 			: await this.buildUserInput(rawText, handoffToSend, { planOverride });
 		if (!reviewTarget) this.pendingHandoff = undefined;
 		this.activeTurnAbort = new AbortController();
-		this.activeTurn = new ExternalTurnSession({
+		const turn = new ExternalTurnSession({
 			emit: (event) => this.emit(event),
 			manager: this.options.manager,
 			provider: CODEX_APP_SERVER_PROVIDER,
 			modelId: this.modelId,
 			api: "codex-app-server",
 		});
+		this.activeTurn = turn;
 		this.beginIdleWait();
 		if (!options?.suppressUserEntry) {
-			this.activeTurn.beginUserPrompt(rawText, images);
+			turn.beginUserPrompt(rawText, images);
 		} else {
-			this.activeTurn.beginSyntheticTurn();
+			turn.beginSyntheticTurn();
 		}
 
 		const approvalPolicy = this.approvalMode === "auto" ? "never" : "on-request";
@@ -488,11 +506,7 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 							cwd: this.options.cwd,
 							...(!isPlaceholderExternalModelId(this.modelId) ? { model: this.modelId } : {}),
 							...(effort ? { effort } : {}),
-							...(this.serviceTier
-								? { serviceTier: this.serviceTier }
-								: this.serviceTierExplicitlyCleared
-									? { serviceTier: null }
-									: {}),
+							...(this.serviceTier !== undefined ? { serviceTier: this.serviceTier } : {}),
 							approvalPolicy,
 							sandboxPolicy: planCommand
 								? { type: "readOnly" }
@@ -500,7 +514,7 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 						}),
 					);
 			const turnRec = asRecord(response?.turn);
-			if (typeof turnRec?.id === "string" && turnRec.id) {
+			if (this.activeTurn === turn && !this.activeTurnId && typeof turnRec?.id === "string" && turnRec.id) {
 				this.activeTurnId = turnRec.id;
 			}
 		} catch (error) {
@@ -513,13 +527,18 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 
 	async deliverInput(text: string, mode: "steer" | "followUp", inputId: string): Promise<void> {
 		if (mode === "steer" && this.activeTurn && this.activeTurnId && this.threadId && this.transport) {
-			const { input } = await this.buildUserInput(text);
-			await this.transport.request("turn/steer", {
-				threadId: this.threadId,
-				expectedTurnId: this.activeTurnId,
-				input,
-			});
-			return;
+			try {
+				const { input, images } = await this.buildUserInput(text);
+				await this.transport.request("turn/steer", {
+					threadId: this.threadId,
+					expectedTurnId: this.activeTurnId,
+					input,
+				});
+				this.activeTurn?.emitSteeredUserMessage(text, images);
+				return;
+			} catch {
+				// Turn may have just finished or rejected steer; fall back to followUp queue.
+			}
 		}
 		this.enqueueFollowUp({ inputId, text });
 	}
@@ -538,10 +557,22 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 				);
 			} catch {
 				// If interrupt fails or times out, fall through to force turn completion.
+				this.finishTurn({ aborted: true });
 			}
+		} else if (this.activeTurn) {
+			this.finishTurn({ aborted: true });
 		}
 		if (this.pendingCompaction) {
 			this.failCompaction("コンテキスト圧縮が中断されました。", true);
+		}
+		if (this.activeTurn) {
+			const turnRef = this.activeTurn;
+			const fallbackTimer = setTimeout(() => {
+				if (this.activeTurn === turnRef) {
+					this.finishTurn({ aborted: true });
+				}
+			}, 5_000);
+			fallbackTimer.unref();
 		}
 	}
 
@@ -638,14 +669,16 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 		this.thinkingLevel = level;
 	}
 
-	getServiceTier(): string | undefined {
+	getServiceTier(): string | null | undefined {
 		return this.serviceTier;
 	}
 
-	setServiceTier(tier: string | undefined): void {
-		const next = tier?.trim() || undefined;
-		this.serviceTierExplicitlyCleared = next === undefined && this.serviceTier !== undefined;
-		this.serviceTier = next;
+	setServiceTier(tier: string | null | undefined): void {
+		if (tier === null) {
+			this.serviceTier = null;
+			return;
+		}
+		this.serviceTier = tier?.trim() || undefined;
 	}
 
 	getAvailableCommands(): readonly ExternalSlashCommand[] {
@@ -662,6 +695,7 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 		this.disposed = true;
 		this.abortRequested = true;
 		this.followUpQueue.length = 0;
+		this.disposeAbort.abort();
 		this.activeTurnAbort?.abort();
 		if (this.pendingCompaction) {
 			this.failCompaction("Codex App Server セッションが終了しました。", true);
@@ -737,8 +771,12 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 
 		if (method === "turn/started") {
 			const turnObj = asRecord(rec?.turn);
-			if (this.pendingCompaction && typeof turnObj?.id === "string" && turnObj.id) {
-				this.pendingCompaction.turnId = turnObj.id;
+			if (typeof turnObj?.id === "string" && turnObj.id) {
+				if (this.pendingCompaction && !this.activeTurn) {
+					this.pendingCompaction.turnId = turnObj.id;
+				} else if (this.activeTurn && !this.activeTurnId) {
+					this.activeTurnId = turnObj.id;
+				}
 			}
 			return;
 		}
@@ -919,7 +957,7 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 			switch (item.type) {
 				case "commandExecution":
 					startObservedTool("bash", {
-						command: typeof item.command === "string" ? item.command : "",
+						command: formatCodexCommand(item.command),
 						...(typeof item.cwd === "string" ? { cwd: item.cwd } : {}),
 					});
 					return;
@@ -1043,6 +1081,7 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 									: streamedOutput || `File change (${String(item.status)})`,
 							details: {
 								diff: diffPreview,
+								...(paths.length === 1 ? { path: paths[0] } : {}),
 								paths,
 								status: item.status,
 							},
@@ -1140,9 +1179,15 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 		}
 	}
 
+	private serverRequestSignal(): AbortSignal {
+		return this.activeTurnAbort
+			? AbortSignal.any([this.disposeAbort.signal, this.activeTurnAbort.signal])
+			: this.disposeAbort.signal;
+	}
+
 	private async handleServerRequest(method: string, params: unknown): Promise<unknown> {
 		const rec = asRecord(params);
-		const signal = this.activeTurnAbort?.signal;
+		const signal = this.serverRequestSignal();
 
 		if (method === "item/commandExecution/requestApproval") {
 			if (this.approvalMode === "auto") return { decision: "accept" };
@@ -1312,7 +1357,7 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 					signal,
 				);
 				if (outcome.status !== "answers") {
-					return { action: "decline", content: null, _meta: null };
+					return { action: outcome.status === "cancelled" ? "cancel" : "decline", content: null, _meta: null };
 				}
 				return {
 					action: "accept",

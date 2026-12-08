@@ -144,13 +144,21 @@ export abstract class BaseExternalAdapter {
 
 	async resumeContext(): Promise<void> {
 		const runtimeSections = this.getRuntimeSections?.() ?? [];
-		const parts = [...this.pendingContextInjections.splice(0)];
+		const parts = [...this.pendingContextInjections];
 		const promptText = buildExternalResumePrompt(parts, runtimeSections);
 		if (!promptText) return;
 		this.lastRuntimeGoalSection = extractActiveGoalSection(runtimeSections);
 		this.abortRequested = false;
 		await this.ensureConnected();
-		await this.runTurn(promptText, { suppressUserEntry: true });
+		this.pendingContextInjections.splice(0, parts.length);
+		try {
+			await this.runTurn(promptText, { suppressUserEntry: true });
+		} catch (error) {
+			if (parts.length > 0) {
+				this.pendingContextInjections.unshift(...parts);
+			}
+			throw error;
+		}
 	}
 
 	hasQueuedInput(inputId: string): boolean {
@@ -170,9 +178,15 @@ export abstract class BaseExternalAdapter {
 				...(existing?.suppressUserEntry ? { suppressUserEntry: true } : {}),
 			};
 		} else if (action.type === "sendNow") {
+			if (!this.isTurnRunning()) return false;
 			const [entry] = this.followUpQueue.splice(index, 1);
-			if (entry && this.isTurnRunning()) {
-				void this.deliverInput(entry.text, "steer", entry.inputId).catch(() => undefined);
+			if (entry) {
+				void this.deliverInput(entry.text, "steer", entry.inputId).catch(() => {
+					if (!this.disposed && !this.abortRequested && !this.hasQueuedInput(entry.inputId)) {
+						this.followUpQueue.unshift(entry);
+						this.emitQueueUpdate();
+					}
+				});
 			}
 		}
 		this.emitQueueUpdate();
@@ -186,6 +200,7 @@ export abstract class BaseExternalAdapter {
 			const next = this.followUpQueue.shift();
 			this.emitQueueUpdate();
 			if (!next) break;
+			await this.ensureConnected();
 			await this.runTurn(next.text, { suppressUserEntry: next.suppressUserEntry });
 		}
 	}

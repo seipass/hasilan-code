@@ -62,7 +62,7 @@ export function ComposerModelControl({
 	const thinkingLabel = thinking ?? "自動";
 	const runtimeTag = getExternalRuntimeLabel(selectedRuntime);
 	const showExternalModeSelect = selectedRuntime === "acp" && availableExternalModes.length > 0;
-	const showApprovalModeChip = selectedRuntime !== undefined && !showExternalModeSelect;
+	const showApprovalModeChip = selectedRuntime !== undefined;
 	const activeExternalModeInfo = availableExternalModes.find((entry) => entry.id === effectiveExternalMode);
 	const approvalMeta = APPROVAL_MODE_META[effectiveApprovalMode];
 

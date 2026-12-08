@@ -286,9 +286,12 @@ function truncateToUtf8ByteLimit(text: string, limit: number): { output: string;
 	return { output: buf.subarray(start).toString("utf8"), truncated: true };
 }
 
+const MAX_READ_TEXT_FILE_BYTES = 5 * 1024 * 1024;
+
 export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAdapter {
 	private readonly options: AcpAdapterOptions;
-	private readonly rememberedChoices = new Map<string, string>();
+	private readonly disposeAbort = new AbortController();
+	private readonly rememberedChoices = new Map<string, { optionId: string; kind: AcpPermissionOption["kind"] }>();
 	private readonly terminals = new Map<string, ManagedTerminal>();
 	private readonly toolNamesById = new Map<string, string>();
 	private readonly pendingConfigOverrides = new Map<string, string | boolean>();
@@ -303,6 +306,7 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 	private thoughtValueMap: Partial<Record<ThinkingLevel, string>> = {};
 	private availableThinkingLevels: ThinkingLevel[];
 	private thinkingLevel: ThinkingLevel;
+	private thinkingLevelExplicit: boolean;
 	private currentServerThoughtLevel?: ThinkingLevel;
 	private modeConfigId?: string;
 	private availableModes: AcpModeOption[];
@@ -339,12 +343,49 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 		const initialModel = options.agent.models.find((entry) => entry.id === options.modelId);
 		this.availableThinkingLevels = initialModel?.thinkingLevels?.length ? [...initialModel.thinkingLevels] : [];
 		this.thinkingLevel = options.thinkingLevel ?? "off";
+		this.thinkingLevelExplicit = options.thinkingLevel !== undefined;
 		this.modeConfigId = options.agent.modeConfigId;
 		this.availableModes = options.agent.modes ? structuredClone(options.agent.modes) : [];
 		this.externalMode = options.externalMode ?? options.agent.defaultModeId;
 		this.extraConfigOptions = options.agent.configOptions ? structuredClone(options.agent.configOptions) : [];
 		this.availableCommands = options.agent.commands ? [...options.agent.commands] : [];
 		this.approvalMode = options.approvalMode;
+	}
+
+	private serverRequestSignal(): AbortSignal {
+		return this.activeTurnAbort
+			? AbortSignal.any([this.disposeAbort.signal, this.activeTurnAbort.signal])
+			: this.disposeAbort.signal;
+	}
+
+	private terminateManagedTerminal(term: ManagedTerminal): void {
+		if (!term.exitStatus) {
+			try {
+				term.child.kill("SIGTERM");
+			} catch {
+				// Ignore terminal kill failure.
+			}
+			const forceKill = setTimeout(() => {
+				if (term.child.exitCode === null && term.child.signalCode === null) {
+					try {
+						term.child.kill("SIGKILL");
+					} catch {
+						// Ignore kill failure.
+					}
+				}
+			}, 1_500);
+			forceKill.unref();
+			const status = { exitCode: null, signal: "SIGTERM" };
+			term.exitStatus = status;
+			for (const waiter of term.waiters.splice(0)) waiter(status);
+		}
+	}
+
+	private cleanupTerminals(): void {
+		for (const term of this.terminals.values()) {
+			this.terminateManagedTerminal(term);
+		}
+		this.terminals.clear();
 	}
 
 	protected isTurnRunning(): boolean {
@@ -359,7 +400,7 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 		return this.runSingleTurn(rawText, options);
 	}
 
-	protected async trySteerActiveTurn(text: string): Promise<boolean> {
+	private async steerActiveTurn(text: string): Promise<{ steered: boolean; images: ImageContent[] }> {
 		if (
 			!this.runningTurn ||
 			!this.supportsSteering ||
@@ -367,9 +408,9 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 			this.transport.isClosed ||
 			!this.acpSessionId
 		) {
-			return false;
+			return { steered: false, images: [] };
 		}
-		const { blocks } = await this.buildPromptBlocks(text);
+		const { blocks, images } = await this.buildPromptBlocks(text);
 		const res = asRecord(
 			await this.transport.request(
 				"session/steer",
@@ -377,7 +418,12 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 				{ timeoutMs: 10_000 },
 			),
 		);
-		return res?.outcome !== "promptRequired";
+		return { steered: res?.outcome !== "promptRequired", images };
+	}
+
+	protected async trySteerActiveTurn(text: string): Promise<boolean> {
+		const { steered } = await this.steerActiveTurn(text);
+		return steered;
 	}
 
 	setApprovalMode(mode: ExternalApprovalMode): void {
@@ -413,6 +459,7 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 		transport.onClose(({ code, signal, error }) => {
 			if (this.transport !== transport) return;
 			this.transport = undefined;
+			this.cleanupTerminals();
 			if (this.runningTurn && this.activeTurn) {
 				const errMsg = this.abortRequested
 					? undefined
@@ -421,7 +468,7 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 							? `ACP agent terminated (${signal})`
 							: code && code !== 0
 								? `ACP agent exited with code ${code}`
-								: undefined));
+								: "ACP エージェントが応答完了前に予期せず終了しました。"));
 				this.finishTurn({ aborted: this.abortRequested, errorMessage: errMsg });
 			}
 		});
@@ -546,9 +593,11 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 		if (
 			this.thoughtConfigId &&
 			this.thinkingLevel !== this.currentServerThoughtLevel &&
-			(this.thinkingLevel !== "off" || this.currentServerThoughtLevel !== undefined)
+			(this.thinkingLevel !== "off" ||
+				this.currentServerThoughtLevel !== undefined ||
+				(this.thinkingLevelExplicit && this.thoughtValueMap.off !== undefined))
 		) {
-			await this.applyThinkingSelection(transport, sessionId, this.thinkingLevel);
+			await this.applyThinkingSelection(transport, sessionId, this.thinkingLevel, false);
 		}
 		if (this.pendingConfigOverrides.size > 0) {
 			const overrides = [...this.pendingConfigOverrides.entries()];
@@ -571,12 +620,12 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 		if (discovery.modeConfigId) this.modeConfigId = discovery.modeConfigId;
 		const hasRawConfigOptions = Array.isArray(rec?.configOptions);
 		if (options?.isConfigUpdate) {
-			this.thoughtConfigId = discovery.thoughtConfigId;
-			this.thoughtValueMap = discovery.thoughtValueMap ?? {};
-			if (discovery.thinkingLevels && discovery.thinkingLevels.length > 0) {
-				this.availableThinkingLevels = [...discovery.thinkingLevels];
-			} else if (hasRawConfigOptions) {
-				this.availableThinkingLevels = [];
+			if (hasRawConfigOptions) {
+				this.thoughtConfigId = discovery.thoughtConfigId;
+				this.thoughtValueMap = discovery.thoughtValueMap ?? {};
+				this.currentServerThoughtLevel = discovery.currentThinkingLevel;
+				this.availableThinkingLevels =
+					discovery.thinkingLevels && discovery.thinkingLevels.length > 0 ? [...discovery.thinkingLevels] : [];
 			}
 		} else {
 			if (discovery.thoughtConfigId) this.thoughtConfigId = discovery.thoughtConfigId;
@@ -584,9 +633,9 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 			if (discovery.thinkingLevels && discovery.thinkingLevels.length > 0) {
 				this.availableThinkingLevels = [...discovery.thinkingLevels];
 			}
+			if (discovery.currentThinkingLevel) this.currentServerThoughtLevel = discovery.currentThinkingLevel;
 		}
 		if (discovery.currentModelId) this.currentServerModelId = discovery.currentModelId;
-		if (discovery.currentThinkingLevel) this.currentServerThoughtLevel = discovery.currentThinkingLevel;
 		if (discovery.modes && discovery.modes.length > 0) {
 			this.availableModes = discovery.modes;
 		}
@@ -753,21 +802,22 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 		transport: JsonRpcStdioTransport,
 		sessionId: string,
 		level: ThinkingLevel,
+		strict: boolean,
 	): Promise<void> {
 		if (!this.thoughtConfigId) return;
 		const wireValue = this.thoughtValueMap[level] ?? level;
-		await transport
-			.request("session/set_config_option", {
+		try {
+			const res = await transport.request("session/set_config_option", {
 				sessionId,
 				configId: this.thoughtConfigId,
 				value: wireValue,
-			})
-			.then((res) => {
-				this.currentServerThoughtLevel = level;
-				const rec = asRecord(res);
-				if (rec) this.applyDiscoveryPayload(rec, { isConfigUpdate: true });
-			})
-			.catch(() => undefined);
+			});
+			this.currentServerThoughtLevel = level;
+			const rec = asRecord(res);
+			if (rec) this.applyDiscoveryPayload(rec, { isConfigUpdate: true });
+		} catch (error) {
+			if (strict) throw error;
+		}
 	}
 
 	private async buildPromptBlocks(
@@ -783,28 +833,35 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 		const blocks: unknown[] = [{ type: "text", text: promptText }];
 		const seenUris = new Set<string>();
 		let imageCursor = 0;
+		const root = this.cwdRealPath ?? (await realpath(this.options.cwd).catch(() => resolve(this.options.cwd)));
 
 		for (const attachment of attachments) {
-			const absPath = resolve(this.options.cwd, attachment.path);
+			let confinedPath: string | undefined;
+			try {
+				confinedPath = await resolveConfinedPath(root, attachment.path);
+			} catch {
+				confinedPath = undefined;
+			}
 			if (isVisionImage(attachment.mimeType)) {
 				const img = images[imageCursor++];
-				if (img && this.supportsImages) {
+				if (img && this.supportsImages && confinedPath) {
 					blocks.push({ type: "image", mimeType: img.mimeType, data: img.data });
 					continue;
 				}
 			}
-			if (this.supportsAudio && attachment.mimeType.startsWith("audio/") && existsSync(absPath)) {
-				const info = await stat(absPath).catch(() => undefined);
+			if (!confinedPath) continue;
+			if (this.supportsAudio && attachment.mimeType.startsWith("audio/") && existsSync(confinedPath)) {
+				const info = await stat(confinedPath).catch(() => undefined);
 				if (info?.isFile() && info.size <= 20 * 1024 * 1024) {
-					const bytes = await readFile(absPath).catch(() => undefined);
+					const bytes = await readFile(confinedPath).catch(() => undefined);
 					if (bytes) {
 						blocks.push({ type: "audio", mimeType: attachment.mimeType, data: bytes.toString("base64") });
 						continue;
 					}
 				}
 			}
-			if (existsSync(absPath)) {
-				const uri = pathToFileURL(absPath).href;
+			if (existsSync(confinedPath)) {
+				const uri = pathToFileURL(confinedPath).href;
 				seenUris.add(uri);
 				blocks.push({
 					type: "resource_link",
@@ -815,7 +872,6 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 			}
 		}
 
-		const root = this.cwdRealPath ?? (await realpath(this.options.cwd).catch(() => resolve(this.options.cwd)));
 		let mentionCount = 0;
 		for (const rawCandidate of extractMentionCandidates(text)) {
 			if (mentionCount >= MAX_MENTION_RESOURCES) break;
@@ -909,6 +965,9 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 				}
 			})
 			.catch((error: unknown) => {
+				if (handoffToSend && !this.pendingHandoff && !this.abortRequested) {
+					this.pendingHandoff = handoffToSend;
+				}
 				const msg = error instanceof Error ? error.message : String(error);
 				this.finishTurn({ aborted: this.abortRequested, errorMessage: this.abortRequested ? undefined : msg });
 			});
@@ -917,7 +976,11 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 	async deliverInput(text: string, mode: "steer" | "followUp", inputId: string): Promise<void> {
 		if (mode === "steer") {
 			try {
-				if (await this.trySteerActiveTurn(text)) return;
+				const { steered, images } = await this.steerActiveTurn(text);
+				if (steered) {
+					this.activeTurn?.emitSteeredUserMessage(text, images);
+					return;
+				}
 			} catch {
 				// Fall back to sequential followUp queue if steering is rejected.
 			}
@@ -929,8 +992,25 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 		this.abortRequested = true;
 		this.followUpQueue.length = 0;
 		this.activeTurnAbort?.abort();
-		if (this.transport && !this.transport.isClosed && this.acpSessionId) {
-			this.transport.notify("session/cancel", { sessionId: this.acpSessionId });
+		const transport = this.transport;
+		if (transport && !transport.isClosed && this.acpSessionId) {
+			transport.notify("session/cancel", { sessionId: this.acpSessionId });
+		} else if (this.runningTurn && this.activeTurn) {
+			this.finishTurn({ aborted: true });
+			return;
+		}
+		if (this.runningTurn && this.activeTurn) {
+			const turnRef = this.activeTurn;
+			const fallbackTimer = setTimeout(() => {
+				if (this.activeTurn === turnRef) {
+					this.finishTurn({ aborted: true });
+					if (this.transport === transport) {
+						this.transport = undefined;
+						transport?.dispose();
+					}
+				}
+			}, 5_000);
+			fallbackTimer.unref();
 		}
 	}
 
@@ -938,8 +1018,9 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 		return this.thinkingLevel;
 	}
 
-	setThinkingLevel(level: ThinkingLevel): void {
+	async setThinkingLevel(level: ThinkingLevel): Promise<void> {
 		this.thinkingLevel = level;
+		this.thinkingLevelExplicit = true;
 		if (
 			this.transport &&
 			!this.transport.isClosed &&
@@ -947,7 +1028,7 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 			this.thoughtConfigId &&
 			level !== this.currentServerThoughtLevel
 		) {
-			void this.applyThinkingSelection(this.transport, this.acpSessionId, level);
+			await this.applyThinkingSelection(this.transport, this.acpSessionId, level, true);
 		}
 	}
 
@@ -1014,11 +1095,13 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 		}
 	}
 
-	async forkExternalThread(): Promise<string | undefined> {
+	async forkExternalThread(targetCwd?: string): Promise<string | undefined> {
 		if (!this.canForkSession || !this.acpSessionId || !this.transport || this.transport.isClosed) {
 			return undefined;
 		}
-		const cwd = this.cwdRealPath ?? resolve(this.options.cwd);
+		const cwd = targetCwd
+			? await realpath(targetCwd).catch(() => resolve(targetCwd))
+			: (this.cwdRealPath ?? resolve(this.options.cwd));
 		const mcpServers = await loadAcpMcpServers(this.options.agentDir, cwd, {
 			http: this.supportsMcpHttp,
 			sse: this.supportsMcpSse,
@@ -1044,15 +1127,9 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 		this.disposed = true;
 		this.abortRequested = true;
 		this.followUpQueue.length = 0;
+		this.disposeAbort.abort();
 		this.activeTurnAbort?.abort();
-		for (const term of this.terminals.values()) {
-			try {
-				term.child.kill("SIGTERM");
-			} catch {
-				// Ignore terminal kill failure.
-			}
-		}
-		this.terminals.clear();
+		this.cleanupTerminals();
 		this.finishTurn({ aborted: true });
 		const transport = this.transport;
 		this.transport = undefined;
@@ -1219,8 +1296,8 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 			this.observedToolNames.add(toolName);
 			const details = extractAcpToolDetails(update, this.terminals);
 			const args = extractAcpToolArgs(update, details.paths);
-			if (update.status === "completed" || update.status === "failed") {
-				turn.endTool(callId, toolName, details, update.status === "failed", args);
+			if (update.status === "completed" || update.status === "failed" || update.status === "cancelled") {
+				turn.endTool(callId, toolName, details, update.status === "failed" || update.status === "cancelled", args);
 			} else {
 				turn.updateTool(callId, toolName, details, args);
 			}
@@ -1307,8 +1384,23 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 		}
 
 		const remembered = this.rememberedChoices.get(rememberKey);
-		if (remembered && options.some((opt) => opt.optionId === remembered)) {
-			return { outcome: { outcome: "selected", optionId: remembered } };
+		if (remembered) {
+			const exact = options.find((opt) => opt.optionId === remembered.optionId);
+			const byKind =
+				exact ??
+				options.find((opt) => opt.kind === remembered.kind) ??
+				(remembered.kind === "allow_always"
+					? options.find((opt) => opt.kind === "allow_once")
+					: remembered.kind === "reject_always"
+						? options.find((opt) => opt.kind === "reject_once")
+						: undefined);
+			if (byKind) {
+				return { outcome: { outcome: "selected", optionId: byKind.optionId } };
+			}
+		}
+
+		if (options.length === 0) {
+			return { outcome: { outcome: "cancelled" } };
 		}
 
 		const details = toolCall ? extractAcpToolDetails(toolCall, this.terminals) : { text: "", paths: [], diff: "" };
@@ -1319,9 +1411,6 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 			label: opt.name,
 			kind: opt.kind,
 		}));
-		if (choices.length === 0) {
-			choices.push({ id: "__allow__", label: "許可", kind: "allow_once" });
-		}
 		choices.push({ id: "__cancel__", label: "中断", kind: "reject_always" });
 
 		const requestKind =
@@ -1342,17 +1431,20 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 				...(details.diff ? { diffPreview: details.diff } : {}),
 				choices,
 			},
-			this.activeTurnAbort?.signal,
+			this.serverRequestSignal(),
 		);
 
 		if (outcome.status !== "choice" || outcome.choiceId === "__cancel__") {
 			return { outcome: { outcome: "cancelled" } };
 		}
 		const chosen = options.find((opt) => opt.optionId === outcome.choiceId);
-		if (chosen?.kind === "allow_always" || chosen?.kind === "reject_always") {
-			this.rememberedChoices.set(rememberKey, chosen.optionId);
+		if (!chosen) {
+			return { outcome: { outcome: "cancelled" } };
 		}
-		return { outcome: { outcome: "selected", optionId: outcome.choiceId } };
+		if (chosen.kind === "allow_always" || chosen.kind === "reject_always") {
+			this.rememberedChoices.set(rememberKey, { optionId: chosen.optionId, kind: chosen.kind });
+		}
+		return { outcome: { outcome: "selected", optionId: chosen.optionId } };
 	}
 
 	private async handleElicitationRequest(rec: Record<string, unknown> | undefined): Promise<unknown> {
@@ -1374,7 +1466,7 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 						{ id: "cancel", label: "中断", kind: "reject_always" },
 					],
 				},
-				this.activeTurnAbort?.signal,
+				this.serverRequestSignal(),
 			);
 			if (outcome.status === "choice" && outcome.choiceId === "accept") {
 				return { action: "accept" };
@@ -1400,7 +1492,7 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 						{ id: "cancel", label: "中断", kind: "reject_always" },
 					],
 				},
-				this.activeTurnAbort?.signal,
+				this.serverRequestSignal(),
 			);
 			if (outcome.status === "choice" && outcome.choiceId === "accept") {
 				return { action: "accept", content: {} };
@@ -1419,7 +1511,7 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 				title: message ?? "追加の入力が必要です",
 				questions: fields.map((field) => field.question),
 			},
-			this.activeTurnAbort?.signal,
+			this.serverRequestSignal(),
 		);
 
 		if (outcome.status !== "answers") {
@@ -1432,6 +1524,13 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 	private async handleReadTextFile(rec: Record<string, unknown> | undefined): Promise<{ content: string }> {
 		const root = this.cwdRealPath ?? resolve(this.options.cwd);
 		const target = await resolveConfinedPath(root, typeof rec?.path === "string" ? rec.path : "");
+		const info = await stat(target);
+		if (info.size > MAX_READ_TEXT_FILE_BYTES) {
+			throw new JsonRpcResponseError(
+				-32000,
+				`File exceeds read limit (${MAX_READ_TEXT_FILE_BYTES} bytes): ${target}`,
+			);
+		}
 		const text = await readFile(target, "utf8");
 		const startLine = typeof rec?.line === "number" && rec.line >= 1 ? Math.floor(rec.line) : undefined;
 		const limit = typeof rec?.limit === "number" && rec.limit >= 0 ? Math.floor(rec.limit) : undefined;
@@ -1479,6 +1578,10 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 			cwd,
 			env,
 			stdio: ["pipe", "pipe", "pipe"],
+			windowsHide: true,
+		});
+		child.stdin.on("error", () => {
+			// Ignore broken pipe on child stdin.
 		});
 		const terminalId = `term-${randomUUID()}`;
 		const managed: ManagedTerminal = {
@@ -1552,11 +1655,7 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 		const id = typeof rec?.terminalId === "string" ? rec.terminalId : "";
 		const term = this.terminals.get(id);
 		if (term) {
-			try {
-				if (!term.exitStatus) term.child.kill("SIGTERM");
-			} catch {
-				// Ignore kill failure.
-			}
+			this.terminateManagedTerminal(term);
 			this.terminals.delete(id);
 		}
 		return {};

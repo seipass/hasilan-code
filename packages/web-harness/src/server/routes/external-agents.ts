@@ -2,7 +2,9 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import {
 	acpAgentInputSchema,
 	acpAuthenticateSchema,
+	acpProviderId,
 	acpStoreInstallSchema,
+	CODEX_APP_SERVER_PROVIDER,
 	codexConfigPatchSchema,
 	externalProbeRequestSchema,
 } from "../../shared/external-agents.ts";
@@ -37,11 +39,13 @@ export async function handleExternalAgentsRoute(ctx: ExternalAgentsRouteContext)
 		const config = await externalAgents.updateCodex(await readJson(request, codexConfigPatchSchema, 64 * 1024), {
 			cwd,
 		});
+		registry.resetIdleExternalAdapters(CODEX_APP_SERVER_PROVIDER);
 		return reply({ config, catalog: settings.getModels() });
 	}
 	if (url.pathname === "/api/external-agents/acp" && method === "POST") {
 		const body = await readJson(request, acpAgentInputSchema, 64 * 1024);
 		await externalAgents.upsertAcpAgent(body);
+		registry.resetIdleExternalAdapters(acpProviderId(body.id.trim()));
 		if (body.enabled) {
 			await externalAgents
 				.refreshAcpAgents(cwd, { ids: [body.id.trim()], timeoutMs: 12_000 })
@@ -58,6 +62,7 @@ export async function handleExternalAgentsRoute(ctx: ExternalAgentsRouteContext)
 		response.setTimeout(10 * 60 * 1000);
 		const body = await readJson(request, acpStoreInstallSchema, 64 * 1024);
 		await acpRegistry.installAgent(body);
+		registry.resetIdleExternalAdapters(acpProviderId(body.agentId.trim()));
 		await externalAgents
 			.refreshAcpAgents(cwd, { ids: [body.agentId.trim()], force: true, timeoutMs: 12_000 })
 			.catch(() => undefined);
@@ -77,7 +82,7 @@ export async function handleExternalAgentsRoute(ctx: ExternalAgentsRouteContext)
 		parts.length === 5 &&
 		(method === "GET" || method === "HEAD")
 	) {
-		const icon = await acpRegistry.getIcon(decodeURIComponent(parts[4]));
+		const icon = await acpRegistry.getIcon(parts[4]);
 		if (!icon) throw new HttpError(404, "Icon not found");
 		response.writeHead(200, {
 			"Content-Type": icon.contentType,
@@ -90,17 +95,19 @@ export async function handleExternalAgentsRoute(ctx: ExternalAgentsRouteContext)
 	}
 	if (parts[2] === "acp" && parts[3] && parts[4] === "authenticate" && parts.length === 5 && method === "POST") {
 		const { methodId } = await readJson(request, acpAuthenticateSchema, 16 * 1024);
-		const result = await externalAgents.authenticateAcpAgent(decodeURIComponent(parts[3]), methodId, cwd);
+		const result = await externalAgents.authenticateAcpAgent(parts[3], methodId, cwd);
+		registry.resetIdleExternalAdapters(acpProviderId(parts[3]));
 		return reply({ result, config: externalAgents.getConfig(), catalog: settings.getModels() });
 	}
 	if (parts[2] === "acp" && parts[3] && parts[4] === "sessions" && parts.length === 5 && method === "GET") {
 		const workspaceId = url.searchParams.get("workspaceId")?.trim();
 		const targetCwd = workspaceId ? registry.getWorkspaceRoot(workspaceId) : cwd;
-		const listed = await externalAgents.listAcpSessions(decodeURIComponent(parts[3]), targetCwd);
+		const listed = await externalAgents.listAcpSessions(parts[3], targetCwd);
 		return reply(listed);
 	}
 	if (parts[2] === "acp" && parts[3] && parts.length === 4 && method === "DELETE") {
-		const config = await externalAgents.deleteAcpAgent(decodeURIComponent(parts[3]));
+		registry.resetIdleExternalAdapters(acpProviderId(parts[3]));
+		const config = await externalAgents.deleteAcpAgent(parts[3]);
 		return reply({ config, catalog: settings.getModels() });
 	}
 	if (url.pathname === "/api/external-agents/probe" && method === "POST") {

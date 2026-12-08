@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import { readFile, rm } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { ThinkingLevel } from "@hasilan-code/pi-agent-core";
@@ -51,7 +50,7 @@ import {
 	stripLegacyCodexPlaceholder,
 	writeAtomicJson,
 } from "./config-normalizer.ts";
-import { JsonRpcResponseError, JsonRpcStdioTransport } from "./jsonrpc-stdio.ts";
+import { JsonRpcResponseError, JsonRpcStdioTransport, spawnExternalCommand } from "./jsonrpc-stdio.ts";
 import { parseAcpAuthMethods, parseAcpAvailableCommands, parseAcpSessionDiscovery } from "./message-builder.ts";
 
 export {
@@ -129,10 +128,10 @@ export class ExternalAgentsService {
 		return service;
 	}
 
-	private async readLocalCacheForCurrentCommand() {
+	private async readLocalCacheForCommand(command = this.config.codex.command) {
 		if (!this.codexHome) return undefined;
 		// Avoid leaking host ~/.codex models when tests or users configure a non-codex custom wrapper binary.
-		const cmdBase = this.config.codex.command.trim().split(/[\\/]/).pop();
+		const cmdBase = command.trim().split(/[\\/]/).pop();
 		if (cmdBase !== "codex" && this.codexHome === resolveDefaultCodexHome()) return undefined;
 		return readCodexLocalModelsCache(this.codexHome);
 	}
@@ -141,7 +140,7 @@ export class ExternalAgentsService {
 		forcePopulate?: boolean;
 		persistIfChanged?: boolean;
 	}): Promise<boolean> {
-		const cache = await this.readLocalCacheForCurrentCommand();
+		const cache = await this.readLocalCacheForCommand();
 		let changed = Boolean(options?.persistIfChanged);
 		let nextModels = this.config.codex.models;
 		if (cache) {
@@ -242,6 +241,8 @@ export class ExternalAgentsService {
 				sandbox: patch.sandbox !== undefined ? normalizeSandbox(patch.sandbox) : current.sandbox,
 				defaultApprovalMode: patch.defaultApprovalMode ?? current.defaultApprovalMode,
 				models: nextModels,
+				...(!commandChanged && current.skills !== undefined ? { skills: current.skills } : {}),
+				...(!commandChanged && current.accountEmail ? { accountEmail: current.accountEmail } : {}),
 				...(current.lastProbedAt && !commandChanged ? { lastProbedAt: current.lastProbedAt } : {}),
 			};
 			const nextConfig: ExternalAgentsConfig = { ...this.config, codex: nextCodex };
@@ -303,14 +304,18 @@ export class ExternalAgentsService {
 			const license = input.license ?? existing?.license;
 			const installSource = input.installSource ?? existing?.installSource;
 			const installMethod = input.installMethod ?? existing?.installMethod;
-			const installDir = input.installDir ?? existing?.installDir;
+			const clearManagedInstallDir =
+				(input.installMethod !== undefined && input.installMethod !== "binary") ||
+				(commandChanged && input.installDir === undefined);
+			const installDir = clearManagedInstallDir ? undefined : (input.installDir ?? existing?.installDir);
+			const nextEnv = input.env !== undefined ? normalizeEnv(input.env) : existing?.env;
 			const nextAgent: AcpAgentConfig = {
 				id,
 				name,
 				enabled: input.enabled,
 				command,
 				args: nextArgs,
-				env: normalizeEnv(input.env),
+				...(nextEnv ? { env: nextEnv } : {}),
 				defaultApprovalMode: input.defaultApprovalMode,
 				models:
 					input.models !== undefined
@@ -324,7 +329,7 @@ export class ExternalAgentsService {
 				...(!commandChanged && existing?.modes ? { modes: existing.modes } : {}),
 				...(!commandChanged && existing?.defaultModeId ? { defaultModeId: existing.defaultModeId } : {}),
 				...(!commandChanged && existing?.configOptions ? { configOptions: existing.configOptions } : {}),
-				...(!commandChanged && existing?.commands ? { commands: existing.commands } : {}),
+				...(!commandChanged && existing?.commands !== undefined ? { commands: existing.commands } : {}),
 				...(!commandChanged && existing?.authMethods ? { authMethods: existing.authMethods } : {}),
 				...(!commandChanged && existing?.authRequired ? { authRequired: existing.authRequired } : {}),
 				...(!commandChanged && existing?.lastProbedAt ? { lastProbedAt: existing.lastProbedAt } : {}),
@@ -345,6 +350,14 @@ export class ExternalAgentsService {
 			const nextConfig: ExternalAgentsConfig = { ...this.config, acp: nextAcp };
 			await writeAtomicJson(this.filePath, nextConfig);
 			this.config = nextConfig;
+			if (existing?.installDir && existing.installDir !== installDir) {
+				const managedRoot = resolve(dirname(this.filePath), "acp-agents");
+				const resolvedInstallDir = resolve(existing.installDir);
+				const rel = relative(managedRoot, resolvedInstallDir);
+				if (rel && !rel.startsWith("..") && !isAbsolute(rel)) {
+					await rm(resolvedInstallDir, { recursive: true, force: true }).catch(() => undefined);
+				}
+			}
 			return this.getConfig();
 		});
 	}
@@ -420,11 +433,12 @@ export class ExternalAgentsService {
 				throw new ExternalAgentsValidationError(`ACP エージェント (${agent.name}) は無効になっています。`);
 			}
 			const resolvedId = modelId ? this.resolveAcpModelId(acpId, modelId) : undefined;
+			const realModels = agent.models.filter((model) => !isPlaceholderExternalModelId(model.id));
 			if (
 				resolvedId &&
 				!isPlaceholderExternalModelId(resolvedId) &&
-				agent.models.length > 0 &&
-				!agent.models.some((model) => model.id === resolvedId)
+				realModels.length > 0 &&
+				!realModels.some((model) => model.id === resolvedId)
 			) {
 				throw new ExternalAgentsValidationError(`ACP モデル (${resolvedId}) が見つかりません。`);
 			}
@@ -662,7 +676,7 @@ export class ExternalAgentsService {
 				);
 			}
 			const nextCommands =
-				discovery.commands !== undefined ? normalizeCommandList(discovery.commands) : existing.commands;
+				discovery.commands !== undefined ? (normalizeCommandList(discovery.commands) ?? []) : existing.commands;
 			const nextModes = discovery.modes !== undefined ? normalizeModeList(discovery.modes) : existing.modes;
 			const nextConfigOptions =
 				discovery.configOptions !== undefined
@@ -679,14 +693,11 @@ export class ExternalAgentsService {
 				...(nextModes ? { modes: nextModes } : {}),
 				...(discovery.defaultModeId ? { defaultModeId: discovery.defaultModeId } : {}),
 				...(nextConfigOptions ? { configOptions: nextConfigOptions } : {}),
-				...(nextCommands ? { commands: nextCommands } : {}),
+				...(nextCommands !== undefined ? { commands: nextCommands } : {}),
 				...(nextAuthMethods ? { authMethods: nextAuthMethods } : {}),
 				...(discovery.authRequired !== undefined ? { authRequired: discovery.authRequired } : {}),
 				...(discovery.markProbed ? { lastProbedAt: new Date().toISOString() } : {}),
 			};
-			if (discovery.commands !== undefined && nextCommands === undefined) {
-				delete nextAgent.commands;
-			}
 			if (discovery.configOptions !== undefined && nextConfigOptions === undefined) {
 				delete nextAgent.configOptions;
 			}
@@ -707,8 +718,8 @@ export class ExternalAgentsService {
 		extras?: { skills?: ExternalSlashCommand[]; accountEmail?: string },
 	): Promise<void> {
 		const cleaned = stripLegacyCodexPlaceholder(models);
-		if (cleaned.length === 0 && !extras?.skills && !extras?.accountEmail) return;
-		const localCache = cleaned.length > 0 ? await this.readLocalCacheForCurrentCommand() : undefined;
+		if (cleaned.length === 0 && extras?.skills === undefined && !extras?.accountEmail) return;
+		const localCache = cleaned.length > 0 ? await this.readLocalCacheForCommand() : undefined;
 		const enriched = cleaned.map((entry) => {
 			const cachedWindow = localCache?.contextWindowById.get(entry.id);
 			if (cachedWindow && (entry.contextWindow === undefined || entry.contextWindow === 200_000)) {
@@ -718,17 +729,14 @@ export class ExternalAgentsService {
 		});
 		await this.enqueue(async () => {
 			const nextSkills =
-				extras?.skills !== undefined ? normalizeCommandList(extras.skills) : this.config.codex.skills;
+				extras?.skills !== undefined ? (normalizeCommandList(extras.skills) ?? []) : this.config.codex.skills;
 			const nextCodex: CodexAppServerConfig = {
 				...this.config.codex,
 				...(enriched.length > 0 ? { models: normalizeModelList(enriched, []) } : {}),
-				...(nextSkills ? { skills: nextSkills } : {}),
+				...(nextSkills !== undefined ? { skills: nextSkills } : {}),
 				...(extras?.accountEmail ? { accountEmail: extras.accountEmail } : {}),
 				lastProbedAt: new Date().toISOString(),
 			};
-			if (extras?.skills !== undefined && nextSkills === undefined) {
-				delete nextCodex.skills;
-			}
 			const nextConfig: ExternalAgentsConfig = {
 				...this.config,
 				codex: nextCodex,
@@ -833,12 +841,14 @@ export class ExternalAgentsService {
 		timeoutMs: number,
 	): Promise<{ ok: boolean; error?: string }> {
 		return new Promise((resolveRun) => {
-			const child = spawn(command, [...args], {
+			const child = spawnExternalCommand(command, args, {
 				cwd,
 				env: { ...process.env, ...env },
-				stdio: ["ignore", "pipe", "pipe"],
-				shell: process.platform === "win32" && /\.(cmd|bat)$/i.test(command),
 			});
+			child.stdin.on("error", () => {
+				// Ignore broken pipe on unused stdin.
+			});
+			child.stdin.end();
 			let output = "";
 			const append = (chunk: Buffer | string) => {
 				if (output.length >= 8192) return;
@@ -1006,7 +1016,8 @@ export class ExternalAgentsService {
 						capabilities: { experimentalApi: true },
 					}),
 				);
-				const localCache = await this.readLocalCacheForCurrentCommand();
+				transport.notify("initialized", {});
+				const localCache = await this.readLocalCacheForCommand(command);
 				const [discovered, skills, accountEmail] = await Promise.all([
 					listCodexModelsFromTransport(transport, localCache?.contextWindowById),
 					listCodexSkillsFromTransport(transport, cwd),

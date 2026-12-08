@@ -87,7 +87,7 @@ export interface SessionSummary {
 	thinkingLevel?: ThinkingLevel;
 	approvalMode?: ExternalApprovalMode;
 	externalMode?: string;
-	serviceTier?: string;
+	serviceTier?: string | null;
 	harnessMode?: HarnessMode;
 	externalThreadId?: string;
 	availableCommands?: readonly ExternalSlashCommand[];

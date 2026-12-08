@@ -33,7 +33,7 @@ export const sessionCreateSchema = Type.Object(
 		thinkingLevel: Type.Optional(thinkingSchema.properties.level),
 		approvalMode: Type.Optional(externalApprovalModeSchema),
 		externalMode: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
-		serviceTier: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
+		serviceTier: Type.Optional(Type.Union([Type.String({ minLength: 1, maxLength: 120 }), Type.Null()])),
 		harnessMode: Type.Optional(harnessModeSchema),
 	},
 	{ additionalProperties: false },

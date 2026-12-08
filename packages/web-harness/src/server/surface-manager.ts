@@ -416,16 +416,20 @@ export class SurfaceManager {
 		},
 	): ActionPlanSurface {
 		const map = this.sessions.get(sessionId);
+		const currentRunId = this.hooks.getRunId(sessionId);
 		const existing =
 			(options.surfaceId ? map?.get(options.surfaceId) : undefined) ??
 			(map
 				? [...map.values()].findLast(
 						(entry): entry is ActionPlanSurface =>
-							entry.kind === "action_plan" && entry.surfaceId.startsWith("ext-plan-"),
+							entry.kind === "action_plan" &&
+							entry.surfaceId.startsWith("ext-plan-") &&
+							(entry.phase === "executing" || (currentRunId !== undefined && entry.runId === currentRunId)),
 					)
 				: undefined);
 		const prevPlan = existing?.kind === "action_plan" ? existing : undefined;
 		const now = new Date().toISOString();
+		const matchedPrevIndices = new Set<number>();
 		const steps: ActionPlanStep[] = options.entries.map((entry, index) => {
 			const rawStatus = (entry.status ?? "pending").toLowerCase();
 			const status: ActionPlanStep["status"] =
@@ -436,7 +440,19 @@ export class SurfaceManager {
 						: rawStatus === "cancelled" || rawStatus === "skipped"
 							? "skipped"
 							: "pending";
-			const prevStep = prevPlan?.steps[index];
+			let prevStep: ActionPlanStep | undefined;
+			if (prevPlan) {
+				const byTitleIdx = prevPlan.steps.findIndex(
+					(step, i) => !matchedPrevIndices.has(i) && step.title === entry.content,
+				);
+				if (byTitleIdx !== -1) {
+					matchedPrevIndices.add(byTitleIdx);
+					prevStep = prevPlan.steps[byTitleIdx];
+				} else if (!matchedPrevIndices.has(index) && prevPlan.steps[index]) {
+					matchedPrevIndices.add(index);
+					prevStep = prevPlan.steps[index];
+				}
+			}
 			return {
 				id: prevStep?.id ?? `step_${index + 1}`,
 				title: entry.content,
@@ -454,7 +470,7 @@ export class SurfaceManager {
 			kind: "action_plan",
 			surfaceId: prevPlan?.surfaceId ?? options.surfaceId ?? `ext-plan-${randomUUID()}`,
 			sessionId,
-			runId: prevPlan?.runId ?? this.hooks.getRunId(sessionId),
+			runId: prevPlan?.runId ?? currentRunId,
 			phase: allDone ? "completed" : "executing",
 			title: options.title ?? prevPlan?.title ?? "実行プラン",
 			estimatedFiles: prevPlan?.estimatedFiles ?? 0,
@@ -572,6 +588,16 @@ export class SurfaceManager {
 				if (externalWaiter) {
 					this.externalWaiters.delete(waiterKey);
 					externalWaiter.resolve({ status: "answers", answers: structuredClone(action.answers) });
+				}
+				return structuredClone(existing);
+			}
+			if (action.type === "cancel_external_approval") {
+				existing.status = "cancelled";
+				existing.completedAt = new Date().toISOString();
+				this.upsert(sessionId, existing, true);
+				if (externalWaiter) {
+					this.externalWaiters.delete(waiterKey);
+					externalWaiter.resolve({ status: "cancelled", reason: action.reason ?? "Cancelled by user" });
 				}
 				return structuredClone(existing);
 			}
@@ -710,6 +736,7 @@ export class SurfaceManager {
 				}
 			}
 			this.upsert(sessionId, plan, true);
+			this.settleDraftsOnAbort(sessionId);
 		}
 	}
 

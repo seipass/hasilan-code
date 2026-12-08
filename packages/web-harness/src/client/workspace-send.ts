@@ -26,7 +26,7 @@ export async function sendWorkspacePrompt(input: {
 	thinkingLevel?: ThinkingLevel;
 	approvalMode?: ExternalApprovalMode;
 	externalMode?: string;
-	serviceTier?: string;
+	serviceTier?: string | null;
 	harnessMode?: HarnessMode;
 	beforeStart: (workspace: Workspace, destination: ConversationDestination) => void;
 }): Promise<
@@ -72,7 +72,7 @@ export async function sendWorkspacePrompt(input: {
 				? { approvalMode: input.approvalMode }
 				: {}),
 			...(isAcpProvider(input.model.provider) && input.externalMode ? { externalMode: input.externalMode } : {}),
-			...(isCodexAppServerProvider(input.model.provider) && input.serviceTier
+			...(isCodexAppServerProvider(input.model.provider) && input.serviceTier !== undefined
 				? { serviceTier: input.serviceTier }
 				: {}),
 			...(!isExternalProvider(input.model.provider) && input.harnessMode ? { harnessMode: input.harnessMode } : {}),

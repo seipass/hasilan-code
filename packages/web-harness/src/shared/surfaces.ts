@@ -109,6 +109,8 @@ export interface ExternalApprovalQuestion {
 	question: string;
 	isSecret?: boolean;
 	isOther?: boolean;
+	required?: boolean;
+	defaultValue?: string;
 	options?: ExternalApprovalQuestionOption[];
 }
 
@@ -210,6 +212,13 @@ export const surfaceActionSchema = Type.Union([
 				Type.String({ minLength: 1, maxLength: 200 }),
 				Type.Array(Type.String({ maxLength: 16_384 }), { maxItems: 32 }),
 			),
+		},
+		{ additionalProperties: false },
+	),
+	Type.Object(
+		{
+			type: Type.Literal("cancel_external_approval"),
+			reason: Type.Optional(Type.String({ maxLength: 500 })),
 		},
 		{ additionalProperties: false },
 	),

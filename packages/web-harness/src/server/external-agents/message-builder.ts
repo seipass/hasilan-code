@@ -126,6 +126,20 @@ export class ExternalTurnSession {
 		this.ensureAssistantStarted();
 	}
 
+	emitSteeredUserMessage(text: string, images?: ImageContent[]): void {
+		if (this.settled) return;
+		const content: string | (TextContent | ImageContent)[] =
+			images && images.length > 0 ? [{ type: "text", text }, ...images.map((image) => ({ ...image }))] : text;
+		const userMessage: UserMessage = {
+			role: "user",
+			content,
+			timestamp: Date.now(),
+		};
+		this.manager.appendMessage(userMessage);
+		this.emit({ type: "message_start", message: structuredClone(userMessage) });
+		this.emit({ type: "message_end", message: structuredClone(userMessage) });
+	}
+
 	private ensureAssistantStarted(): void {
 		if (this.assistantStarted) return;
 		this.assistantStarted = true;
@@ -133,7 +147,7 @@ export class ExternalTurnSession {
 	}
 
 	appendTextDelta(key: string, delta: string): void {
-		if (!delta) return;
+		if (this.settled || !delta) return;
 		this.ensureAssistantStarted();
 		let index = this.blockIndexByKey.get(key);
 		if (index === undefined) {
@@ -158,6 +172,7 @@ export class ExternalTurnSession {
 	}
 
 	setFinalText(key: string, fullText: string): void {
+		if (this.settled) return;
 		const index = this.blockIndexByKey.get(key);
 		if (index !== undefined) {
 			const block = this.assistant.content[index];
@@ -182,7 +197,7 @@ export class ExternalTurnSession {
 	}
 
 	appendImageBlock(mimeType: string, data: string): void {
-		if (!mimeType || !data) return;
+		if (this.settled || !mimeType || !data) return;
 		this.ensureAssistantStarted();
 		const block: ImageContent = { type: "image", mimeType, data };
 		this.assistant.content.push(block as unknown as AssistantMessage["content"][number]);
@@ -199,7 +214,7 @@ export class ExternalTurnSession {
 	}
 
 	appendThinkingDelta(key: string, delta: string): void {
-		if (!delta) return;
+		if (this.settled || !delta) return;
 		this.ensureAssistantStarted();
 		let index = this.blockIndexByKey.get(key);
 		if (index === undefined) {
@@ -224,13 +239,13 @@ export class ExternalTurnSession {
 	}
 
 	setFinalThinking(key: string, fullText: string): void {
-		if (!fullText) return;
+		if (this.settled || !fullText) return;
 		const index = this.blockIndexByKey.get(key);
 		if (index !== undefined) {
 			const block = this.assistant.content[index];
 			if (block && block.type === "thinking") {
 				if (block.thinking.trim() === fullText.trim() || block.thinking.length >= fullText.length) return;
-				const delta = fullText.slice(block.thinking.length);
+				const delta = fullText.startsWith(block.thinking) ? fullText.slice(block.thinking.length) : fullText;
 				block.thinking = fullText;
 				this.emit({
 					type: "message_update",
@@ -274,7 +289,24 @@ export class ExternalTurnSession {
 		}
 	}
 
+	private finalizeTool(entry: RecordedToolCall, result: unknown, isError: boolean): void {
+		if (entry.settled) return;
+		entry.result = result;
+		entry.isError = isError;
+		entry.settled = true;
+		entry.durationMs = Math.max(0, Date.now() - entry.startedAtMs);
+		this.emit({
+			type: "tool_execution_end",
+			toolCallId: entry.id,
+			toolName: entry.name,
+			result: structuredClone(result),
+			isError,
+			durationMs: entry.durationMs,
+		});
+	}
+
 	startTool(callId: string, toolName: string, rawArgs: unknown): void {
+		if (this.settled) return;
 		this.ensureAssistantStarted();
 		const args = asJsonObject(rawArgs);
 		let entry = this.toolsById.get(callId);
@@ -303,18 +335,20 @@ export class ExternalTurnSession {
 			});
 			return;
 		}
+		if (entry.settled) return;
 		entry.name = toolName;
 		this.mergeToolArgs(entry, args);
 		this.syncToolBlock(callId, entry.name, entry.args);
 	}
 
 	updateTool(callId: string, toolName: string | undefined, partialResult: unknown, argsOverride?: unknown): void {
+		if (this.settled) return;
 		const existing = this.toolsById.get(callId);
 		if (!existing) {
 			this.startTool(callId, toolName ?? "tool", argsOverride);
 		}
 		const entry = this.toolsById.get(callId);
-		if (!entry) return;
+		if (!entry || entry.settled) return;
 		if (toolName) entry.name = toolName;
 		if (argsOverride !== undefined) {
 			this.mergeToolArgs(entry, argsOverride);
@@ -337,12 +371,13 @@ export class ExternalTurnSession {
 		isError: boolean,
 		argsOverride?: unknown,
 	): void {
+		if (this.settled) return;
 		let entry = this.toolsById.get(callId);
 		if (!entry) {
 			this.startTool(callId, toolName ?? "tool", argsOverride ?? {});
 			entry = this.toolsById.get(callId);
 		}
-		if (!entry) return;
+		if (!entry || entry.settled) return;
 		const prevName = entry.name;
 		if (toolName) entry.name = toolName;
 		const argsChanged = argsOverride !== undefined && this.mergeToolArgs(entry, argsOverride);
@@ -356,21 +391,11 @@ export class ExternalTurnSession {
 				partialResult: structuredClone(result),
 			});
 		}
-		entry.result = result;
-		entry.isError = isError;
-		entry.settled = true;
-		entry.durationMs = Math.max(0, Date.now() - entry.startedAtMs);
-		this.emit({
-			type: "tool_execution_end",
-			toolCallId: callId,
-			toolName: entry.name,
-			result: structuredClone(result),
-			isError,
-			durationMs: entry.durationMs,
-		});
+		this.finalizeTool(entry, result, isError);
 	}
 
 	updateUsage(usage: Partial<Usage>): void {
+		if (this.settled) return;
 		this.assistant.usage = {
 			...this.assistant.usage,
 			...usage,
@@ -400,9 +425,8 @@ export class ExternalTurnSession {
 		// Close out any tools that remained running when turn stopped.
 		for (const tool of this.toolsById.values()) {
 			if (!tool.settled) {
-				this.endTool(
-					tool.id,
-					tool.name,
+				this.finalizeTool(
+					tool,
 					tool.result ?? { output: "Cancelled" },
 					options.aborted || Boolean(options.errorMessage),
 				);
@@ -801,7 +825,14 @@ export function parseAcpSessionDiscovery(
 		const id = typeof opt?.id === "string" ? opt.id.trim() : "";
 		if (!id) continue;
 		const category = typeof opt?.category === "string" ? opt.category.trim() : "";
-		if (category === "thought_level" || id === "thought_level" || id === "thinking_level" || id === "effort") {
+		if (
+			category === "thought_level" ||
+			id === "thought_level" ||
+			id === "thinking_level" ||
+			id === "effort" ||
+			id === "reasoning_effort" ||
+			id === "reasoning"
+		) {
 			thoughtConfigId = id;
 			defaultThinkingLevel = mapAcpThinkingValue(opt?.currentValue);
 			for (const choice of flattenAcpSelectOptions(opt?.options)) {
@@ -1012,15 +1043,21 @@ export function parseAcpAuthMethods(initPayload: unknown): AcpAuthMethod[] {
 		const id = typeof m?.id === "string" ? m.id.trim() : "";
 		if (!id || seen.has(id)) continue;
 		seen.add(id);
+		const meta = asRecord(m?._meta);
+		const terminalAuth = asRecord(meta?.["terminal-auth"]);
 		const rawEnv = asRecord(m?.env);
+		const terminalEnv = asRecord(terminalAuth?.env);
 		const env: Record<string, string> = {};
+		if (terminalEnv) {
+			for (const [k, v] of Object.entries(terminalEnv)) {
+				if (k.trim() && typeof v === "string") env[k.trim()] = v;
+			}
+		}
 		if (rawEnv) {
 			for (const [k, v] of Object.entries(rawEnv)) {
 				if (k.trim() && typeof v === "string") env[k.trim()] = v;
 			}
 		}
-		const meta = asRecord(m?._meta);
-		const terminalAuth = asRecord(meta?.["terminal-auth"]);
 		const terminalCommand =
 			typeof terminalAuth?.command === "string" && terminalAuth.command.trim()
 				? terminalAuth.command.trim()
@@ -1250,12 +1287,21 @@ export function parseElicitationSchema(requestedSchema: unknown): {
 			}
 		}
 
+		const defaultValue =
+			typeof prop.default === "string" || typeof prop.default === "number" || typeof prop.default === "boolean"
+				? String(prop.default)
+				: Array.isArray(prop.default)
+					? prop.default.filter((item): item is string => typeof item === "string").join(", ")
+					: undefined;
+
 		fields.push({
 			prop,
 			question: {
 				id: key,
 				header: title,
 				question: description ?? title,
+				required: required.has(key),
+				...(defaultValue !== undefined ? { defaultValue } : {}),
 				...(prop.format === "password" || /secret|password|token|api[_-]?key/i.test(key) ? { isSecret: true } : {}),
 				...(options.length > 0 ? { options } : { isOther: true }),
 			},
@@ -1284,6 +1330,8 @@ export function buildElicitationResponseContent(
 				typeof prop.default === "boolean"
 			) {
 				content[key] = prop.default;
+			} else if (Array.isArray(prop.default)) {
+				content[key] = prop.default.filter((item): item is string => typeof item === "string");
 			}
 			continue;
 		}
@@ -1292,11 +1340,17 @@ export function buildElicitationResponseContent(
 			const normalized = first.trim().toLowerCase();
 			content[key] = normalized === "true" || normalized === "1" || normalized === "yes";
 		} else if (type === "integer") {
-			const parsed = Number.parseInt(first, 10);
-			if (Number.isFinite(parsed)) content[key] = parsed;
+			const trimmed = first.trim();
+			if (/^[+-]?\d+$/.test(trimmed)) {
+				const parsed = Number(trimmed);
+				if (Number.isSafeInteger(parsed)) content[key] = parsed;
+			}
 		} else if (type === "number") {
-			const parsed = Number(first);
-			if (Number.isFinite(parsed)) content[key] = parsed;
+			const trimmed = first.trim();
+			if (trimmed.length > 0) {
+				const parsed = Number(trimmed);
+				if (Number.isFinite(parsed)) content[key] = parsed;
+			}
 		} else if (type === "array") {
 			content[key] =
 				rawValues.length > 1

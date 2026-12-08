@@ -1,8 +1,28 @@
-import { useState } from "react";
-import type { ExternalApprovalSurface, SurfaceAction } from "../shared/surfaces.ts";
+import { useEffect, useState } from "react";
+import type { ExternalApprovalQuestion, ExternalApprovalSurface, SurfaceAction } from "../shared/surfaces.ts";
 import { errorMessage } from "./api.ts";
 import { Icon } from "./Icon.tsx";
 import "./ExternalApprovalCard.css";
+
+function buildInitialDraftAnswers(
+	questions?: readonly ExternalApprovalQuestion[],
+): Record<string, { selected: string; custom: string }> {
+	const initial: Record<string, { selected: string; custom: string }> = {};
+	for (const q of questions ?? []) {
+		if (q.options && q.options.length > 0) {
+			const defaultOption =
+				q.defaultValue !== undefined ? q.options.find((opt) => opt.label === q.defaultValue)?.label : undefined;
+			const selected =
+				defaultOption ?? (q.required === false ? "" : q.options[0]?.label ?? "");
+			const custom =
+				defaultOption === undefined && q.defaultValue !== undefined && q.isOther ? q.defaultValue : "";
+			initial[q.id] = { selected, custom };
+		} else {
+			initial[q.id] = { selected: "", custom: q.defaultValue ?? "" };
+		}
+	}
+	return initial;
+}
 
 function renderDiffLines(patch: string): { kind: "add" | "remove" | "meta" | "context"; text: string }[] {
 	const result: { kind: "add" | "remove" | "meta" | "context"; text: string }[] = [];
@@ -49,13 +69,14 @@ export function ExternalApprovalCard({
 }) {
 	const [submitting, setSubmitting] = useState(false);
 	const [error, setError] = useState<string>();
-	const [draftAnswers, setDraftAnswers] = useState<Record<string, { selected: string; custom: string }>>(() => {
-		const initial: Record<string, { selected: string; custom: string }> = {};
-		for (const q of surface.questions ?? []) {
-			initial[q.id] = { selected: q.options?.[0]?.label ?? "", custom: "" };
-		}
-		return initial;
-	});
+	const [draftAnswers, setDraftAnswers] = useState<Record<string, { selected: string; custom: string }>>(() =>
+		buildInitialDraftAnswers(surface.questions),
+	);
+
+	useEffect(() => {
+		setDraftAnswers(buildInitialDraftAnswers(surface.questions));
+		setError(undefined);
+	}, [surface.surfaceId]);
 
 	async function sendChoice(choiceId: string) {
 		if (submitting || surface.status !== "pending") return;
@@ -63,6 +84,19 @@ export function ExternalApprovalCard({
 		setError(undefined);
 		try {
 			await onAction(surface.surfaceId, { type: "respond_external_approval", choiceId });
+		} catch (reason) {
+			setError(errorMessage(reason));
+		} finally {
+			setSubmitting(false);
+		}
+	}
+
+	async function cancelCard() {
+		if (submitting || surface.status !== "pending") return;
+		setSubmitting(true);
+		setError(undefined);
+		try {
+			await onAction(surface.surfaceId, { type: "cancel_external_approval" });
 		} catch (reason) {
 			setError(errorMessage(reason));
 		} finally {
@@ -178,10 +212,17 @@ export function ExternalApprovalCard({
 														role="radio"
 														disabled={submitting}
 														onClick={() =>
-															setDraftAnswers((prev) => ({
-																...prev,
-																[q.id]: { selected: opt.label, custom: "" },
-															}))
+															setDraftAnswers((prev) => {
+																const current = prev[q.id] ?? { selected: "", custom: "" };
+																const nextSelected =
+																	q.required === false && current.selected === opt.label && !current.custom
+																		? ""
+																		: opt.label;
+																return {
+																	...prev,
+																	[q.id]: { selected: nextSelected, custom: "" },
+																};
+															})
 														}
 													>
 														<span>{opt.label}</span>
@@ -220,6 +261,14 @@ export function ExternalApprovalCard({
 							<button type="submit" className="ext-approval-btn is-primary" disabled={submitting}>
 								<Icon name="check" size="inline" />
 								<span>回答を送信</span>
+							</button>
+							<button
+								type="button"
+								className="ext-approval-btn is-quiet"
+								disabled={submitting}
+								onClick={() => void cancelCard()}
+							>
+								キャンセル
 							</button>
 						</div>
 					)}

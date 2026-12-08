@@ -16,7 +16,6 @@ export function mapCodexEffortToThinkingLevel(effort: unknown): ThinkingLevel | 
 export function mapThinkingLevelToCodexEffort(level: ThinkingLevel | undefined): string | undefined {
 	if (!level) return undefined;
 	if (level === "off") return "none";
-	if (level === "max") return "xhigh";
 	return level;
 }
 

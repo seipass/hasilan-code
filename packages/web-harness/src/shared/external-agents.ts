@@ -332,6 +332,15 @@ export const codexSandboxSchema = Type.Union([
 	Type.Literal("danger-full-access"),
 ]);
 
+export const externalServiceTierSchema = Type.Object(
+	{
+		id: Type.String({ minLength: 1, maxLength: 120 }),
+		name: Type.String({ minLength: 1, maxLength: 120 }),
+		description: Type.Optional(Type.String({ maxLength: 500 })),
+	},
+	{ additionalProperties: false },
+);
+
 export const externalModelSchema = Type.Object(
 	{
 		id: Type.String({ minLength: 1, maxLength: 200 }),
@@ -363,6 +372,8 @@ export const externalModelSchema = Type.Object(
 				Type.Literal("max"),
 			]),
 		),
+		serviceTiers: Type.Optional(Type.Array(externalServiceTierSchema, { maxItems: 16 })),
+		defaultServiceTier: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
 		contextWindow: Type.Optional(Type.Integer({ minimum: 1024, maximum: 10_000_000 })),
 		input: Type.Optional(Type.Array(Type.Union([Type.Literal("text"), Type.Literal("image")]), { maxItems: 4 })),
 	},
@@ -376,7 +387,7 @@ export const codexConfigPatchSchema = Type.Object(
 		args: Type.Optional(Type.Array(Type.String({ maxLength: 500 }), { maxItems: 64 })),
 		sandbox: Type.Optional(codexSandboxSchema),
 		defaultApprovalMode: Type.Optional(externalApprovalModeSchema),
-		models: Type.Optional(Type.Array(externalModelSchema, { maxItems: 100 })),
+		models: Type.Optional(Type.Array(externalModelSchema, { maxItems: 500 })),
 	},
 	{ additionalProperties: false },
 );
@@ -390,7 +401,7 @@ export const acpAgentInputSchema = Type.Object(
 		args: Type.Array(Type.String({ maxLength: 500 }), { maxItems: 64 }),
 		env: Type.Optional(Type.Record(Type.String({ minLength: 1, maxLength: 128 }), Type.String({ maxLength: 4096 }))),
 		defaultApprovalMode: externalApprovalModeSchema,
-		models: Type.Optional(Type.Array(externalModelSchema, { maxItems: 100 })),
+		models: Type.Optional(Type.Array(externalModelSchema, { maxItems: 500 })),
 	},
 	{ additionalProperties: false },
 );

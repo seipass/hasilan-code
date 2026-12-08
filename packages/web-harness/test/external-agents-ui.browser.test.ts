@@ -656,4 +656,135 @@ createRoot(document.getElementById("root")).render(<Harness />);
 			await browser.close();
 		}
 	}, 20_000);
+
+	it("shows approval mode chip alongside ACP mode selector, supports cancelling user_input cards, and allows clearing serviceTier to standard", async () => {
+		const inputSurface: ExternalApprovalSurface = {
+			kind: "external_approval",
+			surfaceId: "ext-cancel-1",
+			sessionId: "s-1",
+			runtime: "acp",
+			requestKind: "user_input",
+			title: "フォーム入力",
+			status: "pending",
+			questions: [
+				{
+					id: "optFlag",
+					header: "Optional Flag",
+					question: "Pick if needed",
+					required: false,
+					options: [{ label: "true" }, { label: "false" }],
+				},
+			],
+			createdAt: new Date().toISOString(),
+			updatedAt: new Date().toISOString(),
+		};
+
+		const bundle = await build({
+			stdin: {
+				resolveDir: fileURLToPath(new URL("../", import.meta.url)),
+				loader: "tsx",
+				contents: `
+import { useState } from "react";
+import { createRoot } from "react-dom/client";
+import { ComposerModelControl } from "./src/client/ComposerModelControl.tsx";
+import { ExternalApprovalCard } from "./src/client/ExternalApprovalCard.tsx";
+import { ModelMenu } from "./src/client/ModelMenu.tsx";
+
+const events = [];
+window.__events = events;
+
+const catalog = {
+  providers: [{ id: "codex-app-server", name: "Codex", configured: true, runtime: "codex-app-server" }],
+  models: [
+    {
+      provider: "codex-app-server",
+      id: "gpt-6-luna",
+      name: "GPT-6 Luna",
+      runtime: "codex-app-server",
+      thinkingLevels: ["low", "high", "max"],
+      defaultThinkingLevel: "high",
+      serviceTiers: [{ id: "fast", name: "Fast" }],
+      defaultServiceTier: "fast",
+    },
+  ],
+};
+
+function Harness() {
+  const [menuOpen, setMenuOpen] = useState(false);
+  return (
+    <div>
+      <ComposerModelControl
+        selectedModel={{ id: "openai/gpt-6-luna", name: "GPT-6 Luna" }}
+        selectedRuntime="acp"
+        thinking="high"
+        supportsThinkingControl={true}
+        modelOpen={menuOpen}
+        disabled={false}
+        availableExternalModes={[{ id: "build", name: "Build" }, { id: "plan", name: "Plan" }]}
+        effectiveExternalMode="build"
+        effectiveApprovalMode="ask"
+        onToggleModelMenu={() => setMenuOpen((v) => !v)}
+        onChangeExternalMode={(m) => events.push(["mode", m])}
+        onChangeApprovalMode={(a) => events.push(["approval", a])}
+      />
+      <ExternalApprovalCard
+        surface={${JSON.stringify(inputSurface)}}
+        onAction={async (id, action) => { events.push(["surface", id, action]); }}
+      />
+      {menuOpen && (
+        <ModelMenu
+          catalog={catalog}
+          value={{ provider: "codex-app-server", id: "gpt-6-luna" }}
+          thinkingLevel="high"
+          serviceTier={undefined}
+          onChange={async () => {}}
+          onThinkingChange={async () => {}}
+          onServiceTierChange={async (tier) => { events.push(["tier", tier]); }}
+          onSettings={() => {}}
+          onClose={() => setMenuOpen(false)}
+          disabled={false}
+        />
+      )}
+    </div>
+  );
+}
+
+createRoot(document.getElementById("root")).render(<Harness />);
+`,
+			},
+			bundle: true,
+			write: false,
+			jsx: "automatic",
+			loader: { ".css": "empty" },
+			format: "iife",
+			define: { "process.env.NODE_ENV": '"production"' },
+		});
+
+		const browser = await chromium.launch({ headless: true });
+		const page = await browser.newPage();
+		page.setDefaultTimeout(5_000);
+		try {
+			await page.setContent('<div id="root"></div>');
+			await page.addScriptTag({ content: bundle.outputFiles[0].text });
+
+			// Approval chip must remain visible alongside ACP mode select.
+			await page.getByRole("button", { name: "確認あり" }).click();
+			// Optional option must start unchecked, and cancel button must dispatch cancel_external_approval.
+			const trueRadio = page.getByRole("radio", { name: "true" });
+			expect(await trueRadio.getAttribute("aria-checked")).toBe("false");
+			await page.getByRole("button", { name: "キャンセル" }).click();
+			// Open ModelMenu and click 標準 when defaultServiceTier is "fast" -> must invoke onServiceTierChange(null).
+			await page.locator(".model-trigger").click();
+			await page.getByRole("button", { name: "標準" }).click();
+
+			const events = await page.evaluate(() => (window as unknown as { __events: unknown[] }).__events);
+			expect(events).toEqual([
+				["approval", "auto-edits"],
+				["surface", "ext-cancel-1", { type: "cancel_external_approval" }],
+				["tier", null],
+			]);
+		} finally {
+			await browser.close();
+		}
+	}, 20_000);
 });

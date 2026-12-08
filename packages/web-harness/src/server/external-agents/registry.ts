@@ -377,30 +377,39 @@ export class AcpRegistryService {
 		return undefined;
 	}
 
+	private inflightFetch?: Promise<RegistryCacheFile>;
+
 	private async fetchUpstream(): Promise<RegistryCacheFile> {
-		const url = assertSafeHttpUrl(this.registryUrl);
-		const response = await fetch(url.href, {
-			headers: { Accept: "application/json" },
-			signal: AbortSignal.timeout(12_000),
+		if (this.inflightFetch) return this.inflightFetch;
+		const task = (async () => {
+			const url = assertSafeHttpUrl(this.registryUrl);
+			const response = await fetch(url.href, {
+				headers: { Accept: "application/json" },
+				signal: AbortSignal.timeout(12_000),
+			});
+			if (!response.ok) {
+				throw new Error(`HTTP ${response.status}`);
+			}
+			const payload = asRecord(JSON.parse((await readBoundedResponse(response, 8 * 1024 * 1024)).toString("utf8")));
+			const rawAgents = Array.isArray(payload?.agents) ? payload.agents : [];
+			const parsed: RegistryCacheFile = {
+				fetchedAt: new Date().toISOString(),
+				version: typeof payload?.version === "string" ? payload.version : "1.0.0",
+				agents: rawAgents
+					.map((entry) => parseRegistryEntry(entry))
+					.filter((entry): entry is AcpRegistryEntry => entry !== undefined),
+			};
+			await mkdir(this.baseDir, { recursive: true });
+			const tmp = `${this.cachePath}.${randomUUID()}.tmp`;
+			await writeFile(tmp, `${JSON.stringify(parsed)}\n`, { mode: 0o600 });
+			await rename(tmp, this.cachePath);
+			this.memoryCache = parsed;
+			return parsed;
+		})().finally(() => {
+			if (this.inflightFetch === task) this.inflightFetch = undefined;
 		});
-		if (!response.ok) {
-			throw new Error(`HTTP ${response.status}`);
-		}
-		const payload = asRecord(JSON.parse((await readBoundedResponse(response, 8 * 1024 * 1024)).toString("utf8")));
-		const rawAgents = Array.isArray(payload?.agents) ? payload.agents : [];
-		const parsed: RegistryCacheFile = {
-			fetchedAt: new Date().toISOString(),
-			version: typeof payload?.version === "string" ? payload.version : "1.0.0",
-			agents: rawAgents
-				.map((entry) => parseRegistryEntry(entry))
-				.filter((entry): entry is AcpRegistryEntry => entry !== undefined),
-		};
-		await mkdir(this.baseDir, { recursive: true });
-		const tmp = `${this.cachePath}.${randomUUID()}.tmp`;
-		await writeFile(tmp, `${JSON.stringify(parsed)}\n`, { mode: 0o600 });
-		await rename(tmp, this.cachePath);
-		this.memoryCache = parsed;
-		return parsed;
+		this.inflightFetch = task;
+		return task;
 	}
 
 	private async loadRegistry(options?: { refresh?: boolean }): Promise<{
@@ -484,10 +493,19 @@ export class AcpRegistryService {
 
 	async getIcon(agentId: string): Promise<{ bytes: Buffer; contentType: string } | undefined> {
 		if (!ACP_AGENT_ID_PATTERN.test(agentId)) return undefined;
-		const svgPath = join(this.iconsDir, `${agentId}.svg`);
-		const pngPath = join(this.iconsDir, `${agentId}.png`);
-		if (existsSync(svgPath)) return { bytes: await readFile(svgPath), contentType: "image/svg+xml; charset=utf-8" };
-		if (existsSync(pngPath)) return { bytes: await readFile(pngPath), contentType: "image/png" };
+		const cachedFormats: ReadonlyArray<{ ext: string; contentType: string }> = [
+			{ ext: "svg", contentType: "image/svg+xml; charset=utf-8" },
+			{ ext: "png", contentType: "image/png" },
+			{ ext: "webp", contentType: "image/webp" },
+			{ ext: "jpg", contentType: "image/jpeg" },
+			{ ext: "ico", contentType: "image/x-icon" },
+		];
+		for (const fmt of cachedFormats) {
+			const cachedPath = join(this.iconsDir, `${agentId}.${fmt.ext}`);
+			if (existsSync(cachedPath)) {
+				return { bytes: await readFile(cachedPath), contentType: fmt.contentType };
+			}
+		}
 
 		const { cache } = await this.loadRegistry();
 		const entry = cache.agents.find((item) => item.id === agentId);
@@ -504,11 +522,32 @@ export class AcpRegistryService {
 			if (!response.ok) return undefined;
 			const bytes = await readBoundedResponse(response, MAX_ICON_BYTES);
 			const rawType = response.headers.get("content-type")?.toLowerCase() ?? "";
-			const isSvg = rawType.includes("svg") || entry.icon.toLowerCase().endsWith(".svg");
-			const ext = isSvg ? "svg" : "png";
-			const contentType = isSvg ? "image/svg+xml; charset=utf-8" : "image/png";
+			const lowerUrl = url.pathname.toLowerCase();
+			let ext = "png";
+			let contentType = "image/png";
+			if (rawType.includes("svg") || lowerUrl.endsWith(".svg")) {
+				ext = "svg";
+				contentType = "image/svg+xml; charset=utf-8";
+			} else if (rawType.includes("webp") || lowerUrl.endsWith(".webp")) {
+				ext = "webp";
+				contentType = "image/webp";
+			} else if (
+				rawType.includes("jpeg") ||
+				rawType.includes("jpg") ||
+				lowerUrl.endsWith(".jpg") ||
+				lowerUrl.endsWith(".jpeg")
+			) {
+				ext = "jpg";
+				contentType = "image/jpeg";
+			} else if (rawType.includes("icon") || lowerUrl.endsWith(".ico")) {
+				ext = "ico";
+				contentType = "image/x-icon";
+			}
 			await mkdir(this.iconsDir, { recursive: true });
-			await writeFile(join(this.iconsDir, `${agentId}.${ext}`), bytes);
+			const dest = join(this.iconsDir, `${agentId}.${ext}`);
+			const tmp = `${dest}.${randomUUID()}.tmp`;
+			await writeFile(tmp, bytes);
+			await rename(tmp, dest);
 			return { bytes, contentType };
 		} catch {
 			return undefined;
@@ -590,7 +629,7 @@ export class AcpRegistryService {
 			...(installDir ? { installDir } : {}),
 		});
 
-		if (existing?.installDir && installDir && existing.installDir !== installDir) {
+		if (existing?.installDir && existing.installDir !== installDir) {
 			const prevResolved = resolve(existing.installDir);
 			const rootResolved = resolve(this.agentsRootDir);
 			const rel = relative(rootResolved, prevResolved);
@@ -658,12 +697,31 @@ export class AcpRegistryService {
 			} else if (isXz) {
 				await execFileAsync("tar", ["-xJf", tempFile, "-C", stagingDir], { maxBuffer: EXTRACT_MAX_BUFFER });
 			} else if (isZip) {
-				try {
-					await execFileAsync("unzip", ["-oq", tempFile, "-d", stagingDir], { maxBuffer: EXTRACT_MAX_BUFFER });
-				} catch {
-					await execFileAsync("python3", ["-m", "zipfile", "-e", tempFile, stagingDir], {
-						maxBuffer: EXTRACT_MAX_BUFFER,
-					});
+				if (process.platform === "win32") {
+					try {
+						await execFileAsync("tar", ["-xf", tempFile, "-C", stagingDir], { maxBuffer: EXTRACT_MAX_BUFFER });
+					} catch {
+						await execFileAsync(
+							"powershell.exe",
+							[
+								"-NoProfile",
+								"-NonInteractive",
+								"-Command",
+								"Expand-Archive -LiteralPath $args[0] -DestinationPath $args[1] -Force",
+								tempFile,
+								stagingDir,
+							],
+							{ maxBuffer: EXTRACT_MAX_BUFFER },
+						);
+					}
+				} else {
+					try {
+						await execFileAsync("unzip", ["-oq", tempFile, "-d", stagingDir], { maxBuffer: EXTRACT_MAX_BUFFER });
+					} catch {
+						await execFileAsync("python3", ["-m", "zipfile", "-e", tempFile, stagingDir], {
+							maxBuffer: EXTRACT_MAX_BUFFER,
+						});
+					}
 				}
 			} else {
 				const destName = basename(target.cmd.replace(/^\.[\\/]/, "")) || agentId;

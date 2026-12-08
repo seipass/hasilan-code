@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SessionManager } from "@hasilan-code/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
-import { ExternalAgentsService } from "../src/server/external-agents/store.ts";
+import { ExternalAgentsService, mapThinkingLevelToCodexEffort } from "../src/server/external-agents/store.ts";
 import { fileSessionStorage } from "../src/server/plugins/session-storage.ts";
 import { SessionRegistry } from "../src/server/session-registry.ts";
 import { SettingsService } from "../src/server/settings.ts";
@@ -1187,4 +1187,193 @@ rl.on("line", (line) => {
 		expect(planTurnParams.sandboxPolicy).toEqual({ type: "readOnly" });
 		expect(planTurnParams.serviceTier).toBe("default");
 	});
+
+	it("preserves max effort, keeps skills/accountEmail on updateCodex, handles explicit null serviceTier, counts changed files, and settles abort/EOF cleanly", async () => {
+		expect(mapThinkingLevelToCodexEffort("max")).toBe("max");
+		expect(mapThinkingLevelToCodexEffort("xhigh")).toBe("xhigh");
+		expect(mapThinkingLevelToCodexEffort("off")).toBe("none");
+
+		const root = await mkdtemp(join(tmpdir(), "codex-regressions-"));
+		cleanups.push(() => rm(root, { recursive: true, force: true }));
+		const agentDir = join(root, "agent");
+		const workspaceDir = join(root, "ws");
+		await mkdir(agentDir, { recursive: true });
+		await mkdir(workspaceDir, { recursive: true });
+
+		const mockPath = join(root, "codex-edge-mock.mjs");
+		const logPath = join(root, "rpc.jsonl");
+		await writeFile(
+			mockPath,
+			`
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const logPath = ${JSON.stringify(logPath)};
+const mode = process.env.EDGE_MODE || "normal";
+const send = (msg) => process.stdout.write(JSON.stringify(msg) + "\\n");
+let threadCount = 0;
+let currentTurnId = null;
+const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  appendFileSync(logPath, JSON.stringify({ method: msg.method, params: msg.params }) + "\\n");
+  if (msg.method === "initialize") {
+    send({ id: msg.id, result: { userAgent: "edge-codex/1.0" } });
+    return;
+  }
+  if (msg.method === "initialized") return;
+  if (msg.method === "thread/start") {
+    threadCount += 1;
+    send({ id: msg.id, result: { thread: { id: "thr_" + threadCount } } });
+    return;
+  }
+  if (msg.method === "turn/start") {
+    currentTurnId = "turn_" + Date.now();
+    send({ id: msg.id, result: { turn: { id: currentTurnId, items: [], status: "inProgress" } } });
+    if (mode === "eof_zero") {
+      send({ method: "item/agentMessage/delta", params: { itemId: "m1", delta: "partial " } });
+      setTimeout(() => process.exit(0), 30);
+      return;
+    }
+    if (mode === "fail_interrupt") {
+      send({
+        method: "turn/plan/updated",
+        params: { explanation: "Plan", plan: [{ step: "Step 1", status: "in_progress" }] },
+      });
+      send({ id: 9001, method: "item/commandExecution/requestApproval", params: { command: "echo hi" } });
+      return;
+    }
+    send({
+      method: "item/started",
+      params: { item: { id: "fc1", type: "fileChange", changes: [] } },
+    });
+    send({
+      method: "item/completed",
+      params: {
+        item: {
+          id: "fc1",
+          type: "fileChange",
+          status: "completed",
+          changes: [{ path: "src/a.ts", diff: "@@ -1 +1 @@\\n-old\\n+new\\n" }],
+        },
+      },
+    });
+    send({ method: "item/agentMessage/delta", params: { itemId: "m1", delta: "done" } });
+    send({ method: "turn/completed", params: { turn: { id: currentTurnId, items: [], status: "completed", error: null } } });
+    return;
+  }
+  if (msg.method === "turn/interrupt") {
+    send({ id: msg.id, error: { code: -32000, message: "interrupt failed" } });
+    return;
+  }
+  if ("id" in msg) send({ id: msg.id, result: {} });
+});
+`,
+			"utf8",
+		);
+
+		const externalAgents = await ExternalAgentsService.open(agentDir);
+		await externalAgents.updateCodex({
+			enabled: true,
+			command: process.execPath,
+			args: [mockPath],
+			sandbox: "workspace-write",
+			defaultApprovalMode: "ask",
+			models: [
+				{
+					id: "gpt-6-luna",
+					name: "GPT-6 Luna",
+					isDefault: true,
+					thinkingLevels: ["low", "medium", "high", "xhigh", "max"],
+					defaultThinkingLevel: "medium",
+					serviceTiers: [{ id: "fast", name: "Fast" }],
+					defaultServiceTier: "fast",
+					contextWindow: 256_000,
+				},
+			],
+		});
+		await externalAgents.recordCodexModels([], {
+			skills: [{ name: "audit", description: "Audit code", source: "codex-skill" }],
+			accountEmail: "user@example.com",
+		});
+
+		// Updating sandbox/approvalMode must preserve skills & accountEmail.
+		const updated = await externalAgents.updateCodex({ sandbox: "read-only", defaultApprovalMode: "auto-edits" });
+		expect(updated.codex.accountEmail).toBe("user@example.com");
+		expect(updated.codex.skills?.map((s) => s.name)).toEqual(["audit"]);
+
+		const files = new WorkspaceFiles();
+		const ws = await files.register(workspaceDir);
+		const registry = new SessionRegistry({
+			agentDir,
+			workspaceFiles: files,
+			externalAgents,
+		});
+		await registry.initialize();
+
+		const created = await registry.create({
+			workspaceId: ws.id,
+			model: { provider: CODEX_APP_SERVER_PROVIDER, id: "gpt-6-luna" },
+			thinkingLevel: "max",
+		});
+		expect(created.serviceTier).toBe("fast");
+
+		// Explicitly clearing serviceTier back to "標準" (null) must persist null and transmit null on wire.
+		await registry.setServiceTier(created.sessionId, null);
+		expect(registry.projection(created.sessionId).serviceTier).toBeNull();
+
+		const outcome = await registry.execute(created.sessionId, "r1", "edit file", new AbortController().signal);
+		expect(outcome.error).toBeUndefined();
+		expect(registry.changedFileCount(created.sessionId)).toBe(1);
+
+		const rpcLines = readFileSync(logPath, "utf8")
+			.trim()
+			.split("\n")
+			.map((l) => JSON.parse(l) as { method?: string; params?: Record<string, unknown> });
+		expect(rpcLines.some((r) => r.method === "initialized")).toBe(true);
+		const turnStart = rpcLines.find((r) => r.method === "turn/start");
+		expect(turnStart?.params?.effort).toBe("max");
+		expect(turnStart?.params?.serviceTier).toBeNull();
+
+		// Unexpected EOF with exit code 0 mid-turn must surface as an error, not silent success.
+		process.env.EDGE_MODE = "eof_zero";
+		try {
+			const sEof = await registry.create({
+				workspaceId: ws.id,
+				model: { provider: CODEX_APP_SERVER_PROVIDER, id: "gpt-6-luna" },
+			});
+			const eofOutcome = await registry.execute(sEof.sessionId, "r_eof", "hello", new AbortController().signal);
+			expect(eofOutcome.aborted).toBe(false);
+			expect(eofOutcome.error).toBeTruthy();
+		} finally {
+			delete process.env.EDGE_MODE;
+		}
+
+		// Failed turn/interrupt must still settle turn and cancel pending approval card even with an active external plan.
+		process.env.EDGE_MODE = "fail_interrupt";
+		try {
+			const sAbort = await registry.create({
+				workspaceId: ws.id,
+				model: { provider: CODEX_APP_SERVER_PROVIDER, id: "gpt-6-luna" },
+			});
+			const abortController = new AbortController();
+			const execPromise = registry.execute(sAbort.sessionId, "r_abort", "run", abortController.signal);
+			// Wait until both external plan and pending external approval appear
+			for (let i = 0; i < 60; i++) {
+				const surfaces = registry.surfaces.list(sAbort.sessionId);
+				if (surfaces.some((s) => s.kind === "external_approval" && s.status === "pending")) break;
+				await new Promise((r) => setTimeout(r, 25));
+			}
+			abortController.abort();
+			const abortOutcome = await execPromise;
+			expect(abortOutcome.aborted).toBe(true);
+			const settledSurfaces = registry.surfaces.list(sAbort.sessionId);
+			const approval = settledSurfaces.find((s) => s.kind === "external_approval");
+			expect(approval?.kind === "external_approval" && approval.status).toBe("cancelled");
+		} finally {
+			delete process.env.EDGE_MODE;
+		}
+
+		await registry.close();
+	}, 20_000);
 });

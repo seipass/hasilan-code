@@ -210,7 +210,7 @@ export function normalizeCommandList(raw: unknown): ExternalSlashCommand[] | und
 			...(typeof rec?.path === "string" && rec.path.trim() ? { path: rec.path.trim() } : {}),
 		});
 	}
-	return commands.length > 0 ? commands : undefined;
+	return commands;
 }
 
 export function stripLegacyCodexPlaceholder(models: readonly ExternalModelConfig[]): ExternalModelConfig[] {

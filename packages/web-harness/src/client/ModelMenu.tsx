@@ -32,7 +32,7 @@ export function ModelMenu({
 	value?: Model;
 	thinkingLevel?: ThinkingLevel;
 	thinkingLevels?: readonly ThinkingLevel[];
-	serviceTier?: string;
+	serviceTier?: string | null;
 	externalConfigOptions?: readonly AcpConfigOption[];
 	onChange: (selection: Model) => Promise<void>;
 	onThinkingChange: (level: ThinkingLevel) => Promise<void>;
@@ -145,8 +145,8 @@ export function ModelMenu({
 
 	async function commitServiceTier(tier: string | null) {
 		if (!onServiceTierChange || busy || disabled) return;
-		const currentTier = serviceTier ?? selectedModel?.defaultServiceTier;
-		if ((tier ?? undefined) === currentTier) return;
+		const currentTier = serviceTier !== undefined ? serviceTier : (selectedModel?.defaultServiceTier ?? null);
+		if (tier === currentTier) return;
 		setBusy(true); setError(undefined);
 		try { await onServiceTierChange(tier); }
 		catch (reason) { setError(errorMessage(reason)); }
@@ -163,7 +163,7 @@ export function ModelMenu({
 
 	const serviceTiers = selectedModel?.serviceTiers ?? [];
 	const hasExplicitDefaultTier = serviceTiers.some((tier) => tier.id === "default" || tier.id === "standard");
-	const currentServiceTier = serviceTier ?? selectedModel?.defaultServiceTier ?? null;
+	const currentServiceTier = serviceTier !== undefined ? serviceTier : (selectedModel?.defaultServiceTier ?? null);
 
 	const content = <>
 		{showModels ? <div className="model-menu-list-view">
@@ -188,7 +188,7 @@ export function ModelMenu({
 				</span>
 				<span className="model-menu-switch-hint" aria-hidden="true"><span>変更</span><Icon name="chevronRight" size="inline" /></span>
 			</button>
-			{selectedModel && levels.length > 1 && <div className="model-effort-section">
+			{(selectedModel || value) && levels.length > 1 && <div className="model-effort-section">
 				<div className="model-effort-header">
 					<span className="model-effort-title"><Icon name="brain" size="inline" />推論レベル</span>
 					<span className="model-menu-effort-pill">{currentLevel ? EFFORT_LABELS[currentLevel] : "自動"}</span>

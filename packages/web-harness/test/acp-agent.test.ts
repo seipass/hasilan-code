@@ -1,8 +1,15 @@
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SessionManager } from "@hasilan-code/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
-import { parseAcpSessionDiscovery } from "../src/server/external-agents/message-builder.ts";
+import {
+	buildElicitationResponseContent,
+	ExternalTurnSession,
+	parseAcpAuthMethods,
+	parseAcpSessionDiscovery,
+	parseElicitationSchema,
+} from "../src/server/external-agents/message-builder.ts";
 import { ExternalAgentsService } from "../src/server/external-agents/store.ts";
 import { SessionRegistry } from "../src/server/session-registry.ts";
 import { TeamManager } from "../src/server/team-manager.ts";
@@ -1629,4 +1636,248 @@ rl.on("line", (line) => {
 			"max",
 		]);
 	});
+
+	it("preserves thoughtConfigId on empty config update, sends off from default, settles cancelled tools, preserves env & empty commands, and supports external importSession", async () => {
+		// 1. Unit checks: message-builder guards, elicitation parsing, terminal-auth env, reasoning_effort id.
+		const disc = parseAcpSessionDiscovery({
+			configOptions: [
+				{
+					id: "reasoning_effort",
+					currentValue: "default",
+					options: [
+						{ value: "none", name: "None" },
+						{ value: "low", name: "Low" },
+						{ value: "high", name: "High" },
+						{ value: "default", name: "Default" },
+					],
+				},
+			],
+		});
+		expect(disc.thoughtConfigId).toBe("reasoning_effort");
+		expect(disc.thoughtValueMap).toEqual({ off: "none", low: "low", high: "high" });
+
+		const authMethods = parseAcpAuthMethods({
+			authMethods: [
+				{
+					id: "term",
+					name: "Terminal Login",
+					_meta: { "terminal-auth": { command: "my-cli", args: ["login"], env: { FOO: "bar" } } },
+				},
+			],
+		});
+		expect(authMethods[0]?.env).toEqual({ FOO: "bar" });
+
+		const elic = parseElicitationSchema({
+			properties: {
+				count: { type: "integer" },
+				ratio: { type: "number" },
+				tags: { type: "array", default: ["a", "b"] },
+			},
+			required: ["count", "ratio"],
+		});
+		expect(elic.fields.find((f) => f.question.id === "count")?.question.required).toBe(true);
+		expect(elic.fields.find((f) => f.question.id === "tags")?.question.required).toBe(false);
+		const coerced = buildElicitationResponseContent(elic.fields, elic.required, {
+			count: ["3abc"],
+			ratio: [""],
+		});
+		expect(coerced).toEqual({ tags: ["a", "b"] });
+
+		const memMgr = SessionManager.inMemory("/tmp");
+		const emitted: string[] = [];
+		const turn = new ExternalTurnSession({
+			emit: (ev) => emitted.push(ev.type),
+			manager: memMgr,
+			provider: "acp:test",
+			modelId: "m1",
+			api: "acp",
+		});
+		turn.beginUserPrompt("hi");
+		turn.startTool("t1", "bash", { command: "ls" });
+		turn.endTool("t1", "bash", { text: "ok" }, false);
+		const countAfterFirstEnd = emitted.filter((t) => t === "tool_execution_end").length;
+		turn.endTool("t1", "bash", { text: "dup" }, false);
+		expect(emitted.filter((t) => t === "tool_execution_end").length).toBe(countAfterFirstEnd);
+		turn.settle({ aborted: false });
+		const countAtSettle = emitted.length;
+		turn.appendTextDelta("k", "late delta");
+		turn.startTool("t2", "read", {});
+		expect(emitted.length).toBe(countAtSettle);
+
+		// 2. Store & Adapter integration: empty {} response on set_mode/set_config_option, default->off, cancelled tool, env preservation, commands: [], importSession.
+		const root = await mkdtemp(join(tmpdir(), "acp-regressions-"));
+		cleanups.push(() => rm(root, { recursive: true, force: true }));
+		const agentDir = join(root, "agent");
+		const workspaceDir = join(root, "ws");
+		await mkdir(agentDir, { recursive: true });
+		await mkdir(workspaceDir, { recursive: true });
+
+		const mockScript = join(root, "mock-acp-reg.mjs");
+		const logPath = join(root, "acp-reg.jsonl");
+		await writeFile(
+			mockScript,
+			`
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const logPath = ${JSON.stringify(logPath)};
+const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\\n");
+const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  appendFileSync(logPath, JSON.stringify({ method: msg.method, params: msg.params }) + "\\n");
+  if (msg.method === "initialize") {
+    send({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } });
+    return;
+  }
+  if (msg.method === "session/new") {
+    send({
+      id: msg.id,
+      result: {
+        sessionId: "sess_reg_1",
+        configOptions: [
+          { id: "model", category: "model", currentValue: "m-alpha", options: [{ value: "m-alpha", name: "Alpha" }] },
+          { id: "mode", category: "mode", currentValue: "build", options: [{ value: "build", name: "Build" }, { value: "plan", name: "Plan" }] },
+          {
+            id: "effort",
+            category: "thought_level",
+            currentValue: "default",
+            options: [
+              { value: "none", name: "None" },
+              { value: "low", name: "Low" },
+              { value: "high", name: "High" },
+              { value: "default", name: "Default" },
+            ],
+          },
+        ],
+      },
+    });
+    return;
+  }
+  if (msg.method === "session/set_config_option") {
+    // Deliberately return empty {} (valid ACP ack without configOptions array).
+    send({ id: msg.id, result: {} });
+    return;
+  }
+  if (msg.method === "session/prompt") {
+    send({
+      method: "session/update",
+      params: {
+        sessionId: "sess_reg_1",
+        update: { sessionUpdate: "tool_call", toolCallId: "tc_cancel", kind: "execute", title: "Run", status: "in_progress" },
+      },
+    });
+    send({
+      method: "session/update",
+      params: {
+        sessionId: "sess_reg_1",
+        update: { sessionUpdate: "tool_call_update", toolCallId: "tc_cancel", status: "cancelled" },
+      },
+    });
+    send({
+      method: "session/update",
+      params: {
+        sessionId: "sess_reg_1",
+        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "done" } },
+      },
+    });
+    send({ id: msg.id, result: { stopReason: "end_turn" } });
+    return;
+  }
+  if ("id" in msg) send({ id: msg.id, result: {} });
+});
+`,
+			"utf8",
+		);
+
+		const externalAgents = await ExternalAgentsService.open(agentDir);
+		await externalAgents.upsertAcpAgent({
+			id: "reg-acp",
+			name: "Reg ACP",
+			enabled: true,
+			command: process.execPath,
+			args: [mockScript],
+			env: { SECRET_API_KEY: "keep-me" },
+			defaultApprovalMode: "ask",
+		});
+
+		// Placeholder models only -> assertReady must allow real model IDs before discovery completes.
+		expect(() => externalAgents.assertReady(acpProviderId("reg-acp"), "m-alpha")).not.toThrow();
+
+		// Updating without env must preserve existing env.
+		const afterEdit = await externalAgents.upsertAcpAgent({
+			id: "reg-acp",
+			name: "Reg ACP Renamed",
+			enabled: true,
+			command: process.execPath,
+			args: [mockScript],
+			defaultApprovalMode: "auto-edits",
+		});
+		expect(afterEdit.acp[0]?.env).toEqual({ SECRET_API_KEY: "keep-me" });
+
+		// Recording empty commands array must stop infinite re-probe loop.
+		await externalAgents.recordAcpDiscovery("reg-acp", {
+			models: [{ id: "m-alpha", name: "Alpha", thinkingLevels: ["off", "low", "high"] }],
+			thoughtConfigId: "effort",
+			commands: [],
+			markProbed: true,
+		});
+		expect(externalAgents.getAcpAgent("reg-acp")?.commands).toEqual([]);
+		expect(externalAgents.hasAcpPendingDiscovery(0)).toBe(false);
+
+		const files = new WorkspaceFiles();
+		const ws = await files.register(workspaceDir);
+		const registry = new SessionRegistry({
+			agentDir,
+			workspaceFiles: files,
+			externalAgents,
+		});
+		await registry.initialize();
+
+		// Explicit "off" selected on session creation must transmit "none" even when server default is "default".
+		const created = await registry.create({
+			workspaceId: ws.id,
+			model: { provider: acpProviderId("reg-acp"), id: "m-alpha" },
+			thinkingLevel: "off",
+		});
+		const outcome = await registry.execute(created.sessionId, "r1", "hello", new AbortController().signal);
+		expect(outcome.error).toBeUndefined();
+
+		// Cancelled tool_call_update must settle as error, not remain running.
+		const toolCall = registry.projection(created.sessionId).toolCalls.find((t) => t.callId === "tc_cancel");
+		expect(toolCall?.status).toBe("error");
+
+		// Switching mode (returns {}) must NOT wipe thoughtConfigId; subsequent setThinkingLevel("high") must still send RPC.
+		await registry.setExternalMode(created.sessionId, "plan");
+		await registry.setThinkingLevel(created.sessionId, "high");
+
+		const rpcCalls = (await readFile(logPath, "utf8"))
+			.trim()
+			.split("\n")
+			.map((l) => JSON.parse(l) as { method?: string; params?: Record<string, unknown> });
+		const effortCalls = rpcCalls.filter(
+			(c) => c.method === "session/set_config_option" && c.params?.configId === "effort",
+		);
+		expect(effortCalls.map((c) => c.params?.value)).toEqual(["none", "high"]);
+
+		// importSession must accept external ACP models without throwing "Model not found".
+		const imported = await registry.importSession(
+			ws.id,
+			{
+				source: "codex",
+				sourceSessionId: "ext-import-1",
+				title: "Imported",
+				cwd: workspaceDir,
+				messages: [{ role: "user", text: "hi", timestamp: Date.now() }],
+				warnings: [],
+			},
+			"rev-1",
+			{ provider: acpProviderId("reg-acp"), id: "m-alpha" },
+			"low",
+		);
+		expect(imported.model).toEqual({ provider: acpProviderId("reg-acp"), id: "m-alpha" });
+		expect(imported.approvalMode).toBe("auto-edits");
+
+		await registry.close();
+	}, 20_000);
 });
