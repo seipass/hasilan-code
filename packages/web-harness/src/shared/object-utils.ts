@@ -13,6 +13,17 @@ export function stringArraysEqual(a: readonly string[], b: readonly string[]): b
 	return true;
 }
 
+export function stringRecordsEqual(a?: Record<string, string>, b?: Record<string, string>): boolean {
+	if (a === b) return true;
+	const entriesA = a ? Object.entries(a) : [];
+	const entriesB = b ? Object.entries(b) : [];
+	if (entriesA.length !== entriesB.length) return false;
+	for (const [key, value] of entriesA) {
+		if (b?.[key] !== value) return false;
+	}
+	return true;
+}
+
 export function sameKeySet(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
 	if (a === b) return true;
 	const aKeys = Object.keys(a);

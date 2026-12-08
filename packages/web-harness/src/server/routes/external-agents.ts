@@ -8,6 +8,7 @@ import {
 	codexConfigPatchSchema,
 	externalProbeRequestSchema,
 } from "../../shared/external-agents.ts";
+import { stringArraysEqual, stringRecordsEqual } from "../../shared/object-utils.ts";
 import type { AcpRegistryService } from "../external-agents/registry.ts";
 import type { ExternalAgentsService } from "../external-agents/store.ts";
 import { HttpError, readJson } from "../http-host.ts";
@@ -44,14 +45,30 @@ export async function handleExternalAgentsRoute(ctx: ExternalAgentsRouteContext)
 	}
 	if (url.pathname === "/api/external-agents/acp" && method === "POST") {
 		const body = await readJson(request, acpAgentInputSchema, 64 * 1024);
+		const agentId = body.id.trim();
+		const before = externalAgents.getAcpAgent(agentId);
 		await externalAgents.upsertAcpAgent(body);
-		registry.resetIdleExternalAdapters(acpProviderId(body.id.trim()));
-		if (body.enabled) {
-			await externalAgents
-				.refreshAcpAgents(cwd, { ids: [body.id.trim()], timeoutMs: 12_000 })
-				.catch(() => undefined);
-		}
-		return reply({ config: externalAgents.getConfig(), catalog: settings.getModels() }, 201);
+		registry.resetIdleExternalAdapters(acpProviderId(agentId));
+		const after = externalAgents.getAcpAgent(agentId);
+		const connectionChanged =
+			!before ||
+			!after ||
+			before.command !== after.command ||
+			!stringArraysEqual(before.args, after.args) ||
+			!stringRecordsEqual(before.env, after.env);
+		const probe = body.enabled
+			? await externalAgents
+					.refreshAcpAgent(agentId, cwd, { force: connectionChanged, timeoutMs: 12_000 })
+					.catch(() => undefined)
+			: undefined;
+		return reply(
+			{
+				config: externalAgents.getConfig(),
+				catalog: settings.getModels(),
+				...(probe ? { probe } : {}),
+			},
+			201,
+		);
 	}
 	if (url.pathname === "/api/external-agents/acp/store" && method === "GET") {
 		const refresh = url.searchParams.get("refresh") === "1";
@@ -61,16 +78,18 @@ export async function handleExternalAgentsRoute(ctx: ExternalAgentsRouteContext)
 		request.setTimeout(10 * 60 * 1000);
 		response.setTimeout(10 * 60 * 1000);
 		const body = await readJson(request, acpStoreInstallSchema, 64 * 1024);
+		const agentId = body.agentId.trim();
 		await acpRegistry.installAgent(body);
-		registry.resetIdleExternalAdapters(acpProviderId(body.agentId.trim()));
-		await externalAgents
-			.refreshAcpAgents(cwd, { ids: [body.agentId.trim()], force: true, timeoutMs: 12_000 })
+		registry.resetIdleExternalAdapters(acpProviderId(agentId));
+		const probe = await externalAgents
+			.refreshAcpAgent(agentId, cwd, { force: true, timeoutMs: 12_000 })
 			.catch(() => undefined);
 		return reply(
 			{
 				config: externalAgents.getConfig(),
 				catalog: settings.getModels(),
 				store: await acpRegistry.getStoreCatalog(),
+				...(probe ? { probe } : {}),
 			},
 			201,
 		);

@@ -240,14 +240,23 @@ export function ExternalAgentSettings({
 				config: ExternalAgentsConfig;
 				catalog: ModelCatalog;
 				store: AcpStoreCatalog;
+				probe?: ExternalProbeResult;
 			}>("/api/external-agents/acp/store/install", {
 				agentId: item.id,
 				...(method ? { method } : {}),
 			});
+			if (res.probe) setAcpProbes((prev) => ({ ...prev, [item.id]: res.probe! }));
 			applyConfig(res.config);
 			setStore(res.store);
 			onCatalogUpdated(res.catalog);
-			onNotice(`${item.name} (${res.config.acp.find((a) => a.id === item.id)?.version ?? item.version}) をインストールしました。`);
+			const installedVersion = res.config.acp.find((a) => a.id === item.id)?.version ?? item.version;
+			if (res.probe && !res.probe.ok) {
+				onError(
+					`${item.name} (${installedVersion}) をインストールしましたが、起動テストに失敗しました: ${res.probe.error ?? "不明なエラー"}`,
+				);
+			} else {
+				onNotice(`${item.name} (${installedVersion}) をインストールしました。`);
+			}
 		} catch (reason) {
 			onError(`${item.name} をインストールできませんでした: ${errorMessage(reason)}`);
 		} finally {
@@ -319,10 +328,15 @@ export function ExternalAgentSettings({
 		if (disabled) return;
 		setLocalBusy(true);
 		try {
-			const res = await command<{ config: ExternalAgentsConfig; catalog: ModelCatalog }>(
+			const savedId = acpDraft.id.trim();
+			const res = await command<{
+				config: ExternalAgentsConfig;
+				catalog: ModelCatalog;
+				probe?: ExternalProbeResult;
+			}>(
 				"/api/external-agents/acp",
 				{
-					id: acpDraft.id.trim(),
+					id: savedId,
 					name: acpDraft.name.trim(),
 					enabled: acpDraft.enabled,
 					command: acpDraft.command.trim(),
@@ -332,12 +346,17 @@ export function ExternalAgentSettings({
 				},
 				"POST",
 			);
+			if (res.probe) setAcpProbes((prev) => ({ ...prev, [savedId]: res.probe! }));
 			applyConfig(res.config);
 			onCatalogUpdated(res.catalog);
 			setAcpDraft(emptyAcpDraft());
 			setEditingAcpId(undefined);
 			setShowCustomForm(false);
-			onNotice("ACP エージェントを保存しました。");
+			if (res.probe && !res.probe.ok) {
+				onError(`ACP エージェントを保存しましたが、接続テストに失敗しました: ${res.probe.error ?? "不明なエラー"}`);
+			} else {
+				onNotice("ACP エージェントを保存しました。");
+			}
 			const updatedStore = await api<AcpStoreCatalog>("/api/external-agents/acp/store").catch(() => undefined);
 			if (updatedStore) setStore(updatedStore);
 		} catch (reason) {

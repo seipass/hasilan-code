@@ -964,6 +964,8 @@ export function parseAcpSessionDiscovery(
 			} else if (!variantInfo.exactIds.has(opt.value) && thinkingLevels.length > 0) {
 				modelThinkingLevels = [...thinkingLevels];
 				modelDefaultThinking = defaultThinkingLevel;
+			} else if (variantInfo.exactIds.has(opt.value)) {
+				modelThinkingLevels = ["off"];
 			}
 		} else if (thinkingLevels.length > 0) {
 			modelThinkingLevels = [...thinkingLevels];

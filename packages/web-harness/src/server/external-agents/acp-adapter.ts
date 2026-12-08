@@ -96,6 +96,7 @@ export interface AcpAdapterOptions {
 	getRuntimeSections?: () => readonly string[];
 	onThreadId?: (sessionId: string) => void;
 	onModelResolved?: (modelId: string) => void;
+	onThinkingLevelChanged?: (level: ThinkingLevel) => void;
 	onModeChanged?: (modeId: string) => void;
 	onConfigOptionsUpdated?: (options: readonly AcpConfigOption[]) => void;
 	onTitleUpdated?: (title: string) => void;
@@ -590,12 +591,15 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 		if (this.externalMode && this.externalMode !== this.currentServerModeId) {
 			await this.applyModeSelection(transport, sessionId, this.externalMode, false);
 		}
+		const thinkingSupported =
+			this.availableThinkingLevels.length === 0 ||
+			this.availableThinkingLevels.includes(this.thinkingLevel) ||
+			this.thoughtValueMap[this.thinkingLevel] !== undefined;
 		if (
 			this.thoughtConfigId &&
 			this.thinkingLevel !== this.currentServerThoughtLevel &&
-			(this.thinkingLevel !== "off" ||
-				this.currentServerThoughtLevel !== undefined ||
-				(this.thinkingLevelExplicit && this.thoughtValueMap.off !== undefined))
+			thinkingSupported &&
+			(this.thinkingLevelExplicit || this.thinkingLevel !== "off")
 		) {
 			await this.applyThinkingSelection(transport, sessionId, this.thinkingLevel, false);
 		}
@@ -625,7 +629,22 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 				this.thoughtValueMap = discovery.thoughtValueMap ?? {};
 				this.currentServerThoughtLevel = discovery.currentThinkingLevel;
 				this.availableThinkingLevels =
-					discovery.thinkingLevels && discovery.thinkingLevels.length > 0 ? [...discovery.thinkingLevels] : [];
+					discovery.thinkingLevels && discovery.thinkingLevels.length > 0
+						? [...discovery.thinkingLevels]
+						: ["off"];
+				if (!discovery.thoughtConfigId) {
+					if (this.thinkingLevel !== "off") {
+						this.thinkingLevel = "off";
+						this.options.onThinkingLevelChanged?.("off");
+					}
+				} else if (
+					discovery.currentThinkingLevel &&
+					(!this.thinkingLevelExplicit || !this.availableThinkingLevels.includes(this.thinkingLevel))
+				) {
+					const changed = this.thinkingLevel !== discovery.currentThinkingLevel;
+					this.thinkingLevel = discovery.currentThinkingLevel;
+					if (changed) this.options.onThinkingLevelChanged?.(discovery.currentThinkingLevel);
+				}
 			}
 		} else {
 			if (discovery.thoughtConfigId) this.thoughtConfigId = discovery.thoughtConfigId;
@@ -633,7 +652,14 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 			if (discovery.thinkingLevels && discovery.thinkingLevels.length > 0) {
 				this.availableThinkingLevels = [...discovery.thinkingLevels];
 			}
-			if (discovery.currentThinkingLevel) this.currentServerThoughtLevel = discovery.currentThinkingLevel;
+			if (discovery.currentThinkingLevel) {
+				this.currentServerThoughtLevel = discovery.currentThinkingLevel;
+				if (!this.thinkingLevelExplicit) {
+					const changed = this.thinkingLevel !== discovery.currentThinkingLevel;
+					this.thinkingLevel = discovery.currentThinkingLevel;
+					if (changed) this.options.onThinkingLevelChanged?.(discovery.currentThinkingLevel);
+				}
+			}
 		}
 		if (discovery.currentModelId) this.currentServerModelId = discovery.currentModelId;
 		if (discovery.modes && discovery.modes.length > 0) {
@@ -1019,6 +1045,8 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 	}
 
 	async setThinkingLevel(level: ThinkingLevel): Promise<void> {
+		const previousLevel = this.thinkingLevel;
+		const previousExplicit = this.thinkingLevelExplicit;
 		this.thinkingLevel = level;
 		this.thinkingLevelExplicit = true;
 		if (
@@ -1028,7 +1056,13 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 			this.thoughtConfigId &&
 			level !== this.currentServerThoughtLevel
 		) {
-			await this.applyThinkingSelection(this.transport, this.acpSessionId, level, true);
+			try {
+				await this.applyThinkingSelection(this.transport, this.acpSessionId, level, true);
+			} catch (error) {
+				this.thinkingLevel = previousLevel;
+				this.thinkingLevelExplicit = previousExplicit;
+				throw error;
+			}
 		}
 	}
 

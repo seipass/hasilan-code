@@ -26,7 +26,7 @@ import {
 	isPlaceholderExternalModelId,
 	parseAcpProviderId,
 } from "../../shared/external-agents.ts";
-import { asRecord, stringArraysEqual } from "../../shared/object-utils.ts";
+import { asRecord, stringArraysEqual, stringRecordsEqual } from "../../shared/object-utils.ts";
 import {
 	listCodexModelsFromTransport,
 	listCodexSkillsFromTransport,
@@ -309,6 +309,7 @@ export class ExternalAgentsService {
 				(commandChanged && input.installDir === undefined);
 			const installDir = clearManagedInstallDir ? undefined : (input.installDir ?? existing?.installDir);
 			const nextEnv = input.env !== undefined ? normalizeEnv(input.env) : existing?.env;
+			const envChanged = !!existing && !stringRecordsEqual(nextEnv, existing.env);
 			const nextAgent: AcpAgentConfig = {
 				id,
 				name,
@@ -350,6 +351,9 @@ export class ExternalAgentsService {
 			const nextConfig: ExternalAgentsConfig = { ...this.config, acp: nextAcp };
 			await writeAtomicJson(this.filePath, nextConfig);
 			this.config = nextConfig;
+			if (!existing || commandChanged || envChanged) {
+				this.lastAcpRefreshAttemptById.delete(id);
+			}
 			if (existing?.installDir && existing.installDir !== installDir) {
 				const managedRoot = resolve(dirname(this.filePath), "acp-agents");
 				const resolvedInstallDir = resolve(existing.installDir);
@@ -793,6 +797,18 @@ export class ExternalAgentsService {
 			if (Number.isFinite(lastProbed) && lastProbed > 0 && now - lastProbed < minIntervalMs) return false;
 			return true;
 		});
+	}
+
+	async refreshAcpAgent(
+		agentId: string,
+		cwd: string,
+		options?: { force?: boolean; timeoutMs?: number },
+	): Promise<ExternalProbeResult | undefined> {
+		const agent = this.getAcpAgent(agentId);
+		if (!agent || !agent.enabled || !agent.command.trim()) return undefined;
+		if (!options?.force && !this.acpNeedsDiscovery(agent)) return undefined;
+		this.lastAcpRefreshAttemptById.set(agent.id, Date.now());
+		return this.probe({ runtime: "acp", id: agent.id, save: true }, cwd, options?.timeoutMs ?? 12_000);
 	}
 
 	async refreshAcpAgents(

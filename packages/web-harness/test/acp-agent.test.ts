@@ -663,6 +663,7 @@ describe("ACP (Agent Client Protocol) integration", () => {
 			{
 				id: "plain-c",
 				name: "Plain C",
+				thinkingLevels: ["off"],
 				contextWindow: 1_048_576,
 				input: ["text", "image"],
 			},
@@ -1877,6 +1878,218 @@ rl.on("line", (line) => {
 		);
 		expect(imported.model).toEqual({ provider: acpProviderId("reg-acp"), id: "m-alpha" });
 		expect(imported.approvalMode).toBe("auto-edits");
+
+		await registry.close();
+	}, 20_000);
+
+	it("handles agy-acp-style thought_level without off, non-thinking orchestrator models, and re-probe after command fix", async () => {
+		const root = await mkdtemp(join(tmpdir(), "acp-agy-thinking-"));
+		cleanups.push(() => rm(root, { recursive: true, force: true }));
+		const agentDir = join(root, "agent");
+		const workspaceDir = join(root, "ws");
+		await mkdir(agentDir, { recursive: true });
+		await mkdir(workspaceDir, { recursive: true });
+
+		const mockScript = join(root, "mock-agy-acp.mjs");
+		const logPath = join(root, "agy-acp.jsonl");
+		await writeFile(
+			mockScript,
+			`
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const logPath = ${JSON.stringify(logPath)};
+const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\\n");
+let currentModel = "gemini-4-neon";
+let currentThought = "high";
+const levelsByModel = {
+  "gemini-4-neon": ["low", "medium", "high", "xhigh"],
+  "claude-sonnet-5-5": ["low", "medium", "high"],
+  "gemini-pro-orchestrator-neon": null,
+};
+function configOptions() {
+  const opts = [
+    {
+      id: "model",
+      category: "model",
+      type: "select",
+      currentValue: currentModel,
+      options: [
+        { value: "gemini-4-neon", name: "Gemini 4 Neon" },
+        { value: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)" },
+        { value: "claude-sonnet-5-5", name: "Claude Sonnet 5.5" },
+      ],
+    },
+  ];
+  const levels = levelsByModel[currentModel];
+  if (levels) {
+    if (!levels.includes(currentThought)) currentThought = "high";
+    opts.push({
+      id: "thought_level",
+      category: "thought_level",
+      type: "select",
+      currentValue: currentThought,
+      options: levels.map((v) => ({ value: v, name: v })),
+    });
+  }
+  opts.push({
+    id: "mode",
+    category: "mode",
+    type: "select",
+    currentValue: "default",
+    options: [{ value: "default", name: "Default" }, { value: "auto", name: "Auto" }],
+  });
+  return opts;
+}
+const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  appendFileSync(logPath, JSON.stringify({ method: msg.method, params: msg.params }) + "\\n");
+  if (msg.method === "initialize") {
+    send({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } });
+    return;
+  }
+  if (msg.method === "session/new") {
+    send({
+      id: msg.id,
+      result: {
+        sessionId: "agy_sess_1",
+        models: {
+          currentModelId: "gemini-4-neon-high",
+          availableModels: [
+            { modelId: "gemini-4-neon-low", name: "Gemini 4 Neon (Low)" },
+            { modelId: "gemini-4-neon-medium", name: "Gemini 4 Neon (Medium)" },
+            { modelId: "gemini-4-neon-high", name: "Gemini 4 Neon (High)" },
+            { modelId: "gemini-4-neon-xhigh", name: "Gemini 4 Neon (XHigh)" },
+            { modelId: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)" },
+            { modelId: "claude-sonnet-5-5-low", name: "Claude Sonnet 5.5 (Low)" },
+            { modelId: "claude-sonnet-5-5-medium", name: "Claude Sonnet 5.5 (Medium)" },
+            { modelId: "claude-sonnet-5-5-high", name: "Claude Sonnet 5.5 (High)" },
+          ],
+        },
+        configOptions: configOptions(),
+      },
+    });
+    return;
+  }
+  if (msg.method === "session/set_config_option") {
+    if (msg.params?.configId === "model") {
+      currentModel = msg.params.value;
+      send({ id: msg.id, result: { configOptions: configOptions() } });
+      return;
+    }
+    if (msg.params?.configId === "thought_level") {
+      const levels = levelsByModel[currentModel] ?? [];
+      if (!levels.includes(msg.params.value)) {
+        send({ id: msg.id, error: { code: -32602, message: "Unsupported thinking level: " + msg.params.value } });
+        return;
+      }
+      currentThought = msg.params.value;
+      send({ id: msg.id, result: { configOptions: configOptions() } });
+      return;
+    }
+    send({ id: msg.id, result: { configOptions: configOptions() } });
+    return;
+  }
+  if (msg.method === "session/prompt") {
+    send({
+      method: "session/update",
+      params: { sessionId: "agy_sess_1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } } },
+    });
+    send({ id: msg.id, result: { stopReason: "end_turn" } });
+    return;
+  }
+  if ("id" in msg) send({ id: msg.id, result: {} });
+});
+`,
+			"utf8",
+		);
+
+		const externalAgents = await ExternalAgentsService.open(agentDir);
+		// 1. Register with a broken command first and trigger a failed refresh attempt.
+		await externalAgents.upsertAcpAgent({
+			id: "agy-like",
+			name: "AGY Like",
+			enabled: true,
+			command: process.execPath,
+			args: ["-e", "process.exit(1)"],
+			defaultApprovalMode: "ask",
+		});
+		await externalAgents.refreshAcpAgents(workspaceDir, { ids: ["agy-like"], timeoutMs: 5_000 });
+		expect(externalAgents.getAcpAgent("agy-like")?.models[0]?.id).toBe("default");
+
+		// 2. Fix command immediately -> throttle must be cleared so refreshAcpAgents discovers real models right away.
+		await externalAgents.upsertAcpAgent({
+			id: "agy-like",
+			name: "AGY Like",
+			enabled: true,
+			command: process.execPath,
+			args: [mockScript],
+			defaultApprovalMode: "ask",
+		});
+		const probe = await externalAgents.refreshAcpAgent("agy-like", workspaceDir, { force: true, timeoutMs: 10_000 });
+		expect(probe?.ok).toBe(true);
+
+		const provider = acpProviderId("agy-like");
+		expect(externalAgents.getModelInfo(provider, "gemini-4-neon")?.thinkingLevels).toEqual([
+			"low",
+			"medium",
+			"high",
+			"xhigh",
+		]);
+		expect(externalAgents.getModelInfo(provider, "claude-sonnet-5-5")?.thinkingLevels).toEqual([
+			"low",
+			"medium",
+			"high",
+		]);
+		// Non-variant orchestrator model must stay ["off"] instead of getting synthetic default levels.
+		expect(externalAgents.getModelInfo(provider, "gemini-pro-orchestrator-neon")?.thinkingLevels).toEqual(["off"]);
+
+		// 3. Boot session without explicit thinkingLevel -> syncs to server default "high", never sends unsupported "off".
+		const files = new WorkspaceFiles();
+		const ws = await files.register(workspaceDir);
+		const registry = new SessionRegistry({
+			agentDir,
+			workspaceFiles: files,
+			externalAgents,
+		});
+		await registry.initialize();
+
+		const created = await registry.create({
+			workspaceId: ws.id,
+			model: { provider, id: "gemini-4-neon" },
+		});
+		const turn1 = await registry.execute(created.sessionId, "r1", "hello", new AbortController().signal);
+		expect(turn1.error).toBeUndefined();
+		expect(registry.projection(created.sessionId).thinkingLevel).toBe("high");
+		expect(registry.projection(created.sessionId).availableThinkingLevels).toEqual([
+			"low",
+			"medium",
+			"high",
+			"xhigh",
+		]);
+
+		// 4. Switch to orchestrator (no thought_level) -> availableThinkingLevels becomes ["off"] and thinkingLevel becomes "off".
+		await registry.setModel(created.sessionId, { provider, id: "gemini-pro-orchestrator-neon" });
+		expect(registry.projection(created.sessionId).availableThinkingLevels).toEqual(["off"]);
+		expect(registry.projection(created.sessionId).thinkingLevel).toBe("off");
+
+		// 5. Switch back to claude-sonnet-5-5 -> thinking levels restore to server default ("high") and setThinkingLevel("low") works.
+		await registry.setModel(created.sessionId, { provider, id: "claude-sonnet-5-5" });
+		expect(registry.projection(created.sessionId).availableThinkingLevels).toEqual(["low", "medium", "high"]);
+		expect(registry.projection(created.sessionId).thinkingLevel).toBe("high");
+		await registry.setThinkingLevel(created.sessionId, "low");
+		expect(registry.projection(created.sessionId).thinkingLevel).toBe("low");
+
+		const rpcCalls = (await readFile(logPath, "utf8"))
+			.trim()
+			.split("\n")
+			.map((l) => JSON.parse(l) as { method?: string; params?: Record<string, unknown> });
+		const thoughtCalls = rpcCalls.filter(
+			(c) => c.method === "session/set_config_option" && c.params?.configId === "thought_level",
+		);
+		expect(thoughtCalls.some((c) => c.params?.value === "off")).toBe(false);
+		expect(thoughtCalls.at(-1)?.params?.value).toBe("low");
 
 		await registry.close();
 	}, 20_000);

@@ -2015,6 +2015,13 @@ export class SessionRegistry {
 									this.changed(id);
 								}
 							},
+							onThinkingLevelChanged: (level) => {
+								if (descriptor.thinkingLevel !== level) {
+									descriptor.thinkingLevel = level;
+									void this.persist().catch(() => undefined);
+									this.changed(id);
+								}
+							},
 							onModeChanged: (modeId) => {
 								if (descriptor.externalMode !== modeId) {
 									descriptor.externalMode = modeId;
