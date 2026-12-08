@@ -101,6 +101,11 @@ export interface AcpAdapterOptions {
 	onTitleUpdated?: (title: string) => void;
 	onDiscovery?: (discovery: {
 		models: ExternalModelConfig[];
+		modelThinkingUpdate?: {
+			modelId: string;
+			thinkingLevels: ThinkingLevel[];
+			defaultThinkingLevel?: ThinkingLevel;
+		};
 		modelConfigId?: string;
 		thoughtConfigId?: string;
 		modeConfigId?: string;
@@ -296,6 +301,7 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 	private modelConfigId?: string;
 	private thoughtConfigId?: string;
 	private thoughtValueMap: Partial<Record<ThinkingLevel, string>> = {};
+	private availableThinkingLevels: ThinkingLevel[];
 	private thinkingLevel: ThinkingLevel;
 	private currentServerThoughtLevel?: ThinkingLevel;
 	private modeConfigId?: string;
@@ -330,6 +336,8 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 		this.modelId = options.modelId;
 		this.modelConfigId = options.agent.modelConfigId;
 		this.thoughtConfigId = options.agent.thoughtConfigId;
+		const initialModel = options.agent.models.find((entry) => entry.id === options.modelId);
+		this.availableThinkingLevels = initialModel?.thinkingLevels?.length ? [...initialModel.thinkingLevels] : [];
 		this.thinkingLevel = options.thinkingLevel ?? "off";
 		this.modeConfigId = options.agent.modeConfigId;
 		this.availableModes = options.agent.modes ? structuredClone(options.agent.modes) : [];
@@ -561,12 +569,21 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 		});
 		if (discovery.modelConfigId) this.modelConfigId = discovery.modelConfigId;
 		if (discovery.modeConfigId) this.modeConfigId = discovery.modeConfigId;
+		const hasRawConfigOptions = Array.isArray(rec?.configOptions);
 		if (options?.isConfigUpdate) {
 			this.thoughtConfigId = discovery.thoughtConfigId;
 			this.thoughtValueMap = discovery.thoughtValueMap ?? {};
+			if (discovery.thinkingLevels && discovery.thinkingLevels.length > 0) {
+				this.availableThinkingLevels = [...discovery.thinkingLevels];
+			} else if (hasRawConfigOptions) {
+				this.availableThinkingLevels = [];
+			}
 		} else {
 			if (discovery.thoughtConfigId) this.thoughtConfigId = discovery.thoughtConfigId;
 			if (discovery.thoughtValueMap) this.thoughtValueMap = discovery.thoughtValueMap;
+			if (discovery.thinkingLevels && discovery.thinkingLevels.length > 0) {
+				this.availableThinkingLevels = [...discovery.thinkingLevels];
+			}
 		}
 		if (discovery.currentModelId) this.currentServerModelId = discovery.currentModelId;
 		if (discovery.currentThinkingLevel) this.currentServerThoughtLevel = discovery.currentThinkingLevel;
@@ -581,7 +598,6 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 				if (changed) this.options.onModeChanged?.(discovery.currentModeId);
 			}
 		}
-		const hasRawConfigOptions = Array.isArray(rec?.configOptions);
 		if (discovery.configOptions || (options?.isConfigUpdate && hasRawConfigOptions)) {
 			this.extraConfigOptions = discovery.configOptions ? [...discovery.configOptions] : [];
 			this.options.onConfigOptionsUpdated?.(this.extraConfigOptions);
@@ -590,6 +606,20 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 			const resolved = discovery.currentModelId ?? discovery.models[0]!.id;
 			this.modelId = resolved;
 			this.options.onModelResolved?.(resolved);
+		}
+		if (options?.isConfigUpdate && discovery.thinkingLevels && discovery.thinkingLevels.length > 0) {
+			const activeModelId = discovery.currentModelId ?? this.currentServerModelId ?? this.modelId;
+			if (activeModelId && !isPlaceholderExternalModelId(activeModelId)) {
+				this.options.onDiscovery?.({
+					models: [],
+					thoughtConfigId: this.thoughtConfigId,
+					modelThinkingUpdate: {
+						modelId: activeModelId,
+						thinkingLevels: [...discovery.thinkingLevels],
+						...(discovery.currentThinkingLevel ? { defaultThinkingLevel: discovery.currentThinkingLevel } : {}),
+					},
+				});
+			}
 		}
 		if (
 			!options?.isConfigUpdate &&
@@ -927,6 +957,10 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 
 	getAvailableModes(): readonly AcpModeOption[] {
 		return this.availableModes;
+	}
+
+	getAvailableThinkingLevels(): readonly ThinkingLevel[] {
+		return this.availableThinkingLevels;
 	}
 
 	async setExternalMode(modeId: string): Promise<void> {

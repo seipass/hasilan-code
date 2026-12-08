@@ -1548,4 +1548,85 @@ rl.on("line", (line) => {
 		expect(methods).toContain("session/delete");
 		expect(methods).toContain("session/close");
 	}, 15_000);
+
+	it("preserves and updates per-model thinkingLevels when ACP agent declares thoughtConfigId", async () => {
+		const root = await mkdtemp(join(tmpdir(), "acp-thought-levels-"));
+		const agentDir = join(root, "agent");
+		await mkdir(agentDir, { recursive: true });
+		cleanups.push(async () => {
+			await rm(root, { recursive: true, force: true });
+		});
+
+		const externalAgents = await ExternalAgentsService.open(agentDir);
+		await externalAgents.upsertAcpAgent({
+			id: "opencode-like",
+			name: "OpenCode Like",
+			enabled: true,
+			command: process.execPath,
+			args: ["-e", "process.exit(0)"],
+			defaultApprovalMode: "ask",
+		});
+
+		// Simulate an initial probe where thoughtConfigId="effort" was discovered but current model had no effort levels.
+		await externalAgents.recordAcpDiscovery("opencode-like", {
+			models: [
+				{ id: "openai/gpt-6-luna", name: "GPT-6 Luna" },
+				{ id: "mistral/small", name: "Mistral Small" },
+			],
+			modelConfigId: "model",
+			thoughtConfigId: "effort",
+			commands: [{ name: "init", description: "init", source: "acp" }],
+		});
+
+		const provider = acpProviderId("opencode-like");
+		// Fallback exposes selectable reasoning levels whenever thoughtConfigId is present.
+		expect(externalAgents.getModelInfo(provider, "openai/gpt-6-luna")?.thinkingLevels).toEqual([
+			"off",
+			"low",
+			"medium",
+			"high",
+		]);
+		expect(
+			externalAgents
+				.toCatalogEntries()
+				.models.find((entry) => entry.provider === provider && entry.id === "openai/gpt-6-luna")?.thinkingLevels,
+		).toEqual(["off", "low", "medium", "high"]);
+		expect(externalAgents.hasAcpPendingDiscovery(0)).toBe(true);
+
+		// Per-model config_option_update records exact effort levels for that model without touching others.
+		await externalAgents.recordAcpDiscovery("opencode-like", {
+			thoughtConfigId: "effort",
+			modelThinkingUpdate: {
+				modelId: "openai/gpt-6-luna",
+				thinkingLevels: ["off", "low", "medium", "high", "xhigh", "max"],
+				defaultThinkingLevel: "medium",
+			},
+		});
+		expect(externalAgents.getModelInfo(provider, "openai/gpt-6-luna")?.thinkingLevels).toEqual([
+			"off",
+			"low",
+			"medium",
+			"high",
+			"xhigh",
+			"max",
+		]);
+		expect(externalAgents.hasAcpPendingDiscovery(0)).toBe(false);
+
+		// A subsequent session/new discovery without thinkingLevels must NOT wipe previously learned thinkingLevels.
+		await externalAgents.recordAcpDiscovery("opencode-like", {
+			models: [
+				{ id: "openai/gpt-6-luna", name: "GPT-6 Luna" },
+				{ id: "mistral/small", name: "Mistral Small" },
+			],
+			thoughtConfigId: "effort",
+		});
+		expect(externalAgents.getModelInfo(provider, "openai/gpt-6-luna")?.thinkingLevels).toEqual([
+			"off",
+			"low",
+			"medium",
+			"high",
+			"xhigh",
+			"max",
+		]);
+	});
 });

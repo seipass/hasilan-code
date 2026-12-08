@@ -63,6 +63,16 @@ export {
 	readCodexAccountEmailFromTransport,
 };
 
+const DEFAULT_ACP_THOUGHT_LEVELS: readonly ThinkingLevel[] = ["off", "low", "medium", "high"];
+
+function resolveAcpModelThinkingLevels(
+	agent: Pick<AcpAgentConfig, "thoughtConfigId">,
+	model: Pick<ExternalModelConfig, "thinkingLevels">,
+): ThinkingLevel[] {
+	if (model.thinkingLevels && model.thinkingLevels.length > 0) return [...model.thinkingLevels];
+	return agent.thoughtConfigId ? [...DEFAULT_ACP_THOUGHT_LEVELS] : ["off"];
+}
+
 export class ExternalAgentsValidationError extends Error {
 	constructor(message: string) {
 		super(message);
@@ -470,8 +480,7 @@ export class ExternalAgentsService {
 			if (!found) return undefined;
 			return {
 				contextWindow: found.contextWindow ?? 200_000,
-				thinkingLevels:
-					found.thinkingLevels && found.thinkingLevels.length > 0 ? [...found.thinkingLevels] : ["off"],
+				thinkingLevels: resolveAcpModelThinkingLevels(agent, found),
 				...(found.defaultThinkingLevel ? { defaultThinkingLevel: found.defaultThinkingLevel } : {}),
 				runtime: "acp",
 			};
@@ -587,8 +596,7 @@ export class ExternalAgentsService {
 						name: model.name ?? agent.name,
 						...(model.isDefault ? { isDefault: true } : {}),
 						contextWindow: model.contextWindow ?? 200_000,
-						thinkingLevels:
-							model.thinkingLevels && model.thinkingLevels.length > 0 ? [...model.thinkingLevels] : ["off"],
+						thinkingLevels: resolveAcpModelThinkingLevels(agent, model),
 						...(model.defaultThinkingLevel ? { defaultThinkingLevel: model.defaultThinkingLevel } : {}),
 						input: model.input ? [...model.input] : ["text"],
 						runtime: "acp",
@@ -603,6 +611,11 @@ export class ExternalAgentsService {
 		agentId: string,
 		discovery: {
 			models?: ExternalModelConfig[];
+			modelThinkingUpdate?: {
+				modelId: string;
+				thinkingLevels: ThinkingLevel[];
+				defaultThinkingLevel?: ThinkingLevel;
+			};
 			modelConfigId?: string;
 			thoughtConfigId?: string;
 			modeConfigId?: string;
@@ -618,10 +631,36 @@ export class ExternalAgentsService {
 		await this.enqueue(async () => {
 			const existing = this.getAcpAgent(agentId);
 			if (!existing) return;
-			const nextModels =
+			const existingById = new Map(existing.models.map((entry) => [entry.id, entry]));
+			let nextModels =
 				discovery.models && discovery.models.length > 0
-					? normalizeModelList(discovery.models, existing.models)
+					? normalizeModelList(discovery.models, existing.models).map((entry) => {
+							if (entry.thinkingLevels && entry.thinkingLevels.length > 0) return entry;
+							const prev = existingById.get(entry.id);
+							if (!prev?.thinkingLevels || prev.thinkingLevels.length === 0) return entry;
+							return {
+								...entry,
+								thinkingLevels: [...prev.thinkingLevels],
+								...(entry.defaultThinkingLevel
+									? {}
+									: prev.defaultThinkingLevel
+										? { defaultThinkingLevel: prev.defaultThinkingLevel }
+										: {}),
+							};
+						})
 					: existing.models;
+			if (discovery.modelThinkingUpdate && discovery.modelThinkingUpdate.thinkingLevels.length > 0) {
+				const { modelId, thinkingLevels, defaultThinkingLevel } = discovery.modelThinkingUpdate;
+				nextModels = nextModels.map((entry) =>
+					entry.id === modelId
+						? {
+								...entry,
+								thinkingLevels: [...thinkingLevels],
+								...(defaultThinkingLevel ? { defaultThinkingLevel } : {}),
+							}
+						: entry,
+				);
+			}
 			const nextCommands =
 				discovery.commands !== undefined ? normalizeCommandList(discovery.commands) : existing.commands;
 			const nextModes = discovery.modes !== undefined ? normalizeModeList(discovery.modes) : existing.modes;
@@ -731,7 +770,9 @@ export class ExternalAgentsService {
 	private acpNeedsDiscovery(agent: AcpAgentConfig): boolean {
 		if (!agent.enabled || !agent.command.trim()) return false;
 		const hasRealModels = agent.models.some((entry) => !isPlaceholderExternalModelId(entry.id));
-		return !hasRealModels || agent.commands === undefined;
+		const missingThoughtLevels =
+			Boolean(agent.thoughtConfigId) && !agent.models.some((entry) => (entry.thinkingLevels?.length ?? 0) > 1);
+		return !hasRealModels || agent.commands === undefined || missingThoughtLevels;
 	}
 
 	hasAcpPendingDiscovery(minIntervalMs = 5 * 60_000): boolean {

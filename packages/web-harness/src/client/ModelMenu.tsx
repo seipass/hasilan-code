@@ -17,6 +17,7 @@ export function ModelMenu({
 	catalog,
 	value,
 	thinkingLevel,
+	thinkingLevels,
 	serviceTier,
 	externalConfigOptions,
 	onChange,
@@ -30,6 +31,7 @@ export function ModelMenu({
 	catalog?: ModelCatalog;
 	value?: Model;
 	thinkingLevel?: ThinkingLevel;
+	thinkingLevels?: readonly ThinkingLevel[];
 	serviceTier?: string;
 	externalConfigOptions?: readonly AcpConfigOption[];
 	onChange: (selection: Model) => Promise<void>;
@@ -48,7 +50,9 @@ export function ModelMenu({
 	}, [catalog]);
 	const selectedModel = available?.models.find((model) => model.provider === value?.provider && model.id === value.id);
 	const selectedProviderName = available?.providers.find((provider) => provider.id === (selectedModel?.provider ?? value?.provider))?.name;
-	const levels: ThinkingLevel[] = selectedModel?.thinkingLevels ?? ["off"];
+	const levels: ThinkingLevel[] = thinkingLevels?.length
+		? [...thinkingLevels]
+		: (selectedModel?.thinkingLevels ?? ["off"]);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string>();
 	const [showModels, setShowModels] = useState(!value);

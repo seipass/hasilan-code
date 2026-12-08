@@ -151,6 +151,7 @@ export interface SessionSnapshot extends SessionDescriptor {
 	surfaces?: SessionSurface[];
 	availableCommands?: readonly ExternalSlashCommand[];
 	availableModes?: readonly AcpModeOption[];
+	availableThinkingLevels?: readonly ThinkingLevel[];
 	externalConfigOptions?: readonly AcpConfigOption[];
 	activity: SessionActivity;
 	currentRun?: RunRecord;
@@ -189,6 +190,7 @@ export interface ExecutionAdapter {
 	getExternalMode?(): string | undefined;
 	setExternalMode?(modeId: string): Promise<void>;
 	getAvailableModes?(): readonly AcpModeOption[];
+	getAvailableThinkingLevels?(): readonly ThinkingLevel[];
 	getConfigOptions?(): readonly AcpConfigOption[];
 	setConfigOption?(configId: string, value: string | boolean): Promise<readonly AcpConfigOption[]>;
 	getServiceTier?(): string | undefined;
@@ -1588,6 +1590,9 @@ export class SessionRegistry {
 				? adapterModes
 				: acpConfig?.modes
 			: undefined;
+		const adapterThinkingLevels = acpId ? live?.adapter?.getAvailableThinkingLevels?.() : undefined;
+		const availableThinkingLevels =
+			acpId && adapterThinkingLevels && adapterThinkingLevels.length > 0 ? adapterThinkingLevels : undefined;
 		const externalMode = acpId
 			? (live?.adapter?.getExternalMode?.() ?? descriptor.externalMode ?? acpConfig?.defaultModeId)
 			: undefined;
@@ -1607,6 +1612,7 @@ export class SessionRegistry {
 			...(surfaces.length > 0 ? { surfaces } : {}),
 			...(availableCommands ? { availableCommands: [...availableCommands] } : {}),
 			...(availableModes && availableModes.length > 0 ? { availableModes: [...availableModes] } : {}),
+			...(availableThinkingLevels ? { availableThinkingLevels: [...availableThinkingLevels] } : {}),
 			...(externalConfigOptions && externalConfigOptions.length > 0
 				? { externalConfigOptions: structuredClone([...externalConfigOptions]) }
 				: {}),
@@ -2616,10 +2622,12 @@ export class SessionRegistry {
 			if (this.get(id).currentRun) throw new HarnessError("Change thinking only while the session is idle", 409);
 			const descriptor = this.descriptor(id);
 			if (descriptor.model && isExternalProvider(descriptor.model.provider)) {
-				const levels = this.options.externalAgents?.getModelInfo(
-					descriptor.model.provider,
-					descriptor.model.id,
-				)?.thinkingLevels;
+				const liveLevels = this.live.get(id)?.adapter?.getAvailableThinkingLevels?.();
+				const levels =
+					liveLevels && liveLevels.length > 0
+						? liveLevels
+						: this.options.externalAgents?.getModelInfo(descriptor.model.provider, descriptor.model.id)
+								?.thinkingLevels;
 				if (levels?.length && !levels.includes(level))
 					throw new HarnessError("Thinking level is not supported by this model", 400);
 			} else {

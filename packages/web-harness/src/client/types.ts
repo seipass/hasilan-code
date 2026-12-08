@@ -92,6 +92,7 @@ export interface SessionSummary {
 	externalThreadId?: string;
 	availableCommands?: readonly ExternalSlashCommand[];
 	availableModes?: readonly AcpModeOption[];
+	availableThinkingLevels?: readonly ThinkingLevel[];
 	externalConfigOptions?: readonly AcpConfigOption[];
 	materialized: boolean;
 	availability: "ready" | "missing";
