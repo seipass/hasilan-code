@@ -102,7 +102,10 @@ try {
 			: join(prefix, "lib/node_modules/hasilan-code");
 	const cli = join(directory, "bin/hasilan-code.mjs");
 	const check = spawnSync(process.execPath, [cli, "--version"], { encoding: "utf8" });
-	if (check.status !== 0 || !check.stdout.startsWith(`Hasilan Code ${version} `))
+	if (
+		check.status !== 0 ||
+		(!check.stdout.startsWith(`hCode ${version} `) && !check.stdout.startsWith(`Hasilan Code ${version} `))
+	)
 		throw new Error("Installed command verification failed");
 	if (setup) {
 		const result = spawnSync(process.execPath, [cli, "setup", ...(buildPty ? ["--build-pty"] : [])], {

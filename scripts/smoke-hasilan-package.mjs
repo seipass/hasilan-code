@@ -29,7 +29,7 @@ try {
 	const cli = join(application, "bin/hasilan-code.mjs");
 	assert.equal(
 		execFileSync(process.execPath, [cli, "--version"], { cwd: workspace, encoding: "utf8" }).trim(),
-		`Hasilan Code ${release.version} (Pi ${release.piVersion})`,
+		`hCode ${release.version} (Pi ${release.piVersion})`,
 	);
 	assert.match(execFileSync(process.execPath, [cli, "--help"], { cwd: workspace, encoding: "utf8" }), /Usage: hsc/);
 	const contract = join(temporary, "sdk-contract.mjs");
@@ -79,7 +79,7 @@ try {
 	const headers = { cookie, origin, "content-type": "application/json" };
 	const page = await fetch(origin, { headers });
 	assert.equal(page.status, 200);
-	assert.match(await page.text(), /<title>Hasilan Code<\/title>/);
+	assert.match(await page.text(), /<title>hCode<\/title>/);
 	const workspaces = await (await fetch(`${origin}/api/workspaces`, { headers })).json();
 	const directory = workspaces.find((entry) => entry.path === realpathSync.native(workspace));
 	assert.ok(directory, "Packaged launch keeps the caller's workspace");

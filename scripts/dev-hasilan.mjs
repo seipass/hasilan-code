@@ -144,7 +144,7 @@ export function createBackendSupervisor({
 			const startupTimer = setTimeout(() => finish(true), 15_000);
 			const lines = createInterface({ input: child.stdout });
 			lines.on("line", (line) => {
-				if (line.startsWith("Hasilan Code: http://127.0.0.1:")) {
+				if (line.startsWith("hCode: http://127.0.0.1:") || line.startsWith("Hasilan Code: http://127.0.0.1:")) {
 					finish(true);
 					return;
 				}
@@ -313,7 +313,7 @@ export async function startDevServer({
 		watchers.push(watcher);
 	}
 
-	onLog(`Hasilan Code (dev auto-reload): ${publicOrigin}/`);
+	onLog(`hCode (dev auto-reload): ${publicOrigin}/`);
 	onLog("[web:dev] Frontend: Vite HMR active (src/client, src/shared)");
 	onLog(`[web:dev] Backend:  auto-restart active (src/server, src/shared) -> ${backendOrigin}`);
 
