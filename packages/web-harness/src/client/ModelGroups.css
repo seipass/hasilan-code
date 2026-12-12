@@ -164,11 +164,12 @@ html body .model-picker-compact .model-picker-option:is(:hover:not(:disabled), [
 /* Bottom provider icon dock (All / Codex / ACP providers) */
 .model-runtime-dock {
 	display: flex;
+	flex: none;
 	align-items: center;
 	justify-content: center;
 	gap: 4px;
-	padding: 4px 2px 0;
-	margin-top: 4px;
+	padding: 6px 2px 2px;
+	margin-top: 2px;
 	overflow-x: auto;
 	scrollbar-width: none;
 }
@@ -182,7 +183,7 @@ html body .model-picker-compact .model-picker-option:is(:hover:not(:disabled), [
 	place-items: center;
 	flex: none;
 	width: 30px;
-	height: 26px;
+	height: 28px;
 	padding: 0;
 	border: 0;
 	border-radius: 6px;
@@ -192,12 +193,17 @@ html body .model-picker-compact .model-picker-option:is(:hover:not(:disabled), [
 	transition: background-color 110ms ease, color 110ms ease;
 }
 
-.model-dock-acp-icon {
+.model-dock-acp-mask {
+	display: block;
 	width: 15px;
 	height: 15px;
-	border-radius: 3px;
-	object-fit: contain;
-	display: block;
+	background-color: currentColor;
+	-webkit-mask-size: contain;
+	mask-size: contain;
+	-webkit-mask-repeat: no-repeat;
+	mask-repeat: no-repeat;
+	-webkit-mask-position: center;
+	mask-position: center;
 }
 
 .model-dock-acp-fallback {

@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { type ExternalRuntimeKind, getExternalRuntimeLabel } from "../shared/external-agents.ts";
+import { type ExternalRuntimeKind, getExternalRuntimeLabel, parseAcpProviderId } from "../shared/external-agents.ts";
 import { Icon, type IconName } from "./Icon.tsx";
 import { Tooltip } from "./Tooltip.tsx";
 import { Presence, useContentMotion } from "./Motion.tsx";
@@ -19,18 +19,32 @@ export interface ModelPickerProps {
 type DockFilter = "all" | "codex-app-server" | `provider:${string}`;
 
 function AcpProviderDockIcon({ name, iconUrl }: { name: string; iconUrl?: string }) {
-	const [failed, setFailed] = useState(false);
+	const [failed, setFailed] = useState(!iconUrl);
 	useEffect(() => {
+		if (!iconUrl) {
+			setFailed(true);
+			return;
+		}
+		let cancelled = false;
 		setFailed(false);
+		const probe = new Image();
+		probe.onerror = () => {
+			if (!cancelled) setFailed(true);
+		};
+		probe.src = iconUrl;
+		return () => {
+			cancelled = true;
+		};
 	}, [iconUrl]);
 	if (iconUrl && !failed) {
 		return (
-			<img
-				className="model-dock-acp-icon"
-				src={iconUrl}
-				alt=""
+			<span
+				className="model-dock-acp-mask"
 				aria-hidden="true"
-				onError={() => setFailed(true)}
+				style={{
+					WebkitMaskImage: `url("${iconUrl}")`,
+					maskImage: `url("${iconUrl}")`,
+				}}
 			/>
 		);
 	}
@@ -145,9 +159,10 @@ export function ModelPicker({
 				hasCodex = true;
 			} else if (model.runtimeCategory === "acp" && !acpProviders.has(model.provider)) {
 				const entry = providerMeta.get(model.provider);
+				const acpId = parseAcpProviderId(model.provider);
 				acpProviders.set(model.provider, {
 					name: entry?.name ?? model.providerName,
-					iconUrl: entry?.iconUrl,
+					iconUrl: entry?.iconUrl ?? (acpId ? `/api/external-agents/acp/icon/${encodeURIComponent(acpId)}` : undefined),
 				});
 			}
 		}
