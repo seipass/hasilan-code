@@ -2,7 +2,8 @@ import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { zstdCompressSync } from "node:zlib";
 import { fauxAssistantMessage } from "@hasilan-code/pi-ai/compat";
@@ -39,6 +40,7 @@ async function jsonl(path: string, rows: unknown[], compressed = false) {
 async function sources(home: string, cwd: string): Promise<Record<SessionImportSource, string>> {
 	const paths = {
 		codex: join(home, ".codex/sessions/2026/10/22/rollout-codex-example.jsonl.zst"),
+		antigravity: join(home, ".gemini/antigravity-cli/conversation_summaries.db"),
 		"claude-code": join(home, ".claude/projects/project/claude-example.jsonl"),
 		"grok-build": join(home, ".grok/sessions/project/grok-example/summary.json"),
 		opencode: join(home, ".local/share/opencode/opencode.db"),
@@ -140,6 +142,68 @@ async function sources(home: string, cwd: string): Promise<Record<SessionImportS
 		],
 		true,
 	);
+	await mkdir(join(dirname(paths.antigravity), "conversations"), { recursive: true });
+	const encodeVarint = (n: number): Buffer => {
+		const out: number[] = [];
+		let v = n;
+		while (v >= 0x80) {
+			out.push((v & 0x7f) | 0x80);
+			v >>>= 7;
+		}
+		out.push(v);
+		return Buffer.from(out);
+	};
+	const encodeLenField = (field: number, data: Buffer | string): Buffer => {
+		const buf = typeof data === "string" ? Buffer.from(data, "utf8") : data;
+		return Buffer.concat([encodeVarint((field << 3) | 2), encodeVarint(buf.length), buf]);
+	};
+	const agySummaryDb = new DatabaseSync(paths.antigravity);
+	try {
+		agySummaryDb.exec(
+			"CREATE TABLE conversation_summaries (conversation_id text PRIMARY KEY, title text, preview text, step_count integer, last_modified_time text, workspace_uris text, nesting_depth integer DEFAULT 0);",
+		);
+		agySummaryDb
+			.prepare(
+				"INSERT INTO conversation_summaries (conversation_id, title, preview, step_count, last_modified_time, workspace_uris, nesting_depth) VALUES (?, ?, ?, ?, ?, ?, 0)",
+			)
+			.run(
+				"antigravity-example",
+				"Antigravity example",
+				"Antigravity user",
+				2,
+				"2026-12-13T03:00:00Z",
+				JSON.stringify([pathToFileURL(cwd).href]),
+			);
+	} finally {
+		agySummaryDb.close();
+	}
+	const agyConvDb = new DatabaseSync(join(dirname(paths.antigravity), "conversations", "antigravity-example.db"));
+	try {
+		agyConvDb.exec(
+			"CREATE TABLE steps (idx integer PRIMARY KEY, step_type integer, status integer, metadata blob, step_payload blob);",
+		);
+		const userPayload = encodeLenField(19, encodeLenField(2, "Antigravity user"));
+		const toolCallBuf = Buffer.concat([
+			encodeLenField(1, "call_1"),
+			encodeLenField(2, "read_file"),
+			encodeLenField(3, JSON.stringify({ Path: "README.md" })),
+		]);
+		const plannerPayload = encodeLenField(
+			20,
+			Buffer.concat([
+				encodeLenField(3, "Checking repository"),
+				encodeLenField(7, toolCallBuf),
+				encodeLenField(8, "Antigravity answer"),
+			]),
+		);
+		const insertStep = agyConvDb.prepare(
+			"INSERT INTO steps (idx, step_type, status, metadata, step_payload) VALUES (?, ?, 3, NULL, ?)",
+		);
+		insertStep.run(0, 14, userPayload);
+		insertStep.run(1, 15, plannerPayload);
+	} finally {
+		agyConvDb.close();
+	}
 	return paths;
 }
 

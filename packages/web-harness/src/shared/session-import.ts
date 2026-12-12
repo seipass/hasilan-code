@@ -3,6 +3,7 @@ import { modelSchema, thinkingSchema } from "./contracts.ts";
 
 export const SESSION_IMPORT_SOURCES = [
 	{ id: "codex", label: "Codex" },
+	{ id: "antigravity", label: "Antigravity" },
 	{ id: "claude-code", label: "Claude Code" },
 	{ id: "grok-build", label: "Grok Build" },
 	{ id: "opencode", label: "OpenCode" },
@@ -51,6 +52,7 @@ export interface ImportedRecord {
 }
 const sourceSchema = Type.Union([
 	Type.Literal("codex"),
+	Type.Literal("antigravity"),
 	Type.Literal("claude-code"),
 	Type.Literal("grok-build"),
 	Type.Literal("opencode"),

@@ -17,6 +17,7 @@ import type {
 	SessionImportSource,
 } from "../../shared/session-import.ts";
 import { HarnessError } from "../session-registry.ts";
+import { parseAntigravityTranscript, parseAntigravityWorkspacePaths } from "./antigravity.ts";
 import {
 	codexUserText,
 	contentText,
@@ -56,6 +57,12 @@ export function sessionImportPaths(
 	env: NodeJS.ProcessEnv = process.env,
 ): string[] {
 	switch (source) {
+		case "antigravity": {
+			const roots: string[] = [];
+			if (env.ANTIGRAVITY_HOME?.trim()) roots.push(resolve(env.ANTIGRAVITY_HOME.trim()));
+			roots.push(join(home, ".gemini", "antigravity-cli"), join(home, ".gemini", "antigravity"));
+			return roots;
+		}
 		case "codex": {
 			const root = env.CODEX_HOME || join(home, ".codex");
 			return [join(root, "sessions"), join(root, "archived_sessions")];
@@ -160,7 +167,11 @@ async function readTranscript(path: string, head = false): Promise<string> {
 	}
 }
 
-export function readSessionDatabase(path: string, source: "codex" | "opencode", sessionId?: string): Promise<unknown> {
+export function readSessionDatabase(
+	path: string,
+	source: "codex" | "opencode" | "antigravity",
+	sessionId?: string,
+): Promise<unknown> {
 	return new Promise((resolveRead, reject) => {
 		let received = false;
 		const worker = new URL(
@@ -277,7 +288,24 @@ export class SessionImportService {
 				for (const entry of await readdir(path, { withFileTypes: true })) {
 					if (
 						["node_modules", ".git", "subagents", "compaction_checkpoints", "artifacts"].includes(entry.name) ||
-						entry.isSymbolicLink()
+						entry.isSymbolicLink() ||
+						(request.source === "antigravity" &&
+							entry.isDirectory() &&
+							(depth >= 1 ||
+								[
+									"brain",
+									"log",
+									"conversations",
+									"cache",
+									"annotations",
+									"crashes",
+									"plugin_data",
+									"implicit",
+									"builtin",
+									"updater",
+									"bin",
+									"lib",
+								].includes(entry.name)))
 					)
 						continue;
 					await scan(join(path, entry.name), depth + 1);
@@ -288,12 +316,14 @@ export class SessionImportService {
 				const accept =
 					request.source === "grok-build"
 						? name === "summary.json" || name === "chat_history.jsonl" || name === "updates.jsonl"
-						: request.source === "opencode"
-							? /\.(db|sqlite|sqlite3|json)$/i.test(name) ||
-								paths.some((root) => resolve(root) === resolve(path))
-							: request.source === "deepseek-harness"
-								? /^session(?:\.v\d+)?\.jsonl(?:\.zstd)?$/.test(name)
-								: /\.jsonl(?:\.zst)?$/.test(name);
+						: request.source === "antigravity"
+							? name === "conversation_summaries.db"
+							: request.source === "opencode"
+								? /\.(db|sqlite|sqlite3|json)$/i.test(name) ||
+									paths.some((root) => resolve(root) === resolve(path))
+								: request.source === "deepseek-harness"
+									? /^session(?:\.v\d+)?\.jsonl(?:\.zstd)?$/.test(name)
+									: /\.jsonl(?:\.zst)?$/.test(name);
 				if (accept) files.push({ path: await realpath(path), modified: info.mtimeMs });
 			}
 		};
@@ -343,6 +373,41 @@ export class SessionImportService {
 			if (summaries.length > MAX_CANDIDATES) return;
 			try {
 				let database = false;
+				if (request.source === "antigravity") {
+					const rows = await readSessionDatabase(file.path, "antigravity");
+					if (!Array.isArray(rows)) throw new Error("Invalid Antigravity session index");
+					for (const raw of rows) {
+						const row = record(raw);
+						const sessionId = string(row.conversation_id) ?? "";
+						if (!sessionId) continue;
+						const wsPaths = parseAntigravityWorkspacePaths(row.workspace_uris);
+						let matchedCwd: string | undefined = wsPaths[0];
+						if (workspacePath) {
+							let matched = false;
+							for (const candidateCwd of wsPaths) {
+								if (await sameWorkspace(candidateCwd, workspacePath, resolvedWorkspace)) {
+									matched = true;
+									matchedCwd = candidateCwd;
+									break;
+								}
+							}
+							if (!matched) continue;
+						}
+						if (summaries.length > MAX_CANDIDATES) break;
+						this.remember(
+							summaries,
+							request.source,
+							file,
+							sorted,
+							sessionId,
+							string(row.title) || string(row.preview),
+							matchedCwd,
+							row.last_modified_time,
+							true,
+						);
+					}
+					return;
+				}
 				if (request.source === "opencode") {
 					const handle = await open(file.path, "r");
 					try {
@@ -567,9 +632,15 @@ export class SessionImportService {
 		if (candidate.database) {
 			if ((await realpath(candidate.path)) !== candidate.path)
 				throw new HarnessError("保存先が変更されました。再読み込みしてください。", 409);
-			const snapshot = await readSessionDatabase(candidate.path, "opencode", candidate.sourceSessionId);
-			digest.update(JSON.stringify(snapshot));
-			data = parseOpenCode(snapshot, candidate.sourceSessionId, warnings);
+			if (candidate.source === "antigravity") {
+				const snapshot = await readSessionDatabase(candidate.path, "antigravity", candidate.sourceSessionId);
+				digest.update(JSON.stringify(snapshot));
+				data = parseAntigravityTranscript(snapshot, candidate.sourceSessionId, warnings);
+			} else {
+				const snapshot = await readSessionDatabase(candidate.path, "opencode", candidate.sourceSessionId);
+				digest.update(JSON.stringify(snapshot));
+				data = parseOpenCode(snapshot, candidate.sourceSessionId, warnings);
+			}
 		} else if (candidate.source === "grok-build") {
 			const root = dirname(candidate.path);
 			const optional = async (name: string): Promise<string> => {

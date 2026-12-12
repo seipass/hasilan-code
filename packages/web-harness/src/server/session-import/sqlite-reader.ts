@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { record } from "./common.ts";
 
@@ -17,7 +19,61 @@ process.once("message", (raw: unknown) => {
 				.map((row) => row.name),
 		);
 		let result: unknown;
-		if (request.source === "codex") {
+		if (request.source === "antigravity") {
+			if (!tables.has("conversation_summaries")) {
+				throw new Error("Antigravity の会話一覧テーブルが見つかりません。");
+			}
+			if (request.op === "list") {
+				result = db
+					.prepare(
+						"SELECT conversation_id, title, preview, workspace_uris, last_modified_time, step_count FROM conversation_summaries WHERE nesting_depth = 0 ORDER BY last_modified_time DESC LIMIT 20001",
+					)
+					.all();
+			} else if (request.op === "read" && typeof request.sessionId === "string") {
+				const summary = db
+					.prepare(
+						"SELECT conversation_id, title, preview, workspace_uris, last_modified_time, step_count FROM conversation_summaries WHERE conversation_id = ?",
+					)
+					.get(request.sessionId);
+				if (!summary) throw new Error("Antigravity のセッションが見つかりません。");
+				const convDbPath = join(dirname(request.path), "conversations", `${request.sessionId}.db`);
+				let steps: Array<{
+					idx: number;
+					step_type: number;
+					status: number;
+					metadataBase64?: string;
+					payloadBase64?: string;
+				}> = [];
+				if (existsSync(convDbPath)) {
+					let convDb: DatabaseSync | undefined;
+					try {
+						convDb = new DatabaseSync(convDbPath, { readOnly: true, allowExtension: false, timeout: 3000 });
+						convDb.exec("PRAGMA query_only = ON; BEGIN");
+						const rows = convDb
+							.prepare(
+								"SELECT idx, step_type, status, metadata, step_payload FROM steps WHERE step_type IN (14, 15) ORDER BY idx",
+							)
+							.all();
+						steps = rows.map((row) => ({
+							idx: Number(row.idx),
+							step_type: Number(row.step_type),
+							status: Number(row.status),
+							...(row.metadata instanceof Uint8Array
+								? { metadataBase64: Buffer.from(row.metadata).toString("base64") }
+								: {}),
+							...(row.step_payload instanceof Uint8Array
+								? { payloadBase64: Buffer.from(row.step_payload).toString("base64") }
+								: {}),
+						}));
+					} finally {
+						convDb?.close();
+					}
+				}
+				result = { summary, steps };
+			} else {
+				throw new Error("Unknown Antigravity database request");
+			}
+		} else if (request.source === "codex") {
 			if (!tables.has("threads")) throw new Error("Codex の会話一覧が見つかりません。");
 			const columns = new Set(
 				db
