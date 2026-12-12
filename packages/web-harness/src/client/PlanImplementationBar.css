@@ -1,0 +1,91 @@
+.plan-impl-bar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	flex-wrap: wrap;
+	padding: 8px 12px;
+	border-radius: 12px;
+	background: var(--surface-subtle, rgba(127, 127, 127, 0.08));
+	color: var(--ink-secondary, inherit);
+	font-size: 13px;
+}
+
+.plan-impl-label {
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	min-width: 0;
+	font-weight: 500;
+	color: var(--ink, inherit);
+}
+
+.plan-impl-icon {
+	opacity: 0.72;
+	flex: none;
+}
+
+.plan-impl-actions {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: wrap;
+}
+
+.plan-impl-primary,
+.plan-impl-secondary,
+.plan-impl-dismiss {
+	appearance: none;
+	border: none;
+	outline: none;
+	cursor: pointer;
+	font: inherit;
+	font-size: 12.5px;
+	line-height: 1.2;
+	border-radius: 8px;
+	transition: background-color 140ms ease, color 140ms ease, opacity 140ms ease;
+}
+
+.plan-impl-primary {
+	padding: 6px 12px;
+	font-weight: 600;
+	background: var(--accent, #2563eb);
+	color: var(--accent-ink, #ffffff);
+}
+
+.plan-impl-primary:hover:not(:disabled) {
+	opacity: 0.9;
+}
+
+.plan-impl-secondary {
+	padding: 6px 10px;
+	font-weight: 500;
+	background: transparent;
+	color: var(--ink, inherit);
+}
+
+.plan-impl-secondary:hover:not(:disabled) {
+	background: var(--surface-hover, rgba(127, 127, 127, 0.14));
+}
+
+.plan-impl-dismiss {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 26px;
+	height: 26px;
+	background: transparent;
+	color: var(--ink-muted, inherit);
+}
+
+.plan-impl-dismiss:hover:not(:disabled) {
+	background: var(--surface-hover, rgba(127, 127, 127, 0.14));
+	color: var(--ink, inherit);
+}
+
+.plan-impl-primary:disabled,
+.plan-impl-secondary:disabled,
+.plan-impl-dismiss:disabled {
+	opacity: 0.5;
+	cursor: default;
+}

@@ -35,6 +35,11 @@ import { ModelMenu } from "./ModelMenu.tsx";
 import { MotionItems, Presence } from "./Motion.tsx";
 import { MotionSwap } from "./MotionSwap.tsx";
 import { MultiSessionTray } from "./MultiSessionTray.tsx";
+import {
+	isExternalPlanMode,
+	PLAN_IMPLEMENTATION_PROMPT,
+	PlanImplementationBar,
+} from "./PlanImplementationBar.tsx";
 import { PanelResize } from "./PanelResize.tsx";
 import { preferences, usePreferenceState } from "./preferences.ts";
 import { PreferenceStatus } from "./PreferenceStatus.tsx";
@@ -170,6 +175,7 @@ export function App() {
 	const [sessionAction, setSessionAction] = useState<SessionActionTarget>();
 	const closeSessionAction = useCallback(() => setSessionAction(undefined), []);
 	const [modelOpen, setModelOpen] = useState(false);
+	const [dismissedPlanBarKey, setDismissedPlanBarKey] = useState<string>();
 	const [addingWorkspace, setAddingWorkspace] = useState(false);
 	const [sessionOrder, setSessionOrder] = usePreferenceState<Record<string, string[]>>("pi-web-session-order", {});
 	const [expandedWorkspaces, setExpandedWorkspaces] = usePreferenceState<Record<string, boolean>>("pi-web-expanded-workspaces", {});
@@ -1020,9 +1026,43 @@ export function App() {
 		);
 		return related.length >= 2 ? related : [];
 	}, [summaries, sessionId, workspaceId]);
-	const composerDock = traySessions.length >= 2
-		? <MultiSessionTray sessions={traySessions} activeSessionId={sessionId} onSelect={selectSession} />
-		: undefined;
+	const planBarKey = session ? `${session.sessionId}:${session.messages.length}` : undefined;
+	const hasAssistantReply = !!session?.messages.some((message) => message.role === "assistant");
+	const showPlanImplementationBar =
+		!hideComposer &&
+		selectedRuntime === "acp" &&
+		!!session &&
+		session.availability === "ready" &&
+		!session.currentRun &&
+		hasAssistantReply &&
+		isExternalPlanMode(effectiveExternalMode) &&
+		availableExternalModes.length > 1 &&
+		dismissedPlanBarKey !== planBarKey;
+	async function implementExternalPlan(targetModeId: string): Promise<void> {
+		try {
+			await changeExternalMode(targetModeId);
+			await send(PLAN_IMPLEMENTATION_PROMPT, "prompt", []);
+		} catch (reason) {
+			setError(errorMessage(reason));
+		}
+	}
+	const composerDock =
+		traySessions.length >= 2 || showPlanImplementationBar ? (
+			<>
+				{traySessions.length >= 2 && (
+					<MultiSessionTray sessions={traySessions} activeSessionId={sessionId} onSelect={selectSession} />
+				)}
+				{showPlanImplementationBar && (
+					<PlanImplementationBar
+						modes={availableExternalModes}
+						defaultModeId={selectedCatalogProvider?.defaultModeId}
+						disabled={sessionChannel.connection !== "connected"}
+						onImplement={implementExternalPlan}
+						onDismiss={() => setDismissedPlanBarKey(planBarKey)}
+					/>
+				)}
+			</>
+		) : undefined;
 	function applyLayoutPreset(preset: WorkbenchLayoutPreset): void {
 		if (preset === "canvas") {
 			if (canvasEnabled && workspaceId) openPanel(canvasPanel.id);
