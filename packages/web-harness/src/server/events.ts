@@ -15,12 +15,104 @@ interface Subscription {
 	id: string;
 }
 
+export const SOCKET_HEARTBEAT_INTERVAL_MS = 20_000;
+export const LIVE_STREAM_MAX_ITEMS = 1_000;
+export const LIVE_STREAM_MAX_SERIALIZED_BYTES = 8 * 1024 * 1024;
+
+const serializedSizeCache = new WeakMap<object, number>();
+
+export function measureSerializedBytes(value: unknown): number {
+	if (typeof value === "object" && value !== null) {
+		const cached = serializedSizeCache.get(value);
+		if (cached !== undefined) return cached;
+		const bytes = Buffer.byteLength(JSON.stringify(value));
+		serializedSizeCache.set(value, bytes);
+		return bytes;
+	}
+	return Buffer.byteLength(JSON.stringify(value) ?? "");
+}
+
+export class LiveStreamBudget {
+	private items = 0;
+	private bytes = 0;
+	private readonly maxItems: number;
+	private readonly maxBytes: number;
+
+	constructor(limits?: { maxItems?: number; maxBytes?: number }) {
+		this.maxItems = limits?.maxItems ?? LIVE_STREAM_MAX_ITEMS;
+		this.maxBytes = limits?.maxBytes ?? LIVE_STREAM_MAX_SERIALIZED_BYTES;
+	}
+
+	tryAcquire(bytes: number): boolean {
+		if (this.items + 1 > this.maxItems || this.bytes + bytes > this.maxBytes) {
+			return false;
+		}
+		this.items += 1;
+		this.bytes += bytes;
+		return true;
+	}
+
+	release(bytes: number): void {
+		this.items = Math.max(0, this.items - 1);
+		this.bytes = Math.max(0, this.bytes - bytes);
+	}
+
+	reset(): void {
+		this.items = 0;
+		this.bytes = 0;
+	}
+}
+
+export interface CoalescibleEvent {
+	readonly type: string;
+	readonly id?: string;
+	readonly streaming?: boolean;
+	readonly [key: string]: unknown;
+}
+
+/**
+ * Coalesces consecutive streaming updates for the same entity within a flush batch
+ * while preserving original insertion order and watermark boundaries.
+ */
+export function coalesceLiveEvents<T extends CoalescibleEvent>(events: readonly T[]): T[] {
+	const latestByKey = new Map<string, number>();
+	const superseded = new Set<number>();
+	let activeType: string | undefined;
+	let activeKey: string | undefined;
+
+	for (let i = 0; i < events.length; i++) {
+		const event = events[i]!;
+		const key =
+			event.streaming === true && typeof event.id === "string" && event.id.length > 0
+				? `${event.type}\0${event.id}`
+				: null;
+		if (key === null) {
+			latestByKey.clear();
+			activeType = undefined;
+			activeKey = undefined;
+			continue;
+		}
+		if (activeType === event.type && activeKey !== undefined && activeKey !== key) {
+			latestByKey.clear();
+		}
+		activeType = event.type;
+		activeKey = key;
+		const previous = latestByKey.get(key);
+		if (previous !== undefined) superseded.add(previous);
+		latestByKey.set(key, i);
+	}
+	return events.filter((_, index) => !superseded.has(index));
+}
+
 const PROJECTION_COALESCE_MS = 50;
 const MAX_SUBSCRIPTIONS = 64;
 export class EventHub {
 	readonly epoch = randomUUID();
 	private sequences = new Map<string, number>();
 	private clients = new Map<WebSocket, Map<string, Subscription>>();
+	private budgets = new WeakMap<WebSocket, LiveStreamBudget>();
+	private lastWriteAt = new WeakMap<WebSocket, number>();
+	private heartbeats = new Map<WebSocket, NodeJS.Timeout>();
 	private pending = new Map<string, NodeJS.Timeout>();
 	private histories = new WeakMap<Subscription, HistoryBaseline>();
 	private releases = new WeakMap<Subscription, () => void>();
@@ -40,17 +132,47 @@ export class EventHub {
 	}
 	private send(socket: WebSocket, value: unknown): boolean {
 		if (socket.readyState !== 1) return false;
-		if (socket.bufferedAmount > 2 * 1024 * 1024) {
-			socket.close(1013, "Reconnect for a fresh snapshot");
+		const serialized = JSON.stringify(value);
+		const bytes = Buffer.byteLength(serialized);
+		const budget = this.budgets.get(socket);
+		if (socket.bufferedAmount > 2 * 1024 * 1024 || (budget && !budget.tryAcquire(bytes))) {
+			socket.close(1013, "Live event buffer full; reconnect for a fresh snapshot");
 			return false;
 		}
-		socket.send(JSON.stringify(value));
+		this.lastWriteAt.set(socket, Date.now());
+		socket.send(serialized, () => {
+			budget?.release(bytes);
+			this.lastWriteAt.set(socket, Date.now());
+		});
 		return true;
 	}
 	attach(socket: WebSocket) {
 		const subscriptions = new Map<string, Subscription>();
 		this.clients.set(socket, subscriptions);
+		const budget = new LiveStreamBudget();
+		this.budgets.set(socket, budget);
+		this.lastWriteAt.set(socket, Date.now());
+		// Send periodic idle heartbeat frames so reverse proxies (60s read timeout) keep the socket alive.
+		const heartbeat = setInterval(() => {
+			if (socket.readyState !== 1) return;
+			const idleMs = Date.now() - (this.lastWriteAt.get(socket) ?? 0);
+			if (idleMs < SOCKET_HEARTBEAT_INTERVAL_MS) return;
+			this.lastWriteAt.set(socket, Date.now());
+			try {
+				socket.ping();
+			} catch {
+				// Ignore ping error on closing socket.
+			}
+		}, SOCKET_HEARTBEAT_INTERVAL_MS);
+		heartbeat.unref();
+		this.heartbeats.set(socket, heartbeat);
 		const disconnect = () => {
+			const timer = this.heartbeats.get(socket);
+			if (timer) {
+				clearInterval(timer);
+				this.heartbeats.delete(socket);
+			}
+			budget.reset();
 			for (const subscription of subscriptions.values()) this.release(subscription);
 			subscriptions.clear();
 			this.clients.delete(socket);
@@ -186,6 +308,8 @@ export class EventHub {
 	close() {
 		for (const timer of this.pending.values()) clearTimeout(timer);
 		this.pending.clear();
+		for (const timer of this.heartbeats.values()) clearInterval(timer);
+		this.heartbeats.clear();
 		for (const [socket, subscriptions] of this.clients) {
 			for (const subscription of subscriptions.values()) this.release(subscription);
 			subscriptions.clear();

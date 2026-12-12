@@ -254,6 +254,10 @@ export function ExternalAgentSettings({
 				onError(
 					`${item.name} (${installedVersion}) をインストールしましたが、起動テストに失敗しました: ${res.probe.error ?? "不明なエラー"}`,
 				);
+			} else if (res.probe?.sessionWarning) {
+				onError(
+					`${item.name} (${installedVersion}) をインストールしましたが、セッション作成に問題があります: ${res.probe.sessionWarning}`,
+				);
 			} else {
 				onNotice(`${item.name} (${installedVersion}) をインストールしました。`);
 			}
@@ -354,6 +358,8 @@ export function ExternalAgentSettings({
 			setShowCustomForm(false);
 			if (res.probe && !res.probe.ok) {
 				onError(`ACP エージェントを保存しましたが、接続テストに失敗しました: ${res.probe.error ?? "不明なエラー"}`);
+			} else if (res.probe?.sessionWarning) {
+				onError(`ACP エージェントを保存しましたが、セッション作成に問題があります: ${res.probe.sessionWarning}`);
 			} else {
 				onNotice("ACP エージェントを保存しました。");
 			}

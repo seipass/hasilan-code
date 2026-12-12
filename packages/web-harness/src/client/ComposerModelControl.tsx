@@ -110,6 +110,7 @@ export function ComposerModelControl({
 					<button
 						type="button"
 						className={`composer-chip ext-approval-mode-chip is-${effectiveApprovalMode}`}
+						disabled={disabled}
 						aria-pressed={effectiveApprovalMode !== "ask"}
 						onClick={() => onChangeApprovalMode(approvalMeta.next)}
 					>

@@ -18,7 +18,13 @@ import {
 import type { ExternalApprovalChoice, ExternalApprovalQuestion } from "../../shared/surfaces.ts";
 import type { ExecutionAdapter, ModelSelection } from "../session-registry.ts";
 import type { SurfaceManager } from "../surface-manager.ts";
-import { BaseExternalAdapter, extractMentionCandidates, isInsideRoot } from "./base-adapter.ts";
+import { BaseExternalAdapter, extractMentionCandidates, isInsideRoot, type QueuedFollowUp } from "./base-adapter.ts";
+import { type CodexRevertResult, revertCodexThreadAfterTurn } from "./codex-revert.ts";
+import {
+	type CodexRateLimitSnapshotInput,
+	type NormalizedCodexUsageLimits,
+	normalizeCodexUsageLimits,
+} from "./codex-usage-limits.ts";
 import { type JsonRpcNotificationHandler, JsonRpcStdioTransport } from "./jsonrpc-stdio.ts";
 import {
 	asRecord,
@@ -71,6 +77,14 @@ export interface CodexAdapterOptions {
 }
 
 const MAX_MENTION_ITEMS = 10;
+const MAX_TOOL_OUTPUT_BUFFER_CHARS = 256 * 1024;
+const MAX_MCP_PROGRESS_LINES = 200;
+
+function appendBoundedOutput(existing: string, delta: string): string {
+	const combined = existing + delta;
+	if (combined.length <= MAX_TOOL_OUTPUT_BUFFER_CHARS) return combined;
+	return combined.slice(combined.length - MAX_TOOL_OUTPUT_BUFFER_CHARS);
+}
 
 async function resolveExistingConfinedPath(rootRealPath: string, rawPath: string): Promise<string | undefined> {
 	if (!rawPath) return undefined;
@@ -178,6 +192,8 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 	private sawAgentMessageInTurn = false;
 	private lastTurnError?: string;
 	private pendingCompaction?: PendingCompaction;
+	private compactionStarting = false;
+	private latestUsageLimits?: NormalizedCodexUsageLimits;
 	private activeAutoCompaction = false;
 
 	constructor(options: CodexAdapterOptions) {
@@ -217,6 +233,20 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 		return true;
 	}
 
+	protected async trySteerQueuedEntry(entry: QueuedFollowUp): Promise<boolean> {
+		if (!this.activeTurn || !this.activeTurnId || !this.threadId || !this.transport) return false;
+		const { input, images } = await this.buildUserInput(entry.text);
+		await this.transport.request("turn/steer", {
+			threadId: this.threadId,
+			expectedTurnId: this.activeTurnId,
+			input,
+		});
+		if (!entry.suppressUserEntry) {
+			this.activeTurn?.emitSteeredUserMessage(entry.text, images);
+		}
+		return true;
+	}
+
 	setApprovalMode(mode: ExternalApprovalMode): void {
 		this.approvalMode = mode;
 	}
@@ -237,6 +267,7 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 	private async bootAndConnect(): Promise<void> {
 		const config = this.options.config;
 		this.cwdRealPath = await realpath(this.options.cwd).catch(() => resolve(this.options.cwd));
+		if (this.disposed) throw new Error("Codex adapter is disposed");
 		const transport = new JsonRpcStdioTransport({
 			command: config.command,
 			args: [...config.args, "app-server", "--stdio"],
@@ -369,6 +400,7 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 			const threadObj = asRecord(started?.thread);
 			const newId = typeof threadObj?.id === "string" ? threadObj.id : "";
 			if (!newId) throw new Error("Codex App Server did not return a thread id");
+			if (this.disposed) throw new Error("Codex adapter is disposed");
 			this.threadId = newId;
 			this.options.onThreadId?.(newId);
 		} catch (error) {
@@ -451,6 +483,9 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 
 	private async startSingleTurn(rawText: string, options?: { suppressUserEntry?: boolean }): Promise<void> {
 		if (!this.transport || !this.threadId) throw new Error("Codex App Server session is not connected");
+		if (this.pendingCompaction || this.compactionStarting) {
+			throw new Error("コンテキスト圧縮を実行中です。完了してから送信してください。");
+		}
 		this.lastTurnError = undefined;
 		this.sawAgentMessageInTurn = false;
 		this.commandOutputBuffers.clear();
@@ -514,8 +549,15 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 						}),
 					);
 			const turnRec = asRecord(response?.turn);
-			if (this.activeTurn === turn && !this.activeTurnId && typeof turnRec?.id === "string" && turnRec.id) {
-				this.activeTurnId = turnRec.id;
+			const returnedTurnId = typeof turnRec?.id === "string" && turnRec.id ? turnRec.id : undefined;
+			if (this.abortRequested || this.activeTurn !== turn) {
+				if (returnedTurnId && this.transport && !this.transport.isClosed && this.threadId) {
+					void this.transport
+						.request("turn/interrupt", { threadId: this.threadId, turnId: returnedTurnId }, { timeoutMs: 5_000 })
+						.catch(() => undefined);
+				}
+			} else if (!this.activeTurnId && returnedTurnId) {
+				this.activeTurnId = returnedTurnId;
 			}
 		} catch (error) {
 			if (handoffToSend && !this.pendingHandoff) this.pendingHandoff = handoffToSend;
@@ -545,7 +587,10 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 
 	async abort(): Promise<void> {
 		this.abortRequested = true;
-		this.followUpQueue.length = 0;
+		if (this.followUpQueue.length > 0) {
+			this.followUpQueue.length = 0;
+			this.emitQueueUpdate();
+		}
 		this.activeTurnAbort?.abort();
 		const interruptTurnId = this.activeTurnId ?? this.pendingCompaction?.turnId;
 		if (this.transport && !this.transport.isClosed && this.threadId && interruptTurnId) {
@@ -579,14 +624,22 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 	async compact(_customInstructions?: string): Promise<CompactionSummaryResponse> {
 		if (this.disposed) throw new Error("Codex App Server セッションは終了しています。");
 		if (this.activeTurn) throw new Error("実行中の会話は圧縮できません。完了または停止してから実行してください。");
-		if (this.pendingCompaction) throw new Error("コンテキスト圧縮を実行中です。");
+		if (this.pendingCompaction || this.compactionStarting) throw new Error("コンテキスト圧縮を実行中です。");
 		if (!this.threadId) {
 			throw new Error("Codex スレッドがまだ開始されていません。メッセージを1回送信してから圧縮してください。");
 		}
-		this.abortRequested = false;
-		await this.ensureReady();
-		if (!this.transport || this.transport.isClosed || !this.threadId) {
-			throw new Error("Codex App Server に接続できませんでした。");
+		this.compactionStarting = true;
+		try {
+			this.abortRequested = false;
+			await this.ensureReady();
+			if (this.disposed) throw new Error("Codex App Server セッションは終了しています。");
+			if (this.activeTurn) throw new Error("実行中の会話は圧縮できません。完了または停止してから実行してください。");
+			if (!this.transport || this.transport.isClosed || !this.threadId) {
+				throw new Error("Codex App Server に接続できませんでした。");
+			}
+		} catch (error) {
+			this.compactionStarting = false;
+			throw error;
 		}
 
 		const estimatedBefore = estimateProjectedContextTokens(
@@ -607,6 +660,7 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 				resolve: resolvePromise,
 				reject: rejectPromise,
 			};
+			this.compactionStarting = false;
 		});
 
 		this.emit({ type: "compaction_start", reason: "manual" });
@@ -691,6 +745,18 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 		if (nextWindow && nextWindow > 0) this.modelContextWindow = nextWindow;
 	}
 
+	getUsageLimits(): NormalizedCodexUsageLimits | undefined {
+		return this.latestUsageLimits;
+	}
+
+	async revertAfterTurn(keptTurnId: string): Promise<CodexRevertResult> {
+		await this.ensureReady();
+		if (!this.transport || !this.threadId) {
+			throw new Error("Codex App Server セッションが初期化されていません。");
+		}
+		return revertCodexThreadAfterTurn(this.transport, this.threadId, keptTurnId);
+	}
+
 	dispose(): void {
 		this.disposed = true;
 		this.abortRequested = true;
@@ -741,6 +807,14 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 				const nextWindow = this.options.getModelWindow?.(toModel);
 				if (nextWindow && nextWindow > 0) this.modelContextWindow = nextWindow;
 				this.options.onModelRerouted?.(toModel);
+			}
+			return;
+		}
+		if (method === "account/rateLimits/updated" || method === "rateLimits/updated") {
+			const payload = (asRecord(rec?.rateLimits) ?? rec) as CodexRateLimitSnapshotInput | undefined;
+			if (payload) {
+				const normalized = normalizeCodexUsageLimits(payload);
+				if (normalized) this.latestUsageLimits = normalized;
 			}
 			return;
 		}
@@ -850,6 +924,10 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 			}
 			if (method === "turn/completed") {
 				const turnObj = asRecord(rec?.turn);
+				const completedId = typeof turnObj?.id === "string" && turnObj.id ? turnObj.id : undefined;
+				if (this.pendingCompaction.turnId && completedId && completedId !== this.pendingCompaction.turnId) {
+					return;
+				}
 				const status = typeof turnObj?.status === "string" ? turnObj.status : "completed";
 				const errorMsg = asRecord(turnObj?.error)?.message;
 				if (status === "interrupted" || this.abortRequested) {
@@ -896,7 +974,7 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 			const itemId = typeof rec?.itemId === "string" ? rec.itemId : "";
 			const delta = typeof rec?.delta === "string" ? rec.delta : "";
 			if (!itemId || !delta) return;
-			const next = (this.commandOutputBuffers.get(itemId) ?? "") + delta;
+			const next = appendBoundedOutput(this.commandOutputBuffers.get(itemId) ?? "", delta);
 			this.commandOutputBuffers.set(itemId, next);
 			turn.updateTool(itemId, "bash", { text: next });
 			return;
@@ -906,7 +984,7 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 			const itemId = typeof rec?.itemId === "string" ? rec.itemId : "";
 			const delta = typeof rec?.delta === "string" ? rec.delta : "";
 			if (!itemId || !delta) return;
-			const next = (this.fileChangeOutputBuffers.get(itemId) ?? "") + delta;
+			const next = appendBoundedOutput(this.fileChangeOutputBuffers.get(itemId) ?? "", delta);
 			this.fileChangeOutputBuffers.set(itemId, next);
 			turn.updateTool(itemId, "edit", { text: next });
 			return;
@@ -918,6 +996,9 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 			if (!itemId || !message) return;
 			const lines = this.mcpProgressBuffers.get(itemId) ?? [];
 			lines.push(message);
+			if (lines.length > MAX_MCP_PROGRESS_LINES) {
+				lines.splice(0, lines.length - MAX_MCP_PROGRESS_LINES);
+			}
 			this.mcpProgressBuffers.set(itemId, lines);
 			turn.updateTool(itemId, undefined, { text: lines.join("\n") });
 			return;
@@ -1164,6 +1245,10 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 
 		if (method === "turn/completed") {
 			const turnObj = asRecord(rec?.turn);
+			const completedId = typeof turnObj?.id === "string" && turnObj.id ? turnObj.id : undefined;
+			if (this.activeTurnId && completedId && completedId !== this.activeTurnId) {
+				return;
+			}
 			const status = typeof turnObj?.status === "string" ? turnObj.status : "completed";
 			const errorMsg = asRecord(turnObj?.error)?.message;
 			if (status === "interrupted" || this.abortRequested) {
@@ -1191,7 +1276,7 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 
 		if (method === "item/commandExecution/requestApproval") {
 			if (this.approvalMode === "auto") return { decision: "accept" };
-			const command = typeof rec?.command === "string" ? rec.command : undefined;
+			const command = formatCodexCommand(rec?.command).trim() || undefined;
 			const cwd = typeof rec?.cwd === "string" ? rec.cwd : undefined;
 			const reason = typeof rec?.reason === "string" ? rec.reason : undefined;
 			const choices: ExternalApprovalChoice[] = [
@@ -1393,6 +1478,10 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 			if (this.approvalMode === "auto" || (this.approvalMode === "auto-edits" && isPatch)) {
 				return { decision: "approved" };
 			}
+			const command = !isPatch ? formatCodexCommand(rec?.command).trim() || undefined : undefined;
+			const { paths, diffPreview } = isPatch
+				? extractDiffPreview(rec?.changes ?? rec?.fileChanges)
+				: { paths: [] as string[], diffPreview: "" };
 			const outcome = await this.options.surfaces.requestExternalDecision(
 				this.options.sessionId,
 				{
@@ -1400,7 +1489,10 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 					requestKind: isPatch ? "file_change" : "command",
 					title: isPatch ? "パッチ適用の承認" : "コマンド実行の承認",
 					...(typeof rec?.reason === "string" ? { reason: rec.reason } : {}),
+					...(command ? { command } : {}),
 					...(typeof rec?.cwd === "string" ? { cwd: rec.cwd } : {}),
+					...(paths.length > 0 ? { paths } : {}),
+					...(diffPreview ? { diffPreview } : {}),
 					choices: [
 						{ id: "approved", label: "1回許可", kind: "allow_once" },
 						{ id: "approved_for_session", label: "セッション中許可", kind: "allow_always" },

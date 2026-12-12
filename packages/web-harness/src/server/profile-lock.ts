@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, realpath, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { createConnection, createServer, type Socket } from "node:net";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import lockfile from "proper-lockfile";
 
 /** OS ownership disappears on process death, unlike a fresh heartbeat directory. */
@@ -98,11 +99,82 @@ async function acquireProcessLease(profile: string): Promise<() => Promise<void>
 		});
 }
 
+function isSqliteBusyError(error: unknown): boolean {
+	if (!(error instanceof Error)) return false;
+	const code = "code" in error ? error.code : undefined;
+	const errcode = "errcode" in error ? error.errcode : undefined;
+	return code === "SQLITE_BUSY" || errcode === 5 || /database is locked/i.test(error.message);
+}
+
+/**
+ * Holds an OS-level exclusive SQLite write transaction for the lifetime of the server process.
+ * Automatically released by the OS kernel if the process crashes or is SIGKILLed.
+ */
+function acquireSqliteOwnershipLock(directory: string): () => void {
+	const dbPath = join(directory, "server-owner.sqlite");
+	const db = new DatabaseSync(dbPath);
+	try {
+		db.exec("PRAGMA busy_timeout = 0;");
+		db.exec("PRAGMA locking_mode = EXCLUSIVE;");
+		db.exec("BEGIN EXCLUSIVE;");
+		db.exec(
+			"CREATE TABLE IF NOT EXISTS server_owner (id INTEGER PRIMARY KEY CHECK (id = 1), pid INTEGER NOT NULL, started_at TEXT NOT NULL);",
+		);
+		db.prepare(
+			"INSERT INTO server_owner (id, pid, started_at) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET pid = excluded.pid, started_at = excluded.started_at;",
+		).run(process.pid, new Date().toISOString());
+	} catch (error) {
+		let existingPid: number | undefined;
+		try {
+			const ro = new DatabaseSync(dbPath, { readOnly: true });
+			try {
+				const row = ro.prepare("SELECT pid FROM server_owner WHERE id = 1;").get() as { pid?: number } | undefined;
+				if (typeof row?.pid === "number" && row.pid > 0) existingPid = row.pid;
+			} finally {
+				ro.close();
+			}
+		} catch {
+			// Ignore read failure when locked exclusively.
+		}
+		try {
+			db.close();
+		} catch {
+			// Ignore close error.
+		}
+		if (isSqliteBusyError(error)) {
+			const pidSuffix = existingPid ? `（PID: ${existingPid}）` : "";
+			throw new Error(
+				`このデータを使うhCodeが既に起動しています${pidSuffix}。別のインスタンスを終了してから再試行してください。`,
+			);
+		}
+		throw error;
+	}
+	return () => {
+		try {
+			db.exec("COMMIT;");
+		} catch {
+			// Ignore commit errors on shutdown.
+		}
+		try {
+			db.close();
+		} catch {
+			// Ignore close errors on shutdown.
+		}
+	};
+}
+
 /** The disk lease still protects shared data against an older running host. */
 export async function acquireProfile(agentDir: string): Promise<() => Promise<void>> {
 	await mkdir(join(agentDir, "web-harness"), { recursive: true });
 	const directory = await realpath(join(agentDir, "web-harness"));
 	const releaseProcess = await acquireProcessLease(directory);
+	let releaseSqlite: (() => void) | undefined;
+	try {
+		releaseSqlite = acquireSqliteOwnershipLock(directory);
+	} catch (error) {
+		await releaseProcess();
+		throw error;
+	}
 	const ownerPath = join(directory, "profile-owner.json");
 	let releaseFile: (() => Promise<void>) | undefined;
 	try {
@@ -144,6 +216,7 @@ export async function acquireProfile(agentDir: string): Promise<() => Promise<vo
 					await releaseFile!();
 					await rm(ownerPath, { force: true });
 				} finally {
+					releaseSqlite?.();
 					await releaseProcess();
 				}
 			})();
@@ -153,6 +226,7 @@ export async function acquireProfile(agentDir: string): Promise<() => Promise<vo
 		try {
 			await releaseFile?.();
 		} finally {
+			releaseSqlite?.();
 			await releaseProcess();
 		}
 		if (error instanceof Error && "code" in error && error.code === "ELOCKED") {

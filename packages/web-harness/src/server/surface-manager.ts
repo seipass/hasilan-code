@@ -579,7 +579,11 @@ export class SurfaceManager {
 				const secretIds = new Set((existing.questions ?? []).filter((q) => q.isSecret).map((q) => q.id));
 				const sanitized: Record<string, string[]> = {};
 				for (const [qId, vals] of Object.entries(action.answers)) {
-					sanitized[qId] = secretIds.has(qId) ? ["***"] : vals.map((v) => String(v));
+					sanitized[qId] = secretIds.has(qId)
+						? vals.some((v) => String(v).length > 0)
+							? ["***"]
+							: []
+						: vals.map((v) => String(v));
 				}
 				existing.status = "resolved";
 				existing.answers = sanitized;

@@ -1,4 +1,4 @@
-import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
@@ -21,8 +21,10 @@ import {
 import type { ExternalApprovalChoice } from "../../shared/surfaces.ts";
 import type { ExecutionAdapter, ModelSelection } from "../session-registry.ts";
 import type { SurfaceManager } from "../surface-manager.ts";
-import { BaseExternalAdapter, extractMentionCandidates, isInsideRoot } from "./base-adapter.ts";
-import { JsonRpcResponseError, JsonRpcStdioTransport } from "./jsonrpc-stdio.ts";
+import { type AcpSubagentSessionEvent, extractAcpSubagentSessionEvent } from "./acp-subagents.ts";
+import { BaseExternalAdapter, extractMentionCandidates, isInsideRoot, type QueuedFollowUp } from "./base-adapter.ts";
+import { JsonRpcResponseError, JsonRpcStdioTransport, spawnExternalCommand } from "./jsonrpc-stdio.ts";
+import { type HostMcpServerEndpoint, McpOverAcpBridge } from "./mcp-over-acp-bridge.ts";
 import {
 	asRecord,
 	buildElicitationResponseContent,
@@ -34,6 +36,7 @@ import {
 	parseAcpSessionDiscovery,
 	parseElicitationSchema,
 } from "./message-builder.ts";
+import { terminateProcessTree } from "./process-tree.ts";
 
 interface AcpPermissionOption {
 	optionId: string;
@@ -328,6 +331,9 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 	private supportsMcpSse = false;
 	private supportsSteering = false;
 	private suppressReplayUpdates = false;
+	private onReplayActivity?: () => void;
+	private readonly mcpBridge = new McpOverAcpBridge();
+	private readonly subagentEvents: AcpSubagentSessionEvent[] = [];
 	private runningTurn = false;
 
 	constructor(options: AcpAdapterOptions) {
@@ -361,25 +367,19 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 
 	private terminateManagedTerminal(term: ManagedTerminal): void {
 		if (!term.exitStatus) {
-			try {
-				term.child.kill("SIGTERM");
-			} catch {
-				// Ignore terminal kill failure.
-			}
-			const forceKill = setTimeout(() => {
-				if (term.child.exitCode === null && term.child.signalCode === null) {
-					try {
-						term.child.kill("SIGKILL");
-					} catch {
-						// Ignore kill failure.
-					}
-				}
-			}, 1_500);
-			forceKill.unref();
+			terminateProcessTree(term.child, { graceMs: 1_500 });
 			const status = { exitCode: null, signal: "SIGTERM" };
 			term.exitStatus = status;
 			for (const waiter of term.waiters.splice(0)) waiter(status);
 		}
+	}
+
+	registerHostMcpEndpoint(endpoint: HostMcpServerEndpoint): void {
+		this.mcpBridge.registerEndpoint(endpoint);
+	}
+
+	getSubagentEvents(): readonly AcpSubagentSessionEvent[] {
+		return this.subagentEvents;
 	}
 
 	private cleanupTerminals(): void {
@@ -427,6 +427,14 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 		return steered;
 	}
 
+	protected async trySteerQueuedEntry(entry: QueuedFollowUp): Promise<boolean> {
+		const { steered, images } = await this.steerActiveTurn(entry.text);
+		if (steered && !entry.suppressUserEntry) {
+			this.activeTurn?.emitSteeredUserMessage(entry.text, images);
+		}
+		return steered;
+	}
+
 	setApprovalMode(mode: ExternalApprovalMode): void {
 		this.approvalMode = mode;
 	}
@@ -446,6 +454,7 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 
 	private async bootAndConnect(): Promise<void> {
 		this.cwdRealPath = await realpath(this.options.cwd).catch(() => resolve(this.options.cwd));
+		if (this.disposed) throw new Error("ACP adapter is disposed");
 		const transport = new JsonRpcStdioTransport({
 			command: this.options.agent.command,
 			args: this.options.agent.args,
@@ -514,14 +523,36 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 			const storedSessionId = this.acpSessionId;
 			if (storedSessionId && this.canLoadSession) {
 				this.suppressReplayUpdates = true;
+				let replayIdleTimer: ReturnType<typeof setTimeout> | undefined;
+				let sawReplayActivity = false;
 				try {
-					const loaded = asRecord(
-						await transport.request("session/load", {
-							sessionId: storedSessionId,
-							cwd: this.cwdRealPath,
-							mcpServers,
-						}),
-					);
+					const loadRequest = transport.request("session/load", {
+						sessionId: storedSessionId,
+						cwd: this.cwdRealPath,
+						mcpServers,
+					});
+					const replayIdlePromise = new Promise<"replay_idle">((resolveIdle) => {
+						const armIdle = () => {
+							sawReplayActivity = true;
+							if (replayIdleTimer) clearTimeout(replayIdleTimer);
+							replayIdleTimer = setTimeout(() => resolveIdle("replay_idle"), 2_000);
+							replayIdleTimer.unref();
+						};
+						this.onReplayActivity = armIdle;
+					});
+					const raceResult = await Promise.race([
+						loadRequest.then((value) => ({ kind: "response" as const, value })),
+						replayIdlePromise.then(() => ({ kind: "replay_idle" as const, value: undefined })),
+					]);
+					if (raceResult.kind === "replay_idle" && sawReplayActivity) {
+						void loadRequest
+							.then((late) => {
+								const rec = asRecord(late);
+								if (rec && !this.disposed) this.applyDiscoveryPayload(rec);
+							})
+							.catch(() => {});
+					}
+					const loaded = raceResult.kind === "response" ? asRecord(raceResult.value) : undefined;
 					this.pendingHandoff = undefined;
 					if (loaded) this.applyDiscoveryPayload(loaded);
 					await this.applyPendingSelections(transport, storedSessionId);
@@ -530,6 +561,8 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 				} catch {
 					// Fall through to session/resume or fresh session below.
 				} finally {
+					if (replayIdleTimer) clearTimeout(replayIdleTimer);
+					this.onReplayActivity = undefined;
 					this.suppressReplayUpdates = false;
 				}
 			}
@@ -573,8 +606,10 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 			if (!newSessionId) throw new Error("ACP agent did not return a sessionId");
 			this.acpSessionId = newSessionId;
 			if (created) this.applyDiscoveryPayload(created);
+			if (this.disposed) throw new Error("ACP adapter is disposed");
 			this.options.onThreadId?.(newSessionId);
 			await this.applyPendingSelections(transport, newSessionId);
+			if (this.disposed) throw new Error("ACP adapter is disposed");
 		} catch (error) {
 			if (this.transport === transport) {
 				this.transport = undefined;
@@ -1016,7 +1051,11 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 
 	async abort(): Promise<void> {
 		this.abortRequested = true;
-		this.followUpQueue.length = 0;
+		this.mcpBridge.stopCalls();
+		if (this.followUpQueue.length > 0) {
+			this.followUpQueue.length = 0;
+			this.emitQueueUpdate();
+		}
 		this.activeTurnAbort?.abort();
 		const transport = this.transport;
 		if (transport && !transport.isClosed && this.acpSessionId) {
@@ -1079,6 +1118,7 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 	}
 
 	async setExternalMode(modeId: string): Promise<void> {
+		const previousMode = this.externalMode;
 		this.externalMode = modeId;
 		if (
 			this.transport &&
@@ -1087,7 +1127,12 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 			modeId &&
 			modeId !== this.currentServerModeId
 		) {
-			await this.applyModeSelection(this.transport, this.acpSessionId, modeId, true);
+			try {
+				await this.applyModeSelection(this.transport, this.acpSessionId, modeId, true);
+			} catch (error) {
+				this.externalMode = previousMode;
+				throw error;
+			}
 		}
 	}
 
@@ -1164,6 +1209,7 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 		this.disposeAbort.abort();
 		this.activeTurnAbort?.abort();
 		this.cleanupTerminals();
+		void this.mcpBridge.dispose();
 		this.finishTurn({ aborted: true });
 		const transport = this.transport;
 		this.transport = undefined;
@@ -1196,8 +1242,20 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 		const rec = asRecord(params);
 		const update = asRecord(rec?.update);
 		if (!update) return;
+		if (this.suppressReplayUpdates) {
+			this.onReplayActivity?.();
+		}
 
 		const kind = update.sessionUpdate;
+		if (kind === "subagent_update" || kind === "session_message") {
+			const sid = typeof rec?.sessionId === "string" ? rec.sessionId : (this.acpSessionId ?? "");
+			const subEvent = extractAcpSubagentSessionEvent(sid, update);
+			if (subEvent) {
+				this.subagentEvents.push(subEvent);
+				if (this.subagentEvents.length > 200) this.subagentEvents.shift();
+			}
+			return;
+		}
 		if (kind === "available_commands_update") {
 			const commands = parseAcpAvailableCommands(update);
 			this.availableCommands = commands;
@@ -1384,6 +1442,9 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 		}
 		if (method === "terminal/release") {
 			return this.handleTerminalRelease(rec);
+		}
+		if (this.mcpBridge.isMcpBridgeMethod(method)) {
+			return this.mcpBridge.handleRequest(method, params);
 		}
 		throw new JsonRpcResponseError(-32601, `Method not implemented: ${method}`);
 	}
@@ -1608,11 +1669,9 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 				? Math.min(Math.floor(rec.outputByteLimit), 4 * 1024 * 1024)
 				: DEFAULT_TERMINAL_OUTPUT_BYTES;
 
-		const child = spawn(command, args, {
+		const child = spawnExternalCommand(command, args, {
 			cwd,
 			env,
-			stdio: ["pipe", "pipe", "pipe"],
-			windowsHide: true,
 		});
 		child.stdin.on("error", () => {
 			// Ignore broken pipe on child stdin.
@@ -1677,11 +1736,7 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 		const id = typeof rec?.terminalId === "string" ? rec.terminalId : "";
 		const term = this.terminals.get(id);
 		if (!term) throw new JsonRpcResponseError(-32004, `Unknown terminalId: ${id}`);
-		try {
-			term.child.kill("SIGTERM");
-		} catch {
-			// Ignore kill error on already exited process.
-		}
+		this.terminateManagedTerminal(term);
 		return {};
 	}
 

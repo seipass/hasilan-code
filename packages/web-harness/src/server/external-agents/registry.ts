@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { createWriteStream, existsSync } from "node:fs";
-import { chmod, copyFile, mkdir, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, copyFile, lstat, mkdir, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import {
@@ -303,6 +303,77 @@ async function streamDownloadToFile(
 		out.destroy();
 		await new Promise<void>((resolveClose) => (out.closed ? resolveClose() : out.once("close", resolveClose)));
 		throw error;
+	}
+}
+
+function assertSafeArchiveEntryPath(rawEntry: string): void {
+	const trimmed = rawEntry.replace(/\r$/, "").trim();
+	if (!trimmed) return;
+	const normalized = trimmed.replace(/\\/g, "/");
+	if (normalized.startsWith("/") || /^[a-zA-Z]:/.test(normalized)) {
+		throw new ExternalAgentsValidationError(`アーカイブに不正な絶対パスが含まれています: ${trimmed}`);
+	}
+	const segments = normalized.split("/");
+	if (segments.some((seg) => seg === "..")) {
+		throw new ExternalAgentsValidationError(`アーカイブにディレクトリトラバーサルが含まれています: ${trimmed}`);
+	}
+}
+
+async function assertExtractedTreeConfined(rootDir: string): Promise<void> {
+	const rootReal = await realpath(rootDir);
+	const walk = async (dir: string): Promise<void> => {
+		const entries = await readdir(dir, { withFileTypes: true });
+		for (const entry of entries) {
+			const fullPath = join(dir, entry.name);
+			const info = await lstat(fullPath);
+			if (info.isSymbolicLink()) {
+				const targetReal = await realpath(fullPath).catch(() => undefined);
+				if (!targetReal) {
+					throw new ExternalAgentsValidationError(
+						`アーカイブ内のシンボリックリンクが解決できません: ${entry.name}`,
+					);
+				}
+				const rel = relative(rootReal, targetReal);
+				if (rel.startsWith("..") || isAbsolute(rel)) {
+					throw new ExternalAgentsValidationError(
+						`アーカイブ内のシンボリックリンクがインストール先の外を参照しています: ${entry.name}`,
+					);
+				}
+			} else if (info.isDirectory()) {
+				await walk(fullPath);
+			}
+		}
+	};
+	await walk(rootReal);
+}
+
+async function validateTarArchiveEntries(tarFlag: string, archivePath: string): Promise<void> {
+	const { stdout } = await execFileAsync("tar", [tarFlag, archivePath], { maxBuffer: EXTRACT_MAX_BUFFER });
+	for (const line of stdout.split("\n")) {
+		assertSafeArchiveEntryPath(line);
+	}
+}
+
+async function validateZipArchiveEntries(archivePath: string): Promise<void> {
+	if (process.platform === "win32") {
+		try {
+			const { stdout } = await execFileAsync("tar", ["-tf", archivePath], { maxBuffer: EXTRACT_MAX_BUFFER });
+			for (const line of stdout.split("\n")) assertSafeArchiveEntryPath(line);
+			return;
+		} catch {
+			return;
+		}
+	}
+	try {
+		const { stdout } = await execFileAsync("unzip", ["-Z1", archivePath], { maxBuffer: EXTRACT_MAX_BUFFER });
+		for (const line of stdout.split("\n")) assertSafeArchiveEntryPath(line);
+	} catch {
+		const { stdout } = await execFileAsync(
+			"python3",
+			["-c", "import sys, zipfile; z=zipfile.ZipFile(sys.argv[1]); print('\n'.join(z.namelist()))", archivePath],
+			{ maxBuffer: EXTRACT_MAX_BUFFER },
+		);
+		for (const line of stdout.split("\n")) assertSafeArchiveEntryPath(line);
 	}
 }
 
@@ -691,28 +762,39 @@ export class AcpRegistryService {
 			const isZip = (magic.length >= 4 && magic[0] === 0x50 && magic[1] === 0x4b) || lowerPath.endsWith(".zip");
 
 			if (isGzip) {
+				await validateTarArchiveEntries("-tzf", tempFile);
 				await execFileAsync("tar", ["-xzf", tempFile, "-C", stagingDir], { maxBuffer: EXTRACT_MAX_BUFFER });
 			} else if (isBzip2) {
+				await validateTarArchiveEntries("-tjf", tempFile);
 				await execFileAsync("tar", ["-xjf", tempFile, "-C", stagingDir], { maxBuffer: EXTRACT_MAX_BUFFER });
 			} else if (isXz) {
+				await validateTarArchiveEntries("-tJf", tempFile);
 				await execFileAsync("tar", ["-xJf", tempFile, "-C", stagingDir], { maxBuffer: EXTRACT_MAX_BUFFER });
 			} else if (isZip) {
+				await validateZipArchiveEntries(tempFile);
 				if (process.platform === "win32") {
 					try {
 						await execFileAsync("tar", ["-xf", tempFile, "-C", stagingDir], { maxBuffer: EXTRACT_MAX_BUFFER });
 					} catch {
-						await execFileAsync(
-							"powershell.exe",
-							[
-								"-NoProfile",
-								"-NonInteractive",
-								"-Command",
-								"Expand-Archive -LiteralPath $args[0] -DestinationPath $args[1] -Force",
-								tempFile,
-								stagingDir,
-							],
-							{ maxBuffer: EXTRACT_MAX_BUFFER },
-						);
+						const zipPath = `${tempFile}.zip`;
+						await copyFile(tempFile, zipPath);
+						try {
+							await execFileAsync(
+								"powershell.exe",
+								[
+									"-NoProfile",
+									"-NonInteractive",
+									"-Command",
+									"Expand-Archive -LiteralPath $env:HSC_ZIP_SRC -DestinationPath $env:HSC_ZIP_DST -Force",
+								],
+								{
+									maxBuffer: EXTRACT_MAX_BUFFER,
+									env: { ...process.env, HSC_ZIP_SRC: zipPath, HSC_ZIP_DST: stagingDir },
+								},
+							);
+						} finally {
+							await rm(zipPath, { force: true }).catch(() => undefined);
+						}
 					}
 				} else {
 					try {
@@ -728,6 +810,7 @@ export class AcpRegistryService {
 				await copyFile(tempFile, join(stagingDir, destName));
 			}
 
+			await assertExtractedTreeConfined(stagingDir);
 			const stagedBinary = await resolveConfinedBinary(stagingDir, target.cmd);
 			if (process.platform !== "win32") {
 				await chmod(stagedBinary, 0o755);

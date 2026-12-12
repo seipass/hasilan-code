@@ -27,6 +27,7 @@ import {
 	parseAcpProviderId,
 } from "../../shared/external-agents.ts";
 import { asRecord, stringArraysEqual, stringRecordsEqual } from "../../shared/object-utils.ts";
+import { AcpRuntimeCoordinator } from "./acp-coordinator.ts";
 import {
 	listCodexModelsFromTransport,
 	listCodexSkillsFromTransport,
@@ -51,7 +52,10 @@ import {
 	writeAtomicJson,
 } from "./config-normalizer.ts";
 import { JsonRpcResponseError, JsonRpcStdioTransport, spawnExternalCommand } from "./jsonrpc-stdio.ts";
+import { LearnedModelOptionsCache } from "./learned-model-options.ts";
 import { parseAcpAuthMethods, parseAcpAvailableCommands, parseAcpSessionDiscovery } from "./message-builder.ts";
+import { assessProviderCompatibility, type ProviderCompatibilityAssessment } from "./provider-compatibility.ts";
+import { ProviderStatusCacheStore } from "./status-cache.ts";
 
 export {
 	listCodexModelsFromTransport,
@@ -86,13 +90,34 @@ export class ExternalAgentsService {
 	private queue: Promise<void> = Promise.resolve();
 	private codexRefreshPromise?: Promise<ExternalModelConfig[] | undefined>;
 	private lastCodexRefreshAttemptMs = 0;
-	private readonly acpRefreshPromises = new Map<string, Promise<void>>();
+	private readonly acpRefreshPromises = new Map<string, Promise<ExternalProbeResult | undefined>>();
 	private readonly lastAcpRefreshAttemptById = new Map<string, number>();
+	private readonly loadError?: string;
+	readonly coordinator = new AcpRuntimeCoordinator();
+	readonly learnedModelOptions: LearnedModelOptionsCache;
+	readonly statusCache: ProviderStatusCacheStore;
 
-	private constructor(filePath: string, config: ExternalAgentsConfig, codexHome?: string) {
+	private constructor(
+		filePath: string,
+		agentDir: string,
+		config: ExternalAgentsConfig,
+		codexHome?: string,
+		loadError?: string,
+	) {
 		this.filePath = filePath;
 		this.config = config;
 		this.codexHome = codexHome;
+		this.loadError = loadError;
+		this.learnedModelOptions = new LearnedModelOptionsCache(agentDir);
+		this.statusCache = new ProviderStatusCacheStore(agentDir);
+	}
+
+	assessCompatibility(providerId: string, rawVersion: string | undefined): ProviderCompatibilityAssessment {
+		return assessProviderCompatibility(providerId, rawVersion);
+	}
+
+	getLoadError(): string | undefined {
+		return this.loadError;
 	}
 
 	static async open(agentDir: string, options?: { codexHome?: string }): Promise<ExternalAgentsService> {
@@ -100,6 +125,7 @@ export class ExternalAgentsService {
 		const codexHome = resolveDefaultCodexHome(options?.codexHome);
 		let config: ExternalAgentsConfig;
 		let dirty = false;
+		let loadError: string | undefined;
 		try {
 			const text = await readFile(filePath, "utf8");
 			const parsed: unknown = JSON.parse(text);
@@ -120,18 +146,29 @@ export class ExternalAgentsService {
 			) {
 				config = defaultExternalAgentsConfig();
 			} else {
-				throw error;
+				const reason = error instanceof Error ? error.message : String(error);
+				loadError = `外部エージェント設定ファイル (${filePath}) の読み込みに失敗しました: ${reason}`;
+				console.error(`[hCode] ${loadError}`);
+				config = defaultExternalAgentsConfig();
 			}
 		}
-		const service = new ExternalAgentsService(filePath, config, codexHome);
-		await service.applyLocalCodexCache({ forcePopulate: Boolean(options?.codexHome), persistIfChanged: dirty });
+		const service = new ExternalAgentsService(filePath, agentDir, config, codexHome, loadError);
+		await service.learnedModelOptions.load();
+		if (!loadError) {
+			await service.applyLocalCodexCache({ forcePopulate: Boolean(options?.codexHome), persistIfChanged: dirty });
+		}
 		return service;
 	}
 
 	private async readLocalCacheForCommand(command = this.config.codex.command) {
 		if (!this.codexHome) return undefined;
 		// Avoid leaking host ~/.codex models when tests or users configure a non-codex custom wrapper binary.
-		const cmdBase = command.trim().split(/[\\/]/).pop();
+		const cmdBase = command
+			.trim()
+			.split(/[\\/]/)
+			.pop()
+			?.toLowerCase()
+			.replace(/\.(?:exe|cmd|bat)$/, "");
 		if (cmdBase !== "codex" && this.codexHome === resolveDefaultCodexHome()) return undefined;
 		return readCodexLocalModelsCache(this.codexHome);
 	}
@@ -186,7 +223,15 @@ export class ExternalAgentsService {
 	}
 
 	private enqueue<T>(op: () => Promise<T>): Promise<T> {
-		const next = this.queue.then(op);
+		const guarded = async () => {
+			if (this.loadError) {
+				throw new ExternalAgentsValidationError(
+					`${this.loadError} ファイルを修復または退避してから再起動してください。`,
+				);
+			}
+			return op();
+		};
+		const next = this.queue.then(guarded);
 		this.queue = next.then(
 			() => undefined,
 			() => undefined,
@@ -799,6 +844,26 @@ export class ExternalAgentsService {
 		});
 	}
 
+	private runDeduplicatedAcpProbe(
+		agentId: string,
+		cwd: string,
+		timeoutMs: number,
+	): Promise<ExternalProbeResult | undefined> {
+		const running = this.acpRefreshPromises.get(agentId);
+		if (running) return running;
+		this.lastAcpRefreshAttemptById.set(agentId, Date.now());
+		const task = this.coordinator
+			.runBackgroundProbe(agentId, () => this.probe({ runtime: "acp", id: agentId, save: true }, cwd, timeoutMs))
+			.catch(() => undefined)
+			.finally(() => {
+				if (this.acpRefreshPromises.get(agentId) === task) {
+					this.acpRefreshPromises.delete(agentId);
+				}
+			});
+		this.acpRefreshPromises.set(agentId, task);
+		return task;
+	}
+
 	async refreshAcpAgent(
 		agentId: string,
 		cwd: string,
@@ -807,8 +872,7 @@ export class ExternalAgentsService {
 		const agent = this.getAcpAgent(agentId);
 		if (!agent || !agent.enabled || !agent.command.trim()) return undefined;
 		if (!options?.force && !this.acpNeedsDiscovery(agent)) return undefined;
-		this.lastAcpRefreshAttemptById.set(agent.id, Date.now());
-		return this.probe({ runtime: "acp", id: agent.id, save: true }, cwd, options?.timeoutMs ?? 12_000);
+		return this.runDeduplicatedAcpProbe(agent.id, cwd, options?.timeoutMs ?? 12_000);
 	}
 
 	async refreshAcpAgents(
@@ -832,21 +896,7 @@ export class ExternalAgentsService {
 		});
 		if (targets.length === 0) return;
 
-		await Promise.allSettled(
-			targets.map((agent) => {
-				const running = this.acpRefreshPromises.get(agent.id);
-				if (running) return running;
-				this.lastAcpRefreshAttemptById.set(agent.id, Date.now());
-				const task = this.probe({ runtime: "acp", id: agent.id, save: true }, cwd, timeoutMs)
-					.then(() => undefined)
-					.catch(() => undefined)
-					.finally(() => {
-						this.acpRefreshPromises.delete(agent.id);
-					});
-				this.acpRefreshPromises.set(agent.id, task);
-				return task;
-			}),
-		);
+		await Promise.allSettled(targets.map((agent) => this.runDeduplicatedAcpProbe(agent.id, cwd, timeoutMs)));
 	}
 
 	private async runTerminalAuthCommand(
@@ -1077,6 +1127,9 @@ export class ExternalAgentsService {
 			omitJsonrpcHeader: false,
 			defaultTimeoutMs: Math.max(15_000, timeoutMs),
 		});
+		let probedSessionId: string | undefined;
+		let canCloseProbedSession = false;
+		let canDeleteProbedSession = false;
 		try {
 			let discoveredModels: ExternalModelConfig[] = [];
 			let modelConfigId: string | undefined;
@@ -1087,6 +1140,7 @@ export class ExternalAgentsService {
 			let discoveredConfigOptions: AcpConfigOption[] | undefined;
 			let discoveredCommands: ExternalSlashCommand[] | undefined;
 			let discoveredContextWindow: number | undefined;
+			let supportsImages = false;
 			let resolveNotificationsWait: (() => void) | undefined;
 
 			transport.onNotification((method, params) => {
@@ -1102,7 +1156,10 @@ export class ExternalAgentsService {
 						if (discoveredCommands !== undefined) resolveNotificationsWait?.();
 					}
 				} else if (update.sessionUpdate === "config_option_update") {
-					const parsed = parseAcpSessionDiscovery(update, { contextWindow: discoveredContextWindow });
+					const parsed = parseAcpSessionDiscovery(update, {
+						supportsImages,
+						contextWindow: discoveredContextWindow,
+					});
 					if (parsed.models.length > 0) discoveredModels = parsed.models;
 					if (parsed.modelConfigId) modelConfigId = parsed.modelConfigId;
 					if (parsed.thoughtConfigId) thoughtConfigId = parsed.thoughtConfigId;
@@ -1134,11 +1191,17 @@ export class ExternalAgentsService {
 			const sessionCaps = asRecord(capsRec?.sessionCapabilities ?? capsRec?.session_capabilities);
 			if (sessionCaps?.resume) capabilities.push("resume");
 			if (sessionCaps?.fork) capabilities.push("fork");
-			if (sessionCaps?.close) capabilities.push("close");
-			if (sessionCaps?.delete) capabilities.push("delete");
+			if (sessionCaps?.close) {
+				capabilities.push("close");
+				canCloseProbedSession = true;
+			}
+			if (sessionCaps?.delete) {
+				capabilities.push("delete");
+				canDeleteProbedSession = true;
+			}
 			if (sessionCaps?.list) capabilities.push("list");
 			const promptCaps = asRecord(capsRec?.promptCapabilities);
-			const supportsImages = promptCaps?.image === true;
+			supportsImages = promptCaps?.image === true;
 			if (supportsImages) capabilities.push("image");
 			if (promptCaps?.audio === true) capabilities.push("audio");
 			if (promptCaps?.embeddedContext === true) capabilities.push("embeddedContext");
@@ -1183,10 +1246,14 @@ export class ExternalAgentsService {
 					{ cwd, mcpServers: [] },
 					{ timeoutMs: Math.min(12_000, timeoutMs) },
 				);
+				const createdSessionId = asRecord(created)?.sessionId;
+				if (typeof createdSessionId === "string" && createdSessionId.trim()) {
+					probedSessionId = createdSessionId.trim();
+				}
 				if (discoveredCommands === undefined || discoveredContextWindow === undefined) {
 					await new Promise<void>((resolveWait) => {
 						resolveNotificationsWait = resolveWait;
-						setTimeout(resolveWait, 500).unref();
+						setTimeout(resolveWait, 1_500).unref();
 					});
 					resolveNotificationsWait = undefined;
 				}
@@ -1256,6 +1323,18 @@ export class ExternalAgentsService {
 				error: error instanceof Error ? error.message : String(error),
 			};
 		} finally {
+			if (probedSessionId && !transport.isClosed) {
+				const cleanupMethod = canDeleteProbedSession
+					? "session/delete"
+					: canCloseProbedSession
+						? "session/close"
+						: undefined;
+				if (cleanupMethod) {
+					await transport
+						.request(cleanupMethod, { sessionId: probedSessionId }, { timeoutMs: 1_500 })
+						.catch(() => undefined);
+				}
+			}
 			transport.dispose();
 		}
 	}

@@ -150,12 +150,14 @@ export function ExternalApprovalCard({
 
 			{surface.reason && <p className="ext-approval-reason">{surface.reason}</p>}
 
-			{surface.command && (
+			{(surface.command || surface.cwd) && (
 				<div className="ext-approval-command-wrap">
 					{surface.cwd && <div className="ext-approval-cwd">{surface.cwd}</div>}
-					<pre className="ext-approval-command">
-						<code>{surface.command}</code>
-					</pre>
+					{surface.command && (
+						<pre className="ext-approval-command">
+							<code>{surface.command}</code>
+						</pre>
+					)}
 				</div>
 			)}
 
@@ -250,7 +252,12 @@ export function ExternalApprovalCard({
 									</>
 								) : (
 									<div className="ext-approval-answered">
-										回答: {answered?.length ? answered.join(", ") : "（未入力）"}
+										回答:{" "}
+										{answered?.length
+											? q.isSecret
+												? "••••••••"
+												: answered.join(", ")
+											: "（未入力）"}
 									</div>
 								)}
 							</div>

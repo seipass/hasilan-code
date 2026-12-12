@@ -68,6 +68,7 @@ export abstract class BaseExternalAdapter {
 	protected abstract ensureConnected(): Promise<void>;
 	protected abstract runTurn(rawText: string, options?: { suppressUserEntry?: boolean }): Promise<void>;
 	protected abstract trySteerActiveTurn(text: string): Promise<boolean>;
+	protected abstract trySteerQueuedEntry(entry: QueuedFollowUp): Promise<boolean>;
 	abstract deliverInput(text: string, mode: "steer" | "followUp", inputId: string): Promise<void>;
 
 	subscribe(listener: (event: AgentSessionEvent) => void): () => void {
@@ -181,12 +182,20 @@ export abstract class BaseExternalAdapter {
 			if (!this.isTurnRunning()) return false;
 			const [entry] = this.followUpQueue.splice(index, 1);
 			if (entry) {
-				void this.deliverInput(entry.text, "steer", entry.inputId).catch(() => {
+				const restoreEntry = () => {
 					if (!this.disposed && !this.abortRequested && !this.hasQueuedInput(entry.inputId)) {
-						this.followUpQueue.unshift(entry);
+						const insertAt = Math.min(index, this.followUpQueue.length);
+						this.followUpQueue.splice(insertAt, 0, entry);
 						this.emitQueueUpdate();
 					}
-				});
+				};
+				void this.trySteerQueuedEntry(entry)
+					.then((steered) => {
+						if (!steered) restoreEntry();
+					})
+					.catch(() => {
+						restoreEntry();
+					});
 			}
 		}
 		this.emitQueueUpdate();

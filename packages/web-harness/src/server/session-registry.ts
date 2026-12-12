@@ -1912,7 +1912,22 @@ export class SessionRegistry {
 					const onThreadId = (threadId: string) => {
 						if (descriptor.externalThreadId === threadId) return;
 						descriptor.externalThreadId = threadId;
-						void this.persist().catch(() => undefined);
+						void this.persist().catch((error: unknown) => {
+							console.error(
+								`[hCode] Failed to persist externalThreadId for session ${descriptor.sessionId}:`,
+								error,
+							);
+							setTimeout(() => {
+								if (descriptor.externalThreadId === threadId) {
+									void this.persist().catch((retryError: unknown) => {
+										console.error(
+											`[hCode] Retry failed to persist externalThreadId for session ${descriptor.sessionId}:`,
+											retryError,
+										);
+									});
+								}
+							}, 1_000).unref();
+						});
 					};
 					const approvalMode =
 						descriptor.approvalMode ?? externalAgents.getDefaultApprovalMode(descriptor.model.provider);
@@ -2844,11 +2859,15 @@ export class SessionRegistry {
 			if (!provider || !isExternalProvider(provider)) continue;
 			if (providerId && provider !== providerId) continue;
 			const live = this.live.get(descriptor.sessionId);
-			if (!live?.adapter || live.runId) continue;
-			live.unsubscribe?.();
-			live.adapter.dispose();
-			live.adapter = undefined;
-			live.unsubscribe = undefined;
+			if (!live || live.runId) continue;
+			if (live.adapter) {
+				live.unsubscribe?.();
+				live.adapter.dispose();
+				live.adapter = undefined;
+				live.unsubscribe = undefined;
+			}
+			live.loading = undefined;
+			live.idleContextUsage = undefined;
 			live.cachedBreakdown = undefined;
 		}
 	}

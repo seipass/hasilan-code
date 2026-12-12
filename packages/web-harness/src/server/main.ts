@@ -43,6 +43,7 @@ import { ExternalAgentsService, ExternalAgentsValidationError } from "./external
 import { pickWorkspaceFolder } from "./folder-picker.ts";
 import { createHttpHost, HttpError, readJson, sendJson } from "./http-host.ts";
 import { serveWorkspaceImage } from "./image-content.ts";
+import { hydrateProcessEnvironment } from "./login-env.ts";
 import { canvasPlugin } from "./plugins/canvas.ts";
 import { goalPlugin } from "./plugins/goal.ts";
 import { hyakkiPlugin } from "./plugins/hyakki.ts";
@@ -73,6 +74,7 @@ import { acquireProfile } from "./profile-lock.ts";
 import { readAttachmentImages } from "./prompt-attachments.ts";
 import { handleExternalAgentsRoute } from "./routes/external-agents.ts";
 import { handleSessionsRoute } from "./routes/sessions.ts";
+import { reconcileOrphanedRuntimeState } from "./runtime-recovery.ts";
 import { HarnessError, SessionRegistry } from "./session-registry.ts";
 import { type SearchProviderId, SettingsService, SettingsValidationError, settingsPatchSchema } from "./settings.ts";
 import { TeamManager } from "./team-manager.ts";
@@ -102,6 +104,7 @@ export interface HarnessHooks {
 
 /** The CLI and desktop own the same services, API and persistence format. */
 export async function startHarness(options: CliOptions, hooks: HarnessHooks = {}) {
+	hydrateProcessEnvironment();
 	const release = await acquireProfile(getHarnessAgentDir());
 	let closePlugins: (() => Promise<void>) | undefined;
 	try {
@@ -256,6 +259,7 @@ async function createHarness(
 		for (const provider of plugins.providers) modelRuntime.registerNativeProvider(provider);
 	}
 	const customProviders = await CustomProviders.open(agentDir, modelRuntime);
+	await reconcileOrphanedRuntimeState(agentDir).catch(() => {});
 	const externalAgents = await ExternalAgentsService.open(agentDir);
 	const acpRegistry = new AcpRegistryService({ agentDir, store: externalAgents });
 	const settings = await SettingsService.open(agentDir, modelRuntime, externalAgents, cwd);

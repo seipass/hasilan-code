@@ -1,5 +1,12 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import type { Writable } from "node:stream";
+import { scrubExternalAgentEnv } from "../login-env.ts";
+import {
+	attachPidToLinuxCgroup,
+	type LinuxCgroupLease,
+	terminateProcessTree,
+	tryCreateLinuxCgroupLease,
+} from "./process-tree.ts";
 
 export type JsonRpcId = number | string;
 
@@ -47,6 +54,8 @@ interface PendingRequest {
 }
 
 const MAX_STDERR_LINES = 64;
+const MAX_STDERR_LINE_BYTES = 64 * 1024;
+const MAX_STDOUT_LINE_BYTES = 16 * 1024 * 1024;
 const DEFAULT_REQUEST_TIMEOUT_MS = 60_000;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -56,14 +65,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export function spawnExternalCommand(
 	command: string,
 	args: readonly string[],
-	options: { cwd: string; env: NodeJS.ProcessEnv },
+	options: { cwd: string; env: NodeJS.ProcessEnv; detached?: boolean },
 ): ChildProcessWithoutNullStreams {
+	const env = scrubExternalAgentEnv(options.env);
+	// Windows `detached` opens a separate console and breaks stdio pipes through `.cmd` shims.
+	const detached = options.detached && process.platform !== "win32";
 	if (process.platform === "win32" && /\.(?:cmd|bat)$/i.test(command)) {
 		const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
 		const commandLine = [quote(command), ...args.map(quote)].join(" ");
 		return spawn(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", `"${commandLine}"`], {
 			cwd: options.cwd,
-			env: options.env,
+			env,
 			stdio: ["pipe", "pipe", "pipe"],
 			windowsHide: true,
 			windowsVerbatimArguments: true,
@@ -71,7 +83,8 @@ export function spawnExternalCommand(
 	}
 	return spawn(command, [...args], {
 		cwd: options.cwd,
-		env: options.env,
+		env,
+		detached,
 		stdio: ["pipe", "pipe", "pipe"],
 		windowsHide: true,
 	});
@@ -93,6 +106,8 @@ export class JsonRpcStdioTransport {
 	private nextId = 1;
 	private stdoutBuffer = "";
 	private stderrBuffer = "";
+	private readonly cgroupLease?: LinuxCgroupLease;
+	private readonly detached: boolean;
 	private disposed = false;
 	private closed = false;
 	private killTimer?: ReturnType<typeof setTimeout>;
@@ -100,8 +115,15 @@ export class JsonRpcStdioTransport {
 	constructor(options: JsonRpcTransportOptions) {
 		this.omitJsonrpcHeader = options.omitJsonrpcHeader ?? false;
 		this.defaultTimeoutMs = options.defaultTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
-		const env: NodeJS.ProcessEnv = { ...process.env, ...options.env };
-		this.child = spawnExternalCommand(options.command, options.args, { cwd: options.cwd, env });
+		this.detached = process.platform !== "win32";
+		this.cgroupLease = tryCreateLinuxCgroupLease();
+		const env = scrubExternalAgentEnv(process.env, options.env);
+		this.child = spawnExternalCommand(options.command, options.args, {
+			cwd: options.cwd,
+			env,
+			detached: this.detached,
+		});
+		attachPidToLinuxCgroup(this.cgroupLease, this.child.pid);
 		this.child.stdout.setEncoding("utf8");
 		this.child.stderr.setEncoding("utf8");
 		this.child.stdin.on("error", () => {
@@ -232,14 +254,36 @@ export class JsonRpcStdioTransport {
 	}
 
 	private handleStdout(chunk: string): void {
+		if (this.closed || this.disposed) return;
 		this.stdoutBuffer += chunk;
 		for (;;) {
 			const newline = this.stdoutBuffer.indexOf("\n");
-			if (newline === -1) break;
-			const rawLine = this.stdoutBuffer.slice(0, newline).replace(/\r$/, "").trim();
+			if (newline === -1) {
+				if (Buffer.byteLength(this.stdoutBuffer, "utf8") > MAX_STDOUT_LINE_BYTES) {
+					this.stdoutBuffer = "";
+					const err = new Error(
+						`External agent stdout message exceeded maximum size (${MAX_STDOUT_LINE_BYTES} bytes)`,
+					);
+					this.handleProcessClose(null, null, err);
+					this.dispose();
+				}
+				break;
+			}
+			const segment = this.stdoutBuffer.slice(0, newline);
 			this.stdoutBuffer = this.stdoutBuffer.slice(newline + 1);
+			if (Buffer.byteLength(segment, "utf8") > MAX_STDOUT_LINE_BYTES) {
+				this.stdoutBuffer = "";
+				const err = new Error(
+					`External agent stdout message exceeded maximum size (${MAX_STDOUT_LINE_BYTES} bytes)`,
+				);
+				this.handleProcessClose(null, null, err);
+				this.dispose();
+				return;
+			}
+			const rawLine = segment.replace(/\r$/, "").trim();
 			if (!rawLine) continue;
 			this.parseAndDispatchLine(rawLine);
+			if (this.closed || this.disposed) return;
 		}
 	}
 
@@ -260,12 +304,25 @@ export class JsonRpcStdioTransport {
 		this.dispatchMessage(parsed);
 	}
 
+	private truncateStderrLine(line: string): string {
+		if (Buffer.byteLength(line, "utf8") <= MAX_STDERR_LINE_BYTES) return line;
+		const buf = Buffer.from(line, "utf8");
+		let end = MAX_STDERR_LINE_BYTES;
+		while (end > 0 && (buf[end] & 0xc0) === 0x80) end--;
+		return `${buf.subarray(0, end).toString("utf8")}… [truncated]`;
+	}
+
 	private handleStderr(chunk: string): void {
 		this.stderrBuffer += chunk;
 		for (;;) {
 			const newline = this.stderrBuffer.indexOf("\n");
-			if (newline === -1) break;
-			const line = this.stderrBuffer.slice(0, newline).replace(/\r$/, "").trimEnd();
+			if (newline === -1) {
+				if (Buffer.byteLength(this.stderrBuffer, "utf8") > MAX_STDERR_LINE_BYTES) {
+					this.stderrBuffer = this.truncateStderrLine(this.stderrBuffer);
+				}
+				break;
+			}
+			const line = this.truncateStderrLine(this.stderrBuffer.slice(0, newline).replace(/\r$/, "").trimEnd());
 			this.stderrBuffer = this.stderrBuffer.slice(newline + 1);
 			if (!line) continue;
 			this.stderrLines.push(line);
@@ -341,6 +398,7 @@ export class JsonRpcStdioTransport {
 			clearTimeout(this.killTimer);
 			this.killTimer = undefined;
 		}
+		this.cgroupLease?.cleanup();
 		const tail = this.getStderrTail();
 		const detail = error
 			? error.message
@@ -376,20 +434,11 @@ export class JsonRpcStdioTransport {
 			} catch {
 				// Ignore stdin close error.
 			}
-			try {
-				this.child.kill("SIGTERM");
-			} catch {
-				// Process may already have exited.
-			}
-			this.killTimer = setTimeout(() => {
-				if (this.closed) return;
-				try {
-					this.child.kill("SIGKILL");
-				} catch {
-					// Ignore kill error.
-				}
-			}, 1500);
-			this.killTimer.unref();
+			this.killTimer = terminateProcessTree(this.child, {
+				graceMs: 1500,
+				detached: this.detached,
+				cgroupLease: this.cgroupLease,
+			});
 		}
 	}
 }
