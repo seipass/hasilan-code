@@ -346,3 +346,209 @@ describe("Codex App Server deep compatibility", () => {
 		).toBe("App: Google Chrome");
 	});
 });
+
+import { AntigravityChildWorkTracker } from "../src/server/external-agents/antigravity-child-work.ts";
+import {
+	antigravityCliTarget,
+	checkAntigravityCliUpdate,
+	parseAntigravityCliRelease,
+} from "../src/server/external-agents/antigravity-cli-release.ts";
+import {
+	ANTIGRAVITY_EDIT_DIFF_OMITTED,
+	buildAntigravityEditPatch,
+	isAntigravitySnippetPatch,
+} from "../src/server/external-agents/antigravity-edit-location.ts";
+import {
+	isAntigravityUsageSupportedVersion,
+	parseAntigravityUsageOutput,
+} from "../src/server/external-agents/antigravity-usage-limits.ts";
+
+describe("Antigravity Usage Limits, Edit Location, Child Work & Release Checker", () => {
+	it("parses agy usage --json output and checks minimum version 1.5.22", () => {
+		expect(isAntigravityUsageSupportedVersion("1.5.21")).toBe(false);
+		expect(isAntigravityUsageSupportedVersion("1.5.22")).toBe(true);
+		expect(isAntigravityUsageSupportedVersion("1.5.29")).toBe(true);
+
+		const stdout = JSON.stringify({
+			status: "SUCCESS",
+			command: {
+				name: "usage",
+				data: {
+					groups: [
+						{
+							name: "Gemini",
+							buckets: [
+								{
+									id: "b1",
+									window: "5h",
+									remaining_fraction: 0.72,
+									reset_time: "2026-12-13T10:00:00Z",
+								},
+								{
+									id: "b2",
+									window: "weekly",
+									remaining_fraction: 1.0,
+									reset_time: "1970-01-01T00:00:00Z",
+								},
+							],
+						},
+					],
+				},
+			},
+		});
+
+		const res = parseAntigravityUsageOutput(stdout, "2026-12-13T03:00:00Z", "dev@example.com");
+		expect(res.available).toBe(true);
+		if (res.available) {
+			expect(res.accountEmail).toBe("dev@example.com");
+			expect(res.windows).toEqual([
+				{
+					id: "b1",
+					kind: "session",
+					label: "Gemini · 5-hour",
+					usedPercent: 28,
+					resetsAt: "2026-12-13T10:00:00.000Z",
+					windowDurationMins: 300,
+				},
+				{
+					id: "b2",
+					kind: "weekly",
+					label: "Gemini · Weekly",
+					usedPercent: 0,
+					windowDurationMins: 10080,
+				},
+			]);
+		}
+	});
+
+	it("builds line-numbered unified diffs from pre-edit snapshots and handles multi-chunk line shifts", () => {
+		const preEdit = ["line 1", "line 2", "const a = 1;", "line 4", "line 5", "const b = 2;", "line 7"].join("\n");
+
+		const patch = buildAntigravityEditPatch({
+			path: "src/app.ts",
+			rawInput: {
+				replacement_chunks: [
+					{
+						target_content: "const a = 1;",
+						replacement_content: "const a = 10;\nconst a2 = 20;",
+						start_line: 1,
+						end_line: 4,
+					},
+					{
+						target_content: "const b = 2;",
+						replacement_content: "const b = 200;",
+						start_line: 5,
+						end_line: 7,
+					},
+				],
+			},
+			readPreEditFile: () => preEdit,
+		});
+
+		expect(typeof patch).toBe("string");
+		if (typeof patch === "string") {
+			expect(isAntigravitySnippetPatch(patch)).toBe(false);
+			expect(patch).toContain("@@ -3,1 +3,2 @@");
+			expect(patch).toContain("@@ -6,1 +7,1 @@");
+			expect(patch).toContain("-const a = 1;");
+			expect(patch).toContain("+const a2 = 20;");
+		}
+
+		// Without pre-edit snapshot, falls back to snippet patch
+		const snippet = buildAntigravityEditPatch({
+			path: "src/app.ts",
+			rawInput: { TargetContent: "const a = 1;", ReplacementContent: "const a = 2;" },
+		});
+		expect(typeof snippet).toBe("string");
+		if (typeof snippet === "string") {
+			expect(isAntigravitySnippetPatch(snippet)).toBe(true);
+		}
+
+		// Mixed placed + unplaced is omitted
+		const mixed = buildAntigravityEditPatch({
+			path: "src/app.ts",
+			rawInput: {
+				ReplacementChunks: [
+					{ TargetContent: "const a = 1;", ReplacementContent: "const a = 2;" },
+					{ TargetContent: "not in file", ReplacementContent: "still not in file" },
+				],
+			},
+			readPreEditFile: () => preEdit,
+		});
+		expect(mixed).toBe(ANTIGRAVITY_EDIT_DIFF_OMITTED);
+	});
+
+	it("tracks live Antigravity Swarm/subagent child sessions and emits delegation/state events", () => {
+		const tracker = new AntigravityChildWorkTracker();
+		const startEvents = tracker.observeToolCall({
+			parentSessionId: "parent-1",
+			toolCallId: "tc-sub-1",
+			toolName: "subagent",
+			update: {
+				title: "Running invoke_subagent",
+				status: "in_progress",
+				rawInput: {
+					name: "researcher",
+					model: "gemini-3.8-flash",
+					prompt: "Audit external-agents",
+				},
+			},
+		});
+		expect(startEvents.some((e) => e.type === "delegation")).toBe(true);
+		expect(startEvents.some((e) => e.type === "state" && e.status === "running")).toBe(true);
+
+		const endEvents = tracker.observeToolCall({
+			parentSessionId: "parent-1",
+			toolCallId: "tc-sub-1",
+			toolName: "subagent",
+			update: {
+				status: "completed",
+				rawOutput: {
+					sessionId: "child-real-99",
+					summary: "All checks green",
+				},
+			},
+		});
+		expect(endEvents).toEqual([
+			{
+				type: "state",
+				childSessionId: "child-real-99",
+				parentSessionId: "parent-1",
+				status: "completed",
+				result: "All checks green",
+				title: "researcher (gemini-3.8-flash)",
+			},
+		]);
+		expect(tracker.getSnapshot()).toHaveLength(1);
+		expect(tracker.getSnapshot()[0]?.childSessionId).toBe("child-real-99");
+	});
+
+	it("validates Antigravity CLI release manifests and detects updates", async () => {
+		expect(antigravityCliTarget("linux", "x64")).toBe("linux_amd64");
+		expect(antigravityCliTarget("darwin", "arm64")).toBe("darwin_arm64");
+		expect(antigravityCliTarget("linux", "x64", true)).toBe("linux_amd64_musl");
+
+		const validManifest = {
+			version: "1.6.0",
+			url: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.0-12345/linux-x64/cli_linux_x64.tar.gz",
+			sha512: "a".repeat(128),
+		};
+		expect(parseAntigravityCliRelease(validManifest, "linux", "x64")?.version).toBe("1.6.0");
+		expect(
+			parseAntigravityCliRelease({ ...validManifest, url: "https://evil.example.com/cli.tar.gz" }, "linux", "x64"),
+		).toBeNull();
+
+		const update = await checkAntigravityCliUpdate({
+			currentVersion: "1.5.29",
+			platform: "linux",
+			arch: "x64",
+			fetchImpl: (async () =>
+				new Response(JSON.stringify(validManifest), {
+					status: 200,
+					headers: { "Content-Type": "application/json" },
+				})) as typeof fetch,
+		});
+		expect(update.updateAvailable).toBe(true);
+		expect(update.latestVersion).toBe("1.6.0");
+	});
+});

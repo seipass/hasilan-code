@@ -446,3 +446,11 @@ export const acpAuthenticateSchema = Type.Object(
 	},
 	{ additionalProperties: false },
 );
+
+export const codexAuthLoginSchema = Type.Object(
+	{
+		method: Type.Optional(Type.Union([Type.Literal("chatgpt"), Type.Literal("apiKey")])),
+		apiKey: Type.Optional(Type.String({ maxLength: 4096 })),
+	},
+	{ additionalProperties: false },
+);

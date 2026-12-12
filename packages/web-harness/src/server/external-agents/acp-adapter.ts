@@ -45,6 +45,12 @@ import {
 	makeAntigravityUserInputResponse,
 	resolveLegacyAntigravityModelFamily,
 } from "./antigravity-acp.ts";
+import { type AntigravityChildSessionNode, AntigravityChildWorkTracker } from "./antigravity-child-work.ts";
+import {
+	ANTIGRAVITY_EDIT_DIFF_OMITTED,
+	buildAntigravityEditPatch,
+	readAntigravityPreEditFile,
+} from "./antigravity-edit-location.ts";
 import { BaseExternalAdapter, extractMentionCandidates, isInsideRoot, type QueuedFollowUp } from "./base-adapter.ts";
 import { JsonRpcResponseError, JsonRpcStdioTransport, spawnExternalCommand } from "./jsonrpc-stdio.ts";
 import { type HostMcpServerEndpoint, McpOverAcpBridge } from "./mcp-over-acp-bridge.ts";
@@ -365,6 +371,7 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 	private readonly mcpBridge = new McpOverAcpBridge();
 	private readonly subagentEvents: AcpSubagentSessionEvent[] = [];
 	private readonly updateStepsTracker = new AntigravityUpdateStepsTracker();
+	private readonly childWorkTracker = new AntigravityChildWorkTracker();
 	private isAntigravity: boolean;
 	private listedModelIds: string[];
 	private runningTurn = false;
@@ -415,6 +422,10 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 
 	getSubagentEvents(): readonly AcpSubagentSessionEvent[] {
 		return this.subagentEvents;
+	}
+
+	getAntigravityChildWorkSnapshot(): readonly AntigravityChildSessionNode[] {
+		return this.childWorkTracker.getSnapshot();
 	}
 
 	private cleanupTerminals(): void {
@@ -1528,6 +1539,17 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 			if (agyFields?.command && !baseArgs.command) baseArgs.command = agyFields.command;
 			if (agyFields?.cwd && !baseArgs.cwd) baseArgs.cwd = agyFields.cwd;
 			if (agyFields?.path && !baseArgs.path) baseArgs.path = agyFields.path;
+			if (this.isAntigravity && this.acpSessionId) {
+				for (const subEv of this.childWorkTracker.observeToolCall({
+					parentSessionId: this.acpSessionId,
+					toolCallId: callId,
+					toolName,
+					update,
+				})) {
+					this.subagentEvents.push(subEv);
+					if (this.subagentEvents.length > 200) this.subagentEvents.shift();
+				}
+			}
 			turn.startTool(callId, toolName, baseArgs);
 			if (update.status === "completed" || update.status === "failed") {
 				const details = extractAcpToolDetails(update, this.terminals);
@@ -1558,10 +1580,40 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 						normalizeAcpToolName(update.kind, resolveAcpToolTitle(update), update.name)));
 			this.toolNamesById.set(callId, toolName);
 			this.observedToolNames.add(toolName);
+			if (this.isAntigravity && this.acpSessionId) {
+				for (const subEv of this.childWorkTracker.observeToolCall({
+					parentSessionId: this.acpSessionId,
+					toolCallId: callId,
+					toolName,
+					update,
+				})) {
+					this.subagentEvents.push(subEv);
+					if (this.subagentEvents.length > 200) this.subagentEvents.shift();
+				}
+			}
 			const details = extractAcpToolDetails(update, this.terminals);
 			if (agyFields?.combinedOutput && !details.text) {
 				details.text = agyFields.combinedOutput;
 				details.content = [{ type: "text", text: agyFields.combinedOutput }, ...(details.content ?? [])];
+			}
+			if (
+				this.isAntigravity &&
+				update.kind === "edit" &&
+				update.status !== "completed" &&
+				update.status !== "failed"
+			) {
+				const editPath = details.paths[0] ?? agyFields?.path;
+				if (editPath) {
+					const patch = buildAntigravityEditPatch({
+						path: editPath,
+						rawInput: update.rawInput,
+						locations: update.locations,
+						readPreEditFile: readAntigravityPreEditFile,
+					});
+					if (typeof patch === "string") {
+						details.diff = patch.slice(0, 12_000);
+					}
+				}
 			}
 			const args = extractAcpToolArgs(update, details.paths) ?? {};
 			if (agyFields?.command && !args.command) args.command = agyFields.command;
@@ -1715,6 +1767,25 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 		const agyFields = toolCall && this.isAntigravity ? extractAntigravityToolFields(toolCall) : undefined;
 		const command = agyFields?.command ?? (typeof rawInput?.command === "string" ? rawInput.command : undefined);
 		const paths = details.paths.length > 0 ? details.paths : agyFields?.path ? [agyFields.path] : [];
+		let diffPreview = details.diff;
+		if (
+			this.isAntigravity &&
+			toolCall &&
+			(toolCall.kind === "edit" || toolCall.kind === "delete" || toolCall.kind === "move") &&
+			paths[0]
+		) {
+			const patch = buildAntigravityEditPatch({
+				path: paths[0],
+				rawInput: toolCall.rawInput,
+				locations: toolCall.locations,
+				readPreEditFile: readAntigravityPreEditFile,
+			});
+			if (typeof patch === "string") {
+				diffPreview = patch.slice(0, 12_000);
+			} else if (patch === ANTIGRAVITY_EDIT_DIFF_OMITTED) {
+				diffPreview = "";
+			}
+		}
 		const baseChoices: ExternalApprovalChoice[] = options.map((opt) => ({
 			id: opt.optionId,
 			label: opt.name,
@@ -1743,7 +1814,7 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 				...(command ? { command } : {}),
 				...(agyFields?.cwd ? { cwd: agyFields.cwd } : {}),
 				...(paths.length > 0 ? { paths } : {}),
-				...(details.diff ? { diffPreview: details.diff } : {}),
+				...(diffPreview ? { diffPreview } : {}),
 				choices,
 			},
 			this.serverRequestSignal(),

@@ -5,10 +5,15 @@ import {
 	acpProviderId,
 	acpStoreInstallSchema,
 	CODEX_APP_SERVER_PROVIDER,
+	codexAuthLoginSchema,
 	codexConfigPatchSchema,
 	externalProbeRequestSchema,
 } from "../../shared/external-agents.ts";
 import { stringArraysEqual, stringRecordsEqual } from "../../shared/object-utils.ts";
+import { isAntigravityAgent } from "../external-agents/antigravity-acp.ts";
+import { checkAntigravityCliUpdate } from "../external-agents/antigravity-cli-release.ts";
+import { probeAntigravityUsageLimits } from "../external-agents/antigravity-usage-limits.ts";
+import { runCodexCliLogin, runCodexCliLogout } from "../external-agents/external-agent-auth.ts";
 import type { AcpRegistryService } from "../external-agents/registry.ts";
 import type { ExternalAgentsService } from "../external-agents/store.ts";
 import { HttpError, readJson } from "../http-host.ts";
@@ -133,6 +138,50 @@ export async function handleExternalAgentsRoute(ctx: ExternalAgentsRouteContext)
 		const body = await readJson(request, externalProbeRequestSchema, 64 * 1024);
 		const result = await externalAgents.probe(body, cwd);
 		return reply({ result, config: externalAgents.getConfig(), catalog: settings.getModels() });
+	}
+	if (url.pathname === "/api/external-agents/antigravity/usage" && method === "GET") {
+		const agy = externalAgents.getConfig().acp.find((agent) => isAntigravityAgent(agent.id, agent.name));
+		const result = await probeAntigravityUsageLimits({
+			command: agy?.command || "agy",
+			cwd,
+			env: agy?.env,
+			version: agy?.version,
+		});
+		return reply(result);
+	}
+	if (url.pathname === "/api/external-agents/antigravity/release" && method === "GET") {
+		const agy = externalAgents.getConfig().acp.find((agent) => isAntigravityAgent(agent.id, agent.name));
+		const status = await checkAntigravityCliUpdate({
+			currentVersion: agy?.version,
+		});
+		return reply(status);
+	}
+	if (url.pathname === "/api/external-agents/codex/auth/login" && method === "POST") {
+		const body = await readJson(request, codexAuthLoginSchema, 16 * 1024);
+		const codex = externalAgents.getConfig().codex;
+		const result = await runCodexCliLogin({
+			command: codex.command,
+			args: codex.args,
+			cwd,
+			method: body.method ?? "chatgpt",
+			apiKey: body.apiKey,
+		});
+		if (result.ok && result.status === "authenticated") {
+			registry.resetIdleExternalAdapters(CODEX_APP_SERVER_PROVIDER);
+		}
+		return reply(result);
+	}
+	if (url.pathname === "/api/external-agents/codex/auth/logout" && method === "POST") {
+		const codex = externalAgents.getConfig().codex;
+		const result = await runCodexCliLogout({
+			command: codex.command,
+			args: codex.args,
+			cwd,
+		});
+		if (result.ok) {
+			registry.resetIdleExternalAdapters(CODEX_APP_SERVER_PROVIDER);
+		}
+		return reply(result);
 	}
 	return false;
 }
