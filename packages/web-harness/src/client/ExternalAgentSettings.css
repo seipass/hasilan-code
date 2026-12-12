@@ -415,3 +415,45 @@ html body .settings-content .ext-store-search input,
 	color: var(--on-surface-muted);
 	font-size: var(--text-sm);
 }
+
+/* Clear button and subtle hover transitions */
+.ext-store-search-clear {
+	display: inline-grid;
+	place-items: center;
+	width: 18px;
+	height: 18px;
+	padding: 0;
+	border: 0;
+	border-radius: 999px;
+	background: var(--cursor-bg-secondary, var(--surface-hover));
+	color: var(--on-surface-secondary);
+	font-size: 13px;
+	line-height: 1;
+	cursor: pointer;
+	flex: none;
+	transition: background-color 120ms ease, color 120ms ease;
+}
+
+.ext-store-search-clear:hover {
+	background: var(--cursor-bg-secondary-hover, var(--surface-hover));
+	color: var(--on-surface);
+}
+
+.ext-store-filters button {
+	cursor: pointer;
+	transition: background-color 120ms ease, color 120ms ease;
+}
+
+.ext-store-filters button:hover {
+	background: var(--cursor-bg-quaternary, var(--surface-hover));
+	color: var(--on-surface);
+}
+
+.ext-store-ext-link {
+	transition: color 120ms ease;
+}
+
+.ext-store-ext-link:hover {
+	color: var(--on-surface);
+	text-decoration: underline;
+}

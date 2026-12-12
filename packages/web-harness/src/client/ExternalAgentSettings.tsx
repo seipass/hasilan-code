@@ -549,6 +549,16 @@ export function ExternalAgentSettings({
 								placeholder="エージェント名・説明・開発元で検索…"
 								onChange={(event) => setStoreQuery(event.currentTarget.value)}
 							/>
+							{storeQuery && (
+								<button
+									type="button"
+									className="ext-store-search-clear"
+									aria-label="検索をクリア"
+									onClick={() => setStoreQuery("")}
+								>
+									×
+								</button>
+							)}
 						</label>
 						<div className="ext-store-filters" role="group" aria-label="表示フィルタ">
 							<button type="button" aria-pressed={storeFilter === "all"} onClick={() => setStoreFilter("all")}>

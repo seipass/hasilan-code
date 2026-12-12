@@ -68,6 +68,7 @@ export function ExternalApprovalCard({
 	onFile?: (path: string) => void;
 }) {
 	const [submitting, setSubmitting] = useState(false);
+	const [copiedCommand, setCopiedCommand] = useState(false);
 	const [error, setError] = useState<string>();
 	const [draftAnswers, setDraftAnswers] = useState<Record<string, { selected: string; custom: string }>>(() =>
 		buildInitialDraftAnswers(surface.questions),
@@ -152,7 +153,27 @@ export function ExternalApprovalCard({
 
 			{(surface.command || surface.cwd) && (
 				<div className="ext-approval-command-wrap">
-					{surface.cwd && <div className="ext-approval-cwd">{surface.cwd}</div>}
+					{(surface.cwd || surface.command) && (
+						<div className="ext-approval-cwd">
+							<span className="ext-approval-cwd-text">{surface.cwd || "Command"}</span>
+							{surface.command && (
+								<button
+									type="button"
+									className={`ext-approval-copy-btn${copiedCommand ? " is-copied" : ""}`}
+									onClick={() => {
+										if (!surface.command) return;
+										void navigator.clipboard?.writeText(surface.command).then(() => {
+											setCopiedCommand(true);
+											window.setTimeout(() => setCopiedCommand(false), 1600);
+										});
+									}}
+								>
+									<Icon name={copiedCommand ? "check" : "copy"} size="inline" />
+									<span>{copiedCommand ? "コピー済み" : "コピー"}</span>
+								</button>
+							)}
+						</div>
+					)}
 					{surface.command && (
 						<pre className="ext-approval-command">
 							<code>{surface.command}</code>

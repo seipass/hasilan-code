@@ -381,3 +381,9 @@ html body .composer.is-compact .model-trigger-name {
 		max-width: 132px;
 	}
 }
+
+/* Tactile press feedback for composer footer controls */
+html body .composer-footer .model-trigger:active:not(:disabled),
+html body .composer-footer .ext-approval-mode-chip:active:not(:disabled) {
+	transform: translateY(0.5px);
+}

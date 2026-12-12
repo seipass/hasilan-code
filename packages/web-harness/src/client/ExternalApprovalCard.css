@@ -285,3 +285,67 @@ button.ext-approval-path-chip:hover {
 	color: var(--danger);
 	font-size: var(--text-xs);
 }
+
+/* Copy button and subtle tactile transitions */
+.ext-approval-cwd {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.ext-approval-cwd-text {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ext-approval-copy-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	padding: 2px 7px;
+	border: 0;
+	border-radius: 5px;
+	background: transparent;
+	color: var(--on-surface-muted);
+	font-family: inherit;
+	font-size: var(--text-2xs);
+	cursor: pointer;
+	flex: none;
+	transition: background-color 120ms ease, color 120ms ease;
+}
+
+.ext-approval-copy-btn:hover {
+	background: var(--cursor-bg-secondary, var(--surface-hover));
+	color: var(--on-surface);
+}
+
+.ext-approval-copy-btn.is-copied {
+	color: var(--success);
+}
+
+.ext-approval-btn,
+.ext-approval-option-pill,
+.ext-approval-path-chip {
+	transition: background-color 120ms ease, color 120ms ease, transform 80ms ease;
+}
+
+.ext-approval-btn:not(:disabled),
+.ext-approval-option-pill:not(:disabled),
+button.ext-approval-path-chip {
+	cursor: pointer;
+}
+
+.ext-approval-btn:active:not(:disabled),
+.ext-approval-option-pill:active:not(:disabled) {
+	transform: translateY(0.5px);
+}
+
+.ext-approval-btn:disabled,
+.ext-approval-option-pill:disabled {
+	opacity: 0.5;
+	cursor: not-allowed;
+}
+

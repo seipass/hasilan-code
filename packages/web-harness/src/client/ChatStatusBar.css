@@ -361,3 +361,9 @@ a.chat-status-item:focus-visible,
 		padding: 8px;
 	}
 }
+
+/* Smooth status bar hover transitions */
+.chat-status-item,
+html body .chat-status-bar .usage-popover-trigger {
+	transition: background-color 120ms ease, color 120ms ease;
+}
