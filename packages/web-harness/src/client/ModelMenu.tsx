@@ -181,14 +181,6 @@ export function ModelMenu({
 					<button type="button" className="model-settings-link" onClick={onSettings}>設定でモデルを接続</button>
 				</div> : <ModelPicker catalog={available} value={value} onChange={(selection) => { void choose(selection); }} disabled={busy || disabled} autoFocus={!mobile} compact />}
 			</section>
-			{available && available.models.length > 0 && (
-				<footer className="model-menu-list-footer">
-					<button type="button" className="model-menu-settings-btn" onClick={onSettings}>
-						<Icon name="settings" size="inline" />
-						<span>モデル・外部エージェント設定</span>
-					</button>
-				</footer>
-			)}
 		</div> : <div className="model-menu-effort-view">
 			<button ref={heading} type="button" className="model-menu-current" aria-label="モデル一覧を開く" disabled={busy || disabled} onClick={() => selectView(true)}>
 				<span className="model-menu-current-icon" aria-hidden="true"><Icon name="sparkles" size="inline" /></span>

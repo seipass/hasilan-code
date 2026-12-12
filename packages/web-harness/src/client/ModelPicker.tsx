@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { type ExternalRuntimeKind, getExternalRuntimeLabel } from "../shared/external-agents.ts";
-import { Icon } from "./Icon.tsx";
+import { Icon, type IconName } from "./Icon.tsx";
+import { Tooltip } from "./Tooltip.tsx";
 import { Presence, useContentMotion } from "./Motion.tsx";
 import { Select } from "./Select.tsx";
 import type { ModelCatalog } from "./types.ts";
@@ -15,11 +16,11 @@ export interface ModelPickerProps {
 	compact?: boolean;
 }
 
-type RuntimeFilter = "all" | "builtin" | ExternalRuntimeKind;
+type RuntimeFilter = "all" | ExternalRuntimeKind;
 
 const PAGE_SIZE = 20;
 
-function runtimeCategoryOf(runtime: ExternalRuntimeKind | "native" | undefined): Exclude<RuntimeFilter, "all"> {
+function runtimeCategoryOf(runtime: ExternalRuntimeKind | "native" | undefined): "builtin" | ExternalRuntimeKind {
 	if (runtime === "codex-app-server" || runtime === "acp") return runtime;
 	return "builtin";
 }
@@ -113,17 +114,17 @@ export function ModelPicker({
 	}, [catalog, compact, value?.provider, value?.id]);
 
 	const runtimeTabs = useMemo(() => {
-		const counts = { builtin: 0, "codex-app-server": 0, acp: 0 };
+		const counts = { "codex-app-server": 0, acp: 0 };
 		for (const model of indexedModels) {
-			counts[model.runtimeCategory] += 1;
+			if (model.runtimeCategory === "codex-app-server") counts["codex-app-server"] += 1;
+			else if (model.runtimeCategory === "acp") counts.acp += 1;
 		}
-		const tabs: Array<{ id: RuntimeFilter; label: string; count: number }> = [];
-		const activeKinds = [counts.builtin > 0, counts["codex-app-server"] > 0, counts.acp > 0].filter(Boolean).length;
-		if (activeKinds < 2) return tabs;
-		tabs.push({ id: "all", label: "すべて", count: indexedModels.length });
-		if (counts.builtin > 0) tabs.push({ id: "builtin", label: "API", count: counts.builtin });
-		if (counts["codex-app-server"] > 0) tabs.push({ id: "codex-app-server", label: "Codex", count: counts["codex-app-server"] });
-		if (counts.acp > 0) tabs.push({ id: "acp", label: "ACP", count: counts.acp });
+		if (counts["codex-app-server"] === 0 && counts.acp === 0) return [];
+		const tabs: Array<{ id: RuntimeFilter; label: string; icon: IconName }> = [
+			{ id: "all", label: "すべて", icon: "grid" },
+		];
+		if (counts["codex-app-server"] > 0) tabs.push({ id: "codex-app-server", label: "Codex", icon: "terminal" });
+		if (counts.acp > 0) tabs.push({ id: "acp", label: "ACP", icon: "plug" });
 		return tabs;
 	}, [indexedModels]);
 
@@ -196,25 +197,26 @@ export function ModelPicker({
 		document.getElementById(`${resultsId}-${Math.max(selected, 0)}`)?.focus({ preventScroll: true });
 	}, [compact, autoFocus, disabled, showCompactSearch, catalog, resultsId, value?.provider, value?.id]);
 
-	const renderRuntimeTabs = () =>
+	const renderRuntimeDock = () =>
 		runtimeTabs.length > 0 ? (
-			<div className="model-runtime-tabs" role="tablist" aria-label="ランタイムで絞り込み">
+			<div className="model-runtime-dock" role="tablist" aria-label="ランタイムで絞り込み">
 				{runtimeTabs.map((tab) => (
-					<button
-						key={tab.id}
-						type="button"
-						role="tab"
-						className="model-runtime-tab"
-						aria-selected={runtimeFilter === tab.id}
-						disabled={disabled}
-						onClick={() => {
-							setRuntimeFilter(tab.id);
-							setCollapsedProviders(new Set());
-						}}
-					>
-						<span>{tab.label}</span>
-						<span className="model-runtime-tab-count">{tab.count}</span>
-					</button>
+					<Tooltip key={tab.id} label={tab.label} placement="top">
+						<button
+							type="button"
+							role="tab"
+							className="model-runtime-dock-btn"
+							aria-label={tab.label}
+							aria-selected={runtimeFilter === tab.id}
+							disabled={disabled}
+							onClick={() => {
+								setRuntimeFilter(tab.id);
+								setCollapsedProviders(new Set());
+							}}
+						>
+							<Icon name={tab.icon} size="inline" />
+						</button>
+					</Tooltip>
 				))}
 			</div>
 		) : null;
@@ -293,7 +295,6 @@ export function ModelPicker({
 						)}
 					</div>
 				)}
-				{renderRuntimeTabs()}
 				{!catalog ? (
 					<p role="status">モデル一覧を読み込み中…</p>
 				) : (
@@ -374,6 +375,7 @@ export function ModelPicker({
 						</ul>
 					</>
 				)}
+				{renderRuntimeDock()}
 			</div>
 		);
 
@@ -382,7 +384,6 @@ export function ModelPicker({
 			<legend id={labelId} className={autoFocus ? "sr-only" : undefined}>
 				モデルを選択
 			</legend>
-			{renderRuntimeTabs()}
 			<div className="model-picker-filters">
 				{catalog && catalog.providers.length > 1 && (
 					<label htmlFor={providerId}>
@@ -528,6 +529,7 @@ export function ModelPicker({
 					)}
 				</>
 			)}
+			{renderRuntimeDock()}
 			<p className="fine-print">
 				↑ ↓ で移動 · Enter で選択 · Esc で検索語を消去。接続が必要なモデルは選択後に認証できます。
 			</p>

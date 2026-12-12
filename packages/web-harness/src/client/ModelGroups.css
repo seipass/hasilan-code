@@ -161,54 +161,38 @@ html body .model-picker-compact .model-picker-option:is(:hover:not(:disabled), [
 	height: 13px;
 }
 
-/* Multi-runtime segmented filter bar (API / Codex / ACP) */
-.model-runtime-tabs {
+/* Bottom runtime icon dock (All / Codex / ACP) */
+.model-runtime-dock {
 	display: flex;
-	align-items: center;
-	gap: 3px;
-	padding: 3px;
-	margin: 0 0 6px;
-	border-radius: 8px;
-	background: var(--cursor-bg-quaternary, var(--surface-panel));
-}
-
-.model-runtime-tab {
-	flex: 1 1 0;
-	display: inline-flex;
 	align-items: center;
 	justify-content: center;
 	gap: 4px;
-	min-height: 24px;
-	padding: 2px 7px;
+	padding: 4px 2px 0;
+	margin-top: 4px;
+}
+
+.model-runtime-dock-btn {
+	display: inline-grid;
+	place-items: center;
+	width: 30px;
+	height: 26px;
+	padding: 0;
 	border: 0;
 	border-radius: 6px;
 	background: transparent;
 	color: var(--text-tertiary, var(--on-surface-muted));
-	font-size: 11px;
-	font-weight: 500;
-	line-height: 16px;
 	cursor: pointer;
-	white-space: nowrap;
 	transition: background-color 110ms ease, color 110ms ease;
 }
 
-.model-runtime-tab:hover:not(:disabled) {
+.model-runtime-dock-btn:hover:not(:disabled) {
+	background: var(--cursor-bg-quaternary, var(--surface-hover));
 	color: var(--on-surface);
 }
 
-.model-runtime-tab[aria-selected="true"] {
-	background: var(--cursor-bg-secondary, var(--surface));
+.model-runtime-dock-btn[aria-selected="true"] {
+	background: var(--cursor-bg-secondary, var(--surface-hover));
 	color: var(--on-surface);
-}
-
-.model-runtime-tab-count {
-	font-size: 10px;
-	color: var(--text-quaternary, var(--on-surface-muted));
-	font-variant-numeric: tabular-nums;
-}
-
-.model-runtime-tab[aria-selected="true"] .model-runtime-tab-count {
-	color: var(--on-surface-secondary);
 }
 
 .model-compact-search-clear {

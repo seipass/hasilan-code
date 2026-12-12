@@ -44,6 +44,9 @@ const paths = {
 	sparkles: "M12 3l1.7 5.3L19 10l-5.3 1.7L12 17l-1.7-5.3L5 10l5.3-1.7L12 3zM18.5 15l.8 2.2L21.5 18l-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2z",
 	chat: "M5 6h14a2 2 0 012 2v7a2 2 0 01-2 2H9l-4 3v-3H5a2 2 0 01-2-2V8a2 2 0 012-2z",
 	brain: "M9.5 4.5a3.2 3.2 0 00-3.1 3.9A3 3 0 004.5 11.3a3.1 3.1 0 002 2.9 3.2 3.2 0 003 4.3H11v-14H9.5zM14.5 4.5H13v14h1.5a3.2 3.2 0 003-4.3 3.1 3.1 0 002-2.9 3 3 0 00-1.9-2.9 3.2 3.2 0 00-3.1-3.9z",
+	grid: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
+	terminal: "M4 17l6-5-6-5M12 19h8",
+	plug: "M12 22v-5M9 8V2M15 8V2M18 8v5a6 6 0 01-12 0V8z",
 	// Filled shapes are drawn as full-size squares; the path strings are unused.
 	stop: "",
 	stopAll: "",
