@@ -28,6 +28,8 @@ import {
 } from "../../shared/external-agents.ts";
 import { asRecord, stringArraysEqual, stringRecordsEqual } from "../../shared/object-utils.ts";
 import { AcpRuntimeCoordinator } from "./acp-coordinator.ts";
+import { buildAcpClientCapabilities, isAntigravityAgent } from "./antigravity-acp.ts";
+import { buildCodexAppServerArgs } from "./codex-compat.ts";
 import {
 	listCodexModelsFromTransport,
 	listCodexSkillsFromTransport,
@@ -1014,13 +1016,7 @@ export class ExternalAgentsService {
 			const init = asRecord(
 				await transport.request("initialize", {
 					protocolVersion: 1,
-					clientCapabilities: {
-						fs: { readTextFile: true, writeTextFile: true },
-						terminal: true,
-						elicitation: { form: {}, url: {} },
-						auth: { terminal: true },
-						_meta: { "terminal-auth": true },
-					},
+					clientCapabilities: buildAcpClientCapabilities(isAntigravityAgent(agent.id, agent.name)),
 					clientInfo: { name: "hasilan-code", title: "hCode", version: "0.1.0" },
 				}),
 			);
@@ -1074,7 +1070,7 @@ export class ExternalAgentsService {
 			}
 			const transport = new JsonRpcStdioTransport({
 				command,
-				args: [...args, "app-server", "--stdio"],
+				args: buildCodexAppServerArgs(args),
 				cwd,
 				omitJsonrpcHeader: true,
 				defaultTimeoutMs: timeoutMs,
@@ -1177,13 +1173,9 @@ export class ExternalAgentsService {
 			const init = asRecord(
 				await transport.request("initialize", {
 					protocolVersion: 1,
-					clientCapabilities: {
-						fs: { readTextFile: true, writeTextFile: true },
-						terminal: true,
-						elicitation: { form: {}, url: {} },
-						auth: { terminal: true },
-						_meta: { "terminal-auth": true },
-					},
+					clientCapabilities: buildAcpClientCapabilities(
+						isAntigravityAgent(savedAgent?.id ?? request.id, savedAgent?.name ?? command),
+					),
 					clientInfo: { name: "hasilan-code", title: "hCode", version: "0.1.0" },
 				}),
 			);

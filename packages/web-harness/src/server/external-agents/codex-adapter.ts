@@ -19,6 +19,13 @@ import type { ExternalApprovalChoice, ExternalApprovalQuestion } from "../../sha
 import type { ExecutionAdapter, ModelSelection } from "../session-registry.ts";
 import type { SurfaceManager } from "../surface-manager.ts";
 import { BaseExternalAdapter, extractMentionCandidates, isInsideRoot, type QueuedFollowUp } from "./base-adapter.ts";
+import {
+	buildCodexAppServerArgs,
+	type CodexMcpElicitationDecision,
+	describeCodexMcpElicitation,
+	extractCodexMcpToolSurfaceSummary,
+	toCodexMcpElicitationResponse,
+} from "./codex-compat.ts";
 import { type CodexRevertResult, revertCodexThreadAfterTurn } from "./codex-revert.ts";
 import {
 	type CodexRateLimitSnapshotInput,
@@ -270,7 +277,7 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 		if (this.disposed) throw new Error("Codex adapter is disposed");
 		const transport = new JsonRpcStdioTransport({
 			command: config.command,
-			args: [...config.args, "app-server", "--stdio"],
+			args: buildCodexAppServerArgs(config.args),
 			cwd: this.options.cwd,
 			omitJsonrpcHeader: true,
 			defaultTimeoutMs: 30_000,
@@ -1173,12 +1180,16 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 				}
 				case "mcpToolCall": {
 					const isError = item.status === "failed" || Boolean(item.error);
-					turn.endTool(
-						item.id,
-						typeof item.tool === "string" ? item.tool : "mcp_tool",
-						item.error ?? item.result ?? {},
-						isError,
-					);
+					const surfaceSummary = extractCodexMcpToolSurfaceSummary(item);
+					const basePayload = item.error ?? item.result ?? {};
+					const payload =
+						surfaceSummary &&
+						typeof basePayload === "object" &&
+						basePayload !== null &&
+						!Array.isArray(basePayload)
+							? { surfaceSummary, ...(basePayload as Record<string, unknown>) }
+							: basePayload;
+					turn.endTool(item.id, typeof item.tool === "string" ? item.tool : "mcp_tool", payload, isError);
 					return;
 				}
 				case "dynamicToolCall":
@@ -1401,8 +1412,9 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 		}
 
 		if (method === "mcpServer/elicitation/request") {
-			const serverName = typeof rec?.serverName === "string" && rec.serverName ? rec.serverName : "MCP Server";
-			const message = typeof rec?.message === "string" && rec.message ? rec.message : `${serverName} からの入力要求`;
+			const described = describeCodexMcpElicitation(rec);
+			const appName = described.appName;
+			const message = typeof rec?.message === "string" && rec.message ? rec.message : `${appName} からの入力要求`;
 			const mode = typeof rec?.mode === "string" ? rec.mode : "";
 			if (mode === "url") {
 				const url = typeof rec?.url === "string" ? rec.url : undefined;
@@ -1411,7 +1423,7 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 					{
 						runtime: "codex-app-server",
 						requestKind: "permission",
-						title: `${serverName}: 外部認証の確認`,
+						title: `${appName}: 外部認証の確認`,
 						reason: url ? `${message}\n${url}` : message,
 						choices: [
 							{ id: "accept", label: "承認", kind: "allow_once" },
@@ -1421,21 +1433,21 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 					},
 					signal,
 				);
-				const action =
+				const decision: CodexMcpElicitationDecision =
 					outcome.status === "choice" &&
 					(outcome.choiceId === "accept" || outcome.choiceId === "decline" || outcome.choiceId === "cancel")
 						? outcome.choiceId
 						: "cancel";
-				return { action, content: null, _meta: null };
+				return toCodexMcpElicitationResponse(rec, decision);
 			}
 			const { fields, required } = parseElicitationSchema(rec?.requestedSchema);
-			if (fields.length > 0) {
+			if (fields.length > 0 && !described.isPersistenceOnlyForm) {
 				const outcome = await this.options.surfaces.requestExternalDecision(
 					this.options.sessionId,
 					{
 						runtime: "codex-app-server",
 						requestKind: "user_input",
-						title: `${serverName}: 追加入力`,
+						title: `${appName}: 追加入力`,
 						reason: message,
 						questions: fields.map((f) => f.question),
 					},
@@ -1455,22 +1467,22 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 				{
 					runtime: "codex-app-server",
 					requestKind: "permission",
-					title: `${serverName}: 確認`,
+					title: `${appName}: 確認`,
 					reason: message,
-					choices: [
-						{ id: "accept", label: "承認", kind: "allow_once" },
-						{ id: "decline", label: "拒否", kind: "reject_once" },
-						{ id: "cancel", label: "中断", kind: "reject_always" },
-					],
+					choices: described.choices,
 				},
 				signal,
 			);
-			const action =
+			const decision: CodexMcpElicitationDecision =
 				outcome.status === "choice" &&
-				(outcome.choiceId === "accept" || outcome.choiceId === "decline" || outcome.choiceId === "cancel")
+				(outcome.choiceId === "accept" ||
+					outcome.choiceId === "acceptForSession" ||
+					outcome.choiceId === "acceptAlways" ||
+					outcome.choiceId === "decline" ||
+					outcome.choiceId === "cancel")
 					? outcome.choiceId
 					: "cancel";
-			return { action, content: action === "accept" ? {} : null, _meta: null };
+			return toCodexMcpElicitationResponse(rec, decision);
 		}
 
 		if (method === "execCommandApproval" || method === "applyPatchApproval") {

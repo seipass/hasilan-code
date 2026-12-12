@@ -785,7 +785,7 @@ rl.on("line", async (line) => {
     send({ method: "session/update", params: { sessionId: sid, update: { sessionUpdate: "current_mode_update", currentModeId: "plan" } } });
     const editPerm = await callClient("session/request_permission", {
       sessionId: sid,
-      toolCall: { toolCallId: "e1", title: "Edit app.ts", kind: "edit" },
+      toolCall: { toolCallId: "e1", title: "Edit app.ts", kind: "edit", locations: [{ path: "app.ts" }] },
       options: [{ optionId: "allow_edit", name: "Allow", kind: "allow_once" }]
     });
     record({ editPerm });

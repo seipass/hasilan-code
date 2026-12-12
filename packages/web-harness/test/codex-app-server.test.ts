@@ -634,7 +634,7 @@ describe("Codex App Server integration", () => {
 			.split("\n")
 			.map((l) => JSON.parse(l) as Record<string, unknown>);
 		const turnStart = rpcLines.find((r) => r.method === "turn/start");
-		expect(turnStart?.argv).toEqual(["app-server", "--stdio"]);
+		expect(turnStart?.argv).toEqual(["app-server", "-c", "thread_unload_delay_secs=0", "--stdio"]);
 		expect((turnStart?.params as Record<string, unknown>)?.effort).toBe("high");
 		const userInputEntry = rpcLines.find((r) => "userInput" in r);
 		expect(

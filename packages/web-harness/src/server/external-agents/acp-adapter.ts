@@ -31,6 +31,20 @@ import {
 } from "./acp-compat.ts";
 import { parseAcpElicitationForm } from "./acp-elicitation.ts";
 import { type AcpSubagentSessionEvent, extractAcpSubagentSessionEvent } from "./acp-subagents.ts";
+import {
+	AntigravityUpdateStepsTracker,
+	annotateAntigravityPermissionChoices,
+	buildAcpClientCapabilities,
+	buildAntigravitySessionNewMeta,
+	extractAntigravityElicitationForm,
+	extractAntigravityToolFields,
+	extractAntigravityUserInputPrompt,
+	isAntigravityAgent,
+	isAntigravitySessionModeSupported,
+	isAntigravityToolCallError,
+	makeAntigravityUserInputResponse,
+	resolveLegacyAntigravityModelFamily,
+} from "./antigravity-acp.ts";
 import { BaseExternalAdapter, extractMentionCandidates, isInsideRoot, type QueuedFollowUp } from "./base-adapter.ts";
 import { JsonRpcResponseError, JsonRpcStdioTransport, spawnExternalCommand } from "./jsonrpc-stdio.ts";
 import { type HostMcpServerEndpoint, McpOverAcpBridge } from "./mcp-over-acp-bridge.ts";
@@ -350,6 +364,9 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 	private onReplayActivity?: () => void;
 	private readonly mcpBridge = new McpOverAcpBridge();
 	private readonly subagentEvents: AcpSubagentSessionEvent[] = [];
+	private readonly updateStepsTracker = new AntigravityUpdateStepsTracker();
+	private isAntigravity: boolean;
+	private listedModelIds: string[];
 	private runningTurn = false;
 
 	constructor(options: AcpAdapterOptions) {
@@ -373,6 +390,8 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 		this.extraConfigOptions = options.agent.configOptions ? structuredClone(options.agent.configOptions) : [];
 		this.availableCommands = options.agent.commands ? [...options.agent.commands] : [];
 		this.approvalMode = options.approvalMode;
+		this.isAntigravity = isAntigravityAgent(options.agent.id, options.agent.name);
+		this.listedModelIds = options.agent.models.map((entry) => entry.id);
 	}
 
 	private serverRequestSignal(): AbortSignal {
@@ -503,16 +522,14 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 			const init = asRecord(
 				await transport.request("initialize", {
 					protocolVersion: 1,
-					clientCapabilities: {
-						fs: { readTextFile: true, writeTextFile: true },
-						terminal: true,
-						elicitation: { form: {}, url: {} },
-						auth: { terminal: true },
-						_meta: { "terminal-auth": true },
-					},
+					clientCapabilities: buildAcpClientCapabilities(this.isAntigravity),
 					clientInfo: { name: "hasilan-code", title: "hCode", version: "0.1.0" },
 				}),
 			);
+			const agentInfo = asRecord(init?.agentInfo);
+			this.isAntigravity =
+				this.isAntigravity ||
+				isAntigravityAgent(this.options.agent.id, typeof agentInfo?.name === "string" ? agentInfo.name : undefined);
 			const caps = asRecord(init?.agentCapabilities);
 			this.canLoadSession = caps?.loadSession === true;
 			const sessionCaps = asRecord(caps?.sessionCapabilities ?? caps?.session_capabilities);
@@ -537,6 +554,28 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 			});
 
 			const storedSessionId = this.acpSessionId;
+			if (storedSessionId && this.isAntigravity && this.canResumeSession) {
+				this.suppressReplayUpdates = true;
+				try {
+					const resumed = asRecord(
+						await transport.request("session/resume", {
+							sessionId: storedSessionId,
+							cwd: this.cwdRealPath,
+							mcpServers,
+						}),
+					);
+					this.pendingHandoff = undefined;
+					if (resumed) this.applyDiscoveryPayload(resumed);
+					await this.applyPendingSelections(transport, storedSessionId);
+					this.options.onThreadId?.(storedSessionId);
+					return;
+				} catch {
+					// Fall through to session/load or fresh session below.
+				} finally {
+					this.suppressReplayUpdates = false;
+				}
+			}
+
 			if (storedSessionId && this.canLoadSession) {
 				this.suppressReplayUpdates = true;
 				let replayIdleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -612,10 +651,14 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 				runtimeSections: this.options.getRuntimeSections?.(),
 			});
 
+			const sessionNewMeta = this.isAntigravity
+				? buildAntigravitySessionNewMeta(init, this.options.systemPrompt)
+				: undefined;
 			const created = asRecord(
 				await transport.request("session/new", {
 					cwd: this.cwdRealPath,
 					mcpServers,
+					...(sessionNewMeta ? { _meta: sessionNewMeta } : {}),
 				}),
 			);
 			const newSessionId = typeof created?.sessionId === "string" ? created.sessionId : "";
@@ -712,6 +755,9 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 				}
 			}
 		}
+		if (discovery.models.length > 0) {
+			this.listedModelIds = discovery.models.map((entry) => entry.id);
+		}
 		if (discovery.currentModelId) this.currentServerModelId = discovery.currentModelId;
 		if (discovery.modes && discovery.modes.length > 0) {
 			this.availableModes = discovery.modes;
@@ -787,6 +833,25 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 				if (res) this.applyDiscoveryPayload(res, { isConfigUpdate: true });
 				return;
 			} catch {
+				const legacyFamily = this.isAntigravity
+					? resolveLegacyAntigravityModelFamily(this.listedModelIds, modelId)
+					: undefined;
+				if (legacyFamily) {
+					try {
+						const fallbackRes = asRecord(
+							await transport.request("session/set_config_option", {
+								sessionId,
+								configId: this.modelConfigId,
+								value: legacyFamily,
+							}),
+						);
+						this.currentServerModelId = legacyFamily;
+						if (fallbackRes) this.applyDiscoveryPayload(fallbackRes, { isConfigUpdate: true });
+						return;
+					} catch {
+						// Fall through to legacy session/set_model.
+					}
+				}
 				// Fall through to legacy session/set_model for servers with read-only configOptions.
 			}
 		}
@@ -805,6 +870,9 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 		strict: boolean,
 	): Promise<void> {
 		if (!modeId) return;
+		if (this.isAntigravity && !isAntigravitySessionModeSupported(modeId, this.availableModes)) {
+			return;
+		}
 		if (this.modeConfigId) {
 			try {
 				const res = asRecord(
@@ -1438,39 +1506,72 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 			return;
 		}
 
+		if (this.isAntigravity && (kind === "tool_call" || kind === "tool_call_update")) {
+			const tracked = this.updateStepsTracker.process(update);
+			if (tracked.handled) {
+				if (tracked.planEntries && tracked.planEntries.length > 0) {
+					this.options.surfaces.upsertExternalPlan(this.options.sessionId, { entries: tracked.planEntries });
+				}
+				return;
+			}
+		}
+
 		if (kind === "tool_call" && typeof update.toolCallId === "string") {
 			const callId = update.toolCallId;
-			const toolName = normalizeAcpToolName(update.kind, resolveAcpToolTitle(update), update.name);
+			const agyFields = this.isAntigravity ? extractAntigravityToolFields(update) : undefined;
+			const toolName =
+				agyFields?.normalizedToolName ??
+				normalizeAcpToolName(update.kind, resolveAcpToolTitle(update), update.name);
 			this.toolNamesById.set(callId, toolName);
 			this.observedToolNames.add(toolName);
-			const args = extractAcpToolArgs(update);
-			turn.startTool(callId, toolName, args ?? {});
+			const baseArgs = extractAcpToolArgs(update) ?? {};
+			if (agyFields?.command && !baseArgs.command) baseArgs.command = agyFields.command;
+			if (agyFields?.cwd && !baseArgs.cwd) baseArgs.cwd = agyFields.cwd;
+			if (agyFields?.path && !baseArgs.path) baseArgs.path = agyFields.path;
+			turn.startTool(callId, toolName, baseArgs);
 			if (update.status === "completed" || update.status === "failed") {
 				const details = extractAcpToolDetails(update, this.terminals);
-				turn.endTool(
-					callId,
-					toolName,
-					details,
-					update.status === "failed",
-					extractAcpToolArgs(update, details.paths),
-				);
+				if (agyFields?.combinedOutput && !details.text) {
+					details.text = agyFields.combinedOutput;
+					details.content = [{ type: "text", text: agyFields.combinedOutput }, ...(details.content ?? [])];
+				}
+				const endArgs = extractAcpToolArgs(update, details.paths) ?? {};
+				if (agyFields?.command && !endArgs.command) endArgs.command = agyFields.command;
+				if (agyFields?.cwd && !endArgs.cwd) endArgs.cwd = agyFields.cwd;
+				if (agyFields?.path && !endArgs.path) endArgs.path = agyFields.path;
+				const isError = this.isAntigravity
+					? isAntigravityToolCallError(update.status, update.kind, agyFields?.exitCode)
+					: update.status === "failed";
+				turn.endTool(callId, toolName, details, isError, endArgs);
 			}
 			return;
 		}
 
 		if (kind === "tool_call_update" && typeof update.toolCallId === "string") {
 			const callId = update.toolCallId;
+			const agyFields = this.isAntigravity ? extractAntigravityToolFields(update) : undefined;
 			const toolName =
-				typeof update.name === "string" && update.name.trim()
+				agyFields?.normalizedToolName ??
+				(typeof update.name === "string" && update.name.trim()
 					? update.name.trim()
 					: (this.toolNamesById.get(callId) ??
-						normalizeAcpToolName(update.kind, resolveAcpToolTitle(update), update.name));
+						normalizeAcpToolName(update.kind, resolveAcpToolTitle(update), update.name)));
 			this.toolNamesById.set(callId, toolName);
 			this.observedToolNames.add(toolName);
 			const details = extractAcpToolDetails(update, this.terminals);
-			const args = extractAcpToolArgs(update, details.paths);
+			if (agyFields?.combinedOutput && !details.text) {
+				details.text = agyFields.combinedOutput;
+				details.content = [{ type: "text", text: agyFields.combinedOutput }, ...(details.content ?? [])];
+			}
+			const args = extractAcpToolArgs(update, details.paths) ?? {};
+			if (agyFields?.command && !args.command) args.command = agyFields.command;
+			if (agyFields?.cwd && !args.cwd) args.cwd = agyFields.cwd;
+			if (agyFields?.path && !args.path) args.path = agyFields.path;
 			if (update.status === "completed" || update.status === "failed" || update.status === "cancelled") {
-				turn.endTool(callId, toolName, details, update.status === "failed" || update.status === "cancelled", args);
+				const isError = this.isAntigravity
+					? isAntigravityToolCallError(update.status, update.kind, agyFields?.exitCode)
+					: update.status === "failed" || update.status === "cancelled";
+				turn.endTool(callId, toolName, details, isError, args);
 			} else {
 				turn.updateTool(callId, toolName, details, args);
 			}
@@ -1533,6 +1634,24 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 	}
 
 	private async handlePermissionRequest(rec: Record<string, unknown> | undefined): Promise<unknown> {
+		const agyUserInput = extractAntigravityUserInputPrompt(rec);
+		if (agyUserInput) {
+			const outcome = await this.options.surfaces.requestExternalDecision(
+				this.options.sessionId,
+				{
+					runtime: "acp",
+					requestKind: "user_input",
+					title: agyUserInput.title,
+					questions: [agyUserInput.question],
+				},
+				this.serverRequestSignal(),
+			);
+			if (outcome.status !== "answers") {
+				return { outcome: { outcome: "cancelled" } };
+			}
+			return makeAntigravityUserInputResponse(agyUserInput, outcome.answers);
+		}
+
 		const toolCall = asRecord(rec?.toolCall);
 		const rawOptions = Array.isArray(rec?.options) ? rec.options : [];
 		const options: AcpPermissionOption[] = rawOptions
@@ -1593,16 +1712,22 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 
 		const details = toolCall ? extractAcpToolDetails(toolCall, this.terminals) : { text: "", paths: [], diff: "" };
 		const rawInput = asRecord(toolCall?.rawInput);
-		const command = typeof rawInput?.command === "string" ? rawInput.command : undefined;
-		const choices: ExternalApprovalChoice[] = options.map((opt) => ({
+		const agyFields = toolCall && this.isAntigravity ? extractAntigravityToolFields(toolCall) : undefined;
+		const command = agyFields?.command ?? (typeof rawInput?.command === "string" ? rawInput.command : undefined);
+		const paths = details.paths.length > 0 ? details.paths : agyFields?.path ? [agyFields.path] : [];
+		const baseChoices: ExternalApprovalChoice[] = options.map((opt) => ({
 			id: opt.optionId,
 			label: opt.name,
 			kind: opt.kind,
 		}));
-		choices.push({ id: "__cancel__", label: "中断", kind: "reject_always" });
+		const { choices: annotatedChoices, warnings } = annotateAntigravityPermissionChoices(rawOptions, baseChoices);
+		const choices: ExternalApprovalChoice[] = [
+			...annotatedChoices,
+			{ id: "__cancel__", label: "中断", kind: "reject_always" },
+		];
 
 		const requestKind =
-			toolCall?.kind === "execute"
+			toolCall?.kind === "execute" || command !== undefined
 				? "command"
 				: toolCall?.kind === "edit" || toolCall?.kind === "delete" || toolCall?.kind === "move"
 					? "file_change"
@@ -1614,8 +1739,10 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 				runtime: "acp",
 				requestKind,
 				title,
+				...(warnings.length > 0 ? { reason: warnings.join("\n") } : {}),
 				...(command ? { command } : {}),
-				...(details.paths.length > 0 ? { paths: details.paths } : {}),
+				...(agyFields?.cwd ? { cwd: agyFields.cwd } : {}),
+				...(paths.length > 0 ? { paths } : {}),
 				...(details.diff ? { diffPreview: details.diff } : {}),
 				choices,
 			},
@@ -1665,7 +1792,9 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 			return { action: "cancel" };
 		}
 
-		const parsedForm = parseAcpElicitationForm(rec?.requestedSchema, message ?? "追加の入力が必要です");
+		const parsedForm =
+			extractAntigravityElicitationForm(rec?.requestedSchema, message ?? "追加の入力が必要です") ??
+			parseAcpElicitationForm(rec?.requestedSchema, message ?? "追加の入力が必要です");
 		if (parsedForm && parsedForm.questions.length > 0) {
 			const outcome = await this.options.surfaces.requestExternalDecision(
 				this.options.sessionId,
