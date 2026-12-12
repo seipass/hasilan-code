@@ -59,6 +59,13 @@
 	font-size: 10.5px;
 	font-variant-numeric: tabular-nums;
 }
+.model-group-auth-hint {
+	flex: none;
+	color: var(--warning, #d97706);
+	font-size: 10px;
+	font-weight: 500;
+	line-height: 15px;
+}
 .model-runtime-badge {
 	flex: none;
 	padding: 0 5px;

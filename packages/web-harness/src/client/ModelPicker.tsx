@@ -127,6 +127,7 @@ export function ModelPicker({
 						`${model.name ?? ""} ${model.id} ${model.provider} ${providerName} ${runtimeLabel} ${runtimeKeywords}`.toLocaleLowerCase(),
 					providerName,
 					configured: providerEntry?.configured,
+					authRequired: providerEntry?.authRequired === true,
 					runtime,
 					runtimeCategory: runtimeCategoryOf(runtime),
 				};
@@ -387,6 +388,7 @@ export function ModelPicker({
 										>
 											<Icon name="chevronRight" size="inline" className="model-group-chevron" />
 											<span className="model-group-name">{models[0].providerName}</span>
+											{models[0].authRequired && <span className="model-group-auth-hint">要認証</span>}
 											{runtimeBadge && <span className="model-runtime-badge">{runtimeBadge}</span>}
 											<span className="model-group-count">{models.length}</span>
 										</button>

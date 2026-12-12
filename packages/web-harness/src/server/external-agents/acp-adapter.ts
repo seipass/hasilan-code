@@ -21,6 +21,15 @@ import {
 import type { ExternalApprovalChoice } from "../../shared/surfaces.ts";
 import type { ExecutionAdapter, ModelSelection } from "../session-registry.ts";
 import type { SurfaceManager } from "../surface-manager.ts";
+import { acpPermissionDisposition } from "./acp-client-policy.ts";
+import {
+	filterAutoAnswerablePermissionOptions,
+	isCopilotLostSessionError,
+	prepareKimiPromptOutcomeWatch,
+	resolveAcpMessageId,
+	resolveAcpToolTitle,
+} from "./acp-compat.ts";
+import { parseAcpElicitationForm } from "./acp-elicitation.ts";
 import { type AcpSubagentSessionEvent, extractAcpSubagentSessionEvent } from "./acp-subagents.ts";
 import { BaseExternalAdapter, extractMentionCandidates, isInsideRoot, type QueuedFollowUp } from "./base-adapter.ts";
 import { JsonRpcResponseError, JsonRpcStdioTransport, spawnExternalCommand } from "./jsonrpc-stdio.ts";
@@ -246,6 +255,13 @@ function extractAcpToolDetails(
 					else if (typeof res?.uri === "string") texts.push(res.uri);
 				}
 			} else if (item.type === "diff") {
+				if (Array.isArray(item.changes)) {
+					for (const rawChange of item.changes) {
+						const change = asRecord(rawChange);
+						if (typeof change?.path === "string" && change.path) paths.push(change.path);
+						if (typeof change?.oldPath === "string" && change.oldPath) paths.push(change.oldPath);
+					}
+				}
 				const filePath = typeof item.path === "string" ? item.path : "";
 				if (filePath && !paths.includes(filePath)) paths.push(filePath);
 				const oldText = typeof item.oldText === "string" ? item.oldText : "";
@@ -1006,9 +1022,14 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 		// ACP `session/prompt` runs asynchronously for the lifetime of the turn and resolves on completion.
 		const transport = this.transport;
 		const acpSessionId = this.acpSessionId;
+		const kimiOutcomeWatchPromise = prepareKimiPromptOutcomeWatch(
+			this.options.agent.id,
+			acpSessionId,
+			this.options.agent.env?.KIMI_HOME,
+		);
 		void transport
 			.request("session/prompt", { sessionId: acpSessionId, prompt: blocks }, { timeoutMs: 0 })
-			.then((res) => {
+			.then(async (res) => {
 				const rec = asRecord(res);
 				const promptUsage = parseAcpPromptUsage(rec?.usage);
 				if (promptUsage) {
@@ -1022,12 +1043,24 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 				} else if (stopReason === "max_tokens" || stopReason === "max_turn_requests") {
 					this.finishTurn({ aborted: false, stopReason: "length" });
 				} else {
-					this.finishTurn({ aborted: false });
+					const checkKimi = await kimiOutcomeWatchPromise.catch(() => async () => undefined);
+					const kimiFailure = await checkKimi().catch(() => undefined);
+					if (kimiFailure) {
+						this.finishTurn({ aborted: false, errorMessage: kimiFailure });
+					} else {
+						this.finishTurn({ aborted: false });
+					}
 				}
 			})
 			.catch((error: unknown) => {
 				if (handoffToSend && !this.pendingHandoff && !this.abortRequested) {
 					this.pendingHandoff = handoffToSend;
+				}
+				if (isCopilotLostSessionError(error)) {
+					this.acpSessionId = undefined;
+					const stale = this.transport;
+					this.transport = undefined;
+					stale?.dispose();
 				}
 				const msg = error instanceof Error ? error.message : String(error);
 				this.finishTurn({ aborted: this.abortRequested, errorMessage: this.abortRequested ? undefined : msg });
@@ -1323,9 +1356,9 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 		}
 
 		if (!turn) return;
-		if (kind === "agent_message_chunk") {
+		if (kind === "agent_message_chunk" || kind === "compaction_summary_chunk") {
 			const content = asRecord(update.content);
-			const msgId = typeof update.messageId === "string" ? update.messageId : "main";
+			const msgId = resolveAcpMessageId(update);
 			if (content?.type === "text" && typeof content.text === "string") {
 				turn.appendTextDelta(`text:${msgId}`, content.text);
 			} else if (
@@ -1352,15 +1385,62 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 		if (kind === "agent_thought_chunk") {
 			const content = asRecord(update.content);
 			if (content?.type === "text" && typeof content.text === "string") {
-				const msgId = typeof update.messageId === "string" ? update.messageId : "main";
+				const msgId = resolveAcpMessageId(update);
 				turn.appendThinkingDelta(`thinking:${msgId}`, content.text);
 			}
 			return;
 		}
 
+		if (kind === "agent_message" && Array.isArray(update.content)) {
+			const msgId = resolveAcpMessageId(update);
+			for (const item of update.content) {
+				const content = asRecord(item);
+				if (content?.type === "text" && typeof content.text === "string") {
+					turn.appendTextDelta(`text:${msgId}`, content.text);
+				} else if (
+					content?.type === "image" &&
+					typeof content.data === "string" &&
+					typeof content.mimeType === "string" &&
+					/^image\/(png|jpeg|webp|gif)$/.test(content.mimeType)
+				) {
+					turn.appendImageBlock(content.mimeType, content.data);
+				}
+			}
+			return;
+		}
+
+		if (kind === "agent_thought" && Array.isArray(update.content)) {
+			const msgId = resolveAcpMessageId(update);
+			for (const item of update.content) {
+				const content = asRecord(item);
+				if (content?.type === "text" && typeof content.text === "string") {
+					turn.appendThinkingDelta(`thinking:${msgId}`, content.text);
+				}
+			}
+			return;
+		}
+
+		if (kind === "notice") {
+			const noticeTitle = typeof update.title === "string" ? update.title.trim() : "";
+			const noticeDesc = typeof update.description === "string" ? update.description.trim() : "";
+			const combined = [noticeTitle, noticeDesc].filter(Boolean).join(": ");
+			if (combined) {
+				turn.appendThinkingDelta("thinking:notice", `\n${combined}\n`);
+			}
+			return;
+		}
+
+		if (kind === "tool_call_content_chunk" && typeof update.toolCallId === "string") {
+			const callId = update.toolCallId;
+			const toolName = this.toolNamesById.get(callId) ?? "tool";
+			const details = extractAcpToolDetails({ content: [update.content] }, this.terminals);
+			turn.updateTool(callId, toolName, details);
+			return;
+		}
+
 		if (kind === "tool_call" && typeof update.toolCallId === "string") {
 			const callId = update.toolCallId;
-			const toolName = normalizeAcpToolName(update.kind, update.title, update.name);
+			const toolName = normalizeAcpToolName(update.kind, resolveAcpToolTitle(update), update.name);
 			this.toolNamesById.set(callId, toolName);
 			this.observedToolNames.add(toolName);
 			const args = extractAcpToolArgs(update);
@@ -1383,7 +1463,8 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 			const toolName =
 				typeof update.name === "string" && update.name.trim()
 					? update.name.trim()
-					: (this.toolNamesById.get(callId) ?? normalizeAcpToolName(update.kind, update.title, update.name));
+					: (this.toolNamesById.get(callId) ??
+						normalizeAcpToolName(update.kind, resolveAcpToolTitle(update), update.name));
 			this.toolNamesById.set(callId, toolName);
 			this.observedToolNames.add(toolName);
 			const details = extractAcpToolDetails(update, this.terminals);
@@ -1411,6 +1492,8 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 			if (entries.length > 0) {
 				this.options.surfaces.upsertExternalPlan(this.options.sessionId, { entries });
 			}
+		} else if (kind === "plan_removed") {
+			this.options.surfaces.upsertExternalPlan(this.options.sessionId, { entries: [] });
 		}
 	}
 
@@ -1467,14 +1550,24 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 			})
 			.filter((o): o is AcpPermissionOption => o !== undefined);
 
-		const title = typeof toolCall?.title === "string" && toolCall.title ? toolCall.title : "操作の許可";
-		const toolKind = typeof toolCall?.kind === "string" ? toolCall.kind : "other";
+		const title = (toolCall ? resolveAcpToolTitle(toolCall) : undefined) ?? "操作の許可";
+		const subject = asRecord(rec?.subject);
+		const subjectType = typeof subject?.type === "string" ? subject.type : undefined;
+		const toolKind =
+			subjectType === "command" ? "execute" : typeof toolCall?.kind === "string" ? toolCall.kind : "other";
 		const rememberKey = `${toolKind}:${title}`;
-		const isEditTool = toolKind === "edit" || toolKind === "write" || toolKind === "delete" || toolKind === "move";
 
-		if (this.approvalMode === "auto" || (this.approvalMode === "auto-edits" && isEditTool)) {
+		const disposition = acpPermissionDisposition({
+			approvalMode: this.approvalMode,
+			cwd: this.cwdRealPath ?? this.options.cwd,
+			toolCall,
+			subjectType,
+		});
+		if (disposition === "allow") {
+			const safeOptions = filterAutoAnswerablePermissionOptions(options);
 			const preferred =
-				options.find((opt) => opt.kind === "allow_once") ?? options.find((opt) => opt.kind === "allow_always");
+				safeOptions.find((opt) => opt.kind === "allow_once") ??
+				safeOptions.find((opt) => opt.kind === "allow_always");
 			if (preferred) return { outcome: { outcome: "selected", optionId: preferred.optionId } };
 		}
 
@@ -1570,6 +1663,24 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 				return { action: "decline" };
 			}
 			return { action: "cancel" };
+		}
+
+		const parsedForm = parseAcpElicitationForm(rec?.requestedSchema, message ?? "追加の入力が必要です");
+		if (parsedForm && parsedForm.questions.length > 0) {
+			const outcome = await this.options.surfaces.requestExternalDecision(
+				this.options.sessionId,
+				{
+					runtime: "acp",
+					requestKind: "user_input",
+					title: message ?? "追加の入力が必要です",
+					questions: parsedForm.questions,
+				},
+				this.serverRequestSignal(),
+			);
+			if (outcome.status !== "answers") {
+				return { action: "cancel" };
+			}
+			return parsedForm.respond(outcome.answers);
 		}
 
 		const { fields, required } = parseElicitationSchema(rec?.requestedSchema);

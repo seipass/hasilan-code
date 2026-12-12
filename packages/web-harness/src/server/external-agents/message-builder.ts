@@ -827,6 +827,7 @@ export function parseAcpSessionDiscovery(
 		const category = typeof opt?.category === "string" ? opt.category.trim() : "";
 		if (
 			category === "thought_level" ||
+			(category === "thinking" && opt?.type === "select") ||
 			id === "thought_level" ||
 			id === "thinking_level" ||
 			id === "effort" ||

@@ -1,6 +1,7 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import type { Writable } from "node:stream";
 import { scrubExternalAgentEnv } from "../login-env.ts";
+import { sanitizeAcpStderrExcerpt } from "./acp-compat.ts";
 import {
 	attachPidToLinuxCgroup,
 	type LinuxCgroupLease,
@@ -149,7 +150,7 @@ export class JsonRpcStdioTransport {
 	getStderrTail(): string {
 		const extra = this.stderrBuffer.trim();
 		const lines = extra ? [...this.stderrLines, extra] : this.stderrLines;
-		return lines.slice(-24).join("\n").trim();
+		return sanitizeAcpStderrExcerpt(lines.slice(-24).join("\n").trim());
 	}
 
 	onRequest(handler: JsonRpcRequestHandler): () => void {
