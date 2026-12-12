@@ -47,6 +47,7 @@ const paths = {
 	grid: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
 	terminal: "M4 17l6-5-6-5M12 19h8",
 	plug: "M12 22v-5M9 8V2M15 8V2M18 8v5a6 6 0 01-12 0V8z",
+	codex: "M7.5 3h9A4.5 4.5 0 0121 7.5v9a4.5 4.5 0 01-4.5 4.5h-9A4.5 4.5 0 013 16.5v-9A4.5 4.5 0 017.5 3zM8 9.5l3 2.5-3 2.5M12.5 14.5H16",
 	// Filled shapes are drawn as full-size squares; the path strings are unused.
 	stop: "",
 	stopAll: "",

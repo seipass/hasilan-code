@@ -166,6 +166,7 @@ export interface ModelCatalog {
 		defaultModeId?: string;
 		configOptions?: AcpConfigOption[];
 		authRequired?: boolean;
+		iconUrl?: string;
 	}[];
 	models: (Model & {
 		isDefault?: boolean;

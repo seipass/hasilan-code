@@ -563,6 +563,7 @@ export class ExternalAgentsService {
 			defaultModeId?: string;
 			configOptions?: AcpConfigOption[];
 			authRequired?: boolean;
+			iconUrl?: string;
 		}[];
 		models: {
 			provider: string;
@@ -589,6 +590,7 @@ export class ExternalAgentsService {
 			defaultModeId?: string;
 			configOptions?: AcpConfigOption[];
 			authRequired?: boolean;
+			iconUrl?: string;
 		}[] = [];
 		const models: {
 			provider: string;
@@ -639,6 +641,7 @@ export class ExternalAgentsService {
 
 		for (const agent of this.config.acp) {
 			const provider = acpProviderId(agent.id);
+			const iconKey = agent.icon || agent.installSource === "registry" ? agent.id : undefined;
 			providers.push({
 				id: provider,
 				name: agent.name,
@@ -650,6 +653,7 @@ export class ExternalAgentsService {
 				...(agent.defaultModeId ? { defaultModeId: agent.defaultModeId } : {}),
 				...(agent.configOptions?.length ? { configOptions: structuredClone(agent.configOptions) } : {}),
 				...(agent.authRequired ? { authRequired: true } : {}),
+				...(iconKey ? { iconUrl: `/api/external-agents/acp/icon/${encodeURIComponent(iconKey)}` } : {}),
 			});
 			if (agent.enabled) {
 				for (const model of agent.models) {

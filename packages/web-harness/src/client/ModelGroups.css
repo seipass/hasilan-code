@@ -161,7 +161,7 @@ html body .model-picker-compact .model-picker-option:is(:hover:not(:disabled), [
 	height: 13px;
 }
 
-/* Bottom runtime icon dock (All / Codex / ACP) */
+/* Bottom provider icon dock (All / Codex / ACP providers) */
 .model-runtime-dock {
 	display: flex;
 	align-items: center;
@@ -169,11 +169,18 @@ html body .model-picker-compact .model-picker-option:is(:hover:not(:disabled), [
 	gap: 4px;
 	padding: 4px 2px 0;
 	margin-top: 4px;
+	overflow-x: auto;
+	scrollbar-width: none;
+}
+
+.model-runtime-dock::-webkit-scrollbar {
+	display: none;
 }
 
 .model-runtime-dock-btn {
 	display: inline-grid;
 	place-items: center;
+	flex: none;
 	width: 30px;
 	height: 26px;
 	padding: 0;
@@ -183,6 +190,27 @@ html body .model-picker-compact .model-picker-option:is(:hover:not(:disabled), [
 	color: var(--text-tertiary, var(--on-surface-muted));
 	cursor: pointer;
 	transition: background-color 110ms ease, color 110ms ease;
+}
+
+.model-dock-acp-icon {
+	width: 15px;
+	height: 15px;
+	border-radius: 3px;
+	object-fit: contain;
+	display: block;
+}
+
+.model-dock-acp-fallback {
+	display: inline-grid;
+	place-items: center;
+	width: 16px;
+	height: 16px;
+	border-radius: 4px;
+	background: var(--cursor-bg-quaternary, var(--surface-hover));
+	color: var(--on-surface-secondary);
+	font-size: 10px;
+	font-weight: 600;
+	line-height: 1;
 }
 
 .model-runtime-dock-btn:hover:not(:disabled) {

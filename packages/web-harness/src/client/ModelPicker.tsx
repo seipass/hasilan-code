@@ -16,7 +16,30 @@ export interface ModelPickerProps {
 	compact?: boolean;
 }
 
-type RuntimeFilter = "all" | ExternalRuntimeKind;
+type DockFilter = "all" | "codex-app-server" | `provider:${string}`;
+
+function AcpProviderDockIcon({ name, iconUrl }: { name: string; iconUrl?: string }) {
+	const [failed, setFailed] = useState(false);
+	useEffect(() => {
+		setFailed(false);
+	}, [iconUrl]);
+	if (iconUrl && !failed) {
+		return (
+			<img
+				className="model-dock-acp-icon"
+				src={iconUrl}
+				alt=""
+				aria-hidden="true"
+				onError={() => setFailed(true)}
+			/>
+		);
+	}
+	return (
+		<span className="model-dock-acp-fallback" aria-hidden="true">
+			{name.trim().slice(0, 1).toUpperCase() || "A"}
+		</span>
+	);
+}
 
 const PAGE_SIZE = 20;
 
@@ -55,7 +78,7 @@ export function ModelPicker({
 	const search = useRef<HTMLInputElement>(null);
 	const results = useRef<HTMLUListElement>(null);
 	const [provider, setProvider] = useState("");
-	const [runtimeFilter, setRuntimeFilter] = useState<RuntimeFilter>("all");
+	const [dockFilter, setDockFilter] = useState<DockFilter>("all");
 	const [query, setQuery] = useState("");
 	const [connectedOnly, setConnectedOnly] = useState(false);
 	const [cursor, setCursor] = useState(0);
@@ -113,36 +136,54 @@ export function ModelPicker({
 			});
 	}, [catalog, compact, value?.provider, value?.id]);
 
-	const runtimeTabs = useMemo(() => {
-		const counts = { "codex-app-server": 0, acp: 0 };
+	const dockItems = useMemo(() => {
+		const providerMeta = new Map(catalog?.providers.map((entry) => [entry.id, entry]));
+		let hasCodex = false;
+		const acpProviders = new Map<string, { name: string; iconUrl?: string }>();
 		for (const model of indexedModels) {
-			if (model.runtimeCategory === "codex-app-server") counts["codex-app-server"] += 1;
-			else if (model.runtimeCategory === "acp") counts.acp += 1;
+			if (model.runtimeCategory === "codex-app-server") {
+				hasCodex = true;
+			} else if (model.runtimeCategory === "acp" && !acpProviders.has(model.provider)) {
+				const entry = providerMeta.get(model.provider);
+				acpProviders.set(model.provider, {
+					name: entry?.name ?? model.providerName,
+					iconUrl: entry?.iconUrl,
+				});
+			}
 		}
-		if (counts["codex-app-server"] === 0 && counts.acp === 0) return [];
-		const tabs: Array<{ id: RuntimeFilter; label: string; icon: IconName }> = [
-			{ id: "all", label: "すべて", icon: "grid" },
-		];
-		if (counts["codex-app-server"] > 0) tabs.push({ id: "codex-app-server", label: "Codex", icon: "terminal" });
-		if (counts.acp > 0) tabs.push({ id: "acp", label: "ACP", icon: "plug" });
-		return tabs;
-	}, [indexedModels]);
+		if (!hasCodex && acpProviders.size === 0) return [];
+		const items: Array<
+			| { id: DockFilter; label: string; kind: "icon"; icon: IconName }
+			| { id: DockFilter; label: string; kind: "acp"; iconUrl?: string }
+		> = [{ id: "all", label: "すべて", kind: "icon", icon: "grid" }];
+		if (hasCodex) items.push({ id: "codex-app-server", label: "Codex", kind: "icon", icon: "codex" });
+		for (const [providerIdKey, info] of acpProviders) {
+			items.push({
+				id: `provider:${providerIdKey}`,
+				label: info.name,
+				kind: "acp",
+				iconUrl: info.iconUrl,
+			});
+		}
+		return items;
+	}, [catalog?.providers, indexedModels]);
 
 	useEffect(() => {
-		if (runtimeFilter !== "all" && !runtimeTabs.some((tab) => tab.id === runtimeFilter)) {
-			setRuntimeFilter("all");
+		if (dockFilter !== "all" && !dockItems.some((item) => item.id === dockFilter)) {
+			setDockFilter("all");
 		}
-	}, [runtimeFilter, runtimeTabs]);
+	}, [dockFilter, dockItems]);
 
 	const filteredModels = useMemo(() => {
 		const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
 		return indexedModels.filter((model) => {
-			if (runtimeFilter !== "all" && model.runtimeCategory !== runtimeFilter) return false;
+			if (dockFilter === "codex-app-server" && model.runtimeCategory !== "codex-app-server") return false;
+			if (dockFilter.startsWith("provider:") && model.provider !== dockFilter.slice("provider:".length)) return false;
 			if (provider && model.provider !== provider) return false;
 			if (connectedOnly && model.configured !== true) return false;
 			return terms.every((term) => model.searchText.includes(term));
 		});
-	}, [indexedModels, runtimeFilter, provider, query, connectedOnly]);
+	}, [indexedModels, dockFilter, provider, query, connectedOnly]);
 
 	const matches = useMemo(
 		() => (compact ? filteredModels.filter((model) => !collapsedProviders.has(model.provider)) : filteredModels),
@@ -198,23 +239,27 @@ export function ModelPicker({
 	}, [compact, autoFocus, disabled, showCompactSearch, catalog, resultsId, value?.provider, value?.id]);
 
 	const renderRuntimeDock = () =>
-		runtimeTabs.length > 0 ? (
-			<div className="model-runtime-dock" role="tablist" aria-label="ランタイムで絞り込み">
-				{runtimeTabs.map((tab) => (
-					<Tooltip key={tab.id} label={tab.label} placement="top">
+		dockItems.length > 0 ? (
+			<div className="model-runtime-dock" role="tablist" aria-label="プロバイダーで絞り込み">
+				{dockItems.map((item) => (
+					<Tooltip key={item.id} label={item.label} placement="top">
 						<button
 							type="button"
 							role="tab"
 							className="model-runtime-dock-btn"
-							aria-label={tab.label}
-							aria-selected={runtimeFilter === tab.id}
+							aria-label={item.label}
+							aria-selected={dockFilter === item.id}
 							disabled={disabled}
 							onClick={() => {
-								setRuntimeFilter(tab.id);
+								setDockFilter((current) => (item.id === "all" || current === item.id ? "all" : item.id));
 								setCollapsedProviders(new Set());
 							}}
 						>
-							<Icon name={tab.icon} size="inline" />
+							{item.kind === "icon" ? (
+								<Icon name={item.icon} size="inline" />
+							) : (
+								<AcpProviderDockIcon name={item.label} iconUrl={item.iconUrl} />
+							)}
 						</button>
 					</Tooltip>
 				))}
@@ -497,7 +542,7 @@ export function ModelPicker({
 								onClick={() => {
 									setQuery("");
 									setProvider(singleProvider);
-									setRuntimeFilter("all");
+									setDockFilter("all");
 									setConnectedOnly(false);
 									search.current?.focus();
 								}}
