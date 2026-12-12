@@ -1,6 +1,6 @@
 import type { ThinkingLevel } from "@hasilan-code/pi-agent-core";
 import { type CSSProperties, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { AcpConfigOption } from "../shared/external-agents.ts";
+import { type AcpConfigOption, getExternalRuntimeLabel } from "../shared/external-agents.ts";
 import { errorMessage } from "./api.ts";
 import { Icon } from "./Icon.tsx";
 import { MobileSheet, useMobileLayout } from "./MobileSheet.tsx";
@@ -49,7 +49,9 @@ export function ModelMenu({
 		return { providers: catalog.providers.filter((entry) => configured.has(entry.id)), models: catalog.models.filter((model) => configured.has(model.provider)) };
 	}, [catalog]);
 	const selectedModel = available?.models.find((model) => model.provider === value?.provider && model.id === value.id);
-	const selectedProviderName = available?.providers.find((provider) => provider.id === (selectedModel?.provider ?? value?.provider))?.name;
+	const selectedProvider = available?.providers.find((provider) => provider.id === (selectedModel?.provider ?? value?.provider));
+	const selectedProviderName = selectedProvider?.name;
+	const selectedRuntimeBadge = getExternalRuntimeLabel(selectedModel?.runtime ?? selectedProvider?.runtime);
 	const levels: ThinkingLevel[] = thinkingLevels?.length
 		? [...thinkingLevels]
 		: (selectedModel?.thinkingLevels ?? ["off"]);
@@ -76,17 +78,17 @@ export function ModelMenu({
 		if (!anchor || !element) return;
 		function position() {
 			const bounds = anchor!.getBoundingClientRect();
-			const width = Math.min(312, window.innerWidth - 24);
+			const width = Math.min(336, window.innerWidth - 24);
 			const spaceAbove = Math.max(0, bounds.top - 48);
 			const spaceBelow = Math.max(0, window.innerHeight - bounds.bottom - 36);
-			const openBelow = spaceAbove < 320 && spaceBelow > spaceAbove;
+			const openBelow = spaceAbove < 340 && spaceBelow > spaceAbove;
 			Object.assign(element!.style, {
 				position: "fixed",
 				width: `${width}px`,
 				left: `${Math.max(12, Math.min(bounds.left, window.innerWidth - width - 12))}px`,
 				top: openBelow ? `${bounds.bottom + 8}px` : "auto",
 				bottom: openBelow ? "auto" : `${window.innerHeight - bounds.top + 8}px`,
-				maxHeight: `${Math.min(400, openBelow ? spaceBelow : spaceAbove)}px`,
+				maxHeight: `${Math.min(460, openBelow ? spaceBelow : spaceAbove)}px`,
 				transformOrigin: openBelow ? "top left" : "bottom left",
 			});
 		}
@@ -179,11 +181,24 @@ export function ModelMenu({
 					<button type="button" className="model-settings-link" onClick={onSettings}>設定でモデルを接続</button>
 				</div> : <ModelPicker catalog={available} value={value} onChange={(selection) => { void choose(selection); }} disabled={busy || disabled} autoFocus={!mobile} compact />}
 			</section>
+			{available && available.models.length > 0 && (
+				<footer className="model-menu-list-footer">
+					<button type="button" className="model-menu-settings-btn" onClick={onSettings}>
+						<Icon name="settings" size="inline" />
+						<span>モデル・外部エージェント設定</span>
+					</button>
+				</footer>
+			)}
 		</div> : <div className="model-menu-effort-view">
 			<button ref={heading} type="button" className="model-menu-current" aria-label="モデル一覧を開く" disabled={busy || disabled} onClick={() => selectView(true)}>
 				<span className="model-menu-current-icon" aria-hidden="true"><Icon name="sparkles" size="inline" /></span>
 				<span className="model-menu-current-copy">
-					{selectedProviderName && <span className="model-menu-provider-label">{selectedProviderName}</span>}
+					{(selectedProviderName || selectedRuntimeBadge) && (
+						<span className="model-menu-provider-row">
+							{selectedProviderName && <span className="model-menu-provider-label">{selectedProviderName}</span>}
+							{selectedRuntimeBadge && <span className="model-runtime-badge">{selectedRuntimeBadge}</span>}
+						</span>
+					)}
 					<span className="model-menu-current-name">{selectedModel?.name ?? value?.name ?? value?.id ?? "モデルを選択"}</span>
 				</span>
 				<span className="model-menu-switch-hint" aria-hidden="true"><span>変更</span><Icon name="chevronRight" size="inline" /></span>

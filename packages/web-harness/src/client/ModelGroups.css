@@ -160,3 +160,92 @@ html body .model-picker-compact .model-picker-option:is(:hover:not(:disabled), [
 	width: 13px;
 	height: 13px;
 }
+
+/* Multi-runtime segmented filter bar (API / Codex / ACP) */
+.model-runtime-tabs {
+	display: flex;
+	align-items: center;
+	gap: 3px;
+	padding: 3px;
+	margin: 0 0 6px;
+	border-radius: 8px;
+	background: var(--cursor-bg-quaternary, var(--surface-panel));
+}
+
+.model-runtime-tab {
+	flex: 1 1 0;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 4px;
+	min-height: 24px;
+	padding: 2px 7px;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--text-tertiary, var(--on-surface-muted));
+	font-size: 11px;
+	font-weight: 500;
+	line-height: 16px;
+	cursor: pointer;
+	white-space: nowrap;
+	transition: background-color 110ms ease, color 110ms ease;
+}
+
+.model-runtime-tab:hover:not(:disabled) {
+	color: var(--on-surface);
+}
+
+.model-runtime-tab[aria-selected="true"] {
+	background: var(--cursor-bg-secondary, var(--surface));
+	color: var(--on-surface);
+}
+
+.model-runtime-tab-count {
+	font-size: 10px;
+	color: var(--text-quaternary, var(--on-surface-muted));
+	font-variant-numeric: tabular-nums;
+}
+
+.model-runtime-tab[aria-selected="true"] .model-runtime-tab-count {
+	color: var(--on-surface-secondary);
+}
+
+.model-compact-search-clear {
+	display: inline-grid;
+	place-items: center;
+	width: 16px;
+	height: 16px;
+	padding: 0;
+	border: 0;
+	border-radius: 999px;
+	background: var(--cursor-bg-secondary, var(--surface-hover));
+	color: var(--on-surface-secondary);
+	font-size: 12px;
+	line-height: 1;
+	cursor: pointer;
+	flex: none;
+	transition: background-color 110ms ease, color 110ms ease;
+}
+
+.model-compact-search-clear:hover {
+	background: var(--cursor-bg-secondary-hover, var(--surface-hover));
+	color: var(--on-surface);
+}
+
+.model-option-default-tag {
+	padding: 0 5px;
+	border-radius: 4px;
+	background: var(--cursor-bg-quaternary, var(--surface-hover));
+	color: var(--text-tertiary, var(--on-surface-muted));
+	font-size: 10px;
+	font-weight: 500;
+	line-height: 15px;
+}
+
+.model-option-ctx {
+	color: var(--text-quaternary, var(--on-surface-muted));
+	font-size: 10.5px;
+	font-variant-numeric: tabular-nums;
+	line-height: 15px;
+}
