@@ -48,7 +48,8 @@ document.currentScript.dispatchEvent(
 					try {
 						const [workspaces, catalog] = await Promise.all([request("/api/workspaces"), request("/api/models")]);
 						const workspace = workspaces[0];
-						const model = catalog.models[0];
+						const configured = new Set((catalog.providers ?? []).filter((p) => p.configured).map((p) => p.id));
+						const model = catalog.models.find((m) => configured.has(m.provider)) ?? catalog.models[0];
 						if (!workspace || !model) throw new Error("Workspace or model unavailable");
 						const { sessionId } = await request("/api/sessions", {
 							workspaceId: workspace.workspaceId,
