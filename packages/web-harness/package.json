@@ -8,6 +8,16 @@
 	"bin": {
 		"hsc": "bin/hasilan-code.mjs"
 	},
+	"exports": {
+		"./plugin-sdk": {
+			"types": "./dist/sdk/server.d.ts",
+			"default": "./dist/sdk/server.js"
+		},
+		"./client-plugin-sdk": {
+			"types": "./src/sdk/client.ts",
+			"default": "./src/sdk/client.ts"
+		}
+	},
 	"files": [
 		"bin",
 		"dist",

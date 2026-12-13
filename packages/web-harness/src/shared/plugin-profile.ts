@@ -68,6 +68,7 @@ export interface PluginManagementEntry extends PluginStatus {
 }
 
 export const PLUGIN_MANAGER_ID = "plugin-manager";
+export const PLUGIN_CREATOR_ID = "plugin-creator";
 export const WORKSPACE_UI_ID = "workspace-ui";
 export const NATIVE_PI_RUNTIME_ID = "native-pi-runtime";
 export const MODEL_PROVIDERS_ID = "model-providers";

@@ -1,9 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Static } from "typebox";
-import { PLUGIN_MANAGER_ID, type PluginCategory, type PluginManagementEntry, type pluginManagementActionSchema } from "../../shared/plugin-profile.ts";
+import {
+	PLUGIN_CREATOR_ID,
+	PLUGIN_MANAGER_ID,
+	type PluginCategory,
+	type PluginManagementEntry,
+	type pluginManagementActionSchema,
+} from "../../shared/plugin-profile.ts";
 import { api, command, errorMessage } from "../api.ts";
 import { Icon } from "../Icon.tsx";
-import { useRefreshPluginProfile } from "./profile.tsx";
+import { usePluginProfile, useRefreshPluginProfile } from "./profile.tsx";
 import type { WorkspacePanel, WorkspacePanelProps } from "./workspace-panels.ts";
 import "./PluginManager.css";
 
@@ -31,7 +37,9 @@ function pluginDisplay(entry: PluginManagementEntry): { label: string; descripti
 	};
 }
 
-function PluginManager({ opened }: WorkspacePanelProps) {
+function PluginManager({ opened, onDraft }: WorkspacePanelProps) {
+	const profile = usePluginProfile();
+	const creatorEnabled = profile?.activeIds.includes(PLUGIN_CREATOR_ID) ?? false;
 	const refreshProfile = useRefreshPluginProfile();
 	const [entries, setEntries] = useState<PluginManagementEntry[]>();
 	const [query, setQuery] = useState("");
@@ -109,6 +117,20 @@ function PluginManager({ opened }: WorkspacePanelProps) {
 				{entries && <div className="pm-summary" aria-label="プラグイン件数">
 					<span>有効 {summary.enabled} / {summary.total}</span>
 					{summary.pending > 0 && <span className="pm-summary-pending">未反映 {summary.pending}</span>}
+					{creatorEnabled && (
+						<button
+							type="button"
+							className="pm-create-btn"
+							onClick={() => {
+								onDraft(
+									"plugin_creator ツールを使って新しい hCode プラグイン（apiVersion: 2）を作成してください。まず要件を整理し、scaffold → validate → install（承認付き）の順に進めてください。",
+								);
+							}}
+						>
+							<Icon name="plus" size="inline" />
+							<span>プラグインを作成</span>
+						</button>
+					)}
 				</div>}
 			</header>
 			{summary.pending > 0 && <p className="pm-pending-banner" role="status"><Icon name="warning" size="inline" /><span>再起動すると保存した変更が反映されます。</span></p>}
@@ -141,14 +163,18 @@ function PluginManager({ opened }: WorkspacePanelProps) {
 										<span className={`pm-status-dot is-${entry.status}`} aria-hidden="true" />
 										<strong>{label}</strong>
 										{label !== entry.id && <code className="pm-item-id">{entry.id}</code>}
+										{entry.hotReloadable && <span className="pm-hot-tag">即時反映</span>}
 										{entry.pending && <span className="pm-pending-tag">要再起動</span>}
 									</div>
 									{description && <p className="pm-item-desc">{description}</p>}
 									<div className="pm-item-meta">
 										<span>{entry.source === "built-in" ? "組み込み" : "外部"} · {statusLabels[entry.status]}{entry.pending && ` · 次回起動時は${entry.enabled ? "有効" : "無効"}`}</span>
+										{entry.requires.length > 0 && <span className="pm-item-deps">依存: {entry.requires.join(", ")}</span>}
+										{entry.errorCount ? <span className="pm-item-errors">エラー {entry.errorCount}件</span> : null}
 										{entry.module && <code className="pm-item-module">{entry.module}</code>}
 									</div>
 									{entry.reason && <p className="pm-item-reason">{entry.reason}</p>}
+									{entry.lastError && entry.lastError !== entry.reason && <p className="pm-item-reason">直近エラー: {entry.lastError}</p>}
 								</div>
 								<div className="plugin-manager-actions">
 									{entry.module && <button type="button" className="pm-remove-btn" aria-label={`${entry.title}の登録を解除`} disabled={busy} onClick={() => {

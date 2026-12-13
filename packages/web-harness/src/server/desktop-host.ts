@@ -72,7 +72,7 @@ try {
 		},
 	);
 	if (stopping || !process.connected) await runtime.shutdown();
-	else process.send?.({ type: "ready", ...runtime.launch });
+	else process.send?.({ type: "ready", ...runtime.launch, activePluginIds: runtime.activePluginIds() });
 } catch (error) {
 	process.send?.({ type: "fatal", message: error instanceof Error ? error.message : "Host startup failed" });
 	process.exitCode = 1;

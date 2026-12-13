@@ -34,27 +34,48 @@ DeepSeek Harness を参考に、次の項目を満たす。モデルの応答品
 
 ## 移行と完了条件
 
-### サーバー用プロファイル
+### サーバー用プロファイル (`apiVersion: 2`)
 
-Web とデスクトップの共通ホストは、起動時にエージェントディレクトリの `plugins.json` を読み込む。未設定ならすべての組み込みプラグインを有効にする。ID の値を `false` にすると無効になり、モジュールへのパスを指定すると置き換わる。相対パスは `plugins.json` のディレクトリを基準に解決する。新しい ID で追加もできる。変更はホストを再起動すると反映される。
+Web とデスクトップの共通ホストは、起動時にエージェントディレクトリの `plugins.json` を読み込む。未設定ならすべての組み込みプラグインを有効にする。ID の値を `false` にすると無効になり、モジュールへのパスを指定すると置き換わる。相対パスは `plugins.json` のディレクトリを基準に解決する。新しい ID で追加もできる。`hotReloadable: true` なプラグインおよび外部プラグインの追加・切替・解除はライブで反映され、`EventHub` の `plugin-profile` チャネル経由でクライアントへ即時同期される。
 
 ```json
 {
   "web-search": false,
-  "local-tools": "./plugins/local-tools.cjs"
+  "local-tools": "./plugins/local-tools/plugin.mjs"
 }
 ```
 
-モジュールは `apiVersion = 1` と、`tools(session)`、`context(session)`、`providers`、`handleApi(request, response, url, parts)`、`panel`、`theme` のうち少なくとも一つを名前付きでエクスポートする。`tools` は Pi のツール定義の配列を返し、セッション ID、ワークスペース ID、作業ディレクトリを参照できる。API ハンドラーはホストが認証したリクエストを受け取り、応答を書いた場合は `true`、担当外の場合は `false` を返す。読み込むモジュールはホストと同じ権限で実行される。読み込みに失敗した ID は起動ログに出る。
+モジュールは ESM（`.mjs` / `.js`）・CJS（`.cjs`）・ディレクトリ（`package.json` の `main` または `index.*`）のいずれでも記述でき、`apiVersion = 2` と `activate(ctx)` をエクスポートする。`ctx` は次の登録 API を提供し、すべての登録はプラグイン固有の `EffectScope` に束縛され、失敗時は自動ロールバック、無効化・解除時は逆順に自動解放される。
 
-ブラウザーは認証済みの `GET /api/plugin-profile` から、有効なプラグインと外部画面の一覧を取得する。画面の名前とアイコンを、サイドバーの「新しい会話」の直下に表示する。ボタンを押すとセッションを保ったまま、登録した画面がメイン領域に表示される。Canvas は従来どおり `/canvas` でも開ける。無効化するとサイドバーのボタン、コマンド候補、画面が消え、保存データは残る。
+- `ctx.registerTools(factory)`: Pi セッション向けツールの登録
+- `ctx.registerContext(provider)`: モデルへ渡す動的コンテキストセクションの登録
+- `ctx.registerProviders(providers)`: LLM プロバイダーの登録
+- `ctx.registerApi(handler)` / `ctx.registerWebSocket(handler)`: 認証済み HTTP / WS ルートの登録
+- `ctx.registerPanel(panel)` / `ctx.registerClientModule(script)`: 画面・アプリシェル・クライアント拡張モジュールの登録
+- `ctx.registerTheme(theme)`: 配色の登録
+- `ctx.registerSessionStorage(storage)`: 会話永続化バックエンドの差し替え
+- `ctx.registerHooks(hooks)`: 全ツール横断フック（`beforeToolCall` / `afterToolCall` / `onPermissionRequest` / `beforeTurn` / `afterTurn` / `onSessionCreate` / `onSessionDelete` / `onExecutionEvent` / `systemPromptGuidelines` / `onCompaction`）
+- `ctx.registerConfigHandler(handler)` / `ctx.config` / `ctx.secrets`: `/api/plugin-config/:pluginId` とホスト専用シークレットストア
+- `ctx.provideService` / `ctx.getService` / `ctx.onServiceAvailable`: 型付き `ServiceKey<T>` ベースの依存注入とカスケード無効化・自動再有効化
+- 公開 SDK 型定義: `hasilan-code/plugin-sdk`（サーバー）および `hasilan-code/client-plugin-sdk`（クライアント）
 
-外部画面を配布するには、プラグインのモジュールと、同じディレクトリ内のブラウザー用 JavaScript を用意する。たとえば `plugins.json` で `"notes": "./plugins/notes/plugin.cjs"` を指定し、次の内容を置く。
+クライアント側は `ClientPlugin` により、スロット（`sidebarActions` / `sidebarSearch` / `cornerActions` / `composerHeader` / `composerDock` / `composerControls` / `conversationHeader` / `messageActions` / `homeWidgets` / `goalControl` / `swarmControl` / `overlays`）、設定タブ（`settingsTabs`）、右詳細パネルタブ・ビュー（`detailTabs` / `detailViews`）、スラッシュコマンド（`slashCommands`）、キーバインド（`keybindings`）、ツール／サーフェス描画（`toolRenderers` / `surfaceRenderers`）、ホームウィジェット（`homeWidgets`）を宣言的に拡張できる。すべての描画領域は `PluginErrorBoundary` で障害隔離される。
+
+### Creator Mode（`plugin-creator`）
+
+組み込みの `plugin-creator` プラグインを有効にすると、エージェントは `plugin_creator` ツール（`scaffold` / `validate` / `install` / `reload` / `rollback` / `list`）を使ってローカルプラグインを生成・検証し、`plugin_custom` 承認サーフェスでユーザー承認を得た上で `plugins.json` への登録とライブ有効化、失敗時の自動ロールバックを実行できる。
+
+ブラウザーは認証済みの `GET /api/plugin-profile` から、有効なプラグインと外部画面・クライアントモジュールの一覧を取得する。画面の名前とアイコンを、サイドバーの「新しい会話」の直下に表示する。ボタンを押すとセッションを保ったまま、登録した画面がメイン領域に表示される。Canvas は従来どおり `/canvas` でも開ける。無効化するとサイドバーのボタン、コマンド候補、画面が消え、保存データは残る。
+
+外部画面を配布するには、プラグインのモジュールと、同じディレクトリ内のブラウザー用 JavaScript を用意する。たとえば `plugins.json` で `"notes": "./plugins/notes/plugin.mjs"` を指定し、次の内容を置く。
 
 ```js
-// plugins/notes/plugin.cjs
-exports.apiVersion = 1;
-exports.panel = { title: "Notes", script: "panel.js" };
+// plugins/notes/plugin.mjs
+export const apiVersion = 2;
+export const hotReloadable = true;
+export function activate(ctx) {
+  ctx.registerPanel({ title: "Notes", script: "panel.js" });
+}
 ```
 
 ```js
@@ -84,12 +105,14 @@ Chord のローダーは試用時点のパッケージから公開されてい�
 組み込みの配色は `theme-default` として同梱する。独自の配色を配布する場合は、プラグインの `theme` に `title`、`dark`、`light` を指定する。それぞれの配色は `background`、`foreground`、`accent` に6桁の16進色を、`contrast` に0〜100の整数を指定する。
 
 ```js
-exports.apiVersion = 1;
-exports.theme = {
-  title: "Dusk",
-  dark: { background: "#102030", foreground: "#e9eef4", accent: "#aecaff", contrast: 55 },
-  light: { background: "#faf0e6", foreground: "#252945", accent: "#3a5199", contrast: 50 },
-};
+export const apiVersion = 2;
+export function activate(ctx) {
+  ctx.registerTheme({
+    title: "Dusk",
+    dark: { background: "#102030", foreground: "#e9eef4", accent: "#aecaff", contrast: 55 },
+    light: { background: "#faf0e6", foreground: "#252945", accent: "#3a5199", contrast: 50 },
+  });
+}
 ```
 
 たとえば `"dusk": "./plugins/dusk.cjs"` をプロファイルに追加して再起動すると、「設定 → 外観 → 配色」で選択できる。選択は設定に保存され、配色プラグインを外すと標準配色に戻る。標準のカスタム色は保存済みの設定から引き続き使える。
@@ -120,7 +143,7 @@ GitHub の活動と Pull request は `github-dashboard`、接続中のアカウ�
 
 変更の差分レビューは `git-review`、思考やファイルの翻訳・要約は `text-transform`、ブラウザー要素の AI スタイル調整提案は `browser-adjustments`、送信先ワークスペースの自動判定は `workspace-router` が提供する。それぞれ無効にすると対応する API と画面内の操作が閉じる。
 
-自作プラグイン・テーマのひな形は `packages/web-harness/examples/plugins/`（`sample-tool`・`sample-panel`・`sample-theme`）に同梱している。
+自作プラグイン・テーマのひな形は `packages/web-harness/examples/plugins/`（`sample-tool`・`sample-panel`・`sample-theme`・`sample-fullstack`・`sample-application`・`sample-storage`・`sample-runtime`）に同梱している。
 
 サイドバーの「プラグイン」で、現在の状態と次回起動時の設定を確認できる。設定の変更、ローカルモジュールの登録・置き換え、登録解除は次回起動時に反映される。登録解除してもモジュールやデータは削除しない。外部プラグインを無効化するときは、再有効化に必要なモジュールパスを `{ "enabled": false, "module": "./plugins/example.cjs" }` として保持する。
 

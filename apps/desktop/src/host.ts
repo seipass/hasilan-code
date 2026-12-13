@@ -21,6 +21,7 @@ export class DesktopHost extends EventEmitter {
 	private expectedExit = false;
 	origin?: string;
 	url?: string;
+	activePluginIds?: readonly string[];
 
 	async start(options: HostOptions): Promise<string> {
 		if (this.child) throw new Error("Host is already started");
@@ -57,6 +58,11 @@ export class DesktopHost extends EventEmitter {
 					this.origin = localOrigin(value.url);
 					if (localOrigin(value.launchUrl) !== this.origin) throw new Error("Launch origin mismatch");
 					this.url = value.url;
+					this.activePluginIds =
+						Array.isArray(value.activePluginIds) &&
+						value.activePluginIds.every((item) => typeof item === "string")
+							? (value.activePluginIds as string[])
+							: undefined;
 					ready.resolve(value.launchUrl);
 				} catch (error) {
 					fail(error instanceof Error ? error : new Error("Invalid launch address"));

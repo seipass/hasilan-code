@@ -199,6 +199,7 @@ it("runs Pi with a custom application and tool while every built-in plugin is di
 		"hyakki",
 		"goal",
 		"plugin-manager",
+		"plugin-creator",
 		"workspace-ui",
 		"runtime-context",
 		"session-storage",

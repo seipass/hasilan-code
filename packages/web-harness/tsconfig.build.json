@@ -7,6 +7,6 @@
 		"rootDir": "./src",
 		"lib": ["ES2024", "DOM", "DOM.Iterable"]
 	},
-	"include": ["src/server/**/*.ts", "src/shared/**/*.ts"],
+	"include": ["src/server/**/*.ts", "src/shared/**/*.ts", "src/sdk/server.ts"],
 	"exclude": ["node_modules", "dist", "test", "src/client"]
 }

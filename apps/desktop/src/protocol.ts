@@ -2,6 +2,7 @@ export interface Activity {
 	runs: number;
 	queued: number;
 	terminals: number;
+	activities?: Record<string, number>;
 }
 
 export interface DesktopWindowState {
@@ -85,7 +86,29 @@ export function readActivity(value: unknown): Activity | undefined {
 		)
 	)
 		return undefined;
-	return { runs: activity.runs as number, queued: activity.queued as number, terminals: activity.terminals as number };
+	let activities: Record<string, number> | undefined;
+	if (activity.activities && typeof activity.activities === "object" && !Array.isArray(activity.activities)) {
+		const parsed: Record<string, number> = {};
+		for (const [key, count] of Object.entries(activity.activities as Record<string, unknown>)) {
+			if (typeof count === "number" && Number.isSafeInteger(count) && count >= 0) {
+				parsed[key] = count;
+			}
+		}
+		activities = parsed;
+	}
+	return {
+		runs: activity.runs as number,
+		queued: activity.queued as number,
+		terminals: activity.terminals as number,
+		...(activities ? { activities } : {}),
+	};
+}
+
+export function totalActiveCount(activity: Activity): number {
+	const extra = Object.entries(activity.activities ?? {})
+		.filter(([key]) => key !== "terminals")
+		.reduce((sum, [, count]) => sum + count, 0);
+	return activity.runs + activity.queued + activity.terminals + extra;
 }
 
 export function localOrigin(value: string): string {
@@ -107,7 +130,16 @@ export function externalLink(value: string): string | undefined {
 }
 
 export function describeActivity(activity: Activity): string {
-	return `実行中のAI作業 ${activity.runs}件、待機中の入力 ${activity.queued}件、端末 ${activity.terminals}件があります。終了すると処理を停止します。`;
+	const extra = Object.entries(activity.activities ?? {})
+		.filter(([key, count]) => key !== "terminals" && count > 0)
+		.map(([key, count]) => `${key} ${count}件`);
+	const parts = [
+		`実行中のAI作業 ${activity.runs}件`,
+		`待機中の入力 ${activity.queued}件`,
+		`端末 ${activity.terminals}件`,
+		...extra,
+	];
+	return `${parts.join("、")}があります。終了すると処理を停止します。`;
 }
 
 export function readBrowserHistory(

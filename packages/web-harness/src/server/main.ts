@@ -28,6 +28,7 @@ import {
 	MULTI_SESSION_TRAY_ID,
 	NATIVE_PI_RUNTIME_ID,
 	PLAN_EXECUTION_ID,
+	PLUGIN_CREATOR_ID,
 	PLUGIN_MANAGER_ID,
 	PR_LIFECYCLE_ID,
 	RUNTIME_CONTEXT_ID,
@@ -83,6 +84,7 @@ import {
 import { JEV_COMPUTER_META, jevComputerPlugin } from "./plugins/jev-computer.ts";
 import { PLUGIN_MANAGER_META, pluginManager } from "./plugins/manager.ts";
 import { NATIVE_PI_RUNTIME_META, nativePiRuntimePlugin } from "./plugins/native-pi-runtime.ts";
+import { PLUGIN_CREATOR_META, pluginCreatorPlugin } from "./plugins/plugin-creator.ts";
 import { PR_LIFECYCLE_META, prLifecyclePlugin } from "./plugins/pr-lifecycle.ts";
 import {
 	BROWSER_ADJUSTMENTS_META,
@@ -353,6 +355,12 @@ async function createHarness(
 			id: PLUGIN_MANAGER_ID,
 			meta: PLUGIN_MANAGER_META,
 			load: () => pluginManager(agentDir, () => plugins),
+		}),
+		defineBuiltinPlugin({
+			id: PLUGIN_CREATOR_ID,
+			meta: PLUGIN_CREATOR_META,
+			hotReloadable: true,
+			load: () => pluginCreatorPlugin(agentDir, () => plugins),
 		}),
 		defineBuiltinPlugin({
 			id: WORKSPACE_UI_ID,
@@ -777,6 +785,7 @@ async function createHarness(
 	return {
 		launch,
 		shutdown,
+		activePluginIds: () => [...plugins.profile.activeIds],
 		activity: () => ({
 			runs: registry.list().filter((session) => session.currentRun).length,
 			queued: registry.list().reduce((count, session) => count + session.pendingInput.length, 0),

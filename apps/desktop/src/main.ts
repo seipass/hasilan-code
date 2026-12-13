@@ -28,6 +28,7 @@ import {
 	MIN_WINDOW_WIDTH,
 	parseDesktopUpdateAction,
 	readBrowserHistory,
+	totalActiveCount,
 } from "./protocol.ts";
 import { DesktopUpdater } from "./updater.ts";
 
@@ -57,6 +58,10 @@ let window: BrowserWindow;
 let tray: Tray | undefined;
 let host: DesktopHost | undefined;
 let updater: DesktopUpdater | undefined;
+let updatesPluginEnabled = true;
+let browserPluginEnabled = true;
+let browserSessionConfigured = false;
+let applyPluginCapabilities: ((activeIds: readonly string[] | undefined) => void) | undefined;
 let quitting = false;
 let installingUpdate = false;
 let checkingQuit = false;
@@ -124,6 +129,7 @@ async function launchHost(): Promise<void> {
 				return result.canceled ? undefined : result.filePaths[0];
 			},
 		});
+		applyPluginCapabilities?.(host.activePluginIds);
 		if (!quitting && !installingUpdate) await window.loadURL(launchUrl);
 	} catch (error) {
 		if (!quitting && !installingUpdate) {
@@ -145,7 +151,7 @@ async function requestQuit(install = false): Promise<void> {
 		if (host?.url) {
 			try {
 				const activity = await host.activity();
-				if (activity.runs + activity.queued + activity.terminals > 0) {
+				if (totalActiveCount(activity) > 0) {
 					showWindow();
 					const result = await dialog.showMessageBox(window, {
 						type: "question",
@@ -391,6 +397,10 @@ async function start(): Promise<void> {
 		NonNullable<ReturnType<typeof readBrowserHistory>>
 	>();
 	window.webContents.on("will-attach-webview", (event, webPreferences, params) => {
+		if (!browserPluginEnabled) {
+			event.preventDefault();
+			return;
+		}
 		const prefix = "about:blank#resume=";
 		const restore = params.src?.startsWith(prefix) ? readBrowserHistory(params.src.slice(prefix.length)) : undefined;
 		if (
@@ -490,9 +500,13 @@ async function start(): Promise<void> {
 				details.requestingUrl.startsWith(`${host?.origin}/`),
 		),
 	);
-	const browserSession = session.fromPartition("persist:hasilan-browser");
-	browserSession.setPermissionCheckHandler(() => false);
-	browserSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+	const configureBrowserSession = () => {
+		if (browserSessionConfigured || !browserPluginEnabled) return;
+		browserSessionConfigured = true;
+		const browserSession = session.fromPartition("persist:hasilan-browser");
+		browserSession.setPermissionCheckHandler(() => false);
+		browserSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+	};
 	const buildUpdateMenuItem = (state: DesktopUpdateState): Electron.MenuItemConstructorOptions => {
 		if (state.status === "downloaded") {
 			return {
@@ -541,20 +555,22 @@ async function start(): Promise<void> {
 		...(!app.isPackaged ? [{ role: "toggleDevTools" as const }] : []),
 	];
 	let lastMenuSignature = "";
-	const refreshMenus = (state: DesktopUpdateState) => {
+	const refreshMenus = (state?: DesktopUpdateState) => {
+		const updateItem = updatesPluginEnabled && state ? buildUpdateMenuItem(state) : undefined;
 		const signature =
-			state.status === "downloading"
-				? `downloading:${Math.floor((state.progress?.percent ?? 0) / 10)}`
-				: `${state.status}:${state.latestVersion ?? ""}`;
+			!updatesPluginEnabled || !state
+				? "updates:disabled"
+				: state.status === "downloading"
+					? `downloading:${Math.floor((state.progress?.percent ?? 0) / 10)}`
+					: `${state.status}:${state.latestVersion ?? ""}`;
 		if (signature === lastMenuSignature) return;
 		lastMenuSignature = signature;
-		const updateItem = buildUpdateMenuItem(state);
 		const menu: Electron.MenuItemConstructorOptions[] = [
 			{
 				label: "hCode",
 				submenu: [
 					{ label: "ウィンドウを表示", click: showWindow },
-					updateItem,
+					...(updateItem ? [updateItem] : []),
 					{ type: "separator" },
 					{
 						label: "終了",
@@ -587,7 +603,7 @@ async function start(): Promise<void> {
 		tray?.setContextMenu(
 			Menu.buildFromTemplate([
 				{ label: "hCodeを開く", click: showWindow },
-				updateItem,
+				...(updateItem ? [updateItem] : []),
 				{ type: "separator" },
 				{ label: "表示", submenu: viewSubmenu },
 				{
@@ -610,28 +626,29 @@ async function start(): Promise<void> {
 		if (!window.isDestroyed()) window.webContents.send("hasilan:update-state", state);
 	};
 	const unsupportedLinuxPackage = app.isPackaged && process.platform === "linux" && !process.env.APPIMAGE;
-	updater = new DesktopUpdater({
-		autoUpdater,
-		dataDir: app.getPath("userData"),
-		currentVersion: app.getVersion(),
-		isPackaged: app.isPackaged,
-		autoInstallSupported: !unsupportedLinuxPackage,
-		unsupportedReason: unsupportedLinuxPackage
-			? "AppImage 以外の Linux 配布ではアプリ内自動更新に対応していません。パッケージを更新してください。"
-			: undefined,
-		onStateChange: (state) => {
-			publishUpdateState(state);
-			refreshMenus(state);
-		},
-		onInstallRequested: () => requestQuit(true),
-		onInstallError: recoverFromInstallError,
-	});
+	const createDesktopUpdater = () =>
+		new DesktopUpdater({
+			autoUpdater,
+			dataDir: app.getPath("userData"),
+			currentVersion: app.getVersion(),
+			isPackaged: app.isPackaged,
+			autoInstallSupported: !unsupportedLinuxPackage,
+			unsupportedReason: unsupportedLinuxPackage
+				? "AppImage 以外の Linux 配布ではアプリ内自動更新に対応していません。パッケージを更新してください。"
+				: undefined,
+			onStateChange: (state) => {
+				publishUpdateState(state);
+				refreshMenus(state);
+			},
+			onInstallRequested: () => requestQuit(true),
+			onInstallError: recoverFromInstallError,
+		});
 	ipcMain.handle("hasilan:update-state", (event) => {
-		if (!trustedWindowRequest(event)) throw new Error("Update request is unavailable");
+		if (!trustedWindowRequest(event) || !updatesPluginEnabled) throw new Error("Update request is unavailable");
 		return updater?.getState();
 	});
 	ipcMain.on("hasilan:update-action", (event, payload: unknown) => {
-		if (!trustedWindowRequest(event) || !updater) return;
+		if (!trustedWindowRequest(event) || !updatesPluginEnabled || !updater) return;
 		const parsed = parseDesktopUpdateAction(payload);
 		if (!parsed) return;
 		if (parsed.action === "sync") publishUpdateState(updater.getState());
@@ -640,7 +657,23 @@ async function start(): Promise<void> {
 		else if (parsed.action === "install") void updater.installUpdate();
 		else if (parsed.action === "set-auto-update") updater.setAutoUpdate(parsed.enabled);
 	});
-	updater.start();
+	applyPluginCapabilities = (activeIds) => {
+		updatesPluginEnabled = !activeIds || activeIds.includes("updates");
+		browserPluginEnabled = !activeIds || activeIds.includes("browser-adjustments");
+		if (browserPluginEnabled) configureBrowserSession();
+		if (updatesPluginEnabled) {
+			if (!updater) {
+				updater = createDesktopUpdater();
+				updater.start();
+			}
+			refreshMenus(updater.getState());
+		} else {
+			updater?.stop();
+			updater = undefined;
+			refreshMenus(undefined);
+		}
+	};
+	refreshMenus(undefined);
 	await launchHost();
 }
 
