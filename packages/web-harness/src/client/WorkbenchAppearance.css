@@ -132,7 +132,8 @@ html body .sidebar .session-import-trigger {
 	font-size: 11px;
 	font-weight: 500;
 	line-height: 14px;
-	letter-spacing: 0.01em;
+	letter-spacing: var(--tracking-micro);
+	font-feature-settings: "palt" 1;
 }
 .sidebar .workspace-accordion > summary {
 	min-height: 28px;
@@ -158,6 +159,9 @@ html body .sidebar .session-import-trigger {
 	border-radius: 6px;
 	font-size: 12px;
 	line-height: 16px;
+	letter-spacing: var(--tracking-ui);
+	font-feature-settings: "palt" 1;
+	font-variant-numeric: tabular-nums;
 	color: var(--on-surface-sidebar, var(--on-surface));
 }
 .sidebar .history-session-row:hover {
@@ -270,6 +274,8 @@ html body .app-shell > .topbar .detail-toggle[aria-expanded="true"] {
 	font-size: 12px;
 	line-height: 16px;
 	font-weight: 500;
+	letter-spacing: var(--tracking-ui);
+	font-feature-settings: "palt" 1;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -454,10 +460,13 @@ html body .files-markdown pre {
 }
 html body .chat-pane .message-content :not(pre) > code,
 html body .files-markdown :not(pre) > code {
-	padding: 1px 4px;
+	padding: 0.12em 0.38em;
 	border-radius: 4px;
 	background: var(--cursor-bg-tertiary);
-	font-size: 12px;
+	font-size: 0.89em;
+	line-height: 1.35;
+	letter-spacing: var(--tracking-code);
+	font-feature-settings: "zero" 1;
 }
 html body .chat-pane .composer-footer {
 	padding-top: 6px;
@@ -480,26 +489,25 @@ html body .chat-pane .composer .composer-input-row textarea {
 .role-user .message-content {
 	width: 100%;
 	max-width: 100%;
-	padding: 8px 12px;
+	padding: 9px 13px;
 	background: var(--cursor-bg-card);
 	border: 1px solid var(--stroke-secondary);
 	border-radius: 10px;
-	font-size: var(--text-sm);
-	line-height: 1.55;
+	font-size: var(--text-reading);
+	line-height: 1.62;
+	letter-spacing: var(--tracking-prose);
+	text-autospace: normal;
+	font-feature-settings: "palt" 1, "kern" 1;
 }
 .chat-pane .conversation {
 	padding: 16px 20px 8px;
 }
 .chat-pane .message {
-	margin-bottom: 14px;
+	margin-bottom: 16px;
 }
 .chat-pane .message-content {
-	line-height: 1.571429;
-	letter-spacing: normal;
-}
-.chat-pane .message :is(h1, h2) {
-	font-size: 1.214em;
-	line-height: 1.4;
+	line-height: var(--leading-prose);
+	letter-spacing: var(--tracking-prose);
 }
 .role-assistant .message-actions {
 	opacity: 1;

@@ -31,8 +31,10 @@
  */
 :root {
 	font-family: -apple-system, BlinkMacSystemFont, "Segoe WPC", "Segoe UI", system-ui, Ubuntu, "Droid Sans", sans-serif;
-	-webkit-font-smoothing: subpixel-antialiased;
-	-moz-osx-font-smoothing: auto;
+	-webkit-font-smoothing: antialiased;
+	-moz-osx-font-smoothing: grayscale;
+	font-optical-sizing: auto;
+	font-kerning: normal;
 	font-synthesis: style; color-scheme: dark; font-size: 14px; line-height: var(--leading-normal);
 	--text-2xs: 10px;
 	--text-xs: 11px;
@@ -46,8 +48,15 @@
 	--text-4xl: 30px;
 	--leading-tight: 1.25;
 	--leading-snug: 1.45;
-	--leading-normal: 1.6;
-	--leading-prose: 1.8;
+	--leading-normal: 1.5;
+	--leading-prose: 1.72;
+	--tracking-display: -0.03em;
+	--tracking-heading: -0.02em;
+	--tracking-subheading: -0.012em;
+	--tracking-ui: -0.004em;
+	--tracking-prose: 0.008em;
+	--tracking-micro: 0.024em;
+	--tracking-code: 0;
 	--measure-code: 100%;
 	--primary: #1372da;
 	--primary-hover: #288afc;
@@ -153,7 +162,7 @@
 	--scroll-thumb: #47474766;
 	/* Code surfaces share one family, size, rhythm and tab width. JetBrains covers
 	   Latin in 92 KB; UDEV takes over only for the Japanese glyphs it alone has. */
-	--font-code: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, "Ubuntu Mono", "Liberation Mono", "DejaVu Sans Mono", "Courier New", monospace;
+	--font-code: ui-monospace, "SF Mono", SFMono-Regular, "JetBrains Mono", "UDEV Gothic", Menlo, Monaco, Consolas, "Ubuntu Mono", "Liberation Mono", "DejaVu Sans Mono", "Courier New", monospace;
 	--font-mono: var(--font-code);
 	--text-code: 13px;
 	--leading-code: 1.7;
@@ -197,8 +206,19 @@ button { color: var(--button-secondary-fg); background: var(--button-secondary-b
 button:hover:not(:disabled) { background: var(--button-secondary-hover-bg); color: var(--on-surface); }
 button:disabled { opacity: .45; cursor: not-allowed; }
 :where(button, a, input, textarea, select, summary):focus-visible { outline: 1px solid var(--focus-ring); outline-offset: 2px; }
-a, .text-link { color: var(--link-fg); }
-a:hover, .text-link:hover { color: var(--link-hover-fg); }
+:root[data-theme="light"] {
+	-webkit-font-smoothing: subpixel-antialiased;
+	-moz-osx-font-smoothing: auto;
+}
+a, .text-link {
+	color: var(--link-fg);
+	text-decoration-thickness: 1px;
+	text-underline-offset: 0.22em;
+	text-decoration-skip-ink: auto;
+	text-decoration-color: color-mix(in srgb, currentColor 38%, transparent);
+	transition: color var(--motion-quick, 120ms) ease, text-decoration-color var(--motion-quick, 120ms) ease;
+}
+a:hover, .text-link:hover { color: var(--link-hover-fg); text-decoration-color: currentColor; }
 a { overflow-wrap: break-word; }
 .text-link { border: 0; background: none; padding: 0; text-align: left; text-decoration: underline; overflow-wrap: break-word; }
 input, textarea, select { border: 1px solid var(--border-subtle); color: var(--input-fg); background: var(--input-surface); border-radius: 7px; padding: .65rem .75rem; min-width: 0; }
@@ -212,7 +232,7 @@ h4 { font-size: var(--text-base); font-weight: 600; margin: 1em 0 .4em; }
 p { line-height: var(--leading-prose); text-wrap: pretty; }
 /* Code keeps its own scale: mono faces look smaller at the same size, so it is one step up
    from body text and never inherits prose leading. */
-pre, code, kbd, samp { font-family: var(--font-code); font-size: var(--text-code); line-height: var(--leading-code); tab-size: var(--tab-code); font-variant-ligatures: none; }
+pre, code, kbd, samp { font-family: var(--font-code); font-size: var(--text-code); line-height: var(--leading-code); letter-spacing: var(--tracking-code); tab-size: var(--tab-code); font-variant-ligatures: none; font-feature-settings: "zero" 1; }
 pre {
 	margin: 1em 0;
 	background: var(--surface-sunken);
@@ -414,11 +434,14 @@ legend { font-weight: 600; padding: 0 .4rem; }
 .message-content {
 	font-size: var(--text-base);
 	line-height: var(--leading-prose);
+	letter-spacing: var(--tracking-prose);
 	line-break: strict;
 	word-break: normal;
 	overflow-wrap: break-word;
 	text-wrap: pretty;
-	font-feature-settings: "palt" 1;
+	text-autospace: normal;
+	hanging-punctuation: allow-end last;
+	font-feature-settings: "palt" 1, "kern" 1;
 	font-kerning: normal;
 }
 .message-content > p:first-child { margin-top: 0; }
@@ -433,13 +456,28 @@ legend { font-weight: 600; padding: 0 .4rem; }
 	font-weight: 600;
 	line-height: var(--leading-tight);
 	text-wrap: balance;
+	text-rendering: optimizeLegibility;
+	font-feature-settings: "palt" 1, "kern" 1;
 }
-.message h1 { font-size: var(--text-2xl); margin: 1.5em 0 .55em; }
-.message h2 { font-size: var(--text-xl); margin: 1.7em 0 .5em; }
-.message h3 { font-size: var(--text-lg); margin: 1.5em 0 .45em; }
-.message h4 { font-size: var(--text-base); margin: 1.4em 0 .4em; }
-.message h5, .message h6 { font-size: var(--text-md); margin: 1.3em 0 .35em; }
+.message h1 { font-size: var(--text-2xl); letter-spacing: var(--tracking-heading); margin: 1.45em 0 .5em; }
+.message h2 { font-size: var(--text-xl); letter-spacing: var(--tracking-heading); margin: 1.35em 0 .45em; }
+.message h3 { font-size: var(--text-lg); letter-spacing: var(--tracking-subheading); margin: 1.2em 0 .4em; }
+.message h4 { font-size: var(--text-base); letter-spacing: var(--tracking-subheading); margin: 1.1em 0 .35em; }
+.message h5, .message h6 { font-size: var(--text-md); letter-spacing: var(--tracking-micro); color: var(--on-surface-secondary); margin: 1em 0 .3em; }
 .message :is(h1, h2, h3, h4, h5, h6):first-child { margin-top: 0; }
+.message :is(h1 + h2, h2 + h3, h3 + h4) { margin-top: .5em; }
+.message-content kbd, .files-markdown kbd {
+	display: inline-block;
+	font-size: 0.82em;
+	line-height: 1.25;
+	padding: 0.1em 0.4em;
+	border-radius: 4px;
+	background: var(--cursor-bg-tertiary, var(--surface-sunken));
+	box-shadow: inset 0 -1px 0 var(--border-subtle);
+	font-variant-numeric: tabular-nums;
+	vertical-align: 0.04em;
+}
+.message-content :is(del, s), .files-markdown :is(del, s) { color: var(--on-surface-muted); text-decoration-thickness: 1px; }
 .message h1 + hr, .message h2 + hr { margin-top: 12px; }
 .message hr + h1, .message hr + h2 { margin-top: 22px; }
 .message hr + hr { display: none; }
@@ -453,20 +491,23 @@ legend { font-weight: 600; padding: 0 .4rem; }
 .message .markdown-table-scroll th, .message .markdown-table-scroll td { min-width: 7rem; max-width: 36rem; }
 /* A full grid made every cell a box; rows now read from a single rule and the
    outer edge carries the frame. */
-.message .markdown-table-scroll table { border-collapse: collapse; }
-.message td, .message th { border: 0; border-bottom: 1px solid var(--border-subtle); padding: .45rem .7rem; }
-.message thead th { border-bottom: 1px solid var(--border); color: var(--on-surface-secondary); font-weight: 600; }
+.message .markdown-table-scroll table { border-collapse: collapse; font-size: 0.93em; line-height: 1.5; font-variant-numeric: tabular-nums; }
+.message td, .message th { border: 0; border-bottom: 1px solid var(--border-subtle); padding: .5rem .75rem; text-align: left; vertical-align: top; }
+.message thead th { border-bottom: 1px solid var(--border); color: var(--on-surface-secondary); font-size: 0.88em; letter-spacing: 0.012em; font-weight: 600; }
 .message tbody tr:last-child td, .message tbody tr:last-child th { border-bottom: 0; }
 .message th + th, .message td + td { border-left: 1px solid var(--border-subtle); }
 .message tbody tr:hover { background: color-mix(in srgb, var(--surface-hover) 40%, transparent); }
 .message blockquote {
-	margin: 1.1em 0;
-	padding: .1em 0 .1em .9em;
+	margin: 1em 0;
+	padding: .15em 0 .15em 1em;
 	border-left: 2px solid var(--border-strong);
 	color: var(--on-surface-secondary);
 }
-.message :is(ul, ol) { margin: 1em 0; padding-left: 1.5em; }
-.message li + li { margin-top: .3em; }
+.message blockquote > :first-child { margin-top: 0; }
+.message blockquote > :last-child { margin-bottom: 0; }
+.message :is(ul, ol) { margin: .72em 0; padding-left: 1.55em; }
+.message :is(ul, ol) > li::marker { color: var(--on-surface-muted); font-size: 0.92em; font-variant-numeric: tabular-nums; }
+.message li + li { margin-top: .32em; }
 .message li > :is(ul, ol) { margin: .35em 0; }
 .message li > p { margin: .35em 0; }
 .context-entry { border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--surface-panel); }

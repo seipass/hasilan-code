@@ -11,7 +11,7 @@ const DEFAULT_FONT = "system-ui";
 export const CURSOR_UI_FONT_STACK =
 	'-apple-system, BlinkMacSystemFont, "Segoe WPC", "Segoe UI", system-ui, Ubuntu, "Droid Sans", sans-serif';
 export const CURSOR_CODE_FONT_STACK =
-	'ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, "Ubuntu Mono", "Liberation Mono", "DejaVu Sans Mono", "Courier New", monospace';
+	'ui-monospace, "SF Mono", SFMono-Regular, "JetBrains Mono", "UDEV Gothic", Menlo, Monaco, Consolas, "Ubuntu Mono", "Liberation Mono", "DejaVu Sans Mono", "Courier New", monospace';
 const DEFAULT_APPEARANCE: Appearance = {
 	mode: "dark",
 	dark: standardTheme.dark,
@@ -43,6 +43,7 @@ const GENERIC_FAMILIES = new Set([
 
 const UI_PRESETS = [
 	{ value: DEFAULT_FONT, label: "Cursor 標準" },
+	{ value: "Gen Interface JP", label: "Gen Interface JP" },
 	{ value: "Yu Gothic UI", label: "Yu Gothic UI" },
 	{ value: "Inter", label: "Inter" },
 	{ value: "Noto Sans JP", label: "Noto Sans JP" },
@@ -54,6 +55,7 @@ const UI_PRESETS = [
 
 const CONTENT_PRESETS = [
 	{ value: "", label: "画面と同じ" },
+	{ value: "Gen Interface JP", label: "Gen Interface JP" },
 	{ value: "Noto Sans JP", label: "Noto Sans JP" },
 	{ value: "Noto Serif JP", label: "Noto Serif JP" },
 	{ value: "BIZ UDPMincho", label: "BIZ UDPMincho" },
@@ -63,6 +65,7 @@ const CONTENT_PRESETS = [
 
 const CODE_PRESETS = [
 	{ value: "", label: "Cursor 標準" },
+	{ value: "JetBrains Mono, UDEV Gothic", label: "JetBrains + UDEV" },
 	{ value: "SF Mono", label: "SF Mono" },
 	{ value: "JetBrains Mono", label: "JetBrains Mono" },
 	{ value: "UDEV Gothic", label: "UDEV Gothic" },
@@ -176,8 +179,8 @@ export function FontAppearance() {
 			</div>
 
 			<div className="font-preview" aria-label="フォントのプレビュー">
-				<p className="font-preview-ui">画面 UI: 設定やボタンの文字の見え方 0123456789</p>
-				<p className="font-preview-content">本文: 会話や Markdown の読みやすさを確認できます。The quick brown fox jumps over the lazy dog.</p>
+				<p className="font-preview-ui">画面 UI: 「設定」やボタンの見え方・等幅数字 0123456789</p>
+				<p className="font-preview-content">本文: TypeScriptで和欧混植や「約物」の詰まり具合を確認できます。The quick brown fox jumps over the lazy dog.</p>
 				<pre className="font-preview-code"><code>const greeting = "こんにちは 0O1lI != === -&gt;";</code></pre>
 			</div>
 

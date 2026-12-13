@@ -14,14 +14,14 @@ html body .app-shell .home-dashboard .home-card { min-width: 0; padding: 12px; b
 .home-dashboard[data-github="false"] > .home-card { grid-column: auto; grid-row: auto; }
 .home-dashboard[data-github="false"] > .home-token-usage { grid-column: 1 / -1; }
 .home-card > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 20px; margin-bottom: 8px; }
-.home-card-heading { display: flex; align-items: center; gap: 8px; color: var(--on-surface); font-size: 13px; line-height: 18px; font-weight: 600; }
+.home-card-heading { display: flex; align-items: center; gap: 8px; color: var(--on-surface); font-size: 13px; line-height: 18px; font-weight: 600; letter-spacing: var(--tracking-subheading); font-feature-settings: "palt" 1; }
 .home-card-heading > svg { color: var(--on-surface-muted); flex: none; }
 .home-card > header a { display: inline-flex; align-items: center; gap: 4px; color: var(--on-surface-muted); font-size: 12px; text-decoration: none; }
 .home-card-action { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; background: transparent; }
 .home-card-label, .home-card-count { color: var(--on-surface-muted); font-size: 11px; line-height: 14px; }
 .home-card-count { padding: 2px 6px; border-radius: 4px; background: var(--surface-hover); font-size: 11px; font-variant-numeric: tabular-nums; }
 .home-contribution-total { display: flex; align-items: baseline; gap: 10px; margin: 0 0 12px; }
-.home-contribution-total strong { font-size: 26px; line-height: 32px; font-weight: 400; letter-spacing: -.04em; }
+.home-contribution-total strong { font-size: 26px; line-height: 32px; font-weight: 400; letter-spacing: var(--tracking-display); font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1, "lnum" 1; }
 .home-contribution-total > span { font-size: 12px; color: var(--on-surface-muted); }
 .home-contribution-scroll { overflow-x: auto; padding-bottom: 6px; scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; }
 .home-contribution-grid { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(6px, 1fr); gap: 3px; min-width: 340px; }
@@ -42,7 +42,7 @@ html body .app-shell .home-dashboard .home-card { min-width: 0; padding: 12px; b
 .home-session-dot { flex: none; width: 4px; height: 4px; background: var(--on-surface-muted); border-radius: 50%; opacity: .5; }
 .home-session-dot.is-active { background: var(--success); opacity: 1; }
 .home-recent-list > button > svg, .home-pull-list > a > svg { flex: none; color: var(--on-surface-muted); }
-.home-usage-total { margin: 8px 0; font-size: 26px; line-height: 32px; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
+.home-usage-total { margin: 8px 0; font-size: 26px; line-height: 32px; letter-spacing: var(--tracking-display); font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1, "lnum" 1; }
 .home-usage-total small { display: block; font-size: 11px; line-height: 16px; letter-spacing: 0; color: var(--on-surface-muted); }
 .home-usage > dl { display: flex; gap: 24px; margin: 0 0 10px; }
 .home-usage dt { color: var(--on-surface-muted); font-size: 11px; line-height: 16px; }
