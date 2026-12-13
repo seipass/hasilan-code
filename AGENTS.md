@@ -104,6 +104,25 @@ When closing issues via commit:
 
 - Include `fixes #<number>` or `closes #<number>` in the message so merging auto-closes the issue. For multiple issues, repeat the keyword per issue (`closes #1, closes #2`); a shared keyword (`closes #1, #2`) only closes the first.
 
+## Web Harness Architecture: Everything Is a Plugin
+
+In `packages/web-harness`, every optional capability (agent tools, HTTP/WS endpoints, themes, workspace panels, overlays, composer docks, corner actions, settings tabs) MUST be implemented as a first-class plugin rather than hardcoded into core shells (`server/main.ts`, `client/App.tsx`, `client/SettingsDialog.tsx`).
+
+Required checklist when adding or refactoring any feature in `packages/web-harness`:
+
+1. **Shared Plugin ID**: Export a constant in `packages/web-harness/src/shared/plugin-profile.ts`. Do not scatter raw plugin ID string literals across server or client code.
+2. **Server Registration**:
+   - Implement server-side behavior as a `ServerPlugin` module under `packages/web-harness/src/server/plugins/` and register it in `loadServerProfile(...)` in `packages/web-harness/src/server/main.ts`.
+   - Never add feature-specific HTTP routes directly to `main.ts` `handleApi`; handle them inside `ServerPlugin.handleApi` so disabling the plugin genuinely unloads its endpoints (404).
+   - Purely client-side workbench features MUST still register in `loadServerProfile(...)` with `{ apiVersion: 1, clientFeature: true, requires: [WORKSPACE_UI_ID] }` so they appear in `/api/plugin-profile` and can be toggled in Plugin Manager.
+3. **Client Registry & Extension Slots**:
+   - Register UI contributions declaratively in `BUILTIN_CLIENT_PLUGINS` in `packages/web-harness/src/client/plugins/registry.tsx` using `workspacePanel` or typed `slots` (`composerDock`, `cornerActions`, `goalControl`, `swarmControl`, `overlays`). Extend `PluginSlotName` if a new host mount point is needed.
+   - Do not import optional feature panels, docks, overlays, or corner buttons directly into `packages/web-harness/src/client/App.tsx`; render them via `<PluginSlot />`, `usePluginSlot(...)`, or `resolveActiveWorkspacePanels(...)`.
+   - Gate feature-specific keyboard shortcuts and `SettingsDialog.tsx` tabs on `profile?.activeIds.includes(<PLUGIN_ID>)`.
+4. **Plugin Manager & Tests**:
+   - Add Japanese `label`, `description`, and `category` to `BUILTIN_META` in `packages/web-harness/src/client/plugins/manager.tsx` for every new built-in plugin.
+   - Update `packages/web-harness/test/server-profile.test.ts` (including verifying disabled routes return 404 when applicable) and cover client slot gating in `packages/web-harness/test/plugin-registry.test.tsx`.
+
 ## Writing p2 plugin code
 
 Before writing or reviewing plugin code in `apps/p2` (server and worker facets, contracts, stores), read [apps/p2/docs/plugin-practices.md](apps/p2/docs/plugin-practices.md) in full and follow it.
