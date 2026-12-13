@@ -1097,60 +1097,15 @@ export function App() {
 					: "focus";
 	const activeConversationReady = mode === "chat" && !!session && session.availability === "ready" && (session.messages.length > 0 || (session.latestRun !== undefined && session.latestRun.inputKind !== "context"));
 	const showStatusBar = mode === "chat";
-	const pageTitleText = activePanel ? activePanel.title : selectedAgent && workspaceTeam?.teamId === selectedAgent.teamId ? selectedAgent.parentAgentId ? selectedAgent.name : "マネージャー" : session?.parentSessionId ? "エージェントの会話" : session?.title?.replace(/\s+/g, " ").slice(0, 70) ?? "新しい会話";
-	const activeWorkspaceLabel = workspace ? workspaceLabel(workspace.path, workspaces.map((item) => item.path)) : undefined;
 	const filteredWorkspaces = workspaces.filter((entry) => !historyQuery.trim() || entry.path.toLowerCase().includes(historyQuery.toLowerCase()) || history.some((item) => item.workspaceId === entry.workspaceId));
 	return <div className={`app-shell ${sidebarOpen ? "sidebar-open" : "sidebar-closed"} ${rightOpen ? "inspector-open" : ""}${showStatusBar ? " has-status-bar" : ""}`} data-home-background={homeBackgroundVisible || undefined}>
-		<header className="topbar" inert={settingsOpen}>
-			<div className="topbar-leading">
-				<Tooltip label={sidebarOpen ? "履歴を閉じる" : "履歴を開く"}><button ref={sidebarOpener} className="icon-button sidebar-toggle" aria-label={sidebarOpen ? "履歴を閉じる" : "履歴を開く"} aria-controls="conversation-history" aria-expanded={sidebarOpen} onClick={() => setSidebarOpen((value) => !value)}><Icon name={sidebarOpen ? "chevronLeft" : "menu"} size="control" /></button></Tooltip>
-			</div>
-			<div className="topbar-center">
-				<div className="topbar-command-pill">
-					{activeWorkspaceLabel && <span className="topbar-workspace">{activeWorkspaceLabel}</span>}
-					{activeWorkspaceLabel && <span className="topbar-sep" aria-hidden="true">/</span>}
-					<span className="page-title">{pageTitleText}</span>
-				</div>
-			</div>
-			<div className="topbar-actions">
-				{updater.state?.status === "downloaded" && (
-					<Tooltip label={`hCode v${updater.state.latestVersion ?? ""} を再起動して適用`}>
-						<button type="button" className="topbar-update-pill is-ready" onClick={updater.install}>
-							<Icon name="refresh" size="inline" />
-							<span>再起動して更新</span>
-						</button>
-					</Tooltip>
-				)}
-				{updater.state?.status === "downloading" && (
-					<Tooltip label={`hCode v${updater.state.latestVersion ?? ""} をダウンロード中`}>
-						<button type="button" className="topbar-update-pill is-downloading" onClick={() => openSettings("updates")}>
-							<Icon name="refresh" size="inline" />
-							<span>更新中 {Math.round(updater.state.progress?.percent ?? 0)}%</span>
-						</button>
-					</Tooltip>
-				)}
-				{updater.state?.status === "available" && (
-					<Tooltip label={`hCode v${updater.state.latestVersion ?? ""} が利用可能です`}>
-						<button type="button" className="topbar-update-pill is-available" onClick={() => openSettings("updates")}>
-							<Icon name="refresh" size="inline" />
-							<span>v{updater.state.latestVersion} あり</span>
-						</button>
-					</Tooltip>
-				)}
-				{hideComposer && <button type="button" className="quiet-button topbar-back-chat" aria-label="会話に戻る" onClick={() => setMode("chat")}><Icon name="chevronLeft" size="inline" /><span className="topbar-back-chat-full">会話に戻る</span><span className="topbar-back-chat-short" aria-hidden="true">戻る</span></button>}
-				{activeConversationReady && <Tooltip label="会話内を検索"><button type="button" className="quiet-button detail-toggle" aria-label="会話内を検索" onClick={() => window.dispatchEvent(new Event("hasilan:conversation-find"))}><Icon name="search" size="control" /></button></Tooltip>}
-				{narrowViewport && activeConversationReady && !rightOpen && gitReviewEnabled && <button type="button" className="quiet-button detail-toggle" aria-label="変更をレビュー" onClick={() => window.dispatchEvent(new Event("hasilan:git-review"))}><Icon name="pencil" size="control" /></button>}
-				{!canvasMode && <Tooltip label="作業一覧"><button type="button" className="quiet-button detail-toggle" aria-label="作業一覧" onClick={() => setWorkOpen(true)}><Icon name="list" size="control" /></button></Tooltip>}
-				<Tooltip label="レイアウトを切り替え"><button type="button" className="quiet-button detail-toggle" aria-label="レイアウトを切り替え" aria-expanded={layoutSwitcherOpen} onClick={() => setLayoutSwitcherOpen((value) => !value)}><Icon name="dock" size="control" /></button></Tooltip>
-				<Tooltip label={rightOpen ? "詳細パネルを閉じる" : "詳細パネルを開く"}><button ref={rightPanelToggle} className="quiet-button detail-toggle" aria-label="詳細" aria-controls="detail-sidebar" aria-expanded={rightOpen} onClick={() => setRightOpen((value) => !value)}><Icon name="panel" size="control" /></button></Tooltip>
-			</div>
-		</header>
 		<div className="app-body" inert={settingsOpen}>
 		{workspaces.filter((entry) => entry.workspaceId !== workspaceId && (expandedWorkspaces[entry.workspaceId] ?? false)).map((entry) => <WorkspaceFeed key={entry.workspaceId} id={entry.workspaceId} onUpdate={updateProjection} onFiles={filesChanged} />)}
 		<button className="navigation-scrim" aria-label="履歴を閉じる" title="履歴を閉じる" aria-hidden={!sidebarOpen} inert={!sidebarOpen} tabIndex={-1} onClick={() => setSidebarOpen(false)} />
 		<aside ref={sidebarRef} id="conversation-history" className="sidebar" aria-label="会話の履歴" aria-hidden={!sidebarOpen} inert={!sidebarOpen}>
 			<div className="sidebar-conversation-actions"><button className="new-conversation" aria-current={!sessionId && mode === "chat" ? "page" : undefined} onClick={() => newConversation()}><Icon name="plus" size="control" />新しい会話</button>
-			{importEnabled && <Tooltip label="セッションを引き継ぐ"><button type="button" className="session-import-trigger" aria-label="セッションを引き継ぐ" disabled={!workspace} onClick={() => { if (narrowViewport) setSidebarOpen(false); setImportOpen(true); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h5a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-5M3 12h12m-4-4 4 4-4 4" /></svg></button></Tooltip>}</div>
+			{importEnabled && <Tooltip label="セッションを引き継ぐ"><button type="button" className="session-import-trigger" aria-label="セッションを引き継ぐ" disabled={!workspace} onClick={() => { if (narrowViewport) setSidebarOpen(false); setImportOpen(true); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h5a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-5M3 12h12m-4-4 4 4-4 4" /></svg></button></Tooltip>}
+			<Tooltip label="履歴を閉じる"><button type="button" className="icon-button sidebar-close-toggle" aria-label="履歴を閉じる" aria-controls="conversation-history" aria-expanded={sidebarOpen} onClick={() => setSidebarOpen(false)}><Icon name="chevronLeft" size="control" /></button></Tooltip></div>
 			{activePanels && activePanels.length > 0 && <nav className="sidebar-plugin-panels" aria-label="プラグイン">
 				{activePanels.map(({ id, title, icon, requiresWorkspace = true }) => <button type="button" key={id} aria-current={mode === id ? "page" : undefined} disabled={requiresWorkspace && !workspaceId} onClick={() => {
 					openPanel(id);
@@ -1188,7 +1143,43 @@ export function App() {
 			<div className="home-backdrop-anchor"><HomeBackdrop background={homeBackgroundVisible ? background : undefined} /></div>
 			<PreferenceStatus />
 			<Presence show={!!(error || workspaceChannel.error || sessionChannel.error)} collapse><div className="global-error" role="alert"><span>{error ?? workspaceChannel.error ?? sessionChannel.error}</span><button onClick={() => { setError(undefined); workspaceChannel.dismissError(); sessionChannel.dismissError(); }}>閉じる</button></div></Presence>
-			<div ref={mainLayoutRef} className="main-layout"><main className="chat-column" inert={(rightOpen || sidebarOpen) && viewport.width <= 900}><Presence show={!hideComposer && !!sessionId && sessionChannel.connection !== "connected"}><p className="connection-warning">{sessionChannel.connection === "connecting" ? "会話を読み込んでいます…" : "再接続中です。サーバーの実行は継続しています。"}</p></Presence>
+			<div ref={mainLayoutRef} className="main-layout"><main className="chat-column" inert={(rightOpen || sidebarOpen) && viewport.width <= 900}>
+				<div className="pane-corner-leading">
+					{(!sidebarOpen || narrowViewport) && <Tooltip label="履歴を開く"><button ref={sidebarOpener} type="button" className="icon-button sidebar-toggle pane-corner-btn" aria-label="履歴を開く" aria-controls="conversation-history" aria-expanded={sidebarOpen} onClick={() => setSidebarOpen(true)}><Icon name="menu" size="control" /></button></Tooltip>}
+					{hideComposer && <button type="button" className="quiet-button pane-corner-back" aria-label="会話に戻る" onClick={() => setMode("chat")}><Icon name="chevronLeft" size="inline" /><span>会話に戻る</span></button>}
+				</div>
+				<div className="pane-corner-actions">
+					{updater.state?.status === "downloaded" && (
+						<Tooltip label={`hCode v${updater.state.latestVersion ?? ""} を再起動して適用`}>
+							<button type="button" className="topbar-update-pill is-ready" onClick={updater.install}>
+								<Icon name="refresh" size="inline" />
+								<span>再起動して更新</span>
+							</button>
+						</Tooltip>
+					)}
+					{updater.state?.status === "downloading" && (
+						<Tooltip label={`hCode v${updater.state.latestVersion ?? ""} をダウンロード中`}>
+							<button type="button" className="topbar-update-pill is-downloading" onClick={() => openSettings("updates")}>
+								<Icon name="refresh" size="inline" />
+								<span>更新中 {Math.round(updater.state.progress?.percent ?? 0)}%</span>
+							</button>
+						</Tooltip>
+					)}
+					{updater.state?.status === "available" && (
+						<Tooltip label={`hCode v${updater.state.latestVersion ?? ""} が利用可能です`}>
+							<button type="button" className="topbar-update-pill is-available" onClick={() => openSettings("updates")}>
+								<Icon name="refresh" size="inline" />
+								<span>v{updater.state.latestVersion} あり</span>
+							</button>
+						</Tooltip>
+					)}
+					{activeConversationReady && <Tooltip label="会話内を検索"><button type="button" className="quiet-button detail-toggle pane-corner-btn" aria-label="会話内を検索" onClick={() => window.dispatchEvent(new Event("hasilan:conversation-find"))}><Icon name="search" size="control" /></button></Tooltip>}
+					{narrowViewport && activeConversationReady && !rightOpen && gitReviewEnabled && <button type="button" className="quiet-button detail-toggle pane-corner-btn" aria-label="変更をレビュー" onClick={() => window.dispatchEvent(new Event("hasilan:git-review"))}><Icon name="pencil" size="control" /></button>}
+					{!canvasMode && <Tooltip label="作業一覧"><button type="button" className="quiet-button detail-toggle pane-corner-btn" aria-label="作業一覧" onClick={() => setWorkOpen(true)}><Icon name="list" size="control" /></button></Tooltip>}
+					<Tooltip label="レイアウトを切り替え"><button type="button" className="quiet-button detail-toggle pane-corner-btn" aria-label="レイアウトを切り替え" aria-expanded={layoutSwitcherOpen} onClick={() => setLayoutSwitcherOpen((value) => !value)}><Icon name="dock" size="control" /></button></Tooltip>
+					<Tooltip label={rightOpen ? "詳細パネルを閉じる" : "詳細パネルを開く"}><button ref={rightPanelToggle} type="button" className="quiet-button detail-toggle pane-corner-btn" aria-label="詳細" aria-controls="detail-sidebar" aria-expanded={rightOpen} onClick={() => setRightOpen((value) => !value)}><Icon name="panel" size="control" /></button></Tooltip>
+				</div>
+				<Presence show={!hideComposer && !!sessionId && sessionChannel.connection !== "connected"}><p className="connection-warning">{sessionChannel.connection === "connecting" ? "会話を読み込んでいます…" : "再接続中です。サーバーの実行は継続しています。"}</p></Presence>
 				{activePanels?.map(({ id, View }) => <Presence key={id} show={mode === id} keepMounted><div className="mode-page" inert={mode !== id}>
 					<View workspaceId={workspaceId} opened={openedPanels.includes(id)} onDraft={insertPanelDraft} onDirtyChange={(dirty) => setDirtyPanels((previous) => dirty === previous.includes(id) ? previous : dirty ? [...previous, id] : previous.filter((entry) => entry !== id))} />
 				</div></Presence>)}

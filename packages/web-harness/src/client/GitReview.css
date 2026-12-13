@@ -254,7 +254,7 @@ html body .git-review[open] {
 }
 .chat-floating-actions {
 	position: absolute;
-	inset: 8px 12px auto auto;
+	inset: 40px 12px auto auto;
 	z-index: 3;
 	display: inline-flex;
 	align-items: center;
