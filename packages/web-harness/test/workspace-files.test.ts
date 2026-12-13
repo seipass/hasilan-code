@@ -15,6 +15,8 @@ import { Socket } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { CORE_SERVICES } from "../src/server/plugins/core-services.ts";
+import { defineBuiltinPlugin, loadServerProfile } from "../src/server/plugins/server-profile.ts";
 import { workspaceFilesPlugin } from "../src/server/plugins/workspace-files.ts";
 import { type FileChange, type FilesChanged, WorkspaceFiles } from "../src/server/workspace-files.ts";
 
@@ -99,7 +101,17 @@ describe("WorkspaceFiles", () => {
 		const target = path.join(root, "large.png");
 		await writeFile(target, "");
 		await truncate(target, 10 * 1024 * 1024 + 1);
-		const plugin = workspaceFilesPlugin(files);
+		const plugin = await loadServerProfile(
+			root,
+			new Map([
+				["workspace-files", defineBuiltinPlugin({ id: "workspace-files", load: () => workspaceFilesPlugin() })],
+			]),
+			{
+				initialServices(services) {
+					services.provide(CORE_SERVICES.files, files);
+				},
+			},
+		);
 		const socket = new Socket();
 		try {
 			for (const resource of ["file", "file-content"]) {
@@ -107,7 +119,7 @@ describe("WorkspaceFiles", () => {
 				request.method = "GET";
 				const url = new URL(`http://localhost/api/workspaces/${id}/${resource}?path=large.png`);
 				await expect(
-					plugin.handleApi!(request, new ServerResponse(request), url, ["api", "workspaces", id, resource]),
+					plugin.handleApi(request, new ServerResponse(request), url, ["api", "workspaces", id, resource]),
 				).rejects.toMatchObject({ status: 413 });
 			}
 		} finally {

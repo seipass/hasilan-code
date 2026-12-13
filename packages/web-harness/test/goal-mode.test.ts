@@ -16,7 +16,9 @@ import { Type } from "typebox";
 import { afterEach, describe, expect, it } from "vitest";
 import { AuthStorage } from "../../coding-agent/src/core/auth-storage.ts";
 import { createHttpHost, HttpError } from "../src/server/http-host.ts";
+import { CORE_SERVICES } from "../src/server/plugins/core-services.ts";
 import { goalPlugin } from "../src/server/plugins/goal.ts";
+import { defineBuiltinPlugin, loadServerProfile } from "../src/server/plugins/server-profile.ts";
 import { HarnessError, SessionRegistry } from "../src/server/session-registry.ts";
 import { TeamManager } from "../src/server/team-manager.ts";
 import { WorkspaceFiles } from "../src/server/workspace-files.ts";
@@ -548,14 +550,20 @@ describe("Goal mode production SDK boundaries", () => {
 
 	it("validates authenticated HTTP goal commands and returns Goal or null", async () => {
 		const f = await fixture([progress(1, true)]);
-		const goal = goalPlugin(() => f.teams);
+		const goal = await loadServerProfile(
+			f.root,
+			new Map([["goal", defineBuiltinPlugin({ id: "goal", load: () => goalPlugin() })]]),
+			{
+				initialServices(services) {
+					services.provide(CORE_SERVICES.teams, f.teams);
+				},
+			},
+		);
 		const host = createHttpHost({
 			port: 0,
 			handleApi: async (request, response, url) => {
 				try {
-					return (
-						(await goal.handleApi?.(request, response, url, url.pathname.split("/").filter(Boolean))) ?? false
-					);
+					return await goal.handleApi(request, response, url, url.pathname.split("/").filter(Boolean));
 				} catch (error) {
 					if (error instanceof HarnessError) throw new HttpError(error.statusCode, error.message);
 					throw error;

@@ -22,11 +22,14 @@ export interface PluginStatus {
 	status: "enabled" | "disabled" | "failed" | "blocked";
 	requires: readonly string[];
 	reason?: string;
+	lastError?: string;
+	errorCount?: number;
 }
 
 export interface PluginProfile {
 	activeIds: string[];
 	panels: ExternalPanelEntry[];
+	clientModules: string[];
 	themes: (ThemePlugin & { id: string; customizable: boolean })[];
 	plugins: PluginStatus[];
 	persistentSessions: boolean;

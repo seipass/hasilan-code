@@ -1,19 +1,30 @@
 import { isExternalProvider } from "../../shared/external-agents.ts";
-import type { HarnessState, SessionDescriptor, SessionRegistry } from "../session-registry.ts";
+import type { HarnessState, SessionDescriptor } from "../session-registry.ts";
 import { MANAGER_WORK_GUIDANCE, swarmBoardContext, swarmContext } from "../swarm.ts";
-import type { ServerPlugin } from "./server-profile.ts";
+import { CORE_SERVICES } from "./core-services.ts";
+import { defineServerPlugin, type ServerPlugin } from "./server-profile.ts";
 
-export function runtimeContextPlugin(getRegistry: () => SessionRegistry): ServerPlugin {
-	return {
-		apiVersion: 1,
-		context: ({ sessionId }) => {
-			const registry = getRegistry();
-			return standardRuntimeSections(registry.descriptor(sessionId), registry.state, {
-				goal: registry.goalEnabled,
-				swarm: registry.swarmEnabled,
+export const RUNTIME_CONTEXT_META = {
+	label: "実行時コンテキスト",
+	description: "進行中の目標や作業状態をエージェントの文脈に補完します。",
+	category: "core",
+} as const;
+
+export function runtimeContextPlugin(): ServerPlugin {
+	return defineServerPlugin({
+		apiVersion: 2,
+		meta: RUNTIME_CONTEXT_META,
+		hotReloadable: true,
+		activate(ctx) {
+			ctx.registerContext(({ sessionId }) => {
+				const registry = ctx.requireService(CORE_SERVICES.registry);
+				return standardRuntimeSections(registry.descriptor(sessionId), registry.state, {
+					goal: registry.goalEnabled,
+					swarm: registry.swarmEnabled,
+				});
 			});
 		},
-	};
+	});
 }
 
 export function standardRuntimeSections(

@@ -221,11 +221,15 @@ export class SettingsService {
 	private readonly directory: string;
 	private readonly cwd?: string;
 	private readonly modelRuntime: SettingsModelRuntime;
-	private readonly externalAgents?: ExternalAgentsService;
+	private readonly getExternalAgents?: () => ExternalAgentsService | undefined;
 	private settings: HarnessSettings;
 	private readonly extraFields: Record<string, unknown>;
 	private credentials: Partial<Record<SearchProviderId, string>>;
 	private queue: Promise<void> = Promise.resolve();
+
+	private get externalAgents(): ExternalAgentsService | undefined {
+		return this.getExternalAgents?.();
+	}
 
 	private constructor(
 		directory: string,
@@ -233,13 +237,13 @@ export class SettingsService {
 		settings: HarnessSettings,
 		credentials: Partial<Record<SearchProviderId, string>>,
 		extraFields: Record<string, unknown>,
-		externalAgents?: ExternalAgentsService,
+		externalAgents?: ExternalAgentsService | (() => ExternalAgentsService | undefined),
 		cwd?: string,
 	) {
 		this.directory = directory;
 		this.cwd = cwd;
 		this.modelRuntime = modelRuntime;
-		this.externalAgents = externalAgents;
+		this.getExternalAgents = typeof externalAgents === "function" ? externalAgents : () => externalAgents;
 		this.settings = settings;
 		this.credentials = credentials;
 		this.extraFields = extraFields;
@@ -248,7 +252,7 @@ export class SettingsService {
 	static async open(
 		agentDir: string,
 		modelRuntime: SettingsModelRuntime,
-		externalAgents?: ExternalAgentsService,
+		externalAgents?: ExternalAgentsService | (() => ExternalAgentsService | undefined),
 		cwd?: string,
 	): Promise<SettingsService> {
 		const directory = join(agentDir, "web-harness");

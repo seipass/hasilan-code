@@ -103,6 +103,7 @@ describe("client plugin registry & slots", () => {
 		const profile: PluginProfile = {
 			activeIds: [CANVAS_ID, PLUGIN_MANAGER_ID],
 			panels: [],
+			clientModules: [],
 			themes: [],
 			plugins: [],
 			persistentSessions: true,
@@ -127,6 +128,7 @@ describe("client plugin registry & slots", () => {
 		const profile: PluginProfile = {
 			activeIds: [EXTERNAL_AGENTS_ID, ACCOUNT_USAGE_ID, SESSION_ARCHIVE_ID, UPDATES_ID, WORKSPACE_FILES_ID, GOAL_ID],
 			panels: [],
+			clientModules: [],
 			themes: [],
 			plugins: [],
 			persistentSessions: false,

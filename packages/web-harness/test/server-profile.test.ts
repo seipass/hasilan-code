@@ -11,7 +11,12 @@ import { AuthLoginManager } from "../src/server/auth-login.ts";
 import { EventHub } from "../src/server/events.ts";
 import { HttpHost } from "../src/server/http-host.ts";
 import { startHarness } from "../src/server/main.ts";
-import { loadServerProfile, type ServerPlugin } from "../src/server/plugins/server-profile.ts";
+import {
+	type BuiltinPluginSpec,
+	defineBuiltinPlugin,
+	defineServerPlugin,
+	loadServerProfile,
+} from "../src/server/plugins/server-profile.ts";
 import { hashlinePlugin, shellProcessPlugin } from "../src/server/plugins/workspace-tools.ts";
 import * as profileLock from "../src/server/profile-lock.ts";
 import { SessionRegistry } from "../src/server/session-registry.ts";
@@ -132,7 +137,7 @@ it("closes the HTTP host and runs remaining cleanup when teams and auth stall", 
 	}
 });
 
-it("applies plugin management changes on restart and preserves existing Canvas data", async () => {
+it("applies live plugin management changes and preserves existing Canvas data across restarts", async () => {
 	vi.stubEnv("HASILAN_CODE_AGENT_DIR", dir);
 	vi.stubEnv("PI_OFFLINE", "1");
 	const options = { cwd: dir, port: 0, noOpen: true, help: false, lan: false, development: false };
@@ -173,7 +178,7 @@ it("applies plugin management changes on restart and preserves existing Canvas d
 	const management = "/api/plugin-management";
 	await writeFile(
 		join(dir, "notes.cjs"),
-		'exports.apiVersion = 1; exports.panel = { title: "Notes", script: "notes.js" };',
+		'exports.apiVersion = 2; exports.activate = (ctx) => { ctx.registerPanel({ title: "Notes", script: "notes.js" }); };',
 	);
 	await writeFile(join(dir, "notes.js"), "/* Notes panel */");
 	await withHost(async (api) => {
@@ -217,11 +222,12 @@ it("applies plugin management changes on restart and preserves existing Canvas d
 				"updates",
 			],
 			panels: [],
+			clientModules: [],
 			application: { kind: "built-in" },
 			persistentSessions: true,
 			themes: [expect.objectContaining({ id: "theme-default", customizable: true })],
 			plugins: expect.arrayContaining([
-				{ id: "hyakki", title: "hyakki", status: "enabled", source: "built-in", requires: ["team-tools"] },
+				expect.objectContaining({ id: "hyakki", status: "enabled", source: "built-in", requires: ["team-tools"] }),
 			]),
 		});
 		const [{ workspaceId }] = await (await api("/api/workspaces")).json();
@@ -240,16 +246,24 @@ it("applies plugin management changes on restart and preserves existing Canvas d
 		const saved = await api(path, emptyCanvasDocument());
 		expect(saved.status).toBe(200);
 		expect(await saved.json()).toMatchObject({ revision: 1 });
+		// External panel hot-loads live immediately!
 		expect(await (await api(management, { op: "add", id: "notes", module: "./notes.cjs" }, "PATCH")).json()).toEqual(
-			expect.arrayContaining([expect.objectContaining({ id: "notes", enabled: true, pending: true })]),
+			expect.arrayContaining([expect.objectContaining({ id: "notes", enabled: true, pending: false })]),
 		);
+		expect((await api("/api/plugin-profile/notes/panel.js")).status).toBe(200);
+		// Live disable removes external panel script immediately!
 		const disabled = await api(management, { op: "enable", id: "notes", enabled: false }, "PATCH");
 		expect(await disabled.json()).toEqual(
-			expect.arrayContaining([expect.objectContaining({ id: "notes", enabled: false, module: "./notes.cjs" })]),
+			expect.arrayContaining([
+				expect.objectContaining({ id: "notes", enabled: false, pending: false, module: "./notes.cjs" }),
+			]),
 		);
+		expect((await api("/api/plugin-profile/notes/panel.js")).status).toBe(404);
+		// Live disabling built-in hot-reloadable plugins takes effect immediately (and cascades team-tools -> hyakki).
 		for (const id of ["canvas", "goal", "hashline", "shell-process", "team-tools"])
 			expect((await api(management, { op: "enable", id, enabled: false }, "PATCH")).status).toBe(200);
-		expect((await api(path)).status).toBe(200);
+		expect((await api(path)).status).toBe(404);
+		expect((await api(swarmPath, {}, "POST")).status).toBe(404);
 	});
 	await withHost(async (api) => {
 		expect(await (await api("/api/plugin-profile")).json()).toMatchObject({
@@ -298,8 +312,7 @@ it("applies plugin management changes on restart and preserves existing Canvas d
 		expect((await api(swarmPath, {}, "POST")).status).toBe(404);
 		for (const id of ["canvas", "notes"])
 			expect((await api(management, { op: "enable", id, enabled: true }, "PATCH")).status).toBe(200);
-	});
-	await withHost(async (api) => {
+		// Re-enabled live without restart!
 		expect(await (await api(path)).json()).toMatchObject({ revision: 1 });
 		expect(await (await api("/api/plugin-profile")).json()).toMatchObject({
 			panels: [{ id: "notes", title: "Notes" }],
@@ -310,7 +323,7 @@ it("applies plugin management changes on restart and preserves existing Canvas d
 		expect(await script.text()).toBe("/* Notes panel */");
 		expect((await api("/api/plugin-profile/canvas/panel.js")).status).toBe(404);
 		expect((await api(management, { op: "remove", id: "notes" }, "PATCH")).status).toBe(200);
-		expect((await api("/api/plugin-profile/notes/panel.js")).status).toBe(200);
+		expect((await api("/api/plugin-profile/notes/panel.js")).status).toBe(404);
 	});
 	const statePath = join(dir, "web-harness", "state.json");
 	const originalState = await readFile(statePath, "utf8");
@@ -319,20 +332,22 @@ it("applies plugin management changes on restart and preserves existing Canvas d
 	const model = fauxProvider({ provider: "local-provider" }).getModel();
 	await writeFile(
 		join(dir, "custom.cjs"),
-		`exports.apiVersion = 1;
-exports.panel = { title: "Custom app", script: "notes.js", scope: "application" };
-exports.webSocket = (url) => url.pathname === "/api/probe/events" ? (socket) => {
-	socket.send("custom websocket");
-	socket.close();
-} : undefined;
-exports.providers = [{
-	id: "local-provider",
-	name: "Local provider",
-	auth: { apiKey: { name: "Local", async resolve() { return { auth: {} }; } } },
-	getModels() { return [${JSON.stringify(model)}]; },
-	stream() { throw new Error("Unexpected stream"); },
-	streamSimple() { throw new Error("Unexpected stream"); },
-}];`,
+		`exports.apiVersion = 2;
+exports.activate = (ctx) => {
+	ctx.registerPanel({ title: "Custom app", script: "notes.js", scope: "application" });
+	ctx.registerWebSocket((url) => url.pathname === "/api/probe/events" ? (socket) => {
+		socket.send("custom websocket");
+		socket.close();
+	} : undefined);
+	ctx.registerProviders([{
+		id: "local-provider",
+		name: "Local provider",
+		auth: { apiKey: { name: "Local", async resolve() { return { auth: {} }; } } },
+		getModels() { return [${JSON.stringify(model)}]; },
+		stream() { throw new Error("Unexpected stream"); },
+		streamSimple() { throw new Error("Unexpected stream"); },
+	}]);
+};`,
 	);
 	await withHost(async (api, connect) => {
 		expect(await (await api("/api/plugin-profile")).json()).toMatchObject({
@@ -405,15 +420,17 @@ exports.providers = [{
 		join(dir, "local-storage.cjs"),
 		`const fs = require("node:fs/promises");
 const path = ${JSON.stringify(localStatePath)};
-exports.apiVersion = 1;
-exports.sessionStorage = {
-	sessionsDirectory: ${JSON.stringify(join(dir, "local-sessions"))},
-	importAssetsDirectory: ${JSON.stringify(join(dir, "local-assets"))},
-	async readState() {
-		try { return JSON.parse(await fs.readFile(path, "utf8")); }
-		catch (error) { if (error.code !== "ENOENT") throw error; }
-	},
-	writeState(snapshot) { return fs.writeFile(path, snapshot); },
+exports.apiVersion = 2;
+exports.activate = async (ctx) => {
+	await ctx.registerSessionStorage({
+		sessionsDirectory: ${JSON.stringify(join(dir, "local-sessions"))},
+		importAssetsDirectory: ${JSON.stringify(join(dir, "local-assets"))},
+		async readState() {
+			try { return JSON.parse(await fs.readFile(path, "utf8")); }
+			catch (error) { if (error.code !== "ENOENT") throw error; }
+		},
+		writeState(snapshot) { return fs.writeFile(path, snapshot); },
+	});
 };`,
 	);
 	let savedSession: string;
@@ -442,24 +459,31 @@ exports.sessionStorage = {
 }, 30_000);
 
 it("uses the standard profile by default and only loads the selected implementations", async () => {
-	const builtin = vi.fn((): ServerPlugin => ({ apiVersion: 1, tools: () => [] }));
-	const builtins = new Map([["search", builtin]]);
+	const load = vi.fn(() =>
+		defineServerPlugin({
+			apiVersion: 2,
+			activate(ctx) {
+				ctx.registerTools(() => []);
+			},
+		}),
+	);
+	const builtins = new Map<string, BuiltinPluginSpec>([["search", defineBuiltinPlugin({ id: "search", load })]]);
 	const report = vi.fn();
 	const session = { sessionId: "test", workspaceId: "workspace", cwd: dir };
 	expect((await loadServerProfile(dir, builtins, report)).toolsForSession(session)).toEqual([]);
-	expect(builtin).toHaveBeenCalledTimes(1);
+	expect(load).toHaveBeenCalledTimes(1);
 
 	await writeFile(join(dir, "plugins.json"), JSON.stringify({ search: false }));
 	expect((await loadServerProfile(dir, builtins, report)).toolsForSession(session)).toEqual([]);
-	expect(builtin).toHaveBeenCalledTimes(1);
+	expect(load).toHaveBeenCalledTimes(1);
 
 	await writeFile(join(dir, "plugins.json"), JSON.stringify({ search: "./local.cjs", broken: "./missing.cjs" }));
 	await writeFile(
 		join(dir, "local.cjs"),
-		"exports.apiVersion = 1; exports.tools = ({ sessionId }) => [{ name: sessionId, parameters: {}, execute() {} }];",
+		"exports.apiVersion = 2; exports.activate = (ctx) => { ctx.registerTools(({ sessionId }) => [{ name: sessionId, parameters: {}, execute() {} }]); };",
 	);
 	expect((await loadServerProfile(dir, builtins, report)).toolsForSession(session)).toMatchObject([{ name: "test" }]);
-	expect(builtin).toHaveBeenCalledTimes(1);
+	expect(load).toHaveBeenCalledTimes(1);
 	expect(report).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("Plugin broken failed to load"));
 });
 
@@ -468,8 +492,14 @@ it("exports installed theme palettes and excludes invalid theme plugins", async 
 	const light = { ...dark, background: "#ffffff", foreground: "#000000" };
 	const theme = { title: "Dusk", dark, light };
 	await writeFile(join(dir, "plugins.json"), '{"dusk":"./dusk.cjs","invalid":"./invalid.cjs"}');
-	await writeFile(join(dir, "dusk.cjs"), `module.exports = ${JSON.stringify({ apiVersion: 1, theme })};`);
-	await writeFile(join(dir, "invalid.cjs"), 'module.exports = { apiVersion: 1, theme: { title: "Invalid" } };');
+	await writeFile(
+		join(dir, "dusk.cjs"),
+		`exports.apiVersion = 2; exports.activate = (ctx) => { ctx.registerTheme(${JSON.stringify(theme)}); };`,
+	);
+	await writeFile(
+		join(dir, "invalid.cjs"),
+		'exports.apiVersion = 2; exports.activate = (ctx) => { ctx.registerTheme({ title: "Invalid" }); };',
+	);
 	const report = vi.fn();
 	const { profile } = await loadServerProfile(dir, new Map(), report);
 	expect(profile.themes).toEqual([{ id: "dusk", customizable: false, ...theme }]);
@@ -480,19 +510,25 @@ it("exports installed theme palettes and excludes invalid theme plugins", async 
 it("cleans up active plugins in reverse order even when a cleanup throws", async () => {
 	const calls: string[] = [];
 	const report = vi.fn();
-	const builtins = new Map<string, () => ServerPlugin>(
+	const builtins = new Map<string, BuiltinPluginSpec>(
 		["first", "second"].map((id) => [
 			id,
-			() => ({
-				apiVersion: 1,
-				tools: () => [],
-				closeSession: (sessionId) => {
-					calls.push(`${id}:${sessionId}`);
-					if (id === "second") throw new Error("cleanup failed");
-				},
-				close: () => {
-					calls.push(id);
-				},
+			defineBuiltinPlugin({
+				id,
+				load: () =>
+					defineServerPlugin({
+						apiVersion: 2,
+						activate(ctx) {
+							ctx.registerTools(() => []);
+							ctx.onSessionClose((sessionId) => {
+								calls.push(`${id}:${sessionId}`);
+								if (id === "second") throw new Error("cleanup failed");
+							});
+							ctx.scope.onDispose(() => {
+								calls.push(id);
+							});
+						},
+					}),
 			}),
 		]),
 	);
@@ -504,16 +540,26 @@ it("cleans up active plugins in reverse order even when a cleanup throws", async
 });
 
 it("activates dependencies first and excludes missing and cyclic registrations", async () => {
-	const plugin =
-		(requires: string[]): (() => ServerPlugin) =>
-		() => ({ apiVersion: 1, requires, tools: () => [] });
+	const plugin = (id: string, requires: string[]): BuiltinPluginSpec =>
+		defineBuiltinPlugin({
+			id,
+			requires,
+			load: () =>
+				defineServerPlugin({
+					apiVersion: 2,
+					requires,
+					activate(ctx) {
+						ctx.registerTools(() => []);
+					},
+				}),
+		});
 	const builtins = new Map([
-		["dependent", plugin(["base"])],
-		["base", plugin([])],
-		["missing", plugin(["uninstalled"])],
-		["loop-a", plugin(["loop-b"])],
-		["loop-b", plugin(["loop-a"])],
-		["independent", plugin([])],
+		["dependent", plugin("dependent", ["base"])],
+		["base", plugin("base", [])],
+		["missing", plugin("missing", ["uninstalled"])],
+		["loop-a", plugin("loop-a", ["loop-b"])],
+		["loop-b", plugin("loop-b", ["loop-a"])],
+		["independent", plugin("independent", [])],
 	]);
 	const report = vi.fn();
 	const runtime = await loadServerProfile(dir, builtins, report);
@@ -542,18 +588,48 @@ it("isolates invalid runtime context and keeps unrelated contributions in regist
 	const report = vi.fn();
 	const profile = await loadServerProfile(
 		dir,
-		new Map<string, () => ServerPlugin>([
-			["first", () => ({ apiVersion: 1, context: ({ sessionId }) => [sessionId] })],
+		new Map<string, BuiltinPluginSpec>([
 			[
-				"broken",
-				() => ({
-					apiVersion: 1,
-					context: () => {
-						throw new Error("cannot read context");
-					},
+				"first",
+				defineBuiltinPlugin({
+					id: "first",
+					load: () =>
+						defineServerPlugin({
+							apiVersion: 2,
+							activate(ctx) {
+								ctx.registerContext(({ sessionId }) => [sessionId]);
+							},
+						}),
 				}),
 			],
-			["last", () => ({ apiVersion: 1, context: ({ workspaceId }) => ["  ", workspaceId] })],
+			[
+				"broken",
+				defineBuiltinPlugin({
+					id: "broken",
+					load: () =>
+						defineServerPlugin({
+							apiVersion: 2,
+							activate(ctx) {
+								ctx.registerContext(() => {
+									throw new Error("cannot read context");
+								});
+							},
+						}),
+				}),
+			],
+			[
+				"last",
+				defineBuiltinPlugin({
+					id: "last",
+					load: () =>
+						defineServerPlugin({
+							apiVersion: 2,
+							activate(ctx) {
+								ctx.registerContext(({ workspaceId }) => ["  ", workspaceId]);
+							},
+						}),
+				}),
+			],
 		]),
 		report,
 	);
@@ -570,8 +646,8 @@ it("does not expose Pi file or persistent shell tools when their plugins are dis
 	const plugins = await loadServerProfile(
 		dir,
 		new Map([
-			["hashline", () => hashlinePlugin(files, files)],
-			["shell-process", () => shellProcessPlugin(dir)],
+			["hashline", defineBuiltinPlugin({ id: "hashline", load: () => hashlinePlugin(files, files) })],
+			["shell-process", defineBuiltinPlugin({ id: "shell-process", load: () => shellProcessPlugin(dir) })],
 		]),
 	);
 	const faux = fauxProvider({ provider: "plugin-test" });

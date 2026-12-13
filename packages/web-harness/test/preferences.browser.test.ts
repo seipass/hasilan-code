@@ -12,6 +12,7 @@ import { EventHub } from "../src/server/events.ts";
 import { createHttpHost, type HttpHost, sendJson } from "../src/server/http-host.ts";
 import { startHarness } from "../src/server/main.ts";
 import { pluginManager } from "../src/server/plugins/manager.ts";
+import { defineBuiltinPlugin, loadServerProfile } from "../src/server/plugins/server-profile.ts";
 import { UiPreferencesStore } from "../src/server/ui-preferences.ts";
 import { emptyCanvasDocument } from "../src/shared/canvas.ts";
 import {
@@ -45,18 +46,33 @@ const dusk = {
 async function start(activeIds = ["canvas"]) {
 	const application: PluginProfile["application"] = { kind: "built-in" };
 	store = await UiPreferencesStore.open(preferenceDirectory);
-	const manager = pluginManager(preferenceDirectory, () => ({
-		choices: new Map(),
-		builtinIds: ["canvas"],
-		profile: {
-			activeIds,
-			application,
-			persistentSessions: true,
-			panels: [],
-			themes: [],
-			plugins: [{ id: "canvas", title: "Canvas", source: "built-in", status: "enabled", requires: [] }],
-		},
-	}));
+	const managerRuntime = await loadServerProfile(
+		preferenceDirectory,
+		new Map([
+			[
+				PLUGIN_MANAGER_ID,
+				defineBuiltinPlugin({
+					id: PLUGIN_MANAGER_ID,
+					load: () =>
+						pluginManager(preferenceDirectory, () => ({
+							choices: new Map(),
+							builtinIds: ["canvas"],
+							profile: {
+								activeIds,
+								application,
+								persistentSessions: true,
+								panels: [],
+								clientModules: [],
+								themes: [],
+								plugins: [
+									{ id: "canvas", title: "Canvas", source: "built-in", status: "enabled", requires: [] },
+								],
+							},
+						})),
+				}),
+			],
+		]),
+	);
 	hub = new EventHub(() => ({ sessions: [], teams: { teams: [], agents: [], runs: [] } }));
 	host = createHttpHost({
 		port: 0,
@@ -64,7 +80,8 @@ async function start(activeIds = ["canvas"]) {
 		handleWebSocket: (socket) => hub.attach(socket),
 		handleApi: async (request, response, url) => {
 			if (await store.handle(request, response, url)) return true;
-			if (activeIds.includes(PLUGIN_MANAGER_ID) && (await manager.handleApi?.(request, response, url, [])))
+			const parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
+			if (activeIds.includes(PLUGIN_MANAGER_ID) && (await managerRuntime.handleApi(request, response, url, parts)))
 				return true;
 			if (url.pathname === "/api/workspaces")
 				sendJson(response, 200, [{ workspaceId: "workspace", path: directory }]);
@@ -75,6 +92,7 @@ async function start(activeIds = ["canvas"]) {
 					persistentSessions: true,
 					plugins: [],
 					panels: activeIds.includes("notes") ? [{ id: "notes", title: "Notes" }] : [],
+					clientModules: [],
 					themes: [
 						{ id: DEFAULT_THEME_ID, customizable: true, ...standardTheme },
 						...(activeIds.includes("dusk") ? [dusk] : []),
@@ -200,14 +218,16 @@ it("runs Pi with a custom application and tool while every built-in plugin is di
 	await writeFile(
 		join(preferenceDirectory, "plugin.cjs"),
 		`
-		exports.apiVersion = 1;
-		exports.context = () => ["External plugin context."];
-		exports.panel = { title: "Custom app", script: "panel.js", scope: "application" };
-		exports.tools = () => [{
-			name: "plugin_echo", label: "External echo", description: "Return a test marker.",
-			parameters: { type: "object", properties: {}, additionalProperties: false },
-			execute: async () => ({ content: [{ type: "text", text: "from external tool" }], details: null }),
-		}];
+		exports.apiVersion = 2;
+		exports.activate = (ctx) => {
+			ctx.registerContext(() => ["External plugin context."]);
+			ctx.registerPanel({ title: "Custom app", script: "panel.js", scope: "application" });
+			ctx.registerTools(() => [{
+				name: "plugin_echo", label: "External echo", description: "Return a test marker.",
+				parameters: { type: "object", properties: {}, additionalProperties: false },
+				execute: async () => ({ content: [{ type: "text", text: "from external tool" }], details: null }),
+			}]);
+		};
 	`,
 	);
 	await writeFile(

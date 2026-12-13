@@ -47,39 +47,60 @@ import { CLI_HELP, type CliOptions, openBrowser, parseCliArgs, resolveCliWorkspa
 import { createHarnessSettings, getHarnessAgentDir } from "./config.ts";
 import { CustomProviderError, CustomProviders, customProviderCreateSchema } from "./custom-providers.ts";
 import { EventHub } from "./events.ts";
-import { AcpRegistryService } from "./external-agents/registry.ts";
-import { ExternalAgentsService, ExternalAgentsValidationError } from "./external-agents/store.ts";
+import { ExternalAgentsValidationError } from "./external-agents/store.ts";
 import { pickWorkspaceFolder } from "./folder-picker.ts";
 import { createHttpHost, HttpError, readJson, sendJson } from "./http-host.ts";
 import { serveWorkspaceImage } from "./image-content.ts";
 import { hydrateProcessEnvironment } from "./login-env.ts";
-import { canvasPlugin } from "./plugins/canvas.ts";
-import { externalAgentsPlugin } from "./plugins/external-agents.ts";
-import { goalPlugin } from "./plugins/goal.ts";
-import { hyakkiPlugin } from "./plugins/hyakki.ts";
-import { accountUsagePlugin, githubDashboardPlugin } from "./plugins/integrations.ts";
-import { pluginManager } from "./plugins/manager.ts";
+import { BROWSER_TOOLS_META, browserToolsPlugin } from "./plugins/browser-tools.ts";
+import { CANVAS_META, canvasPlugin } from "./plugins/canvas.ts";
+import { COMPUTER_TOOLS_META, computerToolsPlugin } from "./plugins/computer-tools.ts";
+import { CORE_SERVICES, createEnvironmentStatusRegistry } from "./plugins/core-services.ts";
+import { EXTERNAL_AGENTS_META, externalAgentsPlugin } from "./plugins/external-agents.ts";
+import { GOAL_META, goalPlugin } from "./plugins/goal.ts";
+import { HYAKKI_META, hyakkiPlugin } from "./plugins/hyakki.ts";
 import {
+	ACCOUNT_USAGE_META,
+	accountUsagePlugin,
+	GITHUB_DASHBOARD_META,
+	githubDashboardPlugin,
+} from "./plugins/integrations.ts";
+import { JEV_COMPUTER_META, jevComputerPlugin } from "./plugins/jev-computer.ts";
+import { PLUGIN_MANAGER_META, pluginManager } from "./plugins/manager.ts";
+import {
+	BROWSER_ADJUSTMENTS_META,
 	browserAdjustmentsPlugin,
+	GIT_REVIEW_META,
 	gitReviewPlugin,
+	TEXT_TRANSFORM_META,
 	textTransformPlugin,
+	WORKSPACE_ROUTER_META,
 	workspaceRouterPlugin,
 } from "./plugins/product-features.ts";
-import { runtimeContextPlugin } from "./plugins/runtime-context.ts";
-import { loadServerProfile, type ServerPlugin } from "./plugins/server-profile.ts";
+import { RUNTIME_CONTEXT_META, runtimeContextPlugin } from "./plugins/runtime-context.ts";
+import {
+	type BuiltinPluginSpec,
+	defineBuiltinPlugin,
+	defineServerPlugin,
+	loadServerProfile,
+} from "./plugins/server-profile.ts";
 import { pluginSession } from "./plugins/session.ts";
 import {
+	SESSION_ARCHIVE_META,
+	SESSION_IMPORT_META,
+	SESSION_SEARCH_META,
+	STORAGE_USAGE_META,
 	sessionArchivePlugin,
 	sessionImportPlugin,
 	sessionSearchPlugin,
 	storageUsagePlugin,
 } from "./plugins/session-history.ts";
 import { fileSessionStorage } from "./plugins/session-storage.ts";
-import { terminalPlugin } from "./plugins/terminal.ts";
-import { updatesPlugin } from "./plugins/updates.ts";
-import { webSearchPlugin } from "./plugins/web-search.ts";
-import { workspaceFilesPlugin } from "./plugins/workspace-files.ts";
-import { hashlinePlugin, shellProcessPlugin } from "./plugins/workspace-tools.ts";
+import { TERMINAL_META, terminalPlugin } from "./plugins/terminal.ts";
+import { UPDATES_META, updatesPlugin } from "./plugins/updates.ts";
+import { WEB_SEARCH_META, webSearchPlugin } from "./plugins/web-search.ts";
+import { WORKSPACE_FILES_META, workspaceFilesPlugin } from "./plugins/workspace-files.ts";
+import { HASHLINE_META, hashlinePlugin, SHELL_PROCESS_META, shellProcessPlugin } from "./plugins/workspace-tools.ts";
 import { PrLifecycleManager } from "./pr-lifecycle.ts";
 import { acquireProfile } from "./profile-lock.ts";
 import { readAttachmentImages } from "./prompt-attachments.ts";
@@ -88,12 +109,7 @@ import { reconcileOrphanedRuntimeState } from "./runtime-recovery.ts";
 import { HarnessError, SessionRegistry } from "./session-registry.ts";
 import { type SearchProviderId, SettingsService, SettingsValidationError, settingsPatchSchema } from "./settings.ts";
 import { TeamManager } from "./team-manager.ts";
-import { PythonDesktop } from "./tools/computer/backend.ts";
-import { ComputerManager } from "./tools/computer/index.ts";
-import { JevComputer } from "./tools/computer/jev.ts";
-import { LazyBrowserManager } from "./tools/lazy-browser.ts";
 import { UiPreferencesStore } from "./ui-preferences.ts";
-import { UpdateChecker } from "./updates.ts";
 import { FILE_PREVIEW_LIMIT, WorkspaceFiles } from "./workspace-files.ts";
 
 async function closeWithinDeadline(operation: () => void | Promise<void>, name: string): Promise<void> {
@@ -136,6 +152,26 @@ export async function startHarness(options: CliOptions, hooks: HarnessHooks = {}
 	}
 }
 
+function clientFeatureSpec(
+	id: string,
+	meta: { readonly label: string; readonly description: string; readonly category: "workspace" | "sessions" },
+): BuiltinPluginSpec {
+	return defineBuiltinPlugin({
+		id,
+		meta,
+		requires: [WORKSPACE_UI_ID],
+		clientFeature: true,
+		load: () =>
+			defineServerPlugin({
+				apiVersion: 2,
+				meta,
+				requires: [WORKSPACE_UI_ID],
+				clientFeature: true,
+				activate() {},
+			}),
+	});
+}
+
 async function createHarness(
 	options: CliOptions,
 	hooks: HarnessHooks,
@@ -147,131 +183,311 @@ async function createHarness(
 	applyHttpProxySettings(agentSettings.getGlobalSettings().httpProxy);
 	configureHttpDispatcher(agentSettings.getHttpIdleTimeoutMs());
 	const artifacts = new ArtifactStore();
-	const browser = new LazyBrowserManager(artifacts);
-	const computer = new ComputerManager(new PythonDesktop(agentDir), artifacts);
 	let events: EventHub | undefined;
 	const files = new WorkspaceFiles({ onChanged: (event) => events?.publish("workspace", event.workspaceId, event) });
 	const agentWorktrees = new AgentWorktrees(agentDir);
 	const isolatedFiles = new WorkspaceFiles();
-	let teams: TeamManager;
+	const environmentStatus = createEnvironmentStatusRegistry();
+	const uiPreferences = await UiPreferencesStore.open(agentDir);
+
+	const builtinSpecs: BuiltinPluginSpec[] = [
+		defineBuiltinPlugin({
+			id: "hashline",
+			meta: HASHLINE_META,
+			hotReloadable: true,
+			load: () => hashlinePlugin(),
+		}),
+		defineBuiltinPlugin({
+			id: "shell-process",
+			meta: SHELL_PROCESS_META,
+			hotReloadable: true,
+			load: () => shellProcessPlugin(),
+		}),
+		defineBuiltinPlugin({
+			id: "browser-tools",
+			meta: BROWSER_TOOLS_META,
+			hotReloadable: true,
+			load: () => browserToolsPlugin(),
+		}),
+		defineBuiltinPlugin({
+			id: "computer-tools",
+			meta: COMPUTER_TOOLS_META,
+			hotReloadable: true,
+			load: () => computerToolsPlugin(),
+		}),
+		defineBuiltinPlugin({
+			id: "jev-computer",
+			meta: JEV_COMPUTER_META,
+			requires: ["computer-tools"],
+			hotReloadable: true,
+			load: () => jevComputerPlugin(),
+		}),
+		defineBuiltinPlugin({
+			id: "web-search",
+			meta: WEB_SEARCH_META,
+			hotReloadable: true,
+			load: () => webSearchPlugin(),
+		}),
+		defineBuiltinPlugin({
+			id: "team-tools",
+			meta: {
+				label: "チーム・サブエージェント",
+				description: "複数のサブエージェントを立ち上げて並行作業を管理します。",
+				category: "tools",
+			},
+			hotReloadable: true,
+			load: () =>
+				defineServerPlugin({
+					apiVersion: 2,
+					meta: {
+						label: "チーム・サブエージェント",
+						description: "複数のサブエージェントを立ち上げて並行作業を管理します。",
+						category: "tools",
+					},
+					hotReloadable: true,
+					activate(ctx) {
+						ctx.registerTools(({ sessionId }) => [
+							ctx.requireService(CORE_SERVICES.teams).createTool(sessionId) as unknown as ToolDefinition,
+						]);
+					},
+				}),
+		}),
+		defineBuiltinPlugin({
+			id: "model-providers",
+			meta: {
+				label: "標準モデルプロバイダー",
+				description: "組み込みAIプロバイダーと標準モデル定義を読み込みます。",
+				category: "core",
+			},
+			bundledModelProviders: true,
+			load: () =>
+				defineServerPlugin({
+					apiVersion: 2,
+					meta: {
+						label: "標準モデルプロバイダー",
+						description: "組み込みAIプロバイダーと標準モデル定義を読み込みます。",
+						category: "core",
+					},
+					bundledModelProviders: true,
+					activate() {},
+				}),
+		}),
+		defineBuiltinPlugin({
+			id: DEFAULT_THEME_ID,
+			meta: {
+				label: "標準テーマ",
+				description: "カスタマイズ可能な標準ダーク・ライト配色を提供します。",
+				category: "core",
+			},
+			hotReloadable: true,
+			load: () =>
+				defineServerPlugin({
+					apiVersion: 2,
+					meta: {
+						label: "標準テーマ",
+						description: "カスタマイズ可能な標準ダーク・ライト配色を提供します。",
+						category: "core",
+					},
+					hotReloadable: true,
+					activate(ctx) {
+						ctx.registerTheme(standardTheme);
+					},
+				}),
+		}),
+		defineBuiltinPlugin({
+			id: HYAKKI_ID,
+			meta: HYAKKI_META,
+			requires: ["team-tools"],
+			hotReloadable: true,
+			load: () => hyakkiPlugin(),
+		}),
+		defineBuiltinPlugin({
+			id: GOAL_ID,
+			meta: GOAL_META,
+			hotReloadable: true,
+			load: () => goalPlugin(),
+		}),
+		defineBuiltinPlugin({
+			id: PLUGIN_MANAGER_ID,
+			meta: PLUGIN_MANAGER_META,
+			load: () => pluginManager(agentDir, () => plugins),
+		}),
+		defineBuiltinPlugin({
+			id: WORKSPACE_UI_ID,
+			meta: {
+				label: "ワークスペースUI",
+				description: "hCode の標準Webインターフェースを提供します。",
+				category: "core",
+			},
+			bundledApplication: true,
+			load: () =>
+				defineServerPlugin({
+					apiVersion: 2,
+					meta: {
+						label: "ワークスペースUI",
+						description: "hCode の標準Webインターフェースを提供します。",
+						category: "core",
+					},
+					bundledApplication: true,
+					activate() {},
+				}),
+		}),
+		defineBuiltinPlugin({
+			id: "runtime-context",
+			meta: RUNTIME_CONTEXT_META,
+			hotReloadable: true,
+			load: () => runtimeContextPlugin(),
+		}),
+		defineBuiltinPlugin({
+			id: "session-storage",
+			meta: {
+				label: "会話データの永続化",
+				description: "会話履歴とワークスペース状態をディスクに保存・復元します。",
+				category: "sessions",
+			},
+			load: () =>
+				defineServerPlugin({
+					apiVersion: 2,
+					meta: {
+						label: "会話データの永続化",
+						description: "会話履歴とワークスペース状態をディスクに保存・復元します。",
+						category: "sessions",
+					},
+					async activate(ctx) {
+						await ctx.registerSessionStorage(fileSessionStorage(ctx.agentDir));
+					},
+				}),
+		}),
+		defineBuiltinPlugin({
+			id: SESSION_SEARCH_ID,
+			meta: SESSION_SEARCH_META,
+			hotReloadable: true,
+			load: () => sessionSearchPlugin(),
+		}),
+		defineBuiltinPlugin({
+			id: SESSION_IMPORT_ID,
+			meta: SESSION_IMPORT_META,
+			hotReloadable: true,
+			load: () => sessionImportPlugin(),
+		}),
+		defineBuiltinPlugin({
+			id: SESSION_ARCHIVE_ID,
+			meta: SESSION_ARCHIVE_META,
+			hotReloadable: true,
+			load: () => sessionArchivePlugin(),
+		}),
+		defineBuiltinPlugin({
+			id: STORAGE_USAGE_ID,
+			meta: STORAGE_USAGE_META,
+			hotReloadable: true,
+			load: () => storageUsagePlugin(),
+		}),
+		defineBuiltinPlugin({
+			id: WORKSPACE_FILES_ID,
+			meta: WORKSPACE_FILES_META,
+			hotReloadable: true,
+			load: () => workspaceFilesPlugin(),
+		}),
+		defineBuiltinPlugin({
+			id: TERMINAL_ID,
+			meta: TERMINAL_META,
+			hotReloadable: true,
+			load: () => terminalPlugin(),
+		}),
+		defineBuiltinPlugin({
+			id: GIT_REVIEW_ID,
+			meta: GIT_REVIEW_META,
+			hotReloadable: true,
+			load: () => gitReviewPlugin(),
+		}),
+		defineBuiltinPlugin({
+			id: TEXT_TRANSFORM_ID,
+			meta: TEXT_TRANSFORM_META,
+			hotReloadable: true,
+			load: () => textTransformPlugin(),
+		}),
+		defineBuiltinPlugin({
+			id: BROWSER_ADJUSTMENTS_ID,
+			meta: BROWSER_ADJUSTMENTS_META,
+			hotReloadable: true,
+			load: () => browserAdjustmentsPlugin(),
+		}),
+		defineBuiltinPlugin({
+			id: WORKSPACE_ROUTER_ID,
+			meta: WORKSPACE_ROUTER_META,
+			hotReloadable: true,
+			load: () => workspaceRouterPlugin(),
+		}),
+		defineBuiltinPlugin({
+			id: GITHUB_DASHBOARD_ID,
+			meta: GITHUB_DASHBOARD_META,
+			hotReloadable: true,
+			load: () => githubDashboardPlugin(),
+		}),
+		defineBuiltinPlugin({
+			id: ACCOUNT_USAGE_ID,
+			meta: ACCOUNT_USAGE_META,
+			hotReloadable: true,
+			load: () => accountUsagePlugin(),
+		}),
+		defineBuiltinPlugin({
+			id: CANVAS_ID,
+			meta: CANVAS_META,
+			hotReloadable: true,
+			load: () => canvasPlugin(),
+		}),
+		defineBuiltinPlugin({
+			id: EXTERNAL_AGENTS_ID,
+			meta: EXTERNAL_AGENTS_META,
+			hotReloadable: true,
+			load: () => externalAgentsPlugin(),
+		}),
+		clientFeatureSpec(PLAN_EXECUTION_ID, {
+			label: "プラン実装バー",
+			description: "Planモード完了後に入力欄の上からワンクリックで実装モードへ切り替えます。",
+			category: "workspace",
+		}),
+		clientFeatureSpec(WORK_OVERVIEW_ID, {
+			label: "作業一覧オーバーレイ",
+			description: "全ワークスペースの進行中・最近の作業を一覧表示して素早く切り替えます。",
+			category: "workspace",
+		}),
+		clientFeatureSpec(LAYOUT_SWITCHER_ID, {
+			label: "レイアウト切替",
+			description: "フォーカス・標準・エディタ・チーム・キャンバスなどの画面配置を切り替えます。",
+			category: "workspace",
+		}),
+		clientFeatureSpec(MULTI_SESSION_TRAY_ID, {
+			label: "並列会話トレイ",
+			description: "同じワークスペース内の関連・実行中スレッドを入力欄の上から切り替えます。",
+			category: "sessions",
+		}),
+		defineBuiltinPlugin({
+			id: UPDATES_ID,
+			meta: UPDATES_META,
+			hotReloadable: true,
+			load: () => updatesPlugin(),
+		}),
+	];
+
 	const plugins: Awaited<ReturnType<typeof loadServerProfile>> = await loadServerProfile(
 		agentDir,
-		new Map<string, () => ServerPlugin>([
-			["hashline", () => hashlinePlugin(files, isolatedFiles)],
-			["shell-process", () => shellProcessPlugin(agentDir)],
-			[
-				"browser-tools",
-				() => ({
-					apiVersion: 1,
-					tools: ({ sessionId }) => [
-						browser.createTool(sessionId, teams.agentIdForSession(sessionId)) as unknown as ToolDefinition,
-					],
-					closeSession: (sessionId) => browser.closeSession(sessionId),
-					close: () => browser.close(),
-				}),
-			],
-			[
-				"computer-tools",
-				() => ({
-					apiVersion: 1,
-					tools: ({ sessionId }) => [
-						computer.createTool(sessionId, teams.agentIdForSession(sessionId)) as unknown as ToolDefinition,
-					],
-					closeSession: (sessionId) => computer.closeSession(sessionId),
-					close: () => computer.close(),
-				}),
-			],
-			[
-				"jev-computer",
-				() => ({
-					apiVersion: 1,
-					tools: ({ sessionId }) => [
-						jevComputer.createTool(sessionId, teams.agentIdForSession(sessionId)) as unknown as ToolDefinition,
-					],
-				}),
-			],
-			["web-search", () => webSearchPlugin(() => settings)],
-			[
-				"team-tools",
-				() => ({
-					apiVersion: 1,
-					tools: ({ sessionId }) => [teams.createTool(sessionId) as unknown as ToolDefinition],
-				}),
-			],
-			["model-providers", () => ({ apiVersion: 1, bundledModelProviders: true })],
-			[DEFAULT_THEME_ID, () => ({ apiVersion: 1, theme: standardTheme })],
-			[HYAKKI_ID, () => hyakkiPlugin(() => teams)],
-			[GOAL_ID, () => goalPlugin(() => teams)],
-			[PLUGIN_MANAGER_ID, () => pluginManager(agentDir, () => plugins)],
-			[WORKSPACE_UI_ID, () => ({ apiVersion: 1, bundledApplication: true })],
-			["runtime-context", () => runtimeContextPlugin((): SessionRegistry => registry)],
-			["session-storage", () => ({ apiVersion: 1, sessionStorage: fileSessionStorage(agentDir) })],
-			[SESSION_SEARCH_ID, () => sessionSearchPlugin((): SessionRegistry => registry)],
-			[
-				SESSION_IMPORT_ID,
-				() =>
-					sessionImportPlugin(
-						(): SessionRegistry => registry,
-						(id) => teams.ensureRoot(id),
-					),
-			],
-			[SESSION_ARCHIVE_ID, () => sessionArchivePlugin((): SessionRegistry => registry)],
-			[STORAGE_USAGE_ID, () => storageUsagePlugin(agentDir, (): SessionRegistry => registry)],
-			[WORKSPACE_FILES_ID, () => workspaceFilesPlugin(files)],
-			[TERMINAL_ID, () => terminalPlugin((id) => files.getWorkspaceRoot(id))],
-			[GIT_REVIEW_ID, () => gitReviewPlugin((): SessionRegistry => registry)],
-			[
-				TEXT_TRANSFORM_ID,
-				() =>
-					textTransformPlugin(
-						() => settings,
-						() => modelRuntime,
-						files,
-					),
-			],
-			[BROWSER_ADJUSTMENTS_ID, () => browserAdjustmentsPlugin(() => modelRuntime)],
-			[
-				WORKSPACE_ROUTER_ID,
-				() =>
-					workspaceRouterPlugin(
-						files,
-						() => modelRuntime,
-						() => settings,
-						(): SessionRegistry => registry,
-					),
-			],
-			[GITHUB_DASHBOARD_ID, githubDashboardPlugin],
-			[ACCOUNT_USAGE_ID, () => accountUsagePlugin(() => modelRuntime)],
-			[
-				CANVAS_ID,
-				() =>
-					canvasPlugin(
-						agentDir,
-						(id) => {
-							registry.getWorkspaceRoot(id);
-						},
-						files,
-					),
-			],
-			[
-				EXTERNAL_AGENTS_ID,
-				() =>
-					externalAgentsPlugin({
-						cwd,
-						getExternalAgents: () => externalAgents,
-						getAcpRegistry: () => acpRegistry,
-						getSettings: () => settings,
-						getRegistry: (): SessionRegistry => registry,
-					}),
-			],
-			[PLAN_EXECUTION_ID, () => ({ apiVersion: 1, clientFeature: true, requires: [WORKSPACE_UI_ID] })],
-			[WORK_OVERVIEW_ID, () => ({ apiVersion: 1, clientFeature: true, requires: [WORKSPACE_UI_ID] })],
-			[LAYOUT_SWITCHER_ID, () => ({ apiVersion: 1, clientFeature: true, requires: [WORKSPACE_UI_ID] })],
-			[MULTI_SESSION_TRAY_ID, () => ({ apiVersion: 1, clientFeature: true, requires: [WORKSPACE_UI_ID] })],
-			[UPDATES_ID, () => updatesPlugin(() => updateChecker)],
-		]),
+		new Map(builtinSpecs.map((spec) => [spec.id, spec])),
+		{
+			initialServices(services) {
+				services.provide(CORE_SERVICES.cwd, cwd);
+				services.provide(CORE_SERVICES.agentDir, agentDir);
+				services.provide(CORE_SERVICES.artifacts, artifacts);
+				services.provide(CORE_SERVICES.files, files);
+				services.provide(CORE_SERVICES.isolatedFiles, isolatedFiles);
+				services.provide(CORE_SERVICES.agentWorktrees, agentWorktrees);
+				services.provide(CORE_SERVICES.environmentStatus, environmentStatus);
+				services.provide(CORE_SERVICES.uiPreferences, uiPreferences);
+			},
+		},
 	);
 	onPluginsLoaded(plugins.close);
+
 	const modelRuntime =
 		hooks.modelRuntime ??
 		(await ModelRuntime.create({
@@ -284,39 +500,48 @@ async function createHarness(
 	if (hooks.modelRuntime) {
 		for (const provider of plugins.providers) modelRuntime.registerNativeProvider(provider);
 	}
+	plugins.services.provide(CORE_SERVICES.modelRuntime, modelRuntime);
+
 	const customProviders = await CustomProviders.open(agentDir, modelRuntime);
 	await reconcileOrphanedRuntimeState(agentDir).catch(() => {});
-	const externalAgents = await ExternalAgentsService.open(agentDir);
-	const acpRegistry = new AcpRegistryService({ agentDir, store: externalAgents });
-	const settings = await SettingsService.open(agentDir, modelRuntime, externalAgents, cwd);
-	void externalAgents.refreshCodexModels(cwd, { minIntervalMs: 60_000, timeoutMs: 8_000 }).catch(() => undefined);
-	void externalAgents.refreshAcpAgents(cwd, { minIntervalMs: 60_000, timeoutMs: 12_000 }).catch(() => undefined);
-	const uiPreferences = await UiPreferencesStore.open(agentDir);
-	const updateChecker = new UpdateChecker({
-		getAutoUpdate: () => uiPreferences.get("pi-web-auto-update-check") !== "false",
-	});
+	const settings = await SettingsService.open(
+		agentDir,
+		modelRuntime,
+		() => plugins.services.get(CORE_SERVICES.externalAgents),
+		cwd,
+	);
+	plugins.services.provide(CORE_SERVICES.settings, settings);
+
 	const authLogin = new AuthLoginManager(modelRuntime, { getDeviceId: () => agentSettings.getOrCreateDeviceId() });
-	const jevComputer = new JevComputer(computer, modelRuntime, () => ({
-		jev: settings.get().jev.model,
-		textModel: settings.get().jevComputer?.textModel,
-	}));
 	const registry = new SessionRegistry({
 		agentWorktrees,
 		isolatedFiles,
 		agentDir,
 		modelRuntime,
-		externalAgents,
+		getExternalAgents: () => plugins.services.get(CORE_SERVICES.externalAgents),
 		workspaceFiles: files,
 		persistence: plugins.takePersistence(),
-		goalEnabled: plugins.isBuiltinActive("goal"),
-		swarmEnabled: plugins.isBuiltinActive("hyakki"),
+		goalEnabled: () => plugins.isBuiltinActive(GOAL_ID),
+		swarmEnabled: () => plugins.isBuiltinActive(HYAKKI_ID),
 		getMinimalTools: () => settings.get().minimalMode.tools,
 		readAttachments: (workspaceId, attachments) => readAttachmentImages(files, workspaceId, attachments),
 		pluginOwnedTools: ["read", "edit", "write"],
-		customTools: (descriptor) => plugins.toolsForSession(pluginSession(descriptor)),
+		customTools: (descriptor) => plugins.toolsForSession(pluginSession(descriptor), { wrapToolHooks: false }),
 		runtimeContext: plugins.contextForSession,
+		pluginHooks: {
+			beforeToolCall: (session, toolName, args) => plugins.runBeforeToolCall(session, toolName, args),
+			afterToolCall: (session, toolName, isError, args, result) =>
+				plugins.runAfterToolCall(session, toolName, isError, args, result),
+			onPermissionRequest: (session, toolName, args) => plugins.runOnPermissionRequest(session, toolName, args),
+			beforeTurn: (session, runId) => plugins.runBeforeTurn(session, runId),
+			afterTurn: (session, runId, outcome) => plugins.runAfterTurn(session, runId, outcome),
+			onSessionCreate: (session) => plugins.runOnSessionCreate(session),
+			onSessionDelete: (sessionId) => plugins.runOnSessionDelete(sessionId),
+			onExecutionEvent: (sessionId, event) => plugins.runOnExecutionEvent(sessionId, event),
+			systemPromptGuidelines: (session, modelId) => plugins.collectSystemPromptGuidelines(session, modelId),
+		},
 	});
-	teams = new TeamManager(registry, {
+	const teams = new TeamManager(registry, {
 		agentWorktrees,
 		getAgentModels: () => settings.get().agentModels ?? {},
 		agentDir,
@@ -325,13 +550,8 @@ async function createHarness(
 			await plugins.closeSession(id);
 		},
 	});
-	plugins.services.provide("settings", settings);
-	plugins.services.provide("registry", registry);
-	plugins.services.provide("teams", teams);
-	plugins.services.provide("files", files);
-	plugins.services.provide("externalAgents", externalAgents);
-	plugins.services.provide("acpRegistry", acpRegistry);
-	plugins.services.provide("updateChecker", updateChecker);
+	plugins.services.provide(CORE_SERVICES.registry, registry);
+	plugins.services.provide(CORE_SERVICES.teams, teams);
 	await registry.initialize();
 	await teams.initialize();
 	await registry.addWorkspace(cwd);
@@ -345,7 +565,9 @@ async function createHarness(
 		(channel, id) => (channel === "session" ? registry.retainHistory(id) : () => {}),
 	);
 	const hub = events;
+	plugins.services.provide(CORE_SERVICES.events, hub);
 	const prLifecycle = new PrLifecycleManager(registry.surfaces);
+	plugins.services.provide(CORE_SERVICES.prLifecycle, prLifecycle);
 	registry.subscribe((event) => {
 		if (event.sessionId) {
 			if (event.type === "session_deleted") hub.removeSession(event.sessionId);
@@ -374,19 +596,6 @@ async function createHarness(
 	});
 	teams.subscribe((event) => {
 		hub.publish("workspace", event.workspaceId);
-		void computer
-			.releaseIdle((sessionId) => {
-				const agent = registry.state.agents.find((entry) => entry.sessionId === sessionId);
-				return (
-					!!agent &&
-					registry.state.runs.some(
-						(run) =>
-							run.agentId === agent.agentId &&
-							!["completed", "failed", "cancelled", "interrupted"].includes(run.status),
-					)
-				);
-			})
-			.catch(() => undefined);
 	});
 	let shuttingDown = false;
 	const folderPickerAbort = new AbortController();
@@ -417,9 +626,15 @@ async function createHarness(
 				};
 				if (await uiPreferences.handle(request, response, url)) return true;
 				if (url.pathname === "/api/plugin-profile" && method === "GET") return reply(plugins.profile);
-				if (parts[1] === "plugin-profile" && parts.length === 4 && parts[3] === "panel.js" && method === "GET") {
-					const script = await plugins.panelScript(parts[2]);
-					if (!script) throw new HttpError(404, "Plugin panel not found");
+				if (
+					parts[1] === "plugin-profile" &&
+					parts.length === 4 &&
+					(parts[3] === "panel.js" || parts[3] === "client.js") &&
+					method === "GET"
+				) {
+					const script =
+						parts[3] === "panel.js" ? await plugins.panelScript(parts[2]) : await plugins.clientScript(parts[2]);
+					if (!script) throw new HttpError(404, "Plugin script not found");
 					response.writeHead(200, {
 						"Content-Type": "application/javascript; charset=utf-8",
 						"Cache-Control": "no-store",
@@ -485,6 +700,7 @@ async function createHarness(
 						runBeforePrompt: (session, text) => plugins.runBeforePrompt(session, text),
 						runAfterPrompt: (session, text) => plugins.runAfterPrompt(session, text),
 						runOnCompaction: (session, instructions) => plugins.runOnCompaction(session, instructions),
+						runOnSessionAbort: (sessionId) => plugins.runOnSessionAbort(sessionId),
 						reply,
 					})
 				) {
@@ -492,10 +708,11 @@ async function createHarness(
 				}
 				if (url.pathname === "/api/settings") {
 					if (method === "GET") {
+						const env = await environmentStatus.collect();
 						return reply({
 							...settings.get(),
-							browser: await browser.status(),
-							computer: await computer.status(),
+							...(env.browser ? { browser: env.browser } : {}),
+							...(env.computer ? { computer: env.computer } : {}),
 						});
 					}
 					if (method === "PATCH") {
@@ -565,7 +782,7 @@ async function createHarness(
 							attachment[1] === revision
 						) {
 							await serveWorkspaceImage(
-								{ read: (id, path) => files.read(id, path, FILE_PREVIEW_LIMIT) },
+								{ read: (wsId, filePath) => files.read(wsId, filePath, FILE_PREVIEW_LIMIT) },
 								id,
 								path,
 								revision,
@@ -626,6 +843,7 @@ async function createHarness(
 			runs: registry.list().filter((session) => session.currentRun).length,
 			queued: registry.list().reduce((count, session) => count + session.pendingInput.length, 0),
 			terminals: plugins.runningTerminals(),
+			activities: plugins.runningActivities(),
 		}),
 	};
 }

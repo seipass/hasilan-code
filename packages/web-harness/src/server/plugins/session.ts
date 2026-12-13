@@ -1,4 +1,4 @@
-import type { ToolDefinition } from "@hasilan-code/pi-coding-agent";
+import type { AgentSessionEvent, ToolDefinition } from "@hasilan-code/pi-coding-agent";
 import type { HarnessMode } from "../../shared/harness-mode.ts";
 import type { SessionDescriptor } from "../session-registry.ts";
 
@@ -30,12 +30,32 @@ export interface BeforeToolCallResult {
 	readonly reason?: string;
 }
 
+export interface BeforeTurnResult {
+	readonly activeTools?: readonly string[];
+}
+
+export interface PermissionRequestResult {
+	readonly decision?: "allow" | "deny";
+	readonly reason?: string;
+}
+
 export interface AgentLifecycleHooks {
 	readonly beforePrompt?: (ctx: {
 		readonly session: ToolSession;
 		readonly text: string;
 	}) => string | undefined | Promise<string | undefined>;
 	readonly afterPrompt?: (ctx: { readonly session: ToolSession; readonly text: string }) => void | Promise<void>;
+	readonly beforeTurn?: (ctx: {
+		readonly session: ToolSession;
+		readonly runId: string;
+	}) => BeforeTurnResult | undefined | Promise<BeforeTurnResult | undefined>;
+	readonly afterTurn?: (ctx: {
+		readonly session: ToolSession;
+		readonly runId: string;
+		readonly aborted: boolean;
+		readonly result?: string;
+		readonly error?: string;
+	}) => void | Promise<void>;
 	readonly beforeToolCall?: (ctx: {
 		readonly session: ToolSession;
 		readonly toolName: string;
@@ -44,10 +64,28 @@ export interface AgentLifecycleHooks {
 	readonly afterToolCall?: (ctx: {
 		readonly session: ToolSession;
 		readonly toolName: string;
+		readonly args?: unknown;
+		readonly result?: unknown;
 		readonly isError: boolean;
 	}) => void | Promise<void>;
 	readonly onCompaction?: (ctx: {
 		readonly session: ToolSession;
 		readonly instructions?: string;
 	}) => string | undefined | Promise<string | undefined>;
+	readonly onSessionCreate?: (ctx: { readonly session: ToolSession }) => void | Promise<void>;
+	readonly onSessionDelete?: (ctx: { readonly sessionId: string }) => void | Promise<void>;
+	readonly onSessionAbort?: (ctx: { readonly sessionId: string }) => void | Promise<void>;
+	readonly onExecutionEvent?: (ctx: {
+		readonly sessionId: string;
+		readonly event: AgentSessionEvent;
+	}) => void | Promise<void>;
+	readonly systemPromptGuidelines?: (ctx: {
+		readonly session: ToolSession;
+		readonly modelId?: string;
+	}) => readonly string[] | undefined;
+	readonly onPermissionRequest?: (ctx: {
+		readonly session: ToolSession;
+		readonly toolName: string;
+		readonly args: unknown;
+	}) => PermissionRequestResult | undefined | Promise<PermissionRequestResult | undefined>;
 }

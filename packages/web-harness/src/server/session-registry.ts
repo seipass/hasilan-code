@@ -77,7 +77,14 @@ import { buildExternalContextHandoff } from "./external-agents/message-builder.t
 import { type ExternalAgentsService, ExternalAgentsValidationError } from "./external-agents/store.ts";
 import { modelGuidance } from "./model-guidance.ts";
 import { standardRuntimeSections } from "./plugins/runtime-context.ts";
-import { pluginSession, type RuntimeContextFactory } from "./plugins/session.ts";
+import {
+	type BeforeToolCallResult,
+	type BeforeTurnResult,
+	type PermissionRequestResult,
+	pluginSession,
+	type RuntimeContextFactory,
+	type ToolSession,
+} from "./plugins/session.ts";
 import { fileSessionStorage, type SessionPersistence, type SessionStorage } from "./plugins/session-storage.ts";
 import { projectAttachmentContent } from "./prompt-attachments.ts";
 import { appendRuntimeContext } from "./runtime-context.ts";
@@ -201,6 +208,32 @@ export interface ExecutionAdapter {
 	setModel(selection: ModelSelection): Promise<void>;
 	dispose(): void;
 }
+export interface RegistryPluginHooks {
+	readonly beforeToolCall?: (session: ToolSession, toolName: string, args: unknown) => Promise<BeforeToolCallResult>;
+	readonly afterToolCall?: (
+		session: ToolSession,
+		toolName: string,
+		isError: boolean,
+		args?: unknown,
+		result?: unknown,
+	) => Promise<void>;
+	readonly onPermissionRequest?: (
+		session: ToolSession,
+		toolName: string,
+		args: unknown,
+	) => Promise<PermissionRequestResult>;
+	readonly beforeTurn?: (session: ToolSession, runId: string) => Promise<BeforeTurnResult>;
+	readonly afterTurn?: (
+		session: ToolSession,
+		runId: string,
+		outcome: { aborted: boolean; result?: string; error?: string },
+	) => Promise<void>;
+	readonly onSessionCreate?: (session: ToolSession) => Promise<void>;
+	readonly onSessionDelete?: (sessionId: string) => Promise<void>;
+	readonly onExecutionEvent?: (sessionId: string, event: AgentSessionEvent) => Promise<void>;
+	readonly systemPromptGuidelines?: (session: ToolSession, modelId?: string) => string[];
+}
+
 export interface RegistryOptions {
 	agentWorktrees?: AgentWorktrees;
 	isolatedFiles?: WorkspaceDirectoryService;
@@ -209,11 +242,13 @@ export interface RegistryOptions {
 	persistence?: SessionPersistence | null;
 	modelRuntime?: ModelRuntime;
 	externalAgents?: ExternalAgentsService;
+	getExternalAgents?: () => ExternalAgentsService | undefined;
 	customTools?: (descriptor: SessionDescriptor) => ToolDefinition[];
 	runtimeContext?: RuntimeContextFactory;
 	pluginOwnedTools?: readonly string[];
-	goalEnabled?: boolean;
-	swarmEnabled?: boolean;
+	pluginHooks?: RegistryPluginHooks;
+	goalEnabled?: boolean | (() => boolean);
+	swarmEnabled?: boolean | (() => boolean);
 	getMinimalTools?: () => readonly string[];
 	readAttachments?: (workspaceId: string, attachments: PromptAttachment[]) => Promise<ImageContent[]>;
 	/** An execution seam for deterministic boundary tests; production uses the Pi SDK. */
@@ -671,7 +706,13 @@ export function validateState(value: unknown): asserts value is HarnessState {
 /** Owns Pi conversations and projection only. TeamManager owns every run transition. */
 export class SessionRegistry {
 	get goalEnabled(): boolean {
-		return this.options.goalEnabled !== false;
+		return typeof this.options.goalEnabled === "function"
+			? this.options.goalEnabled()
+			: this.options.goalEnabled !== false;
+	}
+
+	private get externalAgents(): ExternalAgentsService | undefined {
+		return this.options.getExternalAgents?.() ?? this.options.externalAgents;
 	}
 
 	get sessionStorage(): SessionStorage | undefined {
@@ -683,7 +724,9 @@ export class SessionRegistry {
 	}
 
 	get swarmEnabled(): boolean {
-		return this.options.swarmEnabled !== false;
+		return typeof this.options.swarmEnabled === "function"
+			? this.options.swarmEnabled()
+			: this.options.swarmEnabled !== false;
 	}
 
 	runtimeSwarm(descriptor: Pick<SessionDescriptor, "swarm">): Swarm | undefined {
@@ -768,7 +811,7 @@ export class SessionRegistry {
 		}
 		for (const descriptor of this.state.sessions) {
 			descriptor.cwd = this.getWorkspaceRoot(descriptor.workspaceId);
-			if (this.options.externalAgents && descriptor.model && isExternalProvider(descriptor.model.provider)) {
+			if (this.externalAgents && descriptor.model && isExternalProvider(descriptor.model.provider)) {
 				const resolved = this.resolveExternalModelSelection(descriptor.model);
 				if (resolved.id !== descriptor.model.id) {
 					descriptor.model = resolved;
@@ -789,7 +832,7 @@ export class SessionRegistry {
 	}
 
 	private resolveExternalModelSelection(selection: ModelSelection): ModelSelection {
-		const externalAgents = this.options.externalAgents;
+		const externalAgents = this.externalAgents;
 		if (!externalAgents) return selection;
 		if (isCodexAppServerProvider(selection.provider)) {
 			return { provider: selection.provider, id: externalAgents.resolveCodexModelId(selection.id) };
@@ -1112,9 +1155,9 @@ export class SessionRegistry {
 				model && isExternalProvider(model.provider) ? this.resolveExternalModelSelection(model) : model;
 			if (resolvedModel) {
 				if (isExternalProvider(resolvedModel.provider)) {
-					if (!this.options.externalAgents) throw new HarnessError("External agents runtime is unavailable", 409);
+					if (!this.externalAgents) throw new HarnessError("External agents runtime is unavailable", 409);
 					try {
-						this.options.externalAgents.assertReady(resolvedModel.provider, resolvedModel.id);
+						this.externalAgents.assertReady(resolvedModel.provider, resolvedModel.id);
 					} catch (error) {
 						if (error instanceof ExternalAgentsValidationError) throw new HarnessError(error.message, 409);
 						throw error;
@@ -1128,7 +1171,7 @@ export class SessionRegistry {
 			}
 			const externalInfo =
 				resolvedModel && isExternalProvider(resolvedModel.provider)
-					? this.options.externalAgents?.getModelInfo(resolvedModel.provider, resolvedModel.id)
+					? this.externalAgents?.getModelInfo(resolvedModel.provider, resolvedModel.id)
 					: undefined;
 			const acpId = resolvedModel ? parseAcpProviderId(resolvedModel.provider) : undefined;
 			const descriptor: SessionDescriptor = {
@@ -1140,13 +1183,13 @@ export class SessionRegistry {
 				availability: "ready",
 				model: resolvedModel ? { ...resolvedModel } : undefined,
 				thinkingLevel,
-				...(acpId ? { externalMode: this.options.externalAgents?.getAcpAgent(acpId)?.defaultModeId } : {}),
+				...(acpId ? { externalMode: this.externalAgents?.getAcpAgent(acpId)?.defaultModeId } : {}),
 				...(resolvedModel && isCodexAppServerProvider(resolvedModel.provider) && externalInfo?.defaultServiceTier
 					? { serviceTier: externalInfo.defaultServiceTier }
 					: {}),
 				...(resolvedModel && isExternalProvider(resolvedModel.provider)
 					? {
-							approvalMode: this.options.externalAgents?.getDefaultApprovalMode(resolvedModel.provider) ?? "ask",
+							approvalMode: this.externalAgents?.getDefaultApprovalMode(resolvedModel.provider) ?? "ask",
 						}
 					: {}),
 				importedFrom: {
@@ -1257,9 +1300,9 @@ export class SessionRegistry {
 				: options.model;
 		if (model) {
 			if (isExternalProvider(model.provider)) {
-				if (!this.options.externalAgents) throw new HarnessError("External agents runtime is unavailable", 409);
+				if (!this.externalAgents) throw new HarnessError("External agents runtime is unavailable", 409);
 				try {
-					this.options.externalAgents.assertReady(model.provider, model.id);
+					this.externalAgents.assertReady(model.provider, model.id);
 				} catch (error) {
 					if (error instanceof ExternalAgentsValidationError) throw new HarnessError(error.message, 409);
 					throw error;
@@ -1270,10 +1313,10 @@ export class SessionRegistry {
 		}
 		const externalInfo =
 			model && isExternalProvider(model.provider)
-				? this.options.externalAgents?.getModelInfo(model.provider, model.id)
+				? this.externalAgents?.getModelInfo(model.provider, model.id)
 				: undefined;
 		const acpId = model ? parseAcpProviderId(model.provider) : undefined;
-		const defaultExternalMode = acpId ? this.options.externalAgents?.getAcpAgent(acpId)?.defaultModeId : undefined;
+		const defaultExternalMode = acpId ? this.externalAgents?.getAcpAgent(acpId)?.defaultModeId : undefined;
 		const resolvedExternalMode = acpId ? options.externalMode?.trim() || defaultExternalMode : undefined;
 		const resolvedServiceTier =
 			model && isCodexAppServerProvider(model.provider)
@@ -1296,9 +1339,7 @@ export class SessionRegistry {
 			...(model && isExternalProvider(model.provider)
 				? {
 						approvalMode:
-							options.approvalMode ??
-							this.options.externalAgents?.getDefaultApprovalMode(model.provider) ??
-							"ask",
+							options.approvalMode ?? this.externalAgents?.getDefaultApprovalMode(model.provider) ?? "ask",
 					}
 				: {}),
 		};
@@ -1328,6 +1369,7 @@ export class SessionRegistry {
 		this.addLive(descriptor, manager);
 		await this.persist();
 		this.changed(descriptor.sessionId);
+		void this.options.pluginHooks?.onSessionCreate?.(pluginSession(descriptor)).catch(() => undefined);
 		return structuredClone(descriptor);
 	}
 	private async registerWorktree(descriptor: SessionDescriptor): Promise<void> {
@@ -1503,6 +1545,7 @@ export class SessionRegistry {
 				this.usageSummaries.delete(sessionId);
 				this.dailyUsageSummaries.delete(sessionId);
 				this.window5hSummaries.delete(sessionId);
+				void this.options.pluginHooks?.onSessionDelete?.(sessionId).catch(() => undefined);
 				this.window7dSummaries.delete(sessionId);
 				this.emit({ type: "session_deleted", sessionId, workspaceId: descriptor.workspaceId });
 			}
@@ -1563,8 +1606,7 @@ export class SessionRegistry {
 			contextUsage?.contextWindow ??
 			(descriptor.model
 				? isExternal
-					? this.options.externalAgents?.getModelInfo(descriptor.model.provider, descriptor.model.id)
-							?.contextWindow
+					? this.externalAgents?.getModelInfo(descriptor.model.provider, descriptor.model.id)?.contextWindow
 					: this.options.modelRuntime?.getModel(descriptor.model.provider, descriptor.model.id)?.contextWindow
 				: undefined);
 		if (live && !contextUsage && descriptor.materialized && descriptor.model) {
@@ -1622,13 +1664,13 @@ export class SessionRegistry {
 		const surfaces = this.surfaces.list(id);
 		const acpId = descriptor.model ? parseAcpProviderId(descriptor.model.provider) : undefined;
 		const isCodex = Boolean(descriptor.model && isCodexAppServerProvider(descriptor.model.provider));
-		const acpConfig = acpId ? this.options.externalAgents?.getAcpAgent(acpId) : undefined;
+		const acpConfig = acpId ? this.externalAgents?.getAcpAgent(acpId) : undefined;
 		const availableCommands = acpId
 			? (live?.adapter?.getAvailableCommands?.() ?? acpConfig?.commands)
 			: isCodex
 				? (live?.adapter?.getAvailableCommands?.() ?? [
 						...CODEX_BUILTIN_COMMANDS,
-						...(this.options.externalAgents?.getConfig().codex.skills ?? []),
+						...(this.externalAgents?.getConfig().codex.skills ?? []),
 					])
 				: undefined;
 		const adapterModes = acpId ? live?.adapter?.getAvailableModes?.() : undefined;
@@ -1845,9 +1887,9 @@ export class SessionRegistry {
 		if (this.options.adapterFactory) return;
 		if (!descriptor.model) throw new HarnessError("No model selected; choose a model in the composer");
 		if (isExternalProvider(descriptor.model.provider)) {
-			if (!this.options.externalAgents) throw new HarnessError("External agents runtime is unavailable", 409);
+			if (!this.externalAgents) throw new HarnessError("External agents runtime is unavailable", 409);
 			try {
-				this.options.externalAgents.assertReady(descriptor.model.provider, descriptor.model.id);
+				this.externalAgents.assertReady(descriptor.model.provider, descriptor.model.id);
 			} catch (error) {
 				if (error instanceof ExternalAgentsValidationError) throw new HarnessError(error.message, 409);
 				throw error;
@@ -1897,7 +1939,7 @@ export class SessionRegistry {
 				let adapter: ExecutionAdapter;
 				if (this.options.adapterFactory) adapter = await this.options.adapterFactory(descriptor, live.manager);
 				else if (descriptor.model && isExternalProvider(descriptor.model.provider)) {
-					const externalAgents = this.options.externalAgents;
+					const externalAgents = this.externalAgents;
 					if (!externalAgents) throw new HarnessError("External agents runtime is unavailable", 409);
 					try {
 						externalAgents.assertReady(descriptor.model.provider, descriptor.model.id);
@@ -2097,6 +2139,54 @@ export class SessionRegistry {
 									? normalizeMinimalTools(descriptor.tools ?? this.options.getMinimalTools?.())
 									: undefined;
 								const minimalToolSet = minimalTools ? new Set(minimalTools) : undefined;
+								const pluginHooks = this.options.pluginHooks;
+								if (pluginHooks?.beforeToolCall || pluginHooks?.onPermissionRequest) {
+									pi.on("tool_call", async (event) => {
+										const toolSession = pluginSession(descriptor);
+										if (pluginHooks.onPermissionRequest) {
+											const perm = await pluginHooks.onPermissionRequest(
+												toolSession,
+												event.toolName,
+												event.input,
+											);
+											if (perm.decision === "deny") {
+												return {
+													block: true,
+													reason:
+														perm.reason ||
+														`Tool ${event.toolName} was denied by a plugin permission hook.`,
+												};
+											}
+										}
+										if (pluginHooks.beforeToolCall) {
+											const decision = await pluginHooks.beforeToolCall(
+												toolSession,
+												event.toolName,
+												event.input,
+											);
+											if (decision.block) {
+												return {
+													block: true,
+													reason:
+														decision.reason || `Tool ${event.toolName} was blocked by a plugin hook.`,
+												};
+											}
+										}
+										return undefined;
+									});
+								}
+								if (pluginHooks?.afterToolCall) {
+									pi.on("tool_result", async (event) => {
+										await pluginHooks.afterToolCall?.(
+											pluginSession(descriptor),
+											event.toolName,
+											event.isError,
+											event.input,
+											event.content,
+										);
+										return undefined;
+									});
+								}
 								pi.on("before_agent_start", (event, ctx) => {
 									event.systemPromptOptions.defaultPreamble = minimalMode
 										? "You are a concise, capable coding assistant. Use the available tools directly to accomplish the user's task."
@@ -2104,6 +2194,8 @@ export class SessionRegistry {
 									event.systemPromptOptions.includeDocumentation = false;
 									const includeActionPlanGuide =
 										!descriptor.parentSessionId && (!minimalMode || minimalToolSet?.has("action_plan"));
+									const pluginGuidelines =
+										pluginHooks?.systemPromptGuidelines?.(pluginSession(descriptor), ctx.model?.id) ?? [];
 									event.systemPromptOptions.promptGuidelines.push(
 										...modelGuidance(ctx.model?.id),
 										...(includeActionPlanGuide
@@ -2111,6 +2203,7 @@ export class SessionRegistry {
 													"When the user asks for an interactive plan (e.g. via /plan) or requests planning before implementation of a multi-step change, explore the relevant files first and then call the action_plan tool with action 'propose' so the user can edit, reorder, and approve the steps before editing files. After approval, call action_plan start_step and complete_step around each approved step.",
 												]
 											: []),
+										...pluginGuidelines,
 									);
 									event.systemPromptOptions.selectedTools.sort();
 								});
@@ -2503,6 +2596,7 @@ export class SessionRegistry {
 		}
 		this.surfaces.onExecutionEvent(id, event);
 		for (const listener of this.executionListeners) listener(id, event);
+		void this.options.pluginHooks?.onExecutionEvent?.(id, event).catch(() => undefined);
 		this.changed(id);
 	}
 	async execute(
@@ -2520,9 +2614,15 @@ export class SessionRegistry {
 		live.finalError = undefined;
 		live.aborted = false;
 		let abort: (() => void) | undefined;
+		let outcome: ExecutionOutcome = { aborted: false };
+		const toolSession = pluginSession(this.descriptor(id));
 		try {
+			await this.options.pluginHooks?.beforeTurn?.(toolSession, runId);
 			const adapter = await this.adapter(id);
-			if (signal.aborted) return { aborted: true };
+			if (signal.aborted) {
+				outcome = { aborted: true };
+				return outcome;
+			}
 			abort = () => {
 				void adapter.abort().catch(() => undefined);
 			};
@@ -2539,15 +2639,18 @@ export class SessionRegistry {
 				await adapter.resumeContext();
 			} else await adapter.prompt(attachmentPrompt(text, attachments));
 			await adapter.waitForIdle();
-			return { aborted: live.aborted || signal.aborted, result: live.finalText, error: live.finalError };
+			outcome = { aborted: live.aborted || signal.aborted, result: live.finalText, error: live.finalError };
+			return outcome;
 		} catch (error) {
-			return { aborted: signal.aborted, error: error instanceof Error ? error.message : String(error) };
+			outcome = { aborted: signal.aborted, error: error instanceof Error ? error.message : String(error) };
+			return outcome;
 		} finally {
 			if (abort) signal.removeEventListener("abort", abort);
 			live.runId = undefined;
 			const descriptor = this.descriptor(id);
 			descriptor.materialized = !!descriptor.path && existsSync(descriptor.path);
 			await this.persist();
+			await this.options.pluginHooks?.afterTurn?.(toolSession, runId, outcome);
 			this.changed(id);
 		}
 	}
@@ -2618,9 +2721,9 @@ export class SessionRegistry {
 			? this.options.modelRuntime?.getModel(resolvedSelection.provider, resolvedSelection.id)
 			: undefined;
 		if (nextExternal) {
-			if (!this.options.externalAgents) throw new HarnessError("External agents runtime is unavailable", 409);
+			if (!this.externalAgents) throw new HarnessError("External agents runtime is unavailable", 409);
 			try {
-				this.options.externalAgents.assertReady(resolvedSelection.provider, resolvedSelection.id);
+				this.externalAgents.assertReady(resolvedSelection.provider, resolvedSelection.id);
 			} catch (error) {
 				if (error instanceof ExternalAgentsValidationError) throw new HarnessError(error.message, 409);
 				throw error;
@@ -2655,8 +2758,7 @@ export class SessionRegistry {
 
 		descriptor.model = { ...resolvedSelection };
 		if (nextExternal && (!descriptor.approvalMode || providerChanged)) {
-			descriptor.approvalMode =
-				this.options.externalAgents?.getDefaultApprovalMode(resolvedSelection.provider) ?? "ask";
+			descriptor.approvalMode = this.externalAgents?.getDefaultApprovalMode(resolvedSelection.provider) ?? "ask";
 		} else if (!nextExternal) {
 			descriptor.approvalMode = undefined;
 		}
@@ -2669,7 +2771,7 @@ export class SessionRegistry {
 			descriptor.harnessMode = undefined;
 			descriptor.serviceTier = undefined;
 			if (providerChanged || !descriptor.externalMode) {
-				descriptor.externalMode = this.options.externalAgents?.getAcpAgent(nextAcpId)?.defaultModeId;
+				descriptor.externalMode = this.externalAgents?.getAcpAgent(nextAcpId)?.defaultModeId;
 			}
 		} else if (nextCodex) {
 			descriptor.harnessMode = undefined;
@@ -2678,7 +2780,7 @@ export class SessionRegistry {
 
 		const activeAdapter = live?.adapter;
 		const extInfo = nextExternal
-			? this.options.externalAgents?.getModelInfo(resolvedSelection.provider, resolvedSelection.id)
+			? this.externalAgents?.getModelInfo(resolvedSelection.provider, resolvedSelection.id)
 			: undefined;
 		const liveExtLevels = nextExternal ? activeAdapter?.getAvailableThinkingLevels?.() : undefined;
 		const extLevels = liveExtLevels && liveExtLevels.length > 0 ? liveExtLevels : extInfo?.thinkingLevels;
@@ -2739,8 +2841,7 @@ export class SessionRegistry {
 				const levels =
 					liveLevels && liveLevels.length > 0
 						? liveLevels
-						: this.options.externalAgents?.getModelInfo(descriptor.model.provider, descriptor.model.id)
-								?.thinkingLevels;
+						: this.externalAgents?.getModelInfo(descriptor.model.provider, descriptor.model.id)?.thinkingLevels;
 				if (levels?.length && !levels.includes(level))
 					throw new HarnessError("Thinking level is not supported by this model", 400);
 			} else {

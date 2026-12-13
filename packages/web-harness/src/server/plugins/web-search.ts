@@ -1,16 +1,25 @@
 import type { ToolDefinition } from "@hasilan-code/pi-coding-agent";
-import type { SettingsService } from "../settings.ts";
 import { SearchService } from "../tools/search.ts";
-import type { ServerPlugin } from "./server-profile.ts";
+import { CORE_SERVICES } from "./core-services.ts";
+import { defineServerPlugin, type ServerPlugin } from "./server-profile.ts";
 
-export function webSearchPlugin(getSettings: () => SettingsService): ServerPlugin {
-	let search: SearchService | undefined;
-	// Pi validates parameters against the tool's own schema before calling execute.
-	return {
-		apiVersion: 1,
-		tools: () => {
-			search ??= new SearchService(getSettings());
-			return [search.createTool() as unknown as ToolDefinition];
+export const WEB_SEARCH_META = {
+	label: "Web検索",
+	description: "検索エンジン経由で最新のWeb情報を取得します。",
+	category: "tools",
+} as const;
+
+export function webSearchPlugin(): ServerPlugin {
+	return defineServerPlugin({
+		apiVersion: 2,
+		meta: WEB_SEARCH_META,
+		hotReloadable: true,
+		activate(ctx) {
+			let search: SearchService | undefined;
+			ctx.registerTools(() => {
+				search ??= new SearchService(ctx.requireService(CORE_SERVICES.settings));
+				return [search.createTool() as unknown as ToolDefinition];
+			});
 		},
-	};
+	});
 }

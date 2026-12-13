@@ -47,6 +47,7 @@ export interface SessionsRouteContext {
 	runBeforePrompt?: (session: ToolSession, text: string) => Promise<string>;
 	runAfterPrompt?: (session: ToolSession, text: string) => Promise<void>;
 	runOnCompaction?: (session: ToolSession, instructions?: string) => Promise<string | undefined>;
+	runOnSessionAbort?: (sessionId: string) => Promise<void>;
 	reply: (data: unknown, status?: number) => boolean;
 }
 
@@ -67,6 +68,7 @@ export async function handleSessionsRoute(ctx: SessionsRouteContext): Promise<bo
 		runBeforePrompt,
 		runAfterPrompt,
 		runOnCompaction,
+		runOnSessionAbort,
 		reply,
 	} = ctx;
 
@@ -175,7 +177,11 @@ export async function handleSessionsRoute(ctx: SessionsRouteContext): Promise<bo
 		await teams.updatePendingInput(id, parts[4], await readJson(request, pendingInputActionSchema));
 		return reply(registry.page(id));
 	}
-	if (parts[3] === "abort" && method === "POST") return reply(await teams.stop(id));
+	if (parts[3] === "abort" && method === "POST") {
+		const stopped = await teams.stop(id);
+		if (runOnSessionAbort) await runOnSessionAbort(id);
+		return reply(stopped);
+	}
 	if (parts[3] === "team-message" && parts.length === 4 && method === "POST") {
 		const { agentId, message } = await readJson(request, teamMessageSchema);
 		return reply(await teams.send(id, agentId, message), 202);
