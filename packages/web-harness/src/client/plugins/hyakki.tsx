@@ -17,7 +17,7 @@ export function HyakkiControl({
 	onContinue: () => Promise<void>;
 	onOpenBoard: () => void;
 }) {
-	const [dismissed, dismiss] = usePreferenceState<string | null>(`pi-web-dismissed-swarm:${session.sessionId}`, null);
+	const [dismissed, dismiss] = usePreferenceState<string | null>(`plugin:hyakki:dismissed:${session.sessionId}`, null);
 	const swarm = session.swarm;
 	if (!swarm || session.parentSessionId || (swarm.status === "complete" && swarm.id === dismissed)) return null;
 	const root = team?.agents.find((agent) => agent.sessionId === session.sessionId);

@@ -227,7 +227,7 @@ describe("loopback HTTP boundary", () => {
 		expect(response.headers["x-content-type-options"]).toBe("nosniff");
 		expect(response.headers["content-security-policy"]).toContain("object-src 'none'");
 		expect(response.headers["content-security-policy"]).toContain("script-src 'self'");
-		expect((await http(address.origin, "/api/settings")).status).toBe(401);
+		expect((await http(address.origin, "/api/plugin-profile")).status).toBe(401);
 		expect((await http(address.origin, "/%2e%2e%2fprivate.txt")).status).toBe(403);
 		expect((await http(address.origin, "/C:%5cprivate.txt")).status).toBe(403);
 	});

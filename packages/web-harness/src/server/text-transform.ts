@@ -1,8 +1,8 @@
 import { TextDecoder } from "node:util";
 import type { ModelRuntime } from "@hasilan-code/pi-coding-agent";
 import { type Static, Type } from "typebox";
+import type { JevSelection } from "../shared/workspace-routing.ts";
 import { HttpError } from "./http-host.ts";
-import type { SettingsService } from "./settings.ts";
 import type { WorkspaceFiles } from "./workspace-files.ts";
 
 const MAX_BYTES = 100_000;
@@ -27,14 +27,19 @@ export const textTransformSchema = Type.Object(
 	{ additionalProperties: false },
 );
 
+export interface TextTransformConfig {
+	language: string;
+	model?: JevSelection;
+}
+
 export async function transformText(
 	input: Static<typeof textTransformSchema>,
-	settings: SettingsService,
+	config: TextTransformConfig,
 	runtime: Pick<ModelRuntime, "getModel" | "hasConfiguredAuth" | "completeSimple">,
 	files: WorkspaceFiles,
 	signal: AbortSignal,
 ) {
-	const { language, model: selection } = settings.get().translation ?? { language: "日本語" };
+	const { language, model: selection } = config;
 	const model = selection && runtime.getModel(selection.provider, selection.id);
 	if (!model || !runtime.hasConfiguredAuth(model.provider))
 		throw new HttpError(400, "設定の「翻訳・要約」で認証済みのモデルを選択してください。");

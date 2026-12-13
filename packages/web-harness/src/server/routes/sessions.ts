@@ -20,6 +20,7 @@ import {
 } from "../../shared/contracts.ts";
 import { TOOL_RESULT_PAGE_CHARS } from "../../shared/session-history.ts";
 import { surfaceActionSchema } from "../../shared/surfaces.ts";
+import type { JevSelection } from "../../shared/workspace-routing.ts";
 import type { ArtifactStore } from "../artifacts.ts";
 import { HttpError, readJson } from "../http-host.ts";
 import { pluginSession, type ToolSession } from "../plugins/session.ts";
@@ -27,7 +28,6 @@ import type { PrLifecycleManager } from "../pr-lifecycle.ts";
 import { savePromptAttachments } from "../prompt-attachments.ts";
 import type { SessionRegistry } from "../session-registry.ts";
 import { classifyMidTurnSplit, deriveSplitMetadata } from "../session-splitter.ts";
-import type { SettingsService } from "../settings.ts";
 import type { TeamManager } from "../team-manager.ts";
 import type { WorkspaceFiles } from "../workspace-files.ts";
 
@@ -40,7 +40,7 @@ export interface SessionsRouteContext {
 	teams: TeamManager;
 	files: WorkspaceFiles;
 	modelRuntime: ModelRuntime;
-	settings: SettingsService;
+	getJevModel: () => JevSelection | undefined;
 	prLifecycle: PrLifecycleManager;
 	artifacts: ArtifactStore;
 	closePluginSession: (sessionId: string) => Promise<void>;
@@ -61,7 +61,7 @@ export async function handleSessionsRoute(ctx: SessionsRouteContext): Promise<bo
 		teams,
 		files,
 		modelRuntime,
-		settings,
+		getJevModel,
 		prLifecycle,
 		artifacts,
 		closePluginSession,
@@ -136,7 +136,7 @@ export async function handleSessionsRoute(ctx: SessionsRouteContext): Promise<bo
 				currentTask: snapshot.title ?? snapshot.currentRun.task,
 				incomingText: input.text,
 				runtime: modelRuntime,
-				getClassifier: () => settings.get().jev.model,
+				getClassifier: getJevModel,
 			});
 			if (decision.shouldSplit) {
 				const proposal = registry.surfaces.createSplitProposal(id, {

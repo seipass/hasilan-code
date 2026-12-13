@@ -17,8 +17,8 @@ import { runCodexCliLogin, runCodexCliLogout } from "../external-agents/external
 import type { AcpRegistryService } from "../external-agents/registry.ts";
 import type { ExternalAgentsService } from "../external-agents/store.ts";
 import { HttpError, readJson } from "../http-host.ts";
+import type { ModelCatalogService } from "../model-catalog.ts";
 import type { SessionRegistry } from "../session-registry.ts";
-import type { SettingsService } from "../settings.ts";
 
 export interface ExternalAgentsRouteContext {
 	request: IncomingMessage;
@@ -29,13 +29,14 @@ export interface ExternalAgentsRouteContext {
 	cwd: string;
 	externalAgents: ExternalAgentsService;
 	acpRegistry: AcpRegistryService;
-	settings: SettingsService;
+	modelCatalog: ModelCatalogService;
 	registry: SessionRegistry;
 	reply: (data: unknown, status?: number) => boolean;
 }
 
 export async function handleExternalAgentsRoute(ctx: ExternalAgentsRouteContext): Promise<boolean> {
-	const { request, response, url, method, parts, cwd, externalAgents, acpRegistry, settings, registry, reply } = ctx;
+	const { request, response, url, method, parts, cwd, externalAgents, acpRegistry, modelCatalog, registry, reply } =
+		ctx;
 	if (parts[1] !== "external-agents") return false;
 
 	if (url.pathname === "/api/external-agents" && method === "GET") {
@@ -46,7 +47,7 @@ export async function handleExternalAgentsRoute(ctx: ExternalAgentsRouteContext)
 			cwd,
 		});
 		registry.resetIdleExternalAdapters(CODEX_APP_SERVER_PROVIDER);
-		return reply({ config, catalog: settings.getModels() });
+		return reply({ config, catalog: modelCatalog.getModels() });
 	}
 	if (url.pathname === "/api/external-agents/acp" && method === "POST") {
 		const body = await readJson(request, acpAgentInputSchema, 64 * 1024);
@@ -69,7 +70,7 @@ export async function handleExternalAgentsRoute(ctx: ExternalAgentsRouteContext)
 		return reply(
 			{
 				config: externalAgents.getConfig(),
-				catalog: settings.getModels(),
+				catalog: modelCatalog.getModels(),
 				...(probe ? { probe } : {}),
 			},
 			201,
@@ -92,7 +93,7 @@ export async function handleExternalAgentsRoute(ctx: ExternalAgentsRouteContext)
 		return reply(
 			{
 				config: externalAgents.getConfig(),
-				catalog: settings.getModels(),
+				catalog: modelCatalog.getModels(),
 				store: await acpRegistry.getStoreCatalog(),
 				...(probe ? { probe } : {}),
 			},
@@ -121,7 +122,7 @@ export async function handleExternalAgentsRoute(ctx: ExternalAgentsRouteContext)
 		const { methodId } = await readJson(request, acpAuthenticateSchema, 16 * 1024);
 		const result = await externalAgents.authenticateAcpAgent(parts[3], methodId, cwd);
 		registry.resetIdleExternalAdapters(acpProviderId(parts[3]));
-		return reply({ result, config: externalAgents.getConfig(), catalog: settings.getModels() });
+		return reply({ result, config: externalAgents.getConfig(), catalog: modelCatalog.getModels() });
 	}
 	if (parts[2] === "acp" && parts[3] && parts[4] === "sessions" && parts.length === 5 && method === "GET") {
 		const workspaceId = url.searchParams.get("workspaceId")?.trim();
@@ -132,12 +133,12 @@ export async function handleExternalAgentsRoute(ctx: ExternalAgentsRouteContext)
 	if (parts[2] === "acp" && parts[3] && parts.length === 4 && method === "DELETE") {
 		registry.resetIdleExternalAdapters(acpProviderId(parts[3]));
 		const config = await externalAgents.deleteAcpAgent(parts[3]);
-		return reply({ config, catalog: settings.getModels() });
+		return reply({ config, catalog: modelCatalog.getModels() });
 	}
 	if (url.pathname === "/api/external-agents/probe" && method === "POST") {
 		const body = await readJson(request, externalProbeRequestSchema, 64 * 1024);
 		const result = await externalAgents.probe(body, cwd);
-		return reply({ result, config: externalAgents.getConfig(), catalog: settings.getModels() });
+		return reply({ result, config: externalAgents.getConfig(), catalog: modelCatalog.getModels() });
 	}
 	if (url.pathname === "/api/external-agents/antigravity/usage" && method === "GET") {
 		const agy = externalAgents.getConfig().acp.find((agent) => isAntigravityAgent(agent.id, agent.name));

@@ -8,10 +8,10 @@ import {
 } from "./types.ts";
 
 export class BraveSearchProvider implements SearchProvider {
-	private readonly getKey: () => string | undefined;
+	private readonly getKey: () => string | undefined | Promise<string | undefined>;
 	private readonly fetcher: SearchFetch;
 
-	constructor(getKey: () => string | undefined, fetcher: SearchFetch = fetch) {
+	constructor(getKey: () => string | undefined | Promise<string | undefined>, fetcher: SearchFetch = fetch) {
 		this.getKey = getKey;
 		this.fetcher = fetcher;
 	}
@@ -19,7 +19,7 @@ export class BraveSearchProvider implements SearchProvider {
 	async search(request: SearchRequest, signal?: AbortSignal): Promise<SearchResult> {
 		if (Array.from(request.query).length > 600 || request.query.trim().split(/\s+/u).length > 75)
 			throw new Error("Brave query exceeds 600 characters or 75 words; shorten the query");
-		const key = this.getKey();
+		const key = await this.getKey();
 		if (!key) throw new Error("Brave API key is not configured; add it in Settings");
 		const url = new URL("https://api.search.brave.com/res/v1/web/search");
 		url.searchParams.set("q", request.query);

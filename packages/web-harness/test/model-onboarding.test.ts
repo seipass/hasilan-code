@@ -5,8 +5,8 @@ import type { Api, Model } from "@hasilan-code/pi-ai";
 import { ModelRuntime } from "@hasilan-code/pi-coding-agent";
 import { Check } from "typebox/value";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ModelCatalogService } from "../src/server/model-catalog.ts";
 import { SessionRegistry } from "../src/server/session-registry.ts";
-import { SettingsService } from "../src/server/settings.ts";
 import { WorkspaceFiles } from "../src/server/workspace-files.ts";
 import { sessionCreateSchema } from "../src/shared/contracts.ts";
 
@@ -14,7 +14,7 @@ describe("model onboarding", () => {
 	let root: string;
 	let cwd: string;
 	let runtime: ModelRuntime;
-	let settings: SettingsService;
+	let catalog: ModelCatalogService;
 	let registry: SessionRegistry;
 	let workspaceId: string;
 	let configured: Set<string>;
@@ -33,7 +33,7 @@ describe("model onboarding", () => {
 		configured = new Set(models.map((model) => model.provider));
 		vi.spyOn(runtime, "hasConfiguredAuth").mockImplementation((provider) => configured.has(provider));
 		vi.spyOn(runtime, "getAvailableSnapshot").mockImplementation(() => models);
-		settings = await SettingsService.open(root, runtime);
+		catalog = new ModelCatalogService(runtime);
 		registry = new SessionRegistry({
 			agentDir: root,
 			modelRuntime: runtime,
@@ -58,6 +58,7 @@ describe("model onboarding", () => {
 			join(cwd, ".hasilan-code", "settings.json"),
 			JSON.stringify({ defaultProvider: models[1].provider, defaultModel: models[1].id }),
 		);
+		await mkdir(join(root, "web-harness"), { recursive: true });
 		await writeFile(
 			join(root, "web-harness", "settings.json"),
 			JSON.stringify({
@@ -67,8 +68,6 @@ describe("model onboarding", () => {
 				llm: { defaultModel: { provider: models[2].provider, id: models[2].id } },
 			}),
 		);
-		settings = await SettingsService.open(root, runtime);
-		expect(settings.get()).not.toHaveProperty("llm");
 		expect((await registry.create({ workspaceId })).model).toBeUndefined();
 		const otherCwd = join(root, "other-workspace");
 		await mkdir(otherCwd);
@@ -132,9 +131,9 @@ describe("model onboarding", () => {
 
 	it("reports live provider credential status as booleans without exposing credentials", async () => {
 		const provider = models[0].provider;
-		expect(settings.getModels().providers.find((item) => item.id === provider)?.configured).toBe(true);
+		expect(catalog.getModels().providers.find((item) => item.id === provider)?.configured).toBe(true);
 		configured.clear();
-		expect(settings.getModels().providers.find((item) => item.id === provider)?.configured).toBe(false);
-		expect(settings.getModels().providers.every((item) => typeof item.configured === "boolean")).toBe(true);
+		expect(catalog.getModels().providers.find((item) => item.id === provider)?.configured).toBe(false);
+		expect(catalog.getModels().providers.every((item) => typeof item.configured === "boolean")).toBe(true);
 	});
 });

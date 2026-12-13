@@ -47,20 +47,25 @@ it("shows the RustXNG warning and saves its endpoint without an API key", async 
 				await route.fulfill({ contentType: "text/html", body: '<div id="root"></div>' });
 			} else if (url.pathname === "/api/models") {
 				await route.fulfill({ json: { classifiers: [], models: [], providers: [] } });
-			} else if (url.pathname === "/api/settings") {
+			} else if (url.pathname === "/api/plugin-config/web-search") {
 				if (route.request().method() === "PATCH") {
 					saved = route.request().postDataJSON();
-					const patch = saved as { search: { defaultProvider: string; rustxngUrl: string } };
-					search = { ...search, ...patch.search };
+					const patch = saved as { defaultProvider: string; rustxngUrl?: string };
+					search = { ...search, ...patch };
 				}
-				await route.fulfill({
-					json: {
-						search,
-						translation: { language: "日本語" },
-						teams: { maxConcurrentAgents: 4, maxDepth: 3 },
-						jev: { configured: false },
-					},
-				});
+				await route.fulfill({ json: search });
+			} else if (url.pathname === "/api/plugin-config/text-transform") {
+				await route.fulfill({ json: { language: "日本語" } });
+			} else if (url.pathname === "/api/plugin-config/workspace-router") {
+				await route.fulfill({ json: { configured: false } });
+			} else if (url.pathname === "/api/plugin-config/jev-computer") {
+				await route.fulfill({ json: {} });
+			} else if (url.pathname === "/api/plugin-config/team-tools") {
+				await route.fulfill({ json: { maxConcurrentAgents: 4, maxDepth: 3 } });
+			} else if (url.pathname === "/api/plugin-config/native-pi-runtime") {
+				await route.fulfill({ json: { tools: ["bash"] } });
+			} else if (url.pathname === "/api/environment-status") {
+				await route.fulfill({ json: {} });
 			} else await route.abort();
 		});
 		await page.goto("http://fixture.test/");
@@ -74,9 +79,7 @@ it("shows the RustXNG warning and saves its endpoint without an API key", async 
 		await expect.poll(() => section.getByLabel("RustXNGの接続先URL").inputValue()).toBe("http://127.0.0.1:8888");
 		await section.getByLabel("RustXNGの接続先URL").fill("http://127.0.0.1:9898");
 		await section.getByRole("button", { name: "既定の検索サービスを保存" }).click();
-		await expect
-			.poll(() => saved)
-			.toEqual({ search: { defaultProvider: "rustxng", rustxngUrl: "http://127.0.0.1:9898" } });
+		await expect.poll(() => saved).toEqual({ defaultProvider: "rustxng", rustxngUrl: "http://127.0.0.1:9898" });
 		await expect.poll(() => section.getByText(/現在の既定: RustXNG/).count()).toBe(1);
 		expect(await section.getByLabel(/RustXNG.*キー/).count()).toBe(0);
 	} finally {

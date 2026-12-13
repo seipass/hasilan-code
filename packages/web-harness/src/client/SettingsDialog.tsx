@@ -10,7 +10,15 @@ import {
 	sameMinimalTools,
 } from "../shared/harness-mode.ts";
 import { encodeModelKey, parseModelKey } from "../shared/object-utils.ts";
-import { STORAGE_USAGE_ID } from "../shared/plugin-profile.ts";
+import {
+	JEV_COMPUTER_ID,
+	NATIVE_PI_RUNTIME_ID,
+	STORAGE_USAGE_ID,
+	TEAM_TOOLS_ID,
+	TEXT_TRANSFORM_ID,
+	WEB_SEARCH_ID,
+	WORKSPACE_ROUTER_ID,
+} from "../shared/plugin-profile.ts";
 import { resolveActiveSettingsTabs, useRegisteredClientPlugins } from "./plugins/registry.tsx";
 import { SessionArchivePanel } from "./SessionArchivePanel.tsx";
 import { AccountUsagePanel } from "./AccountUsagePanel.tsx";
@@ -171,9 +179,39 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 	useEffect(() => {
 		const controller = new AbortController();
 		setError(undefined);
-		Promise.all([api<Settings>("/api/settings", { signal: controller.signal }), api<ModelCatalog>("/api/models", { signal: controller.signal })])
-			.then(([value, models]) => {
+		Promise.all([
+			api<ModelCatalog>("/api/models", { signal: controller.signal }),
+			api<Partial<Settings["search"]>>(`/api/plugin-config/${WEB_SEARCH_ID}`, { signal: controller.signal }),
+			api<Partial<Settings["translation"]>>(`/api/plugin-config/${TEXT_TRANSFORM_ID}`, { signal: controller.signal }),
+			api<Settings["jev"]>(`/api/plugin-config/${WORKSPACE_ROUTER_ID}`, { signal: controller.signal }),
+			api<{ textModel?: Settings["translation"]["model"] }>(`/api/plugin-config/${JEV_COMPUTER_ID}`, { signal: controller.signal }),
+			api<{ maxConcurrentAgents?: number; maxDepth?: number; agentModels?: AgentModels }>(`/api/plugin-config/${TEAM_TOOLS_ID}`, { signal: controller.signal }),
+			api<{ tools?: string[] }>(`/api/plugin-config/${NATIVE_PI_RUNTIME_ID}`, { signal: controller.signal }),
+			api<{ browser?: Settings["browser"]; computer?: Settings["computer"] }>("/api/environment-status", { signal: controller.signal }),
+		])
+			.then(([models, searchCfg, translationCfg, jevCfg, jevComputerCfg, teamCfg, minimalCfg, envStatus]) => {
 				if (controller.signal.aborted) return;
+				const value: Settings = {
+					...(teamCfg?.agentModels ? { agentModels: teamCfg.agentModels } : {}),
+					translation: {
+						language: translationCfg?.language || "日本語",
+						...(translationCfg?.model ? { model: translationCfg.model } : {}),
+					},
+					jev: jevCfg ?? { configured: false },
+					...(jevComputerCfg?.textModel ? { jevComputer: { textModel: jevComputerCfg.textModel } } : {}),
+					search: {
+						defaultProvider: searchCfg?.defaultProvider ?? "brave",
+						rustxngUrl: searchCfg?.rustxngUrl ?? "http://127.0.0.1:8888",
+						configured: searchCfg?.configured ?? { brave: false, tavily: false, exa: false, firecrawl: false, rustxng: true },
+					},
+					teams: {
+						maxConcurrentAgents: teamCfg?.maxConcurrentAgents ?? 4,
+						maxDepth: teamCfg?.maxDepth ?? 3,
+					},
+					minimalMode: { tools: normalizeMinimalTools(minimalCfg?.tools) },
+					...(envStatus?.browser ? { browser: envStatus.browser } : {}),
+					...(envStatus?.computer ? { computer: envStatus.computer } : {}),
+				};
 				setSettings(value);
 				setSavedSettings(value);
 				setCatalog(models);
@@ -371,9 +409,9 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 					<h3>翻訳・要約</h3>
 					<p className="settings-description">テキスト選択時の翻訳・要約で使う言語とモデルを設定します。</p>
 					<form onSubmit={(event) => { event.preventDefault(); if (!translationChanged) return; void perform(async () => {
-						const saved = await command<Settings>("/api/settings", { translation: { language: settings.translation.language, model: settings.translation.model ?? null } }, "PATCH");
-						setSettings((current) => current && ({ ...current, translation: saved.translation }));
-						setSavedSettings((current) => current && ({ ...current, translation: saved.translation }));
+						const saved = await command<Settings["translation"]>(`/api/plugin-config/${TEXT_TRANSFORM_ID}`, { language: settings.translation.language, model: settings.translation.model ?? null }, "PATCH");
+						setSettings((current) => current && ({ ...current, translation: saved }));
+						setSavedSettings((current) => current && ({ ...current, translation: saved }));
 					}, "翻訳・要約の設定を保存しました。", "設定を保存できませんでした。"); }}>
 						<fieldset disabled={busy} className="settings-section"><legend>出力の設定</legend>
 							<div className="settings-field-grid">
@@ -436,9 +474,9 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 					<h3>Web 検索</h3>
 					<p className="settings-state">現在の既定: {SEARCH_PROVIDERS.find((provider) => provider.id === savedSettings?.search.defaultProvider)?.label} · {savedSettings?.search.defaultProvider === "rustxng" ? "APIキー不要" : settings.search.configured[savedSettings?.search.defaultProvider ?? "brave"] ? "キー設定済み" : "キー未設定"}</p>
 					<form onSubmit={(event) => { event.preventDefault(); if (!searchChanged) return; const provider = settings.search.defaultProvider; void perform(async () => {
-						const saved = await command<Settings>("/api/settings", { search: { defaultProvider: provider, ...(provider === "rustxng" ? { rustxngUrl: settings.search.rustxngUrl } : {}) } }, "PATCH");
-						setSettings((current) => current && ({ ...current, search: saved.search }));
-						setSavedSettings((current) => current && ({ ...current, search: saved.search }));
+						const saved = await command<Settings["search"]>(`/api/plugin-config/${WEB_SEARCH_ID}`, { defaultProvider: provider, ...(provider === "rustxng" ? { rustxngUrl: settings.search.rustxngUrl } : {}) }, "PATCH");
+						setSettings((current) => current && ({ ...current, search: saved }));
+						setSavedSettings((current) => current && ({ ...current, search: saved }));
 					}, "既定の検索サービスを保存しました。", "既定の検索サービスを保存できませんでした。"); }}>
 						<fieldset disabled={busy} className="settings-section"><legend>既定の検索サービス</legend>
 							<label>プロバイダー<Select value={settings.search.defaultProvider} onChange={(value) => { setSettings({ ...settings, search: { ...settings.search, defaultProvider: value as SearchProviderId } }); setNotice(undefined); }}>{SEARCH_PROVIDERS.map((provider) => <option key={provider.id} value={provider.id}>{provider.label}</option>)}</Select></label>
@@ -453,12 +491,12 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 						{SEARCH_KEY_PROVIDERS.map(({ id: provider, label }) => <div className="credential-row" key={provider}>
 							<label>{label} · {searchKeys[provider].trim() ? "新しいキーは未保存" : settings.search.configured[provider] ? "保存済み" : "キー未設定"}<input type="password" autoComplete="new-password" spellCheck={false} value={searchKeys[provider]} placeholder="新しい API キー" onChange={(event) => { setSearchKeys({ ...searchKeys, [provider]: event.target.value }); setNotice(undefined); }} /></label>
 							<button type="button" disabled={!searchKeys[provider].trim()} onClick={() => { const key = searchKeys[provider]; void perform(async () => {
-								await command(`/api/credentials/search/${provider}`, { key }, "PUT");
+								await command(`/api/plugins/${WEB_SEARCH_ID}/credentials/${provider}`, { key }, "PUT");
 								setSearchKeys((keys) => ({ ...keys, [provider]: "" }));
 								setSettings((current) => current && ({ ...current, search: { ...current.search, configured: { ...current.search.configured, [provider]: true } } }));
 							}, `${label} のキーをサーバーに保存しました。`, `${label} のキーを保存できませんでした。`); }}>キーを保存</button>
 							<button type="button" disabled={!settings.search.configured[provider]} onClick={() => { void perform(async () => {
-								await api(`/api/credentials/search/${provider}`, { method: "DELETE" });
+								await api(`/api/plugins/${WEB_SEARCH_ID}/credentials/${provider}`, { method: "DELETE" });
 								setSettings((current) => current && ({ ...current, search: { ...current.search, configured: { ...current.search.configured, [provider]: false } } }));
 							}, `${label} の保存済みキーを削除しました。`, `${label} の保存済みキーを削除できませんでした。`); }}>キーを削除</button>
 						</div>)}
@@ -471,9 +509,9 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 						if (busy || !minimalToolsChanged) return;
 						const nextTools = normalizeMinimalTools(settings.minimalMode?.tools);
 						void perform(async () => {
-							const saved = await command<Settings>("/api/settings", { minimalMode: { tools: nextTools } }, "PATCH");
-							setSettings((current) => current && ({ ...current, minimalMode: saved.minimalMode }));
-							setSavedSettings((current) => current && ({ ...current, minimalMode: saved.minimalMode }));
+							const saved = await command<Settings["minimalMode"]>(`/api/plugin-config/${NATIVE_PI_RUNTIME_ID}`, { tools: nextTools }, "PATCH");
+							setSettings((current) => current && ({ ...current, minimalMode: saved }));
+							setSavedSettings((current) => current && ({ ...current, minimalMode: saved }));
 						}, "Minimal モードの許可ツールを保存しました。", "Minimal モードの許可ツールを保存できませんでした。");
 					}}>
 						<fieldset disabled={busy} className="settings-section"><legend>Minimal モードで許可するツール</legend>
@@ -520,7 +558,7 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 						changed={!sameAgentModels(settings.agentModels, savedSettings?.agentModels)}
 						onChange={(agentModels) => setSettings((current) => current && ({ ...current, agentModels }))}
 						onSave={() => { void perform(async () => {
-							const saved = await command<Settings>("/api/settings", { agentModels: settings.agentModels ?? {} }, "PATCH");
+							const saved = await command<{ agentModels?: AgentModels }>(`/api/plugin-config/${TEAM_TOOLS_ID}`, { agentModels: settings.agentModels ?? {} }, "PATCH");
 							setSettings((current) => current && ({ ...current, agentModels: saved.agentModels }));
 							setSavedSettings((current) => current && ({ ...current, agentModels: saved.agentModels }));
 						}, "担当タスク別のモデルを保存しました。", "担当タスク別のモデルを保存できませんでした。"); }} />
@@ -529,9 +567,9 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 						event.preventDefault();
 						if (busy || !jevChanged) return;
 						void perform(async () => {
-							const saved = await command<Settings>("/api/settings", { jev: { model: selectedJev ?? null } }, "PATCH");
-							setSettings((current) => current && ({ ...current, jev: saved.jev }));
-							setSavedSettings((current) => current && ({ ...current, jev: saved.jev }));
+							const saved = await command<Settings["jev"]>(`/api/plugin-config/${WORKSPACE_ROUTER_ID}`, { model: selectedJev ?? null }, "PATCH");
+							setSettings((current) => current && ({ ...current, jev: saved }));
+							setSavedSettings((current) => current && ({ ...current, jev: saved }));
 						}, "判断モデルの接続先を保存しました。", "判断モデルの接続先を保存できませんでした。");
 					}}>
 						<fieldset disabled={busy} className="settings-section"><legend>判断モデルの接続先</legend>
@@ -562,9 +600,10 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 						event.preventDefault();
 						if (busy || !textModelChanged) return;
 						void perform(async () => {
-							const saved = await command<Settings>("/api/settings", { jevComputer: { textModel: textModel ?? null } }, "PATCH");
-							setSettings((current) => current && ({ ...current, jevComputer: saved.jevComputer }));
-							setSavedSettings((current) => current && ({ ...current, jevComputer: saved.jevComputer }));
+							const saved = await command<{ textModel?: Settings["translation"]["model"] }>(`/api/plugin-config/${JEV_COMPUTER_ID}`, { textModel: textModel ?? null }, "PATCH");
+							const nextJevComputer = saved.textModel ? { textModel: saved.textModel } : undefined;
+							setSettings((current) => current && ({ ...current, jevComputer: nextJevComputer }));
+							setSavedSettings((current) => current && ({ ...current, jevComputer: nextJevComputer }));
 						}, "文章生成モデルを保存しました。", "文章生成モデルを保存できませんでした。");
 					}}>
 						<fieldset disabled={busy} className="settings-section"><legend>入力する文章の生成</legend>
@@ -590,7 +629,7 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 					<h3>エージェントチーム</h3>
 					<p className="settings-state">現在の設定: 同時実行 {savedSettings?.teams.maxConcurrentAgents} · 最大深さ {savedSettings?.teams.maxDepth}</p>
 					<form onSubmit={(event) => { event.preventDefault(); if (!teamsChanged) return; const teams = { ...settings.teams }; void perform(async () => {
-						await command("/api/settings", { teams }, "PATCH");
+						await command(`/api/plugin-config/${TEAM_TOOLS_ID}`, teams, "PATCH");
 						setSavedSettings((current) => current && ({ ...current, teams }));
 					}, "エージェントチームの上限を保存しました。実行中のチームにも適用されます。", "エージェントチームの上限を保存できませんでした。"); }}>
 						<fieldset disabled={busy} className="settings-section"><legend>実行の上限</legend>

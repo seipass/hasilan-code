@@ -94,15 +94,18 @@ createRoot(document.getElementById("root")).render(<Harness />);
 				const path = new URL(req.url()).pathname;
 				if (path === "/") await route.fulfill({ contentType: "text/html", body: '<div id="root"></div>' });
 				else if (path === "/api/models") await route.fulfill({ json: catalog });
-				else if (path === "/api/settings")
-					await route.fulfill({
-						json: {
-							translation: { language: "日本語" },
-							search: { defaultProvider: "brave", configured: {}, rustxngUrl: "" },
-							teams: { maxConcurrentAgents: 4, maxDepth: 3 },
-							jev: { configured: false },
-						},
-					});
+				else if (path === "/api/plugin-config/web-search")
+					await route.fulfill({ json: { defaultProvider: "brave", configured: {}, rustxngUrl: "" } });
+				else if (path === "/api/plugin-config/text-transform")
+					await route.fulfill({ json: { language: "日本語" } });
+				else if (path === "/api/plugin-config/workspace-router")
+					await route.fulfill({ json: { configured: false } });
+				else if (path === "/api/plugin-config/jev-computer") await route.fulfill({ json: {} });
+				else if (path === "/api/plugin-config/team-tools")
+					await route.fulfill({ json: { maxConcurrentAgents: 4, maxDepth: 3 } });
+				else if (path === "/api/plugin-config/native-pi-runtime")
+					await route.fulfill({ json: { tools: ["bash"] } });
+				else if (path === "/api/environment-status") await route.fulfill({ json: {} });
 				else if (path === "/api/external-agents" && req.method() === "GET") {
 					await route.fulfill({ json: config });
 				} else if (path === "/api/external-agents/acp/store" && req.method() === "GET") {

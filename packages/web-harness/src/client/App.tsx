@@ -11,8 +11,8 @@ import {
 	isPlaceholderExternalModelId,
 } from "../shared/external-agents.ts";
 import type { Goal, GoalAction } from "../shared/goals.ts";
-import { DEFAULT_MINIMAL_TOOLS, type HarnessMode, normalizeMinimalTools } from "../shared/harness-mode.ts";
-import { CANVAS_ID, GIT_REVIEW_ID, GOAL_ID, HYAKKI_ID, PLUGIN_MANAGER_ID, SESSION_IMPORT_ID, SESSION_SEARCH_ID } from "../shared/plugin-profile.ts";
+import { DEFAULT_MINIMAL_TOOLS, type HarnessMode, type MinimalModeSettings, normalizeMinimalTools } from "../shared/harness-mode.ts";
+import { CANVAS_ID, GIT_REVIEW_ID, GOAL_ID, HYAKKI_ID, NATIVE_PI_RUNTIME_ID, PLUGIN_MANAGER_ID, SESSION_IMPORT_ID, SESSION_SEARCH_ID } from "../shared/plugin-profile.ts";
 import type { WorkspaceGitSummary } from "../shared/pr-lifecycle.ts";
 import { buildActionPlanPrompt, type SurfaceAction } from "../shared/surfaces.ts";
 import type { ComposerDestination, ComposerSendResult } from "../shared/workspace-routing.ts";
@@ -65,7 +65,7 @@ import { Tooltip } from "./Tooltip.tsx";
 import { useUpdateState } from "./updates.ts";
 import { workspaceLabel } from "./workspace-label.ts";
 import { sendWorkspacePrompt } from "./workspace-send.ts";
-import type { Model, ModelCatalog, PendingInputAction, SessionDetail, SessionSummary, Settings, Workspace, WorkspaceProjection } from "./types.ts";
+import type { Model, ModelCatalog, PendingInputAction, SessionDetail, SessionSummary, Workspace, WorkspaceProjection } from "./types.ts";
 import "./WorkspaceModes.css";
 
 function sessionFromLocation(): string | undefined {
@@ -405,11 +405,11 @@ export function App() {
 		const controller = new AbortController();
 		Promise.all([
 			api<ModelCatalog>("/api/models", { signal: controller.signal }),
-			api<Settings>("/api/settings", { signal: controller.signal }).catch(() => undefined),
-		]).then(([models, loadedSettings]) => {
+			api<Partial<MinimalModeSettings>>(`/api/plugin-config/${NATIVE_PI_RUNTIME_ID}`, { signal: controller.signal }).catch(() => undefined),
+		]).then(([models, loadedMinimal]) => {
 			if (controller.signal.aborted) return;
 			setCatalog(models);
-			if (loadedSettings?.minimalMode) setMinimalTools(normalizeMinimalTools(loadedSettings.minimalMode.tools));
+			if (loadedMinimal?.tools) setMinimalTools(normalizeMinimalTools(loadedMinimal.tools));
 		}).catch((reason: unknown) => { if (!controller.signal.aborted) setError(errorMessage(reason)); });
 		return () => controller.abort();
 	}, [catalogVersion, workspaceId]);
@@ -917,8 +917,8 @@ export function App() {
 		setMinimalTools(normalized);
 		setSavingMinimalTools(true);
 		try {
-			const saved = await command<Settings>("/api/settings", { minimalMode: { tools: normalized } }, "PATCH");
-			if (saved.minimalMode) setMinimalTools(normalizeMinimalTools(saved.minimalMode.tools));
+			const saved = await command<MinimalModeSettings>(`/api/plugin-config/${NATIVE_PI_RUNTIME_ID}`, { tools: normalized }, "PATCH");
+			if (saved.tools) setMinimalTools(normalizeMinimalTools(saved.tools));
 		} catch (reason) {
 			setMinimalTools(previous);
 			setError(errorMessage(reason));

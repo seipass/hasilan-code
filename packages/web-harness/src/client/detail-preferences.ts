@@ -40,6 +40,7 @@ export function restoreDetailTabs(raw: string | null, terminals: TerminalSummary
 	if (Check(savedDetailTabsSchema, parsed) && new Set(parsed.tabs.map((tab) => tab.id)).size === parsed.tabs.length) {
 		const tabs: DetailTab[] = parsed.tabs.flatMap((tab): DetailTab[] => {
 			if (tab.kind === "file" && !filesEnabled) return [];
+			if (tab.kind === "plugin") return [];
 			if (tab.kind !== "terminal") return [tab];
 			if (restoredTerminalIds.has(tab.terminalId)) return [];
 			restoredTerminalIds.add(tab.terminalId);

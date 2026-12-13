@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { ModelRuntime } from "@hasilan-code/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CustomProviders } from "../src/server/custom-providers.ts";
-import { SettingsService } from "../src/server/settings.ts";
+import { ModelCatalogService } from "../src/server/model-catalog.ts";
 
 const definition = {
 	id: "my-provider",
@@ -44,12 +44,12 @@ describe("custom providers", () => {
 	it("registers multiple models, stores the key separately, and restores both after restart", async () => {
 		const { root, runtime, providers, modelsPath, original } = await setup();
 		await providers.add({ ...definition, key: "private-test-key" });
-		const settings = await SettingsService.open(root, runtime);
-		expect(settings.getModels().providers).toContainEqual(
+		const catalog = new ModelCatalogService(runtime);
+		expect(catalog.getModels().providers).toContainEqual(
 			expect.objectContaining({ id: definition.id, configured: true }),
 		);
 		expect(
-			settings
+			catalog
 				.getModels()
 				.models.filter((item) => item.provider === definition.id)
 				.map((item) => item.id),
@@ -57,7 +57,7 @@ describe("custom providers", () => {
 		expect(await readFile(modelsPath, "utf8")).toBe(original);
 		const path = join(root, "web-harness", "providers", `${definition.id}.json`);
 		expect(await readFile(path, "utf8")).not.toContain("private-test-key");
-		expect(JSON.stringify(settings.getModels())).not.toContain("private-test-key");
+		expect(JSON.stringify(catalog.getModels())).not.toContain("private-test-key");
 		if (process.platform !== "win32") expect((await stat(path)).mode & 0o777).toBe(0o600);
 		const restarted = await ModelRuntime.create({
 			authPath: join(root, "auth.json"),
@@ -105,13 +105,13 @@ describe("custom providers", () => {
 	});
 
 	it("supports keyless local providers and leaves other providers unconfigured until a key is saved", async () => {
-		const { root, runtime, providers } = await setup();
+		const { runtime, providers } = await setup();
 		await providers.add({ ...definition, id: "local", noKey: true });
 		await providers.add({ ...definition, id: "later" });
 		expect(runtime.hasConfiguredAuth("local")).toBe(true);
 		expect((await runtime.getAuth("local"))?.auth.apiKey).toBe("no-key");
 		expect(runtime.hasConfiguredAuth("later")).toBe(false);
-		await (await SettingsService.open(root, runtime)).saveApiKey("later", "later-key");
+		await new ModelCatalogService(runtime).saveApiKey("later", "later-key");
 		expect(runtime.hasConfiguredAuth("later")).toBe(true);
 	});
 

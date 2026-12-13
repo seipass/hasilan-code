@@ -6,6 +6,8 @@ import { ModelRuntime } from "@hasilan-code/pi-coding-agent";
 import { Type } from "typebox";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AuthStorage } from "../../coding-agent/src/core/auth-storage.ts";
+import { EventHub } from "../src/server/events.ts";
+import { ModelCatalogService } from "../src/server/model-catalog.ts";
 import { createPluginConfigStore } from "../src/server/plugins/config-store.ts";
 import { createPluginSecretStore } from "../src/server/plugins/secret-store.ts";
 import {
@@ -19,6 +21,7 @@ import { pluginSession, type ToolSession } from "../src/server/plugins/session.t
 import { SessionRegistry } from "../src/server/session-registry.ts";
 import { TeamManager } from "../src/server/team-manager.ts";
 import { WorkspaceFiles } from "../src/server/workspace-files.ts";
+import { validUiPreference } from "../src/shared/ui-preferences.ts";
 
 const tempDirs: string[] = [];
 
@@ -498,5 +501,134 @@ describe("server plugin microkernel (apiVersion 2)", () => {
 
 		const coreOff = await runtime.togglePlugin("workspace-ui", false);
 		expect(coreOff.appliedLive).toBe(false);
+	});
+
+	it("supports dynamic EventHub channels and projection extenders", async () => {
+		const hub = new EventHub(
+			(channel, id) => (channel === "workspace" ? { sessions: [id] } : { sessionId: id }),
+			() => () => {},
+		);
+		let value = { version: 1 };
+		let retained = 0;
+		const unregisterChannel = hub.registerChannel("plugin-profile", {
+			snapshot: () => value,
+			retain: () => {
+				retained++;
+				return () => {
+					retained--;
+				};
+			},
+		});
+		const unregisterExtender = hub.registerProjectionExtender("workspace", (id, base) => ({
+			...base,
+			extraFor: id,
+		}));
+
+		const sent: string[] = [];
+		const listeners = new Map<string, (...args: unknown[]) => void>();
+		const fakeSocket = {
+			readyState: 1,
+			OPEN: 1,
+			bufferedAmount: 0,
+			send: (payload: string, cb?: () => void) => {
+				sent.push(payload);
+				cb?.();
+			},
+			ping: () => {},
+			on: (event: string, fn: (...args: unknown[]) => void) => {
+				listeners.set(event, fn);
+			},
+			close: () => {},
+		};
+		try {
+			hub.attach(fakeSocket as never);
+			listeners.get("message")?.(
+				JSON.stringify({ type: "subscribe", subscriptionId: "sub-1", channel: "plugin-profile", id: "global" }),
+				false,
+			);
+			listeners.get("message")?.(
+				JSON.stringify({ type: "subscribe", subscriptionId: "sub-2", channel: "workspace", id: "ws-1" }),
+				false,
+			);
+			expect(retained).toBe(1);
+			expect(JSON.parse(sent[0])).toMatchObject({
+				type: "snapshot",
+				channel: "plugin-profile",
+				id: "global",
+				data: { version: 1 },
+			});
+			expect(JSON.parse(sent[1])).toMatchObject({
+				type: "snapshot",
+				channel: "workspace",
+				id: "ws-1",
+				data: { sessions: ["ws-1"], extraFor: "ws-1" },
+			});
+
+			value = { version: 2 };
+			hub.publish("plugin-profile", "global");
+			await expect.poll(() => sent.length).toBeGreaterThanOrEqual(3);
+			expect(JSON.parse(sent[2])).toMatchObject({
+				type: "event",
+				channel: "plugin-profile",
+				id: "global",
+				event: { type: "projection", data: { version: 2 } },
+			});
+
+			unregisterExtender();
+			hub.publish("workspace", "ws-1");
+			await expect.poll(() => sent.length).toBeGreaterThanOrEqual(4);
+			expect(JSON.parse(sent[3])).toMatchObject({
+				type: "event",
+				channel: "workspace",
+				id: "ws-1",
+				event: { type: "projection", data: { sessions: ["ws-1"] } },
+			});
+
+			unregisterChannel();
+			listeners.get("close")?.();
+			expect(retained).toBe(0);
+		} finally {
+			hub.close();
+		}
+	});
+
+	it("validates extensible plugin UI preferences, right tabs, keybindings, and detail tabs", () => {
+		expect(validUiPreference("plugin:hyakki:dismissed:s1", JSON.stringify("abc"))).toBe(true);
+		expect(validUiPreference("plugin:../escape:k", JSON.stringify("abc"))).toBe(false);
+		expect(validUiPreference("pi-web-right-tab", JSON.stringify("custom-plugin-view"))).toBe(true);
+		expect(validUiPreference("pi-web-right-tab", JSON.stringify("../bad"))).toBe(false);
+		expect(validUiPreference("pi-web-keybindings", JSON.stringify({ "custom.action": ["ctrl+shift+y"] }))).toBe(true);
+		expect(
+			validUiPreference(
+				"pi-web-tabs:ws-1",
+				JSON.stringify({
+					tabs: [{ id: "t1", pane: 0, kind: "plugin", tabType: "canvas-note", state: { noteId: "n1" } }],
+					selected: ["t1", null],
+					focused: 0,
+					mode: "single",
+				}),
+			),
+		).toBe(true);
+	});
+
+	it("registers and removes dynamic ModelCatalogService contributors", () => {
+		const catalog = new ModelCatalogService({
+			getProviders: () => [],
+			getModels: () => [],
+			getModelsOfType: () => [],
+			hasConfiguredAuth: () => false,
+			saveApiKey: async () => {},
+		});
+		const dispose = catalog.registerContributor({
+			getEntries: () => ({
+				providers: [{ id: "custom-ext", name: "Custom Ext", configured: true }],
+				models: [{ provider: "custom-ext", id: "m1", name: "Model 1", contextWindow: 128000, input: ["text"] }],
+			}),
+		});
+		expect(catalog.getModels().providers.map((p) => p.id)).toEqual(["custom-ext"]);
+		expect(catalog.getModels().models.map((m) => m.id)).toEqual(["m1"]);
+		dispose();
+		expect(catalog.getModels().providers).toEqual([]);
+		expect(catalog.getModels().models).toEqual([]);
 	});
 });

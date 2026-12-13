@@ -14,7 +14,7 @@ type Envelope<T> =
 	| {
 			type: "error";
 			subscriptionId?: string;
-			channel?: "workspace" | "session";
+			channel?: string;
 			id?: string;
 			error?: string;
 			message?: string;
@@ -22,7 +22,7 @@ type Envelope<T> =
 	| {
 			type: "snapshot" | "event";
 			subscriptionId: string;
-			channel: "workspace" | "session";
+			channel: string;
 			id: string;
 			epoch: string;
 			seq: number;
@@ -37,7 +37,7 @@ type Envelope<T> =
 	  };
 
 export function useChannel<T>(
-	channel: "workspace" | "session",
+	channel: string,
 	id: string | undefined,
 	onFilesChanged?: (paths: string[]) => void,
 	onDeleted?: () => void,

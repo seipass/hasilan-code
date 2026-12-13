@@ -1,4 +1,14 @@
-import type { SearchProviderId } from "../settings.ts";
+import { type Static, Type } from "typebox";
+
+export const searchProviderSchema = Type.Union([
+	Type.Literal("brave"),
+	Type.Literal("tavily"),
+	Type.Literal("exa"),
+	Type.Literal("firecrawl"),
+	Type.Literal("rustxng"),
+]);
+export type SearchProviderId = Static<typeof searchProviderSchema>;
+export const DEFAULT_RUSTXNG_URL = "http://127.0.0.1:8888";
 
 export type SearchTimeRange = "day" | "week" | "month" | "year";
 export interface SearchRequest {

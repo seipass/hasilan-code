@@ -39,6 +39,15 @@ export const savedDetailTabsSchema = Type.Object(
 					},
 					{ additionalProperties: false },
 				),
+				Type.Object(
+					{
+						...tabBase,
+						kind: Type.Literal("plugin"),
+						tabType: Type.String({ minLength: 1, maxLength: 128 }),
+						state: Type.Optional(Type.Unknown()),
+					},
+					{ additionalProperties: false },
+				),
 			]),
 			{ maxItems: 200 },
 		),
@@ -88,14 +97,9 @@ const treePreferencesSchema = Type.Object(
 	},
 	{ additionalProperties: false },
 );
-const keybindingsSchema = Type.Object(
-	{
-		"composer.send": Type.Optional(Type.Array(Type.String({ maxLength: 100 }), { maxItems: 20 })),
-		"composer.followUp": Type.Optional(Type.Array(Type.String({ maxLength: 100 }), { maxItems: 20 })),
-		"composer.routeWorkspace": Type.Optional(Type.Array(Type.String({ maxLength: 100 }), { maxItems: 20 })),
-		"layout.switcher": Type.Optional(Type.Array(Type.String({ maxLength: 100 }), { maxItems: 20 })),
-	},
-	{ additionalProperties: false },
+const keybindingsSchema = Type.Record(
+	Type.String({ minLength: 1, maxLength: 128 }),
+	Type.Array(Type.String({ maxLength: 100 }), { maxItems: 20 }),
 );
 export const themeVariantSchema = Type.Object(
 	{
@@ -153,6 +157,7 @@ export function uiPreferenceLimit(key: string): number | undefined {
 	)
 		return 4096;
 	if (/^pi-web-dismissed-goal:[a-zA-Z0-9_-]+$/.test(key)) return 128;
+	if (/^plugin:[a-z0-9][a-z0-9._-]{0,127}:[a-zA-Z0-9._:-]{1,128}$/.test(key)) return 65_536;
 	if (/^pi-web-draft:(?:new:)?[a-zA-Z0-9_-]+$/.test(key)) return 1_000_000;
 	if (/^pi-web-attachments:(?:new:)?[a-zA-Z0-9_-]+$/.test(key)) return ATTACHMENT_LIMITS.requestBytes - 4096;
 	if (/^pi-web-(?:tabs|tree|split):[a-zA-Z0-9_-]+$/.test(key)) return 500_000;
@@ -200,7 +205,8 @@ export function validUiPreference(key: string, value: unknown): value is string 
 		if (key === "pi-web-chat-width") return typeof parsed === "number" && parsed >= 320 && parsed <= 3000;
 		if (key.startsWith("pi-web-dismissed-goal:"))
 			return parsed === null || (typeof parsed === "string" && /^[a-f0-9]{16}$/.test(parsed));
-		if (key === "pi-web-right-tab") return parsed === "tabs" || parsed === "team" || parsed === "tools";
+		if (key.startsWith("plugin:")) return true;
+		if (key === "pi-web-right-tab") return typeof parsed === "string" && /^[a-z0-9][a-z0-9._-]{0,127}$/.test(parsed);
 		if (key === "pi-web-model-selection") return Check(modelSelectionSchema, parsed);
 		if (key === "pi-web-expanded-workspaces") return Check(Type.Record(Type.String(), Type.Boolean()), parsed);
 		if (key === "pi-web-session-order") return Check(Type.Record(Type.String(), Type.Array(Type.String())), parsed);

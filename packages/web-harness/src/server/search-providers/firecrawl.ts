@@ -8,16 +8,16 @@ import {
 } from "./types.ts";
 
 export class FirecrawlSearchProvider implements SearchProvider {
-	private readonly getKey: () => string | undefined;
+	private readonly getKey: () => string | undefined | Promise<string | undefined>;
 	private readonly fetcher: SearchFetch;
 
-	constructor(getKey: () => string | undefined, fetcher: SearchFetch = fetch) {
+	constructor(getKey: () => string | undefined | Promise<string | undefined>, fetcher: SearchFetch = fetch) {
 		this.getKey = getKey;
 		this.fetcher = fetcher;
 	}
 
 	async search(request: SearchRequest, signal?: AbortSignal): Promise<SearchResult> {
-		const key = this.getKey();
+		const key = await this.getKey();
 		if (!key) throw new Error("Firecrawl API key is not configured; add it in Settings");
 		const data = await searchJson(
 			"firecrawl",

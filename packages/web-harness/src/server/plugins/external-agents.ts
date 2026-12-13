@@ -23,6 +23,33 @@ export function externalAgentsPlugin(): ServerPlugin {
 			ctx.provideService(CORE_SERVICES.externalAgents, externalAgents);
 			ctx.provideService(CORE_SERVICES.acpRegistry, acpRegistry);
 
+			ctx.onServiceAvailable(CORE_SERVICES.modelCatalog, (catalog) =>
+				catalog.registerContributor({
+					getEntries: () => externalAgents.toCatalogEntries(),
+					hasPendingDiscovery: (maxAgeMs) =>
+						(externalAgents.getConfig().codex.enabled && externalAgents.getConfig().codex.models.length === 0) ||
+						externalAgents.hasAcpPendingDiscovery(maxAgeMs),
+					refreshIfStale: async (maxAgeMs) => {
+						const codexMissing =
+							externalAgents.getConfig().codex.enabled && externalAgents.getConfig().codex.models.length === 0;
+						await Promise.all([
+							externalAgents
+								.refreshCodexModels(cwd, {
+									minIntervalMs: maxAgeMs,
+									timeoutMs: codexMissing ? 8_000 : 5_000,
+								})
+								.catch(() => undefined),
+							externalAgents
+								.refreshAcpAgents(cwd, {
+									minIntervalMs: maxAgeMs,
+									timeoutMs: 12_000,
+								})
+								.catch(() => undefined),
+						]);
+					},
+				}),
+			);
+
 			// Refresh external models lazily only when this plugin is active.
 			void externalAgents
 				.refreshCodexModels(cwd, { minIntervalMs: 60_000, timeoutMs: 8_000 })
@@ -40,7 +67,7 @@ export function externalAgentsPlugin(): ServerPlugin {
 					cwd,
 					externalAgents,
 					acpRegistry,
-					settings: ctx.requireService(CORE_SERVICES.settings),
+					modelCatalog: ctx.requireService(CORE_SERVICES.modelCatalog),
 					registry: ctx.requireService(CORE_SERVICES.registry),
 					reply: (data, status = 200) => {
 						sendJson(response, status, data);

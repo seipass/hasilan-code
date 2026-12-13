@@ -8,12 +8,19 @@ import {
 	isHistorySource,
 } from "../shared/session-history.ts";
 
-export type Channel = "workspace" | "session";
+export type Channel = string;
 interface Subscription {
 	subscriptionId: string;
 	channel: Channel;
 	id: string;
 }
+
+export interface ChannelProvider {
+	readonly snapshot: (id: string) => unknown;
+	readonly retain?: (id: string) => () => void;
+}
+
+export type ProjectionExtender = (id: string, base: Record<string, unknown>) => Record<string, unknown>;
 
 export const SOCKET_HEARTBEAT_INTERVAL_MS = 20_000;
 export const LIVE_STREAM_MAX_ITEMS = 1_000;
@@ -106,6 +113,7 @@ export function coalesceLiveEvents<T extends CoalescibleEvent>(events: readonly 
 
 const PROJECTION_COALESCE_MS = 50;
 const MAX_SUBSCRIPTIONS = 64;
+
 export class EventHub {
 	readonly epoch = randomUUID();
 	private sequences = new Map<string, number>();
@@ -116,20 +124,81 @@ export class EventHub {
 	private pending = new Map<string, NodeJS.Timeout>();
 	private histories = new WeakMap<Subscription, HistoryBaseline>();
 	private releases = new WeakMap<Subscription, () => void>();
-	private snapshot: (channel: Channel, id: string) => unknown;
-	private retain?: (channel: Channel, id: string) => () => void;
+	private readonly customChannels = new Map<string, ChannelProvider>();
+	private readonly extenders = new Map<string, ProjectionExtender[]>();
+	private snapshot: (channel: "workspace" | "session", id: string) => unknown;
+	private retain?: (channel: "workspace" | "session", id: string) => () => void;
+
 	constructor(
-		snapshot: (channel: Channel, id: string) => unknown,
-		retain?: (channel: Channel, id: string) => () => void,
+		snapshot: (channel: "workspace" | "session", id: string) => unknown,
+		retain?: (channel: "workspace" | "session", id: string) => () => void,
 	) {
 		this.snapshot = snapshot;
 		this.retain = retain;
 	}
+
+	registerChannel(name: string, provider: ChannelProvider): () => void {
+		if (!name || name === "workspace" || name === "session" || name.length > 128) {
+			throw new Error(`Invalid custom EventHub channel: ${name}`);
+		}
+		this.customChannels.set(name, provider);
+		return () => {
+			if (this.customChannels.get(name) === provider) {
+				this.customChannels.delete(name);
+			}
+		};
+	}
+
+	registerProjectionExtender(channel: "workspace" | "session", extender: ProjectionExtender): () => void {
+		let list = this.extenders.get(channel);
+		if (!list) {
+			list = [];
+			this.extenders.set(channel, list);
+		}
+		list.push(extender);
+		return () => {
+			const index = list?.indexOf(extender) ?? -1;
+			if (index !== -1) list?.splice(index, 1);
+		};
+	}
+
+	private isChannelSupported(channel: unknown): channel is string {
+		return (
+			typeof channel === "string" &&
+			(channel === "workspace" || channel === "session" || this.customChannels.has(channel))
+		);
+	}
+
+	private resolveSnapshot(channel: string, id: string): unknown {
+		let raw: unknown;
+		if (channel === "workspace" || channel === "session") {
+			raw = this.snapshot(channel, id);
+		} else {
+			raw = this.customChannels.get(channel)?.snapshot(id);
+		}
+		if (raw === undefined || !raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+		const channelExtenders = this.extenders.get(channel);
+		if (!channelExtenders?.length) return raw;
+		let extended = raw as Record<string, unknown>;
+		for (const extender of channelExtenders) {
+			extended = extender(id, extended);
+		}
+		return extended;
+	}
+
+	private resolveRetain(channel: string, id: string): (() => void) | undefined {
+		if (channel === "workspace" || channel === "session") {
+			return this.retain?.(channel, id);
+		}
+		return this.customChannels.get(channel)?.retain?.(id);
+	}
+
 	private release(subscription: Subscription): void {
 		this.releases.get(subscription)?.();
 		this.releases.delete(subscription);
 		this.histories.delete(subscription);
 	}
+
 	private send(socket: WebSocket, value: unknown): boolean {
 		if (socket.readyState !== 1) return false;
 		const serialized = JSON.stringify(value);
@@ -146,6 +215,7 @@ export class EventHub {
 		});
 		return true;
 	}
+
 	attach(socket: WebSocket) {
 		const subscriptions = new Map<string, Subscription>();
 		this.clients.set(socket, subscriptions);
@@ -200,7 +270,7 @@ export class EventHub {
 				}
 				if (
 					command.type !== "subscribe" ||
-					(command.channel !== "workspace" && command.channel !== "session") ||
+					!this.isChannelSupported(command.channel) ||
 					typeof command.id !== "string"
 				)
 					throw new Error("Invalid subscription");
@@ -220,9 +290,9 @@ export class EventHub {
 					message = "Subscription limit reached";
 					throw new Error(message);
 				}
-				const release = this.retain?.(subscription.channel, subscription.id);
+				const release = this.resolveRetain(subscription.channel, subscription.id);
 				try {
-					const source = this.snapshot(subscription.channel, subscription.id);
+					const source = this.resolveSnapshot(subscription.channel, subscription.id);
 					if (source === undefined) throw new Error("Unavailable subscription");
 					let data = source;
 					if (subscription.channel === "session" && isHistorySource(source)) {
@@ -245,8 +315,7 @@ export class EventHub {
 				this.send(socket, {
 					type: "error",
 					subscriptionId: typeof command?.subscriptionId === "string" ? command.subscriptionId : undefined,
-					channel:
-						command?.channel === "workspace" || command?.channel === "session" ? command.channel : undefined,
+					channel: this.isChannelSupported(command?.channel) ? command.channel : undefined,
 					id: typeof command?.id === "string" ? command.id : undefined,
 					error: message,
 					message,
@@ -254,6 +323,7 @@ export class EventHub {
 			}
 		});
 	}
+
 	publish(channel: Channel, id: string, event?: unknown) {
 		const key = `${channel}:${id}`;
 		if (event !== undefined && event !== null) {
@@ -269,6 +339,7 @@ export class EventHub {
 			}, PROJECTION_COALESCE_MS),
 		);
 	}
+
 	private broadcast(channel: Channel, id: string, event?: unknown) {
 		const key = `${channel}:${id}`;
 		const seq = (this.sequences.get(key) ?? 0) + 1;
@@ -279,7 +350,7 @@ export class EventHub {
 				.map((subscription) => ({ socket, subscription })),
 		);
 		if (!interested.length) return;
-		const source = event == null ? this.snapshot(channel, id) : undefined;
+		const source = event == null ? this.resolveSnapshot(channel, id) : undefined;
 		const paged = channel === "session" && isHistorySource(source);
 		const nextBaseline = paged ? historyBaseline(source) : undefined;
 		for (const { socket, subscription } of interested) {
@@ -293,6 +364,7 @@ export class EventHub {
 			this.send(socket, { type: "event", ...subscription, epoch: this.epoch, seq, event: payload });
 		}
 	}
+
 	removeSession(id: string): void {
 		const key = `session:${id}`;
 		clearTimeout(this.pending.get(key));
@@ -305,6 +377,7 @@ export class EventHub {
 					subscriptions.delete(subscriptionId);
 				}
 	}
+
 	close() {
 		for (const timer of this.pending.values()) clearTimeout(timer);
 		this.pending.clear();

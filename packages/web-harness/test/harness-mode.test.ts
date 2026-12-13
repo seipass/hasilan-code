@@ -4,12 +4,15 @@ import { join } from "node:path";
 import { fauxAssistantMessage, fauxProvider, getCurrentTools } from "@hasilan-code/pi-ai";
 import { ModelRuntime, type ToolDefinition } from "@hasilan-code/pi-coding-agent";
 import { Type } from "typebox";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { PluginConfigValidationError } from "../src/server/plugins/config-store.ts";
+import { nativePiRuntimePlugin } from "../src/server/plugins/native-pi-runtime.ts";
 import { standardRuntimeSections } from "../src/server/plugins/runtime-context.ts";
+import { defineBuiltinPlugin, loadServerProfile } from "../src/server/plugins/server-profile.ts";
 import { SessionRegistry } from "../src/server/session-registry.ts";
-import { type SettingsModelRuntime, SettingsService, SettingsValidationError } from "../src/server/settings.ts";
 import { WorkspaceFiles } from "../src/server/workspace-files.ts";
 import { DEFAULT_MINIMAL_TOOLS, normalizeMinimalTools, sameMinimalTools } from "../src/shared/harness-mode.ts";
+import { NATIVE_PI_RUNTIME_ID } from "../src/shared/plugin-profile.ts";
 import { validUiPreference } from "../src/shared/ui-preferences.ts";
 
 function fakeTool(name: string): ToolDefinition {
@@ -55,35 +58,30 @@ describe("Native harness mode (Standard / Minimal)", () => {
 		expect(validUiPreference("pi-web-model-selection", JSON.stringify({ harnessMode: "invalid" }))).toBe(false);
 	});
 
-	it("persists and validates minimalMode.tools in SettingsService with bash default", async () => {
-		const catalog = await ModelRuntime.create({
-			refreshOnCreate: false,
-			modelsPath: null,
-			authPath: join(directory, "auth.json"),
-		});
-		const runtime: SettingsModelRuntime = {
-			getProviders: catalog.getProviders.bind(catalog),
-			getModels: catalog.getModels.bind(catalog),
-			getModelsOfType: catalog.getModelsOfType.bind(catalog),
-			hasConfiguredAuth: () => false,
-			saveApiKey: vi.fn(async () => undefined),
-		};
+	it("persists and validates minimalMode.tools in native-pi-runtime plugin config with bash default", async () => {
+		const builtins = new Map([
+			[NATIVE_PI_RUNTIME_ID, defineBuiltinPlugin({ id: NATIVE_PI_RUNTIME_ID, load: () => nativePiRuntimePlugin() })],
+		]);
+		const first = await loadServerProfile(directory, builtins);
+		expect(await first.configStore.getTransformed(NATIVE_PI_RUNTIME_ID)).toEqual({ tools: ["bash"] });
 
-		const settings = await SettingsService.open(directory, runtime);
-		expect(settings.get().minimalMode).toEqual({ tools: ["bash"] });
+		const updated = await first.configStore.patch(NATIVE_PI_RUNTIME_ID, { tools: ["read", "bash"] });
+		expect(updated).toEqual({ tools: ["bash", "read"] });
+		await first.close();
 
-		const updated = await settings.patch({ minimalMode: { tools: ["read", "bash"] } });
-		expect(updated.minimalMode).toEqual({ tools: ["bash", "read"] });
+		const reopened = await loadServerProfile(directory, builtins);
+		try {
+			expect(await reopened.configStore.getTransformed(NATIVE_PI_RUNTIME_ID)).toEqual({ tools: ["bash", "read"] });
 
-		const reopened = await SettingsService.open(directory, runtime);
-		expect(reopened.get().minimalMode).toEqual({ tools: ["bash", "read"] });
+			const empty = await reopened.configStore.patch(NATIVE_PI_RUNTIME_ID, { tools: [] });
+			expect(empty).toEqual({ tools: [] });
 
-		const empty = await reopened.patch({ minimalMode: { tools: [] } });
-		expect(empty.minimalMode).toEqual({ tools: [] });
-
-		await expect(reopened.patch({ minimalMode: { tools: ["nonexistent_tool"] } })).rejects.toBeInstanceOf(
-			SettingsValidationError,
-		);
+			await expect(
+				reopened.configStore.patch(NATIVE_PI_RUNTIME_ID, { tools: ["nonexistent_tool"] }),
+			).rejects.toBeInstanceOf(PluginConfigValidationError);
+		} finally {
+			await reopened.close();
+		}
 	});
 
 	it("omits workspace team/manager runtime sections in minimal mode", () => {

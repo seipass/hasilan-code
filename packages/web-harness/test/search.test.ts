@@ -7,9 +7,8 @@ import { ExaSearchProvider } from "../src/server/search-providers/exa.ts";
 import { FirecrawlSearchProvider } from "../src/server/search-providers/firecrawl.ts";
 import { RustxngSearchProvider } from "../src/server/search-providers/rustxng.ts";
 import { TavilySearchProvider } from "../src/server/search-providers/tavily.ts";
-import type { SearchFetch } from "../src/server/search-providers/types.ts";
-import type { SettingsService, SettingsSnapshot } from "../src/server/settings.ts";
-import { SearchService } from "../src/server/tools/search.ts";
+import type { SearchFetch, SearchProviderId } from "../src/server/search-providers/types.ts";
+import { type SearchConfigReader, SearchService } from "../src/server/tools/search.ts";
 
 describe("Search provider consumer boundaries", () => {
 	let server: Server;
@@ -108,19 +107,13 @@ describe("Search provider consumer boundaries", () => {
 	});
 
 	it("uses the latest saved RustXNG endpoint for each search", async () => {
-		const snapshot: SettingsSnapshot = {
-			jev: { configured: false },
-			search: {
-				defaultProvider: "rustxng",
-				rustxngUrl: "http://rustxng.invalid/first",
-				configured: { brave: false, tavily: false, exa: false, firecrawl: false, rustxng: true },
-			},
-			teams: { maxConcurrentAgents: 4, maxDepth: 3 },
-			minimalMode: { tools: ["bash"] },
+		const config: { defaultProvider: SearchProviderId; rustxngUrl?: string } = {
+			defaultProvider: "rustxng",
+			rustxngUrl: "http://rustxng.invalid/first",
 		};
-		const search = new SearchService({ get: () => snapshot, getSearchKey: () => undefined }, fetcher);
+		const search = new SearchService({ getConfig: () => config, getSearchKey: () => undefined }, fetcher);
 		expect((await search.search({ query: "query" })).provider).toBe("rustxng");
-		snapshot.search.rustxngUrl = "http://rustxng.invalid/second";
+		config.rustxngUrl = "http://rustxng.invalid/second";
 		expect((await search.search({ query: "query" })).provider).toBe("rustxng");
 		expect(requests.map((request) => request.url.pathname)).toEqual(["/first/search", "/second/search"]);
 	});
@@ -227,31 +220,25 @@ describe("Search provider consumer boundaries", () => {
 	}, 35_000);
 
 	it("reads changed defaults and keys on each call and never falls back", async () => {
-		const snapshot: SettingsSnapshot = {
-			jev: { configured: false },
-			search: {
-				defaultProvider: "brave",
-				configured: { brave: false, tavily: true, exa: false, firecrawl: false, rustxng: true },
-			},
-			teams: { maxConcurrentAgents: 4, maxDepth: 3 },
-			minimalMode: { tools: ["bash"] },
+		const config: { defaultProvider: SearchProviderId; rustxngUrl?: string } = {
+			defaultProvider: "brave",
 		};
 		const keys: { brave?: string; tavily?: string; exa?: string; firecrawl?: string; rustxng?: string } = {
 			tavily: "private-secret",
 		};
-		const settings: Pick<SettingsService, "get" | "getSearchKey"> = {
-			get: () => snapshot,
+		const reader: SearchConfigReader = {
+			getConfig: () => config,
 			getSearchKey: (id) => keys[id],
 		};
-		const search = new SearchService(settings, fetcher);
+		const search = new SearchService(reader, fetcher);
 		await expect(search.search({ query: "query" })).rejects.toThrow("Brave API key is not configured");
 		expect(requests).toHaveLength(0);
-		snapshot.search.defaultProvider = "tavily";
+		config.defaultProvider = "tavily";
 		expect((await search.search({ query: "query" })).provider).toBe("tavily");
 		keys.brave = "new-private-key";
 		expect((await search.search({ query: "query", provider: "brave" })).provider).toBe("brave");
 		expect(requests[1].headers["x-subscription-token"]).toBe("new-private-key");
-		snapshot.search.defaultProvider = "exa";
+		config.defaultProvider = "exa";
 		await expect(search.search({ query: "query" })).rejects.toThrow("Exa API key is not configured");
 		keys.exa = "exa-private-key";
 		expect((await search.search({ query: "query" })).provider).toBe("exa");

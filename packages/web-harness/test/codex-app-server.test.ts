@@ -5,9 +5,9 @@ import { join } from "node:path";
 import { SessionManager } from "@hasilan-code/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
 import { ExternalAgentsService, mapThinkingLevelToCodexEffort } from "../src/server/external-agents/store.ts";
+import { ModelCatalogService } from "../src/server/model-catalog.ts";
 import { fileSessionStorage } from "../src/server/plugins/session-storage.ts";
 import { SessionRegistry } from "../src/server/session-registry.ts";
-import { SettingsService } from "../src/server/settings.ts";
 import { WorkspaceFiles } from "../src/server/workspace-files.ts";
 import { acpProviderId, CODEX_APP_SERVER_PROVIDER } from "../src/shared/external-agents.ts";
 
@@ -569,8 +569,9 @@ describe("Codex App Server integration", () => {
 			hasConfiguredAuth: () => false,
 			saveApiKey: async () => undefined,
 		};
-		const settings = await SettingsService.open(agentDir, fakeRuntime, externalAgents);
-		const catalog = settings.getModels();
+		const modelCatalog = new ModelCatalogService(fakeRuntime);
+		modelCatalog.registerContributor({ getEntries: () => externalAgents.toCatalogEntries() });
+		const catalog = modelCatalog.getModels();
 		const codexProvider = catalog.providers.find((p) => p.id === CODEX_APP_SERVER_PROVIDER);
 		expect(codexProvider?.configured).toBe(true);
 		expect(codexProvider?.runtime).toBe("codex-app-server");

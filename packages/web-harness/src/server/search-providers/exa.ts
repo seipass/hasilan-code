@@ -8,16 +8,16 @@ import {
 } from "./types.ts";
 
 export class ExaSearchProvider implements SearchProvider {
-	private readonly getKey: () => string | undefined;
+	private readonly getKey: () => string | undefined | Promise<string | undefined>;
 	private readonly fetcher: SearchFetch;
 
-	constructor(getKey: () => string | undefined, fetcher: SearchFetch = fetch) {
+	constructor(getKey: () => string | undefined | Promise<string | undefined>, fetcher: SearchFetch = fetch) {
 		this.getKey = getKey;
 		this.fetcher = fetcher;
 	}
 
 	async search(request: SearchRequest, signal?: AbortSignal): Promise<SearchResult> {
-		const key = this.getKey();
+		const key = await this.getKey();
 		if (!key) throw new Error("Exa API key is not configured; add it in Settings");
 		const days = { day: 1, week: 7, month: 30, year: 365 } as const;
 		const data = await searchJson(

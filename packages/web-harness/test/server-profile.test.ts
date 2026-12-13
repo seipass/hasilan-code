@@ -62,10 +62,12 @@ it("bounds previews, rejects invalid settings, and revokes removed workspace acc
 		const base = `/api/workspaces/${workspaceId}`;
 		expect((await request(`${base}/file?path=large.png`)).status).toBe(413);
 		expect((await request(`${base}/file-content?path=large.png`, "HEAD")).status).toBe(413);
-		const invalid = await request("/api/settings", "PATCH", { translation: { language: " ", model: null } });
+		const invalid = await request("/api/plugin-config/text-transform", "PATCH", { language: " ", model: null });
 		expect(invalid.status).toBe(400);
 		expect(await invalid.json()).toEqual({ error: "母国語を入力してください。" });
-		expect((await request("/api/credentials/search/brave", "PUT", { key: " " })).status).toBe(400);
+		expect((await request("/api/settings")).status).toBe(404);
+		expect((await request("/api/environment-status")).status).toBe(200);
+		expect((await request("/api/plugins/web-search/credentials/brave", "PUT", { key: " " })).status).toBe(400);
 		expect((await request("/api/credentials/llm/missing", "PUT", { key: "invalid" })).status).toBe(400);
 		expect((await request(base, "DELETE")).status).toBe(200);
 		expect((await request(`${base}/files`)).status).toBe(404);
@@ -186,6 +188,7 @@ it("applies live plugin management changes and preserves existing Canvas data ac
 		builtinIds = profile.activeIds;
 		expect(profile).toMatchObject({
 			activeIds: [
+				"native-pi-runtime",
 				"hashline",
 				"shell-process",
 				"browser-tools",
@@ -268,6 +271,7 @@ it("applies live plugin management changes and preserves existing Canvas data ac
 	await withHost(async (api) => {
 		expect(await (await api("/api/plugin-profile")).json()).toMatchObject({
 			activeIds: [
+				"native-pi-runtime",
 				"browser-tools",
 				"computer-tools",
 				"jev-computer",
@@ -722,6 +726,7 @@ it("runs Pi with zero built-in plugins and responds using only external plugins"
 	});
 	modelRuntime.registerNativeProvider(faux.provider);
 	const builtIns = [
+		"native-pi-runtime",
 		"hashline",
 		"shell-process",
 		"browser-tools",

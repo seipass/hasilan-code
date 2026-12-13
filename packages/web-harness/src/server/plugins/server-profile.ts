@@ -17,7 +17,13 @@ import {
 	WORKSPACE_UI_ID,
 } from "../../shared/plugin-profile.ts";
 import { validateState } from "../session-registry.ts";
-import { createPluginConfigStore, type PluginConfigStore } from "./config-store.ts";
+import {
+	createPluginConfigStore,
+	type PluginConfigHandler,
+	type PluginConfigStore,
+	PluginConfigValidationError,
+} from "./config-store.ts";
+import { CORE_SERVICES } from "./core-services.ts";
 import {
 	type BuiltinPluginSpec,
 	createEffectScope,
@@ -31,6 +37,7 @@ import {
 	type ServerPlugin,
 	scopePluginConfig,
 } from "./kernel.ts";
+import { migrateLegacySettings } from "./legacy-settings-migration.ts";
 import { readPluginChoices } from "./profile-config.ts";
 import { createPluginSecretStore, type PluginSecretStore, scopePluginSecrets } from "./secret-store.ts";
 import type {
@@ -56,6 +63,7 @@ export type {
 	ServiceKey,
 } from "./kernel.ts";
 export { createPluginServiceRegistry, createServiceKey, defineBuiltinPlugin, defineServerPlugin } from "./kernel.ts";
+export { type PluginConfigHandler, PluginConfigValidationError };
 
 const SAFE_PLUGIN_ID = /^[a-z0-9][a-z0-9._-]{0,127}$/;
 
@@ -228,6 +236,17 @@ export async function loadServerProfile(
 	}
 	const configStore: PluginConfigStore = createPluginConfigStore(agentDir);
 	const secretStore: PluginSecretStore = createPluginSecretStore(agentDir);
+	services.provide(CORE_SERVICES.configStore, configStore);
+	try {
+		await migrateLegacySettings(agentDir);
+	} catch (error) {
+		report(`Legacy settings migration failed: ${error instanceof Error ? error.message : String(error)}`);
+	}
+	try {
+		await configStore.preload();
+	} catch (error) {
+		report(`Plugin config preload failed: ${error instanceof Error ? error.message : String(error)}`);
+	}
 
 	const inventory = new Map<string, PluginStatus>();
 	const active = new Map<string, ActivePluginRecord>();
@@ -544,6 +563,10 @@ export async function loadServerProfile(
 				return scope.onDispose(() => {
 					if (record.activityReporters.get(activityId) === count) record.activityReporters.delete(activityId);
 				});
+			},
+			registerConfigHandler(handler) {
+				const release = configStore.registerHandler(id, handler);
+				return scope.onDispose(release);
 			},
 			onSessionClose(handler) {
 				if (typeof handler !== "function") throw new Error("onSessionClose handler must be a function");

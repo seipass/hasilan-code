@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Type } from "typebox";
 import {
 	type PluginChoice,
 	type PluginManagementEntry,
@@ -18,14 +17,7 @@ import {
 
 type FullRuntime = Awaited<ReturnType<typeof loadServerProfile>>;
 type Runtime = Pick<FullRuntime, "profile" | "choices" | "builtinIds"> &
-	Partial<
-		Pick<
-			FullRuntime,
-			"getManifest" | "isHotReloadable" | "togglePlugin" | "addPlugin" | "removePlugin" | "configStore"
-		>
-	>;
-
-const pluginConfigPayloadSchema = Type.Record(Type.String(), Type.Unknown());
+	Partial<Pick<FullRuntime, "getManifest" | "isHotReloadable" | "togglePlugin" | "addPlugin" | "removePlugin">>;
 
 export const PLUGIN_MANAGER_META = {
 	label: "プラグイン管理",
@@ -77,30 +69,8 @@ export function pluginManager(agentDir: string, getRuntime: () => Runtime): Serv
 		apiVersion: 2,
 		meta: PLUGIN_MANAGER_META,
 		activate(ctx) {
-			ctx.registerApi(async (request, response, url, parts) => {
+			ctx.registerApi(async (request, response, url) => {
 				const runtime = getRuntime();
-				if (parts[1] === "plugin-config" && parts[2] && parts.length === 3 && runtime.configStore) {
-					const pluginId = parts[2];
-					if (request.method === "GET") {
-						sendJson(response, 200, (await runtime.configStore.get(pluginId)) ?? {});
-						return true;
-					}
-					if (request.method === "PUT") {
-						const payload = await readJson(request, pluginConfigPayloadSchema, 256 * 1024);
-						sendJson(response, 200, await runtime.configStore.set(pluginId, payload));
-						return true;
-					}
-					if (request.method === "PATCH") {
-						const payload = await readJson(request, pluginConfigPayloadSchema, 256 * 1024);
-						sendJson(response, 200, await runtime.configStore.patch(pluginId, payload));
-						return true;
-					}
-					if (request.method === "DELETE") {
-						sendJson(response, 200, { deleted: await runtime.configStore.delete(pluginId) });
-						return true;
-					}
-					throw new HttpError(405, "Method is not allowed");
-				}
 				if (url.pathname !== "/api/plugin-management") return false;
 				if (request.method === "GET") {
 					sendJson(response, 200, entries(read(), runtime));

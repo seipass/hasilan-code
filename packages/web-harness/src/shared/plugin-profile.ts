@@ -69,6 +69,17 @@ export interface PluginManagementEntry extends PluginStatus {
 
 export const PLUGIN_MANAGER_ID = "plugin-manager";
 export const WORKSPACE_UI_ID = "workspace-ui";
+export const NATIVE_PI_RUNTIME_ID = "native-pi-runtime";
+export const MODEL_PROVIDERS_ID = "model-providers";
+export const RUNTIME_CONTEXT_ID = "runtime-context";
+export const SESSION_STORAGE_ID = "session-storage";
+export const HASHLINE_ID = "hashline";
+export const SHELL_PROCESS_ID = "shell-process";
+export const BROWSER_TOOLS_ID = "browser-tools";
+export const COMPUTER_TOOLS_ID = "computer-tools";
+export const JEV_COMPUTER_ID = "jev-computer";
+export const WEB_SEARCH_ID = "web-search";
+export const TEAM_TOOLS_ID = "team-tools";
 export const GITHUB_DASHBOARD_ID = "github-dashboard";
 export const ACCOUNT_USAGE_ID = "account-usage";
 export const SESSION_SEARCH_ID = "session-search";

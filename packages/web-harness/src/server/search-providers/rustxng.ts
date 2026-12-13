@@ -1,5 +1,5 @@
-import { DEFAULT_RUSTXNG_URL } from "../settings.ts";
 import {
+	DEFAULT_RUSTXNG_URL,
 	normalizeResults,
 	type SearchFetch,
 	type SearchProvider,
@@ -9,16 +9,16 @@ import {
 } from "./types.ts";
 
 export class RustxngSearchProvider implements SearchProvider {
-	private readonly getUrl: () => string | undefined;
+	private readonly getUrl: () => string | undefined | Promise<string | undefined>;
 	private readonly fetcher: SearchFetch;
 
-	constructor(getUrl: () => string | undefined, fetcher: SearchFetch = fetch) {
+	constructor(getUrl: () => string | undefined | Promise<string | undefined>, fetcher: SearchFetch = fetch) {
 		this.getUrl = getUrl;
 		this.fetcher = fetcher;
 	}
 
 	async search(request: SearchRequest, signal?: AbortSignal): Promise<SearchResult> {
-		const base = `${(this.getUrl() ?? DEFAULT_RUSTXNG_URL).replace(/\/$/, "")}/`;
+		const base = `${((await this.getUrl()) ?? DEFAULT_RUSTXNG_URL).replace(/\/$/, "")}/`;
 		const url = new URL("search", base);
 		url.searchParams.set("q", request.query);
 		url.searchParams.set("format", "json");

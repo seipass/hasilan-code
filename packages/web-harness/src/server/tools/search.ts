@@ -6,8 +6,13 @@ import { ExaSearchProvider } from "../search-providers/exa.ts";
 import { FirecrawlSearchProvider } from "../search-providers/firecrawl.ts";
 import { RustxngSearchProvider } from "../search-providers/rustxng.ts";
 import { TavilySearchProvider } from "../search-providers/tavily.ts";
-import type { SearchFetch, SearchProvider, SearchResult } from "../search-providers/types.ts";
-import { type SearchProviderId, type SettingsService, searchProviderSchema } from "../settings.ts";
+import {
+	type SearchFetch,
+	type SearchProvider,
+	type SearchProviderId,
+	type SearchResult,
+	searchProviderSchema,
+} from "../search-providers/types.ts";
 
 export const webSearchSchema = Type.Object(
 	{
@@ -22,18 +27,25 @@ export const webSearchSchema = Type.Object(
 );
 export type WebSearchInput = Static<typeof webSearchSchema>;
 
+export interface SearchConfigReader {
+	getConfig():
+		| { defaultProvider: SearchProviderId; rustxngUrl?: string }
+		| Promise<{ defaultProvider: SearchProviderId; rustxngUrl?: string }>;
+	getSearchKey(provider: SearchProviderId): string | undefined | Promise<string | undefined>;
+}
+
 export class SearchService {
-	private readonly settings: Pick<SettingsService, "get" | "getSearchKey">;
+	private readonly config: SearchConfigReader;
 	private readonly providers: Record<SearchProviderId, SearchProvider>;
 
-	constructor(settings: Pick<SettingsService, "get" | "getSearchKey">, fetcher: SearchFetch = fetch) {
-		this.settings = settings;
+	constructor(config: SearchConfigReader, fetcher: SearchFetch = fetch) {
+		this.config = config;
 		this.providers = {
-			brave: new BraveSearchProvider(() => settings.getSearchKey("brave"), fetcher),
-			tavily: new TavilySearchProvider(() => settings.getSearchKey("tavily"), fetcher),
-			exa: new ExaSearchProvider(() => settings.getSearchKey("exa"), fetcher),
-			firecrawl: new FirecrawlSearchProvider(() => settings.getSearchKey("firecrawl"), fetcher),
-			rustxng: new RustxngSearchProvider(() => settings.get().search.rustxngUrl, fetcher),
+			brave: new BraveSearchProvider(() => config.getSearchKey("brave"), fetcher),
+			tavily: new TavilySearchProvider(() => config.getSearchKey("tavily"), fetcher),
+			exa: new ExaSearchProvider(() => config.getSearchKey("exa"), fetcher),
+			firecrawl: new FirecrawlSearchProvider(() => config.getSearchKey("firecrawl"), fetcher),
+			rustxng: new RustxngSearchProvider(async () => (await config.getConfig()).rustxngUrl, fetcher),
 		};
 	}
 
@@ -42,7 +54,7 @@ export class SearchService {
 			throw new Error("Invalid search request; choose a configured provider in Settings and a limit of 1..20");
 		const query = input.query.trim();
 		if (!query) throw new Error("Search query must not be empty");
-		const provider = input.provider ?? this.settings.get().search.defaultProvider;
+		const provider = input.provider ?? (await this.config.getConfig()).defaultProvider;
 		return this.providers[provider].search(
 			{ query, limit: input.limit ?? 5, ...(input.timeRange ? { timeRange: input.timeRange } : {}) },
 			signal,

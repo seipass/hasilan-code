@@ -4,14 +4,15 @@ import type { ArtifactStore } from "../artifacts.ts";
 import type { EventHub } from "../events.ts";
 import type { AcpRegistryService } from "../external-agents/registry.ts";
 import type { ExternalAgentsService } from "../external-agents/store.ts";
+import type { ModelCatalogService } from "../model-catalog.ts";
 import type { PrLifecycleManager } from "../pr-lifecycle.ts";
 import type { SessionRegistry } from "../session-registry.ts";
-import type { SettingsService } from "../settings.ts";
 import type { TeamManager } from "../team-manager.ts";
 import type { ComputerManager } from "../tools/computer/index.ts";
 import type { UiPreferencesStore } from "../ui-preferences.ts";
 import type { UpdateChecker } from "../updates.ts";
 import type { WorkspaceFiles } from "../workspace-files.ts";
+import type { PluginConfigStore } from "./config-store.ts";
 import { createServiceKey } from "./kernel.ts";
 
 export interface EnvironmentStatusItem {
@@ -33,7 +34,8 @@ export const CORE_SERVICES = {
 	isolatedFiles: createServiceKey<WorkspaceFiles>("core:isolated-files"),
 	agentWorktrees: createServiceKey<AgentWorktrees>("core:agent-worktrees"),
 	modelRuntime: createServiceKey<ModelRuntime>("core:model-runtime"),
-	settings: createServiceKey<SettingsService>("core:settings"),
+	modelCatalog: createServiceKey<ModelCatalogService>("core:model-catalog"),
+	configStore: createServiceKey<PluginConfigStore>("core:config-store"),
 	registry: createServiceKey<SessionRegistry>("core:registry"),
 	teams: createServiceKey<TeamManager>("core:teams"),
 	events: createServiceKey<EventHub>("core:events"),

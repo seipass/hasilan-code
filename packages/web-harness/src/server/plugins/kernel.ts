@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Provider } from "@hasilan-code/pi-ai";
 import type { WebSocket } from "ws";
 import type { PluginManifestMeta, ThemePlugin } from "../../shared/plugin-profile.ts";
-import type { PluginConfigStore } from "./config-store.ts";
+import type { PluginConfigHandler, PluginConfigStore } from "./config-store.ts";
 import type { ScopedPluginSecrets } from "./secret-store.ts";
 import type { AgentLifecycleHooks, RuntimeContextFactory, ToolFactory } from "./session.ts";
 import type { SessionStorage } from "./session-storage.ts";
@@ -228,6 +228,7 @@ export function createPluginServiceRegistry(onError?: (message: string) => void)
 }
 
 export interface ScopedPluginConfig {
+	getSync<T = Record<string, unknown>>(): T | undefined;
 	get<T = Record<string, unknown>>(): Promise<T | undefined>;
 	set(value: Record<string, unknown>): Promise<Record<string, unknown>>;
 	patch(partial: Record<string, unknown>): Promise<Record<string, unknown>>;
@@ -236,6 +237,7 @@ export interface ScopedPluginConfig {
 
 export function scopePluginConfig(store: PluginConfigStore, pluginId: string): ScopedPluginConfig {
 	return {
+		getSync: <T = Record<string, unknown>>() => store.getSync<T>(pluginId),
 		get: <T = Record<string, unknown>>() => store.get<T>(pluginId),
 		set: (value) => store.set(pluginId, value),
 		patch: (partial) => store.patch(pluginId, partial),
@@ -270,6 +272,7 @@ export interface PluginContext {
 	registerPanel(panel: PanelDeclaration): () => void;
 	registerClientModule(script: string): () => void;
 	registerActivityReporter(id: string, count: () => number): () => void;
+	registerConfigHandler(handler: PluginConfigHandler): () => void;
 	onSessionClose(handler: (sessionId: string) => void | Promise<void>): () => void;
 }
 
