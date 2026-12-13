@@ -7,14 +7,14 @@
 .session-list, .detail-tabs, .model-picker-results, .thinking-picker-results, .files-tree-list, .pending-input-list, .oauth-login-events, .session-import-candidates, .account-usage-panel { position: relative; }
 .motion-dialog {
 	opacity: 0;
-	transform: translateY(6px);
-	transition: opacity 140ms ease, transform 140ms var(--motion-exit), display 140ms allow-discrete, overlay 140ms allow-discrete;
+	transform: translateY(3px) scale(0.985);
+	transition: opacity var(--cursor-duration-normal, 120ms) ease, transform var(--cursor-duration-normal, 120ms) var(--ease-sharp, cubic-bezier(0.165, 0.84, 0.44, 1)), display var(--cursor-duration-normal, 120ms) allow-discrete, overlay var(--cursor-duration-normal, 120ms) allow-discrete;
 }
-.motion-dialog[open] { opacity: 1; transform: translateY(0); transition-duration: 180ms; transition-timing-function: var(--motion-ease); }
-.motion-dialog::backdrop { opacity: 0; transition: opacity 140ms ease, display 140ms allow-discrete, overlay 140ms allow-discrete; }
+.motion-dialog[open] { opacity: 1; transform: translateY(0) scale(1); transition-duration: 150ms; transition-timing-function: var(--ease-sharp, cubic-bezier(0.165, 0.84, 0.44, 1)); }
+.motion-dialog::backdrop { opacity: 0; transition: opacity var(--cursor-duration-normal, 120ms) ease, display var(--cursor-duration-normal, 120ms) allow-discrete, overlay var(--cursor-duration-normal, 120ms) allow-discrete; }
 .motion-dialog[open]::backdrop { opacity: 1; }
 @starting-style {
-	.motion-dialog[open] { opacity: 0; transform: translateY(6px); }
+	.motion-dialog[open] { opacity: 0; transform: translateY(3px) scale(0.985); }
 	.motion-dialog[open]::backdrop { opacity: 0; }
 }
 @media (prefers-reduced-motion: reduce) {

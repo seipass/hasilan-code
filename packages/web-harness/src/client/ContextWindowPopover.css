@@ -11,8 +11,10 @@
 	border-radius: 999px;
 	background: transparent;
 	color: var(--on-surface-secondary);
+	opacity: 0.72;
+	transition: opacity var(--cursor-duration-fast, 80ms) ease, background-color var(--cursor-duration-fast, 80ms) ease, color var(--cursor-duration-fast, 80ms) ease;
 }
-.cw-trigger:hover, .cw-trigger.is-open { background: var(--surface-hover); }
+.cw-trigger:hover, .cw-trigger.is-open { background: var(--surface-hover); opacity: 1; color: var(--on-surface); }
 .cw-trigger:hover .context-usage-tooltip,
 .cw-trigger:focus-visible .context-usage-tooltip { display: block; }
 .cw-trigger .context-usage-tooltip {

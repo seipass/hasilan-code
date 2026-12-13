@@ -5,6 +5,7 @@ import { isVisionImage } from "../shared/attachments.ts";
 import { TEXT_TRANSFORM_ID } from "../shared/plugin-profile.ts";
 import { api, errorMessage } from "./api.ts";
 import { ColorPreviewSpan, rehypeColorPreview } from "./ColorPreview.tsx";
+import { extractFencedCode, MarkdownCodeBlock } from "./MarkdownCodeBlock.tsx";
 import { usePluginProfile } from "./plugins/profile.tsx";
 import "./TextTransform.css";
 
@@ -87,6 +88,10 @@ export function Markdown({ text, onFile, colorPreview = false }: { text: string;
 			try { path = decodeURIComponent(match?.[1] ?? href); } catch { return <span>{children}</span>; }
 			if (!path) return <span>{children}</span>;
 			return <button className="text-link" onClick={() => onFile(path, match?.[2] ? Number(match[2]) : undefined)}>{children}</button>;
+		},
+		pre: ({ children }) => {
+			const fenced = extractFencedCode(children);
+			return fenced ? <MarkdownCodeBlock code={fenced.code} language={fenced.language} /> : <pre>{children}</pre>;
 		},
 		img: ({ src, alt }) => src && /^https?:\/\//i.test(src) ? <a href={src} target="_blank" rel="noopener noreferrer">{alt || "画像リンク"}</a> : <span>{alt || "画像"}</span>,
 	}}>{text}</ReactMarkdown>;

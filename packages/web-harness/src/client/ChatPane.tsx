@@ -39,7 +39,7 @@ function destinationKey(candidate: ConversationCandidate): string {
 
 const annotationDrafts = new Map<string, BrowserAnnotation[]>();
 
-export function ChatPane({ session, parentSessionTitle, team, loading = false, workspaceId, workspacePath, workspaceControl, harnessModeControl, contextWindow, connected, modelSetup, draftKey, modelControl, goalControl, swarmControl, composerDock, homeDashboard, surface, gitRefreshToken = 0, gitSummary: externalGitSummary, gitSummaryManaged = false, commands = COMPOSER_COMMANDS, draftInsertion, onDraftInserted, onSend, onPendingInputAction, onSurfaceAction, onCreatePr, onFile, onStop, onParent, onModelSelect, onProviderSettings, onLoadOlder, historyLoading, historyError, onRetry }: {
+export function ChatPane({ session, parentSessionTitle, team, loading = false, workspaceId, workspacePath, workspaceControl, harnessModeControl, contextWindow, connected, modelSetup, draftKey, modelControl, goalControl, swarmControl, composerDock, homeDashboard, surface, gitRefreshToken = 0, gitSummary: externalGitSummary, gitSummaryManaged = false, commands = COMPOSER_COMMANDS, draftInsertion, onDraftInserted, onSend, onPendingInputAction, onSurfaceAction, onCreatePr, onFile, onStop, onParent, onModelSelect, onProviderSettings, onLoadOlder, historyLoading, historyError, onRetry, onCycleMode }: {
 	session?: SessionDetail;
 	parentSessionTitle?: string;
 	team?: TeamSnapshot;
@@ -77,6 +77,7 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 	historyLoading?: boolean;
 	historyError?: string;
 	onRetry?: () => void;
+	onCycleMode?: () => void;
 }) {
 	const [text, setText] = usePreferenceText(`pi-web-draft:${draftKey}`);
 	const [chatWidth, setChatWidth] = usePreferenceState("pi-web-chat-width", CHAT_DEFAULT_WIDTH);
@@ -563,6 +564,11 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 								return;
 							}
 							if ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab") { event.preventDefault(); chooseMention(mentionEntries[activeMentionIndex]); return; }
+						}
+						if (event.key === "Tab" && event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && !pickerOpen && !mentionOpen && !workspacePickerOpen && onCycleMode) {
+							event.preventDefault();
+							if (!event.repeat) onCycleMode();
+							return;
 						}
 						if (matchesAppKeybinding(event, "composer.send")) { event.preventDefault(); if (!event.repeat) void submit(); return; }
 					}} onPaste={(event) => {

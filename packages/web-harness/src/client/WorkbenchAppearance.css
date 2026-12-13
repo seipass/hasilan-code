@@ -13,10 +13,31 @@
 	--cursor-box-shadow-base: 0 0 0 1px var(--stroke-tertiary), 0 0 4px 0 rgba(0, 0, 0, 0.22), 0 8px 24px 0 rgba(0, 0, 0, 0.3);
 	--cursor-box-shadow-lg: 0 0 0 1px var(--stroke-tertiary), 0 0 4px 0 rgba(0, 0, 0, 0.22), 0 16px 36px 0 rgba(0, 0, 0, 0.36);
 	--workbench-widget-shadow: var(--cursor-box-shadow-base);
+	/* Cursor 3.30.8 semantic composer mode palette */
+	--composer-mode-plan-bg: rgba(246, 159, 22, 0.16);
+	--composer-mode-plan-fg: #f6b74b;
+	--composer-mode-chat-bg: rgba(65, 203, 126, 0.15);
+	--composer-mode-chat-fg: #5cd691;
+	--composer-mode-spec-bg: rgba(86, 182, 194, 0.16);
+	--composer-mode-spec-fg: #67cad6;
+	--composer-mode-debug-bg: rgba(255, 97, 97, 0.16);
+	--composer-mode-debug-fg: #ff7f7a;
+	--composer-mode-auto-bg: rgba(173, 144, 255, 0.16);
+	--composer-mode-auto-fg: #baa3ff;
 }
 
 :root[data-theme="light"] {
 	--cursor-bg-card: rgba(28, 28, 28, 0.04);
+	--composer-mode-plan-bg: rgba(180, 100, 0, 0.11);
+	--composer-mode-plan-fg: #945200;
+	--composer-mode-chat-bg: rgba(0, 114, 62, 0.10);
+	--composer-mode-chat-fg: #006b39;
+	--composer-mode-spec-bg: rgba(1, 115, 140, 0.10);
+	--composer-mode-spec-fg: #006780;
+	--composer-mode-debug-bg: rgba(173, 31, 42, 0.10);
+	--composer-mode-debug-fg: #a31c26;
+	--composer-mode-auto-bg: rgba(117, 71, 208, 0.11);
+	--composer-mode-auto-fg: #6538bf;
 	--cursor-bg-input-field: color-mix(in srgb, #1c1c1c 2%, #ffffff);
 	--cursor-bg-secondary-hover: color-mix(in srgb, var(--on-surface) 12%, transparent);
 	--cursor-box-shadow-sm: 0 0 0 1px rgba(28, 28, 28, 0.08), 0 2px 8px 0 rgba(0, 0, 0, 0.08);
@@ -169,6 +190,15 @@ html body .sidebar .session-import-trigger {
 }
 .sidebar .history-session-row:has(.session-button.selected) {
 	background: var(--cursor-bg-secondary);
+}
+.sidebar .history-session-row > .session-button .session-title {
+	opacity: 0.78;
+	transition: opacity var(--cursor-duration-fast, 80ms) ease;
+}
+.sidebar .history-session-row:hover > .session-button .session-title,
+.sidebar .history-session-row:has(.session-button.selected) > .session-button .session-title,
+.sidebar .history-session-row:has(.status-running) > .session-button .session-title {
+	opacity: 1;
 }
 .sidebar .history-session-row:has(.session-button.selected) > .session-button {
 	color: var(--on-surface);
@@ -450,8 +480,8 @@ html body .composer:focus-within {
 	border-color: var(--stroke-primary);
 }
 html body .composer:has(textarea:focus-visible) {
-	border-color: var(--primary);
-	box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-ring) 42%, transparent);
+	border-color: var(--stroke-primary);
+	box-shadow: none;
 }
 html body .chat-pane .message-content pre,
 html body .files-markdown pre {
@@ -500,7 +530,9 @@ html body .chat-pane .composer .composer-input-row textarea {
 	font-feature-settings: "palt" 1, "kern" 1;
 }
 .chat-pane .conversation {
-	padding: 16px 20px 8px;
+	padding: 16px 20px 24px;
+	mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent 100%);
+	-webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent 100%);
 }
 .chat-pane .message {
 	margin-bottom: 16px;
@@ -510,7 +542,20 @@ html body .chat-pane .composer .composer-input-row textarea {
 	letter-spacing: var(--tracking-prose);
 }
 .role-assistant .message-actions {
+	opacity: 0.38;
+	transition: opacity var(--cursor-duration-fast, 80ms) ease;
+}
+.role-assistant:last-of-type .message-actions {
+	opacity: 0.78;
+}
+.role-assistant:hover .message-actions,
+.role-assistant:focus-within .message-actions {
 	opacity: 1;
+}
+@media (hover: none) {
+	.role-assistant .message-actions {
+		opacity: 1;
+	}
 }
 .turn-activity > summary,
 .tool-card > summary {
@@ -524,12 +569,33 @@ html body .chat-pane .composer .composer-input-row textarea {
 	border-radius: 8px;
 	background: var(--cursor-bg-card);
 	box-shadow: none;
+	overflow: hidden;
 }
 .chat-pane .tool-card > summary {
-	padding: 4px 7px;
-	min-height: 26px;
+	padding: 4px 8px;
+	min-height: 28px;
 	line-height: 18px;
 	font-size: var(--text-xs);
+	transition: background-color var(--cursor-duration-fast, 80ms) ease, color var(--cursor-duration-fast, 80ms) ease;
+}
+.chat-pane .tool-card[open] > summary {
+	border-bottom: 1px solid var(--stroke-tertiary);
+	border-radius: 0;
+}
+.chat-pane .tool-card[open] .tool-body {
+	padding: 8px 10px;
+}
+html body .back-to-bottom {
+	background: var(--surface-elevated, var(--surface-raised));
+	border: 1px solid var(--stroke-secondary);
+	box-shadow: var(--cursor-box-shadow-base);
+	color: var(--on-surface-secondary);
+	transition: background-color var(--cursor-duration-fast, 80ms) ease, color var(--cursor-duration-fast, 80ms) ease, transform var(--cursor-duration-fast, 80ms) ease;
+}
+html body .back-to-bottom:hover {
+	background: var(--surface-hover);
+	color: var(--on-surface);
+	transform: translateY(-1px);
 }
 
 /* Keep active tabs flush with the panel body. */

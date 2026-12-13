@@ -78,18 +78,23 @@
 	line-height: 15px;
 }
 .ext-approval-mode-chip {
-	border: 1px solid var(--stroke-tertiary);
-	background: var(--surface-panel);
+	border: 0;
+	background: var(--cursor-bg-tertiary, var(--surface-panel));
 	color: var(--on-surface-secondary);
 	font-size: var(--text-xs);
+	transition: background-color var(--cursor-duration-fast, 80ms) ease, color var(--cursor-duration-fast, 80ms) ease;
+}
+.ext-approval-mode-chip:hover:not(:disabled) {
+	background: var(--cursor-bg-secondary, var(--surface-hover));
+	color: var(--on-surface);
 }
 .ext-approval-mode-chip.is-auto-edits {
-	border-color: color-mix(in srgb, var(--primary) 45%, var(--stroke-tertiary));
-	color: var(--primary);
+	background: var(--composer-mode-spec-bg);
+	color: var(--composer-mode-spec-fg);
 }
 .ext-approval-mode-chip.is-auto {
-	border-color: color-mix(in srgb, var(--secondary) 45%, var(--stroke-tertiary));
-	color: var(--secondary);
+	background: var(--composer-mode-auto-bg);
+	color: var(--composer-mode-auto-fg);
 }
 .ext-mode-select {
 	display: inline-flex;
@@ -97,15 +102,37 @@
 	min-width: 0;
 }
 .ext-mode-select .select-trigger {
-	height: 26px;
-	min-height: 26px;
+	height: 24px;
+	min-height: 24px;
 	padding: 0 8px;
 	border-radius: 999px;
-	border: 1px solid var(--stroke-tertiary);
-	background: var(--surface-panel);
+	border: 0;
+	background: var(--cursor-bg-tertiary, var(--surface-panel));
 	color: var(--on-surface-secondary);
 	font-size: var(--text-xs);
+	font-weight: 500;
 	gap: 4px;
+	transition: background-color var(--cursor-duration-fast, 80ms) ease, color var(--cursor-duration-fast, 80ms) ease;
+}
+.ext-mode-select .select-trigger:hover:not(:disabled) {
+	background: var(--cursor-bg-secondary, var(--surface-hover));
+	color: var(--on-surface);
+}
+.ext-mode-select[data-mode-tone="plan"] .select-trigger {
+	background: var(--composer-mode-plan-bg);
+	color: var(--composer-mode-plan-fg);
+}
+.ext-mode-select[data-mode-tone="chat"] .select-trigger {
+	background: var(--composer-mode-chat-bg);
+	color: var(--composer-mode-chat-fg);
+}
+.ext-mode-select[data-mode-tone="spec"] .select-trigger {
+	background: var(--composer-mode-spec-bg);
+	color: var(--composer-mode-spec-fg);
+}
+.ext-mode-select[data-mode-tone="debug"] .select-trigger {
+	background: var(--composer-mode-debug-bg);
+	color: var(--composer-mode-debug-fg);
 }
 
 html body .model-picker-compact .model-picker-option {

@@ -65,6 +65,16 @@ export function ComposerModelControl({
 	const showApprovalModeChip = selectedRuntime !== undefined && !showExternalModeSelect;
 	const activeExternalModeInfo = availableExternalModes.find((entry) => entry.id === effectiveExternalMode);
 	const approvalMeta = APPROVAL_MODE_META[effectiveApprovalMode];
+	const modeKey = `${effectiveExternalMode ?? ""} ${activeExternalModeInfo?.name ?? ""}`.toLowerCase();
+	const externalModeTone = /plan|planning|architect/.test(modeKey)
+		? "plan"
+		: /debug|fix|triage/.test(modeKey)
+			? "debug"
+			: /ask|chat|read|review/.test(modeKey)
+				? "chat"
+				: /accept|auto|yolo|bypass|spec/.test(modeKey)
+					? "spec"
+					: "default";
 
 	return (
 		<div className="model-control">
@@ -90,7 +100,7 @@ export function ComposerModelControl({
 				<Icon name="chevronDown" className="model-trigger-chevron" size="inline" />
 			</button>
 			{showExternalModeSelect && (
-				<div className="ext-mode-select" title={activeExternalModeInfo?.description ?? "ACP モード"}>
+				<div className="ext-mode-select" data-mode-tone={externalModeTone} title={`${activeExternalModeInfo?.description ?? "ACP モード"}（Shift+Tab で切替）`}>
 					<Select
 						aria-label="ACP モード"
 						value={effectiveExternalMode ?? ""}

@@ -57,6 +57,10 @@
 	--tracking-prose: 0.008em;
 	--tracking-micro: 0.024em;
 	--tracking-code: 0;
+	--cursor-duration-fast: 80ms;
+	--cursor-duration-normal: 120ms;
+	--cursor-duration-slow: 180ms;
+	--ease-sharp: cubic-bezier(0.165, 0.84, 0.44, 1);
 	--measure-code: 100%;
 	--primary: #1372da;
 	--primary-hover: #288afc;

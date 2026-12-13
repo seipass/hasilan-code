@@ -1,7 +1,8 @@
-import { Fragment, memo, type ReactNode, useMemo } from "react";
+import { memo, useMemo } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { highlightLines, languageForPath } from "../highlight.tsx";
+import { extractFencedCode, MarkdownCodeBlock } from "../MarkdownCodeBlock.tsx";
 
 export function SourceLines({ path, lines, selectedLine }: {
 	path: string; lines: { number: number; text: string }[]; selectedLine?: number;
@@ -13,10 +14,7 @@ export function SourceLines({ path, lines, selectedLine }: {
 	</div>)}</div>;
 }
 
-function HighlightedCode({ text, language }: { text: string; language?: string }) {
-	const lines = useMemo(() => highlightLines(text, language, language === undefined), [text, language]);
-	return <>{lines.map((line, index) => <Fragment key={index}>{index > 0 ? "\n" : null}{line}</Fragment>)}</>;
-}
+
 
 export const FileMarkdown = memo(function FileMarkdown({ text, path, onFile }: { text: string; path: string; onFile: (path: string, line?: number) => void }) {
 	return <article className="files-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={{
@@ -40,11 +38,9 @@ export const FileMarkdown = memo(function FileMarkdown({ text, path, onFile }: {
 			return <button className="text-link" onClick={() => onFile(normalized.join("/"), match?.[2] ? Number(match[2]) : undefined)}>{children}</button>;
 		},
 		img: ({ src, alt }) => src && /^https?:\/\//i.test(src) ? <a href={src} target="_blank" rel="noopener noreferrer">{alt || "画像リンク"}</a> : <span>{alt || "画像"}</span>,
-		pre: ({ children }) => <pre className="files-highlight">{children}</pre>,
-		code: ({ children, className, node }) => {
-			const language = /(?:^|\s)language-([^\s]+)/.exec(className ?? "")?.[1];
-			const fenced = !!language || !!node?.position && node.position.start.line !== node.position.end.line;
-			return <code className={className}>{fenced && typeof children === "string" ? <HighlightedCode text={children} language={language} /> : children}</code>;
+		pre: ({ children }) => {
+			const fenced = extractFencedCode(children);
+			return fenced ? <MarkdownCodeBlock code={fenced.code} language={fenced.language} /> : <pre className="files-highlight">{children}</pre>;
 		},
 	}}>{text}</ReactMarkdown></article>;
 });

@@ -1,0 +1,93 @@
+.md-codeblock {
+	margin: 0.9em 0;
+	border: 1px solid var(--stroke-tertiary, var(--border-subtle));
+	border-radius: 8px;
+	background: var(--code-surface, var(--surface-panel));
+	overflow: hidden;
+}
+
+.md-codeblock-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	height: 28px;
+	padding: 0 6px 0 11px;
+	border-bottom: 1px solid var(--stroke-tertiary, var(--border-subtle));
+	background: color-mix(in srgb, var(--surface-raised, var(--surface)) 55%, var(--code-surface, var(--surface-panel)));
+	user-select: none;
+}
+
+.md-codeblock-lang {
+	font-family: var(--font-code);
+	font-size: 11px;
+	line-height: 1;
+	letter-spacing: var(--tracking-micro, 0.024em);
+	color: var(--on-surface-muted);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.md-codeblock-actions {
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+	flex: none;
+}
+
+.md-codeblock-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	height: 20px;
+	min-height: 20px;
+	padding: 0 6px;
+	border: 0;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--on-surface-muted);
+	font-size: 11px;
+	line-height: 1;
+	cursor: pointer;
+	transition: background-color var(--cursor-duration-fast, 80ms) ease, color var(--cursor-duration-fast, 80ms) ease;
+}
+
+.md-codeblock-btn:hover {
+	background: var(--cursor-bg-secondary, var(--surface-hover));
+	color: var(--on-surface);
+}
+
+.md-codeblock-btn[aria-pressed="true"],
+.md-codeblock-btn.is-copied {
+	color: var(--on-surface);
+}
+
+.md-codeblock-btn.is-copied > svg {
+	color: var(--success);
+}
+
+.md-codeblock-btn > svg {
+	width: 12px;
+	height: 12px;
+	flex: none;
+}
+
+html body .message-content .md-codeblock-pre,
+html body .files-markdown .md-codeblock-pre {
+	margin: 0;
+	padding: 11px 13px;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	overflow-x: auto;
+	white-space: pre;
+	font-size: var(--text-code);
+	line-height: var(--leading-code);
+}
+
+html body .message-content .md-codeblock.is-wrapped .md-codeblock-pre,
+html body .files-markdown .md-codeblock.is-wrapped .md-codeblock-pre {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
