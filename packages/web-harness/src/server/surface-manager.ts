@@ -17,7 +17,7 @@ export interface SurfaceActionContext<S extends SessionSurface = SessionSurface>
 
 export interface SurfaceHandler<S extends SessionSurface = SessionSurface> {
 	readonly onRestore?: (surface: S) => S;
-	readonly handleAction?: (ctx: SurfaceActionContext<S>) => SessionSurface;
+	readonly handleAction?: (ctx: SurfaceActionContext<S>) => SessionSurface | Promise<SessionSurface>;
 	readonly onExecutionEvent?: (sessionId: string, event: AgentSessionEvent, store: SurfaceManager) => void;
 	readonly onAbort?: (sessionId: string, surface: S, store: SurfaceManager) => void;
 }
@@ -169,7 +169,19 @@ export class SurfaceManager {
 		if (!existing) throw new HarnessError("対象のカードが見つかりません。", 404);
 		const handler = this.resolveHandler(existing);
 		if (!handler?.handleAction) throw new HarnessError("この操作には対応していません。", 400);
-		return handler.handleAction({ sessionId, surface: existing, action, store: this });
+		const result = handler.handleAction({ sessionId, surface: existing, action, store: this });
+		if (result && typeof (result as Promise<SessionSurface>).then === "function") {
+			throw new HarnessError("この操作は非同期実行が必要です。", 500);
+		}
+		return result as SessionSurface;
+	}
+
+	async handleActionAsync(sessionId: string, surfaceId: string, action: SurfaceAction): Promise<SessionSurface> {
+		const existing = this.sessions.get(sessionId)?.get(surfaceId);
+		if (!existing) throw new HarnessError("対象のカードが見つかりません。", 404);
+		const handler = this.resolveHandler(existing);
+		if (!handler?.handleAction) throw new HarnessError("この操作には対応していません。", 400);
+		return await handler.handleAction({ sessionId, surface: existing, action, store: this });
 	}
 
 	onExecutionEvent(sessionId: string, event: AgentSessionEvent): void {

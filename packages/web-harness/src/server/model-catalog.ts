@@ -9,7 +9,9 @@ import type {
 	ExternalSlashCommand,
 } from "../shared/external-agents.ts";
 
-export class ModelCatalogValidationError extends Error {}
+export class ModelCatalogValidationError extends Error {
+	readonly statusCode = 400;
+}
 
 export interface ModelCatalog {
 	classifiers: { provider: string; id: string; name: string }[];

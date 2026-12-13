@@ -3,8 +3,11 @@ import type { ToolDefinition } from "@hasilan-code/pi-coding-agent";
 import { Type } from "typebox";
 import { Check } from "typebox/value";
 import { type AgentModels, agentModelsSchema } from "../../shared/agent-categories.ts";
+import { responsibilitySchema, teamMessageSchema } from "../../shared/contracts.ts";
+import { HttpError, readJson, sendJson } from "../http-host.ts";
 import { PluginConfigValidationError } from "./config-store.ts";
 import { CORE_SERVICES } from "./core-services.ts";
+import { teamContextSections } from "./runtime-context.ts";
 import { defineServerPlugin, type ServerPlugin } from "./server-profile.ts";
 
 export const TEAM_TOOLS_META = {
@@ -86,6 +89,46 @@ export function teamToolsPlugin(): ServerPlugin {
 			ctx.registerTools(({ sessionId }) => [
 				ctx.requireService(CORE_SERVICES.teams).createTool(sessionId) as unknown as ToolDefinition,
 			]);
+
+			ctx.registerContext(({ sessionId }) => {
+				const registry = ctx.requireService(CORE_SERVICES.registry);
+				return teamContextSections(registry.descriptor(sessionId), registry.state, registry.swarmEnabled);
+			});
+
+			ctx.onServiceAvailable(CORE_SERVICES.events, (hub) =>
+				hub.registerProjectionExtender("workspace", (workspaceId, base) => {
+					const teams = ctx.getService(CORE_SERVICES.teams);
+					if (!teams) return base;
+					return { ...base, teams: teams.snapshot(workspaceId) };
+				}),
+			);
+
+			ctx.registerApi(async (request, response, _url, parts) => {
+				if (parts[1] === "sessions" && parts[2] && parts[3] === "team-message" && parts.length === 4) {
+					if (request.method !== "POST") return false;
+					const { agentId, message } = await readJson(request, teamMessageSchema);
+					sendJson(response, 202, await ctx.requireService(CORE_SERVICES.teams).send(parts[2], agentId, message));
+					return true;
+				}
+				if (
+					parts[1] === "workspaces" &&
+					parts[2] &&
+					parts[3] === "agents" &&
+					parts[4] &&
+					parts.length === 5 &&
+					request.method === "PATCH"
+				) {
+					const teams = ctx.requireService(CORE_SERVICES.teams);
+					const registry = ctx.requireService(CORE_SERVICES.registry);
+					const { responsibility } = await readJson(request, responsibilitySchema);
+					const team = teams.snapshot(parts[2]).teams.find((entry) => entry.scope === "workspace");
+					const root = registry.state.agents.find((agent) => agent.agentId === team?.rootAgentId);
+					if (!root) throw new HttpError(404, "Workspace team not found");
+					sendJson(response, 200, await teams.describe(root.sessionId, parts[4], responsibility));
+					return true;
+				}
+				return false;
+			});
 		},
 	});
 }

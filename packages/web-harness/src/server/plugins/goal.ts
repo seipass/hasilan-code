@@ -2,6 +2,7 @@ import type { ToolDefinition } from "@hasilan-code/pi-coding-agent";
 import { goalActionSchema } from "../../shared/goals.ts";
 import { readJson, sendJson } from "../http-host.ts";
 import { CORE_SERVICES } from "./core-services.ts";
+import { goalContextSections } from "./runtime-context.ts";
 import { defineServerPlugin, type ServerPlugin } from "./server-profile.ts";
 
 export const GOAL_META = {
@@ -19,6 +20,11 @@ export function goalPlugin(): ServerPlugin {
 			ctx.registerTools(({ sessionId }) => [
 				ctx.requireService(CORE_SERVICES.teams).createGoalTool(sessionId) as unknown as ToolDefinition,
 			]);
+			ctx.registerContext(({ sessionId }) => {
+				const registry = ctx.getService(CORE_SERVICES.registry);
+				if (!registry || !registry.goalEnabled) return [];
+				return goalContextSections(registry.descriptor(sessionId));
+			});
 			ctx.registerApi(async (request, response, _url, parts) => {
 				const [, section, id, feature] = parts;
 				if (section !== "sessions" || !id || feature !== "goal" || parts.length !== 4) return false;

@@ -4,7 +4,9 @@ import { join } from "node:path";
 
 const SAFE_PLUGIN_ID = /^[a-z0-9][a-z0-9._-]{0,127}$/;
 
-export class PluginConfigValidationError extends Error {}
+export class PluginConfigValidationError extends Error {
+	readonly statusCode = 400;
+}
 
 export interface PluginConfigHandler {
 	validate?: (

@@ -123,6 +123,7 @@ export interface SessionDescriptor {
 	tools?: string[];
 	goal?: Goal;
 	swarm?: Swarm;
+	extensions?: Record<string, unknown>;
 	availability: "ready" | "missing";
 }
 export type ProjectedMessage = HistoryMessage;
@@ -1365,6 +1366,29 @@ export class SessionRegistry {
 		const descriptor = this.state.sessions.find((entry) => entry.sessionId === id);
 		if (!descriptor) throw new HarnessError("Session not found", 404);
 		return descriptor;
+	}
+	/** Extensible per-session plugin metadata; preserves legacy top-level goal & swarm fields. */
+	getSessionExtension<T = unknown>(sessionId: string, key: string): T | undefined {
+		const descriptor = this.descriptor(sessionId);
+		if (key === "goal") return descriptor.goal as T | undefined;
+		if (key === "swarm") return descriptor.swarm as T | undefined;
+		return descriptor.extensions?.[key] as T | undefined;
+	}
+	setSessionExtension<T = unknown>(sessionId: string, key: string, value: T | undefined): void {
+		const descriptor = this.descriptor(sessionId);
+		if (key === "goal") {
+			descriptor.goal = value as Goal | undefined;
+		} else if (key === "swarm") {
+			descriptor.swarm = value as Swarm | undefined;
+		} else if (value === undefined) {
+			if (descriptor.extensions) {
+				delete descriptor.extensions[key];
+				if (Object.keys(descriptor.extensions).length === 0) descriptor.extensions = undefined;
+			}
+		} else {
+			descriptor.extensions ??= {};
+			descriptor.extensions[key] = value;
+		}
 	}
 	async renameSession(id: string, title: string): Promise<void> {
 		await this.mutate(async () => {

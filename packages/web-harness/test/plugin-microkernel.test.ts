@@ -764,4 +764,27 @@ describe("server plugin microkernel (apiVersion 2)", () => {
 		unregister();
 		expect(() => surfaces.handleAction("s1", "surf-1", { type: "plugin_action", action: "approve" })).toThrow();
 	});
+
+	it("stores extensible per-session plugin metadata while preserving goal and swarm compatibility", async () => {
+		const dir = await makeTempDir();
+		const registry = new SessionRegistry({
+			agentDir: dir,
+			workspaceFiles: new WorkspaceFiles(),
+		});
+		await registry.initialize();
+		try {
+			const ws = await registry.addWorkspace(dir);
+			const session = await registry.create({ workspaceId: ws.id });
+			registry.setSessionExtension(session.sessionId, "custom-plugin", { stage: "review", count: 3 });
+			expect(registry.getSessionExtension(session.sessionId, "custom-plugin")).toEqual({
+				stage: "review",
+				count: 3,
+			});
+			registry.setSessionExtension(session.sessionId, "custom-plugin", undefined);
+			expect(registry.getSessionExtension(session.sessionId, "custom-plugin")).toBeUndefined();
+			expect(registry.descriptor(session.sessionId).extensions).toBeUndefined();
+		} finally {
+			await registry.close();
+		}
+	});
 });

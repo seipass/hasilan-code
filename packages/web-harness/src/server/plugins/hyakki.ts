@@ -1,6 +1,7 @@
 import { workspaceSwarmStartSchema } from "../../shared/swarm.ts";
 import { readJson, sendJson } from "../http-host.ts";
 import { CORE_SERVICES } from "./core-services.ts";
+import { swarmContextSections } from "./runtime-context.ts";
 import { defineServerPlugin, type ServerPlugin } from "./server-profile.ts";
 
 export const HYAKKI_META = {
@@ -16,6 +17,11 @@ export function hyakkiPlugin(): ServerPlugin {
 		requires: ["team-tools"],
 		hotReloadable: true,
 		activate(ctx) {
+			ctx.registerContext(({ sessionId }) => {
+				const registry = ctx.getService(CORE_SERVICES.registry);
+				if (!registry || !registry.swarmEnabled) return [];
+				return swarmContextSections(registry.descriptor(sessionId), registry.state);
+			});
 			ctx.registerApi(async (request, response, _url, parts) => {
 				const [, section, id, feature, action] = parts;
 				if (request.method !== "POST" || !id || feature !== "swarm") return false;

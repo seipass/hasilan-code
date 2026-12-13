@@ -1,12 +1,16 @@
 import type { ModelRuntime } from "@hasilan-code/pi-coding-agent";
+import type { CompactionSummaryResponse } from "../../shared/context-window.ts";
 import type { AgentWorktrees } from "../agent-worktrees.ts";
 import type { ArtifactStore } from "../artifacts.ts";
+import type { AuthLoginManager } from "../auth-login.ts";
+import type { CustomProviders } from "../custom-providers.ts";
 import type { EventHub } from "../events.ts";
 import type { AcpRegistryService } from "../external-agents/registry.ts";
 import type { ExternalAgentsService } from "../external-agents/store.ts";
 import type { ModelCatalogService } from "../model-catalog.ts";
 import type { PrLifecycleManager } from "../pr-lifecycle.ts";
 import type { SessionRegistry } from "../session-registry.ts";
+import type { SplitDecision } from "../session-splitter.ts";
 import type { SurfaceManager } from "../surface-manager.ts";
 import type { TeamManager } from "../team-manager.ts";
 import type { ComputerManager } from "../tools/computer/index.ts";
@@ -16,6 +20,18 @@ import type { WorkspaceFiles } from "../workspace-files.ts";
 import type { PluginConfigStore } from "./config-store.ts";
 import type { ExecutionRuntimeRegistry } from "./execution-runtime.ts";
 import { createServiceKey } from "./kernel.ts";
+import type { ToolSession } from "./session.ts";
+
+export interface CompactionStrategy {
+	compact(sessionId: string, customInstructions?: string): Promise<CompactionSummaryResponse>;
+}
+
+export interface SplitClassifierService {
+	checkSteerSplit(
+		sessionId: string,
+		incomingText: string,
+	): Promise<{ surfaceId: string; decision: SplitDecision } | undefined>;
+}
 
 export interface EnvironmentStatusItem {
 	readonly ready: boolean;
@@ -44,7 +60,17 @@ export const CORE_SERVICES = {
 	teams: createServiceKey<TeamManager>("core:teams"),
 	events: createServiceKey<EventHub>("core:events"),
 	uiPreferences: createServiceKey<UiPreferencesStore>("core:ui-preferences"),
-	prLifecycle: createServiceKey<PrLifecycleManager>("core:pr-lifecycle"),
+	getDeviceId: createServiceKey<() => string>("core:device-id"),
+	runOnCompaction:
+		createServiceKey<(session: ToolSession, instructions?: string) => Promise<string | undefined>>(
+			"core:run-on-compaction",
+		),
+	prLifecycle: createServiceKey<PrLifecycleManager>("plugin:pr-lifecycle:manager"),
+	compactionStrategy: createServiceKey<CompactionStrategy>("plugin:compaction:strategy"),
+	splitClassifier: createServiceKey<SplitClassifierService>("plugin:session-split:classifier"),
+	authLogin: createServiceKey<AuthLoginManager>("plugin:auth-providers:login"),
+	customProviders: createServiceKey<CustomProviders>("plugin:auth-providers:custom"),
+	customProvidersReady: createServiceKey<Promise<void>>("plugin:auth-providers:ready"),
 	environmentStatus: createServiceKey<EnvironmentStatusRegistry>("core:environment-status"),
 	externalAgents: createServiceKey<ExternalAgentsService>("plugin:external-agents:store"),
 	acpRegistry: createServiceKey<AcpRegistryService>("plugin:external-agents:acp-registry"),

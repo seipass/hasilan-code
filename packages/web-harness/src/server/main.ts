@@ -3,19 +3,17 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { applyHttpProxySettings, configureHttpDispatcher, ModelRuntime } from "@hasilan-code/pi-coding-agent";
 import { toString as qrCodeText } from "qrcode";
 import { Type } from "typebox";
-import {
-	credentialSchema,
-	responsibilitySchema,
-	workspaceCreateSchema,
-	workspacePickerSchema,
-} from "../shared/contracts.ts";
+import { workspaceCreateSchema, workspacePickerSchema } from "../shared/contracts.ts";
 import { normalizeMinimalTools } from "../shared/harness-mode.ts";
 import {
 	ACCOUNT_USAGE_ID,
 	ACTION_PLAN_ID,
+	ATTACHMENTS_ID,
+	AUTH_PROVIDERS_ID,
 	BROWSER_ADJUSTMENTS_ID,
 	BROWSER_TOOLS_ID,
 	CANVAS_ID,
+	COMPACTION_ID,
 	COMPUTER_TOOLS_ID,
 	DEFAULT_THEME_ID,
 	EXTERNAL_AGENTS_ID,
@@ -31,10 +29,12 @@ import {
 	NATIVE_PI_RUNTIME_ID,
 	PLAN_EXECUTION_ID,
 	PLUGIN_MANAGER_ID,
+	PR_LIFECYCLE_ID,
 	RUNTIME_CONTEXT_ID,
 	SESSION_ARCHIVE_ID,
 	SESSION_IMPORT_ID,
 	SESSION_SEARCH_ID,
+	SESSION_SPLIT_ID,
 	SESSION_STORAGE_ID,
 	SHELL_PROCESS_ID,
 	STORAGE_USAGE_ID,
@@ -43,29 +43,30 @@ import {
 	TERMINAL_ID,
 	TEXT_TRANSFORM_ID,
 	UPDATES_ID,
+	USAGE_ANALYTICS_ID,
 	WEB_SEARCH_ID,
 	WORK_OVERVIEW_ID,
 	WORKSPACE_FILES_ID,
 	WORKSPACE_ROUTER_ID,
 	WORKSPACE_UI_ID,
 } from "../shared/plugin-profile.ts";
-import type { JevSelection } from "../shared/workspace-routing.ts";
 import { AgentWorktrees } from "./agent-worktrees.ts";
 import { ArtifactStore } from "./artifacts.ts";
-import { AuthLoginManager, authLoginPromptSchema, authLoginSchema } from "./auth-login.ts";
 import { CLI_HELP, type CliOptions, openBrowser, parseCliArgs, resolveCliWorkspace } from "./cli.ts";
 import { createHarnessSettings, getHarnessAgentDir } from "./config.ts";
-import { CustomProviderError, CustomProviders, customProviderCreateSchema } from "./custom-providers.ts";
+import { CustomProviderError } from "./custom-providers.ts";
 import { EventHub } from "./events.ts";
 import { ExternalAgentsValidationError } from "./external-agents/store.ts";
 import { pickWorkspaceFolder } from "./folder-picker.ts";
 import { createHttpHost, HttpError, readJson, sendJson } from "./http-host.ts";
-import { serveWorkspaceImage } from "./image-content.ts";
 import { hydrateProcessEnvironment } from "./login-env.ts";
 import { ModelCatalogService, ModelCatalogValidationError } from "./model-catalog.ts";
 import { ACTION_PLAN_META, actionPlanPlugin } from "./plugins/action-plan.ts";
+import { ATTACHMENTS_META, attachmentsPlugin } from "./plugins/attachments.ts";
+import { AUTH_PROVIDERS_META, authProvidersPlugin } from "./plugins/auth-providers.ts";
 import { BROWSER_TOOLS_META, browserToolsPlugin } from "./plugins/browser-tools.ts";
 import { CANVAS_META, canvasPlugin } from "./plugins/canvas.ts";
+import { COMPACTION_META, compactionPlugin } from "./plugins/compaction.ts";
 import { COMPUTER_TOOLS_META, computerToolsPlugin } from "./plugins/computer-tools.ts";
 import { PluginConfigValidationError } from "./plugins/config-store.ts";
 import { CORE_SERVICES, createEnvironmentStatusRegistry } from "./plugins/core-services.ts";
@@ -82,6 +83,7 @@ import {
 import { JEV_COMPUTER_META, jevComputerPlugin } from "./plugins/jev-computer.ts";
 import { PLUGIN_MANAGER_META, pluginManager } from "./plugins/manager.ts";
 import { NATIVE_PI_RUNTIME_META, nativePiRuntimePlugin } from "./plugins/native-pi-runtime.ts";
+import { PR_LIFECYCLE_META, prLifecyclePlugin } from "./plugins/pr-lifecycle.ts";
 import {
 	BROWSER_ADJUSTMENTS_META,
 	browserAdjustmentsPlugin,
@@ -110,23 +112,24 @@ import {
 	sessionSearchPlugin,
 	storageUsagePlugin,
 } from "./plugins/session-history.ts";
+import { SESSION_SPLIT_META, sessionSplitPlugin } from "./plugins/session-split.ts";
 import { fileSessionStorage } from "./plugins/session-storage.ts";
 import { TEAM_TOOLS_META, type TeamToolsConfig, teamToolsPlugin } from "./plugins/team-tools.ts";
 import { TERMINAL_META, terminalPlugin } from "./plugins/terminal.ts";
 import { UPDATES_META, updatesPlugin } from "./plugins/updates.ts";
+import { USAGE_ANALYTICS_META, usageAnalyticsPlugin } from "./plugins/usage-analytics.ts";
 import { WEB_SEARCH_META, webSearchPlugin } from "./plugins/web-search.ts";
+import { WORK_OVERVIEW_META, workOverviewPlugin } from "./plugins/work-overview.ts";
 import { WORKSPACE_FILES_META, workspaceFilesPlugin } from "./plugins/workspace-files.ts";
 import { HASHLINE_META, hashlinePlugin, SHELL_PROCESS_META, shellProcessPlugin } from "./plugins/workspace-tools.ts";
-import { PrLifecycleManager } from "./pr-lifecycle.ts";
 import { acquireProfile } from "./profile-lock.ts";
 import { readAttachmentImages } from "./prompt-attachments.ts";
 import { handleSessionsRoute } from "./routes/sessions.ts";
 import { reconcileOrphanedRuntimeState } from "./runtime-recovery.ts";
 import { HarnessError, SessionRegistry } from "./session-registry.ts";
-import { addSplitNoticeSurface } from "./session-splitter.ts";
 import { TeamManager } from "./team-manager.ts";
 import { UiPreferencesStore } from "./ui-preferences.ts";
-import { FILE_PREVIEW_LIMIT, WorkspaceFiles } from "./workspace-files.ts";
+import { WorkspaceFiles } from "./workspace-files.ts";
 
 const pluginConfigPayloadSchema = Type.Record(Type.String(), Type.Unknown());
 
@@ -200,6 +203,7 @@ async function createHarness(
 	const agentSettings = createHarnessSettings(cwd, agentDir);
 	applyHttpProxySettings(agentSettings.getGlobalSettings().httpProxy);
 	configureHttpDispatcher(agentSettings.getHttpIdleTimeoutMs());
+
 	const artifacts = new ArtifactStore();
 	let events: EventHub | undefined;
 	const files = new WorkspaceFiles({ onChanged: (event) => events?.publish("workspace", event.workspaceId, event) });
@@ -215,12 +219,7 @@ async function createHarness(
 			meta: NATIVE_PI_RUNTIME_META,
 			load: () => nativePiRuntimePlugin(),
 		}),
-		defineBuiltinPlugin({
-			id: HASHLINE_ID,
-			meta: HASHLINE_META,
-			hotReloadable: true,
-			load: () => hashlinePlugin(),
-		}),
+		defineBuiltinPlugin({ id: HASHLINE_ID, meta: HASHLINE_META, hotReloadable: true, load: () => hashlinePlugin() }),
 		defineBuiltinPlugin({
 			id: SHELL_PROCESS_ID,
 			meta: SHELL_PROCESS_META,
@@ -263,6 +262,42 @@ async function createHarness(
 			meta: ACTION_PLAN_META,
 			hotReloadable: true,
 			load: () => actionPlanPlugin(),
+		}),
+		defineBuiltinPlugin({
+			id: PR_LIFECYCLE_ID,
+			meta: PR_LIFECYCLE_META,
+			hotReloadable: true,
+			load: () => prLifecyclePlugin(),
+		}),
+		defineBuiltinPlugin({
+			id: SESSION_SPLIT_ID,
+			meta: SESSION_SPLIT_META,
+			hotReloadable: true,
+			load: () => sessionSplitPlugin(),
+		}),
+		defineBuiltinPlugin({
+			id: USAGE_ANALYTICS_ID,
+			meta: USAGE_ANALYTICS_META,
+			hotReloadable: true,
+			load: () => usageAnalyticsPlugin(),
+		}),
+		defineBuiltinPlugin({
+			id: COMPACTION_ID,
+			meta: COMPACTION_META,
+			hotReloadable: true,
+			load: () => compactionPlugin(),
+		}),
+		defineBuiltinPlugin({
+			id: AUTH_PROVIDERS_ID,
+			meta: AUTH_PROVIDERS_META,
+			hotReloadable: true,
+			load: () => authProvidersPlugin(),
+		}),
+		defineBuiltinPlugin({
+			id: ATTACHMENTS_ID,
+			meta: ATTACHMENTS_META,
+			hotReloadable: true,
+			load: () => attachmentsPlugin(),
 		}),
 		defineBuiltinPlugin({
 			id: MODEL_PROVIDERS_ID,
@@ -313,12 +348,7 @@ async function createHarness(
 			hotReloadable: true,
 			load: () => hyakkiPlugin(),
 		}),
-		defineBuiltinPlugin({
-			id: GOAL_ID,
-			meta: GOAL_META,
-			hotReloadable: true,
-			load: () => goalPlugin(),
-		}),
+		defineBuiltinPlugin({ id: GOAL_ID, meta: GOAL_META, hotReloadable: true, load: () => goalPlugin() }),
 		defineBuiltinPlugin({
 			id: PLUGIN_MANAGER_ID,
 			meta: PLUGIN_MANAGER_META,
@@ -400,12 +430,7 @@ async function createHarness(
 			hotReloadable: true,
 			load: () => workspaceFilesPlugin(),
 		}),
-		defineBuiltinPlugin({
-			id: TERMINAL_ID,
-			meta: TERMINAL_META,
-			hotReloadable: true,
-			load: () => terminalPlugin(),
-		}),
+		defineBuiltinPlugin({ id: TERMINAL_ID, meta: TERMINAL_META, hotReloadable: true, load: () => terminalPlugin() }),
 		defineBuiltinPlugin({
 			id: GIT_REVIEW_ID,
 			meta: GIT_REVIEW_META,
@@ -442,26 +467,22 @@ async function createHarness(
 			hotReloadable: true,
 			load: () => accountUsagePlugin(),
 		}),
-		defineBuiltinPlugin({
-			id: CANVAS_ID,
-			meta: CANVAS_META,
-			hotReloadable: true,
-			load: () => canvasPlugin(),
-		}),
+		defineBuiltinPlugin({ id: CANVAS_ID, meta: CANVAS_META, hotReloadable: true, load: () => canvasPlugin() }),
 		defineBuiltinPlugin({
 			id: EXTERNAL_AGENTS_ID,
 			meta: EXTERNAL_AGENTS_META,
 			hotReloadable: true,
 			load: () => externalAgentsPlugin(),
 		}),
+		defineBuiltinPlugin({
+			id: WORK_OVERVIEW_ID,
+			meta: WORK_OVERVIEW_META,
+			hotReloadable: true,
+			load: () => workOverviewPlugin(),
+		}),
 		clientFeatureSpec(PLAN_EXECUTION_ID, {
 			label: "プラン実装バー",
 			description: "Planモード完了後に入力欄の上からワンクリックで実装モードへ切り替えます。",
-			category: "workspace",
-		}),
-		clientFeatureSpec(WORK_OVERVIEW_ID, {
-			label: "作業一覧オーバーレイ",
-			description: "全ワークスペースの進行中・最近の作業を一覧表示して素早く切り替えます。",
 			category: "workspace",
 		}),
 		clientFeatureSpec(LAYOUT_SWITCHER_ID, {
@@ -474,12 +495,7 @@ async function createHarness(
 			description: "同じワークスペース内の関連・実行中スレッドを入力欄の上から切り替えます。",
 			category: "sessions",
 		}),
-		defineBuiltinPlugin({
-			id: UPDATES_ID,
-			meta: UPDATES_META,
-			hotReloadable: true,
-			load: () => updatesPlugin(),
-		}),
+		defineBuiltinPlugin({ id: UPDATES_ID, meta: UPDATES_META, hotReloadable: true, load: () => updatesPlugin() }),
 	];
 
 	const plugins: Awaited<ReturnType<typeof loadServerProfile>> = await loadServerProfile(
@@ -496,10 +512,14 @@ async function createHarness(
 				services.provide(CORE_SERVICES.environmentStatus, environmentStatus);
 				services.provide(CORE_SERVICES.executionRuntimes, executionRuntimes);
 				services.provide(CORE_SERVICES.uiPreferences, uiPreferences);
+				services.provide(CORE_SERVICES.getDeviceId, () => agentSettings.getOrCreateDeviceId());
 			},
 		},
 	);
 	onPluginsLoaded(plugins.close);
+	plugins.services.provide(CORE_SERVICES.runOnCompaction, (session, instructions) =>
+		plugins.runOnCompaction(session, instructions),
+	);
 
 	const modelRuntime =
 		hooks.modelRuntime ??
@@ -514,13 +534,12 @@ async function createHarness(
 		for (const provider of plugins.providers) modelRuntime.registerNativeProvider(provider);
 	}
 	plugins.services.provide(CORE_SERVICES.modelRuntime, modelRuntime);
+	await plugins.services.get(CORE_SERVICES.customProvidersReady);
 
-	const customProviders = await CustomProviders.open(agentDir, modelRuntime);
 	await reconcileOrphanedRuntimeState(agentDir).catch(() => {});
 	const modelCatalog = new ModelCatalogService(modelRuntime);
 	plugins.services.provide(CORE_SERVICES.modelCatalog, modelCatalog);
 
-	const authLogin = new AuthLoginManager(modelRuntime, { getDeviceId: () => agentSettings.getOrCreateDeviceId() });
 	const registry = new SessionRegistry({
 		agentWorktrees,
 		isolatedFiles,
@@ -571,25 +590,21 @@ async function createHarness(
 	await registry.initialize();
 	await teams.initialize();
 	await registry.addWorkspace(cwd);
+
 	events = new EventHub(
 		(channel, id) =>
 			channel === "session"
 				? registry.state.sessions.some((session) => session.sessionId === id)
 					? registry.projection(id)
 					: undefined
-				: { sessions: registry.list(id), teams: teams.snapshot(id) },
+				: { sessions: registry.list(id), teams: { teams: [], agents: [], runs: [] } },
 		(channel, id) => (channel === "session" ? registry.retainHistory(id) : () => {}),
 	);
 	const hub = events;
-	hub.registerChannel("plugin-profile", {
-		snapshot: () => plugins.profile,
-	});
-	plugins.setProfileChangedListener(() => {
-		hub.publish("plugin-profile", "global");
-	});
+	hub.registerChannel("plugin-profile", { snapshot: () => plugins.profile });
+	plugins.setProfileChangedListener(() => hub.publish("plugin-profile", "global"));
 	plugins.services.provide(CORE_SERVICES.events, hub);
-	const prLifecycle = new PrLifecycleManager(registry.surfaces);
-	plugins.services.provide(CORE_SERVICES.prLifecycle, prLifecycle);
+
 	registry.subscribe((event) => {
 		if (event.sessionId) {
 			if (event.type === "session_deleted") hub.removeSession(event.sessionId);
@@ -597,28 +612,10 @@ async function createHarness(
 		}
 		hub.publish("workspace", event.workspaceId);
 	});
-	registry.onExecutionEvent((sessionId, event) => {
-		if (event.type !== "agent_settled") return;
-		const sessionRecord = registry.state.sessions.find((entry) => entry.sessionId === sessionId);
-		if (sessionRecord) {
-			void prLifecycle.onAgentSettled(sessionId, sessionRecord.cwd);
-		}
-		const child = sessionRecord;
-		if (!child?.splitFromSessionId) return;
-		if (!registry.state.sessions.some((entry) => entry.sessionId === child.splitFromSessionId)) return;
-		const snapshot = registry.projection(sessionId);
-		const failed = snapshot.latestRun?.status === "failed";
-		addSplitNoticeSurface(registry.surfaces, child.splitFromSessionId, {
-			childSessionId: sessionId,
-			childTitle: snapshot.title ?? "分割セッション",
-			branchName: child.worktree?.branch,
-			changedFiles: registry.changedFileCount(sessionId),
-			status: failed ? "failed" : "completed",
-		});
-	});
 	teams.subscribe((event) => {
 		hub.publish("workspace", event.workspaceId);
 	});
+
 	let shuttingDown = false;
 	const folderPickerAbort = new AbortController();
 	let selectingWorkspace = false;
@@ -683,10 +680,10 @@ async function createHarness(
 					response.end(script);
 					return true;
 				}
-				if (url.pathname === "/api/usage/daily" && method === "GET") return reply({ days: registry.dailyUsage() });
-				if (url.pathname === "/api/work" && method === "GET") return reply(teams.workOverview());
-				if (parts[1] === "work" && parts.length === 4 && parts[3] === "diff" && method === "GET")
-					return reply(await teams.agentWork(parts[2], "diff"));
+				if (url.pathname === "/api/models" && method === "GET") {
+					await modelCatalog.refreshModelsIfStale();
+					return reply(modelCatalog.getModels());
+				}
 				if (url.pathname === "/api/workspaces") {
 					if (method === "GET")
 						return reply(registry.listWorkspaces().map((item) => ({ ...item, workspaceId: item.id })));
@@ -699,17 +696,6 @@ async function createHarness(
 				if (parts[1] === "workspaces" && parts[2] && parts.length === 3 && method === "DELETE") {
 					await registry.removeWorkspace(parts[2]);
 					return reply({ removed: true });
-				}
-				if (
-					parts[1] === "workspaces" &&
-					parts[2] &&
-					parts[3] === "git-status" &&
-					parts.length === 4 &&
-					method === "GET"
-				) {
-					const folder = registry.listWorkspaces().find((entry) => entry.id === parts[2]);
-					if (!folder) throw new HttpError(404, "ワークスペースが見つかりません。");
-					return reply(await prLifecycle.inspect(folder.path));
 				}
 				if (url.pathname === "/api/workspaces/pick" && method === "POST") {
 					await readJson(request, workspacePickerSchema);
@@ -733,76 +719,16 @@ async function createHarness(
 						registry,
 						teams,
 						files,
-						modelRuntime,
-						getJevModel: () => plugins.configStore.getSync<{ model?: JevSelection }>(WORKSPACE_ROUTER_ID)?.model,
-						prLifecycle,
 						artifacts,
+						getSplitClassifier: () => plugins.services.get(CORE_SERVICES.splitClassifier),
 						closePluginSession: (sessionId) => plugins.closeSession(sessionId),
 						runBeforePrompt: (session, text) => plugins.runBeforePrompt(session, text),
 						runAfterPrompt: (session, text) => plugins.runAfterPrompt(session, text),
-						runOnCompaction: (session, instructions) => plugins.runOnCompaction(session, instructions),
 						runOnSessionAbort: (sessionId) => plugins.runOnSessionAbort(sessionId),
 						reply,
 					})
 				) {
 					return true;
-				}
-				if (url.pathname === "/api/models" && method === "GET") {
-					await modelCatalog.refreshModelsIfStale();
-					return reply(modelCatalog.getModels());
-				}
-				if (url.pathname === "/api/providers" && method === "POST") {
-					await customProviders.add(await readJson(request, customProviderCreateSchema, 64 * 1024));
-					return reply(modelCatalog.getModels(), 201);
-				}
-				if (url.pathname === "/api/auth/login" && method === "POST") {
-					const { provider } = await readJson(request, authLoginSchema, 64 * 1024);
-					return reply(authLogin.start(provider), 202);
-				}
-				if (parts[1] === "auth" && parts[2] === "login" && parts[3]) {
-					const id = parts[3];
-					if (parts.length === 4 && method === "GET") return reply(authLogin.get(id));
-					if (parts.length === 4 && method === "DELETE") return reply(authLogin.cancel(id));
-					if (parts.length === 5 && parts[4] === "prompt" && method === "POST") {
-						const { promptId, value } = await readJson(request, authLoginPromptSchema, 64 * 1024);
-						return reply(authLogin.submit(id, promptId, value));
-					}
-				}
-				if (parts[1] === "credentials" && parts[2] === "llm" && parts[3] && method === "PUT") {
-					const { key } = await readJson(request, credentialSchema);
-					await modelCatalog.saveApiKey(parts[3], key);
-					return reply({ configured: true, persistent: true });
-				}
-				if (parts[1] === "workspaces" && parts[2]) {
-					const id = parts[2];
-					if (parts[3] === "agents" && parts[4] && parts.length === 5 && method === "PATCH") {
-						const { responsibility } = await readJson(request, responsibilitySchema);
-						const team = teams.snapshot(id).teams.find((entry) => entry.scope === "workspace");
-						const root = registry.state.agents.find((agent) => agent.agentId === team?.rootAgentId);
-						if (!root) throw new HttpError(404, "Workspace team not found");
-						return reply(await teams.describe(root.sessionId, parts[4], responsibility));
-					}
-					if (parts[3] === "file-content" && (method === "GET" || method === "HEAD")) {
-						const path = url.searchParams.get("path") ?? "";
-						const revision = url.searchParams.get("revision");
-						// Existing chat projections use this URL for uploaded images.
-						const attachment = /^\.hasilan-code\/attachments\/([0-9a-f]{64})-[^/\\]+$/.exec(path);
-						if (
-							!plugins.profile.activeIds.includes(WORKSPACE_FILES_ID) &&
-							attachment &&
-							attachment[1] === revision
-						) {
-							await serveWorkspaceImage(
-								{ read: (wsId, filePath) => files.read(wsId, filePath, FILE_PREVIEW_LIMIT) },
-								id,
-								path,
-								revision,
-								request,
-								response,
-							);
-							return true;
-						}
-					}
 				}
 				return await plugins.handleApi(request, response, url, parts);
 			} catch (error) {
@@ -820,21 +746,21 @@ async function createHarness(
 	});
 	const launch = await host.listen();
 	registry.startHistoryHydration();
-	// Workspaces registered before this rule existed still get the exclude entry.
 	void Promise.allSettled(registry.listWorkspaces().map((workspace) => files.ignoreHarnessDirectory(workspace.id)));
+
 	const shutdown = async () => {
 		if (shuttingDown) return;
 		shuttingDown = true;
+		const authLogin = plugins.services.get(CORE_SERVICES.authLogin);
 		const transport = Promise.allSettled([
 			closeWithinDeadline(() => host.close(), "HTTP host"),
 			closeWithinDeadline(() => hub.close(), "Event hub"),
 			closeWithinDeadline(() => {
 				folderPickerAbort.abort();
-				prLifecycle.close();
-			}, "Workspace picker and PR lifecycle"),
+			}, "Workspace picker"),
 		]);
 		const owners = await Promise.allSettled([
-			closeWithinDeadline(() => authLogin.close(), "Authentication login"),
+			...(authLogin ? [closeWithinDeadline(() => authLogin.close(), "Authentication login")] : []),
 			closeWithinDeadline(() => teams.close(), "Teams"),
 		]);
 		const results = await Promise.allSettled([

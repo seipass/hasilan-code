@@ -197,6 +197,12 @@ it("applies live plugin management changes and preserves existing Canvas data ac
 				"web-search",
 				"team-tools",
 				"action-plan",
+				"pr-lifecycle",
+				"session-split",
+				"usage-analytics",
+				"compaction",
+				"auth-providers",
+				"attachments",
 				"model-providers",
 				"theme-default",
 				"hyakki",
@@ -219,8 +225,8 @@ it("applies live plugin management changes and preserves existing Canvas data ac
 				"account-usage",
 				"canvas",
 				"external-agents",
-				"plan-execution",
 				"work-overview",
+				"plan-execution",
 				"layout-switcher",
 				"multi-session-tray",
 				"updates",
@@ -278,6 +284,12 @@ it("applies live plugin management changes and preserves existing Canvas data ac
 				"jev-computer",
 				"web-search",
 				"action-plan",
+				"pr-lifecycle",
+				"session-split",
+				"usage-analytics",
+				"compaction",
+				"auth-providers",
+				"attachments",
 				"model-providers",
 				"theme-default",
 				"plugin-manager",
@@ -297,8 +309,8 @@ it("applies live plugin management changes and preserves existing Canvas data ac
 				"github-dashboard",
 				"account-usage",
 				"external-agents",
-				"plan-execution",
 				"work-overview",
+				"plan-execution",
 				"layout-switcher",
 				"multi-session-tray",
 				"updates",
@@ -395,8 +407,7 @@ exports.activate = (ctx) => {
 		const response = await api(
 			`/api/workspaces/${workspaceId}/file-content?path=${encodeURIComponent(attachment)}&revision=${revision}`,
 		);
-		expect(response.headers.get("content-type")).toBe("image/png");
-		expect(Buffer.from(await response.arrayBuffer())).toEqual(png);
+		expect(response.status).toBe(404);
 		expect(await (await api("/api/models")).json()).toMatchObject({
 			providers: expect.arrayContaining([
 				expect.objectContaining({ id: "local-provider", name: "Local provider", configured: true }),
@@ -737,6 +748,12 @@ it("runs Pi with zero built-in plugins and responds using only external plugins"
 		"web-search",
 		"team-tools",
 		"action-plan",
+		"pr-lifecycle",
+		"session-split",
+		"usage-analytics",
+		"compaction",
+		"auth-providers",
+		"attachments",
 		"model-providers",
 		"theme-default",
 		"hyakki",
@@ -795,6 +812,9 @@ it("runs Pi with zero built-in plugins and responds using only external plugins"
 		expect(profile.activeIds).toEqual(["sample-tool"]);
 		expect(profile.application).toBeNull();
 		expect((await api("/api/external-agents")).status).toBe(404);
+		expect((await api("/api/work")).status).toBe(404);
+		expect((await api("/api/usage/daily")).status).toBe(404);
+		expect((await api("/api/providers", {})).status).toBe(404);
 		const [{ workspaceId }] = await (await api("/api/workspaces")).json();
 		const { provider, id } = faux.getModel();
 		const created = await (await api("/api/sessions", { workspaceId, model: { provider, id } })).json();
