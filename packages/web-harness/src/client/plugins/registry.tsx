@@ -1,4 +1,4 @@
-import { Component, type ErrorInfo, Fragment, type ReactNode, useEffect, useRef, useSyncExternalStore } from "react";
+import { Component, createElement, type ErrorInfo, Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { AcpModeOption } from "../../shared/external-agents.ts";
 import type { GoalAction } from "../../shared/goals.ts";
 import {
@@ -677,11 +677,22 @@ export function useRegisteredClientPlugins(): readonly ClientPlugin[] {
 	return useSyncExternalStore(subscribeDynamicPlugins, getRegisteredClientPlugins, getRegisteredClientPlugins);
 }
 
+export interface ClientHostReactApi {
+	readonly createElement: typeof createElement;
+	readonly Fragment: typeof Fragment;
+	readonly useState: typeof useState;
+	readonly useEffect: typeof useEffect;
+	readonly useCallback: typeof useCallback;
+	readonly useMemo: typeof useMemo;
+	readonly useRef: typeof useRef;
+}
+
 export interface ClientHostApi {
 	readonly registerClientPlugin: typeof registerClientPlugin;
 	readonly events: ClientEventBus;
 	readonly api: typeof api;
 	readonly command: typeof command;
+	readonly React: ClientHostReactApi;
 }
 
 declare global {
@@ -695,6 +706,15 @@ export const clientHostApi: ClientHostApi = {
 	events: clientEventBus,
 	api,
 	command,
+	React: {
+		createElement,
+		Fragment,
+		useState,
+		useEffect,
+		useCallback,
+		useMemo,
+		useRef,
+	},
 };
 
 if (typeof window !== "undefined") {

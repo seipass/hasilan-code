@@ -123,7 +123,7 @@ function PluginManager({ opened, onDraft }: WorkspacePanelProps) {
 							className="pm-create-btn"
 							onClick={() => {
 								onDraft(
-									"plugin_creator ツールを使って新しい hCode プラグイン（apiVersion: 2）を作成してください。まず要件を整理し、scaffold → validate → install（承認付き）の順に進めてください。",
+									"plugin_creator ツールを使って新しい hCode プラグインを作成してください。ソースコードは読まず、まず plugin_creator(action: \"spec\") で公式仕様を確認してから、scaffold → 編集 → validate → install（承認付き）の順に進めてください。",
 								);
 							}}
 						>
