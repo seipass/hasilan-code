@@ -179,6 +179,7 @@ it("runs Pi with a custom application and tool while every built-in plugin is di
 	modelRuntime.registerNativeProvider(faux.provider);
 	const { provider, id } = faux.getModel();
 	const disabled = [
+		"native-pi-runtime",
 		"hashline",
 		"shell-process",
 		"browser-tools",
@@ -186,6 +187,13 @@ it("runs Pi with a custom application and tool while every built-in plugin is di
 		"jev-computer",
 		"web-search",
 		"team-tools",
+		"action-plan",
+		"pr-lifecycle",
+		"session-split",
+		"usage-analytics",
+		"compaction",
+		"auth-providers",
+		"attachments",
 		"model-providers",
 		"theme-default",
 		"hyakki",
@@ -207,6 +215,12 @@ it("runs Pi with a custom application and tool while every built-in plugin is di
 		"github-dashboard",
 		"account-usage",
 		"canvas",
+		"external-agents",
+		"work-overview",
+		"plan-execution",
+		"layout-switcher",
+		"multi-session-tray",
+		"updates",
 	];
 	await writeFile(
 		join(preferenceDirectory, "plugins.json"),

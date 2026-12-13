@@ -7,6 +7,7 @@ export type DetailTab = { id: string; pane: PaneIndex } & (
 	| { kind: "file"; file?: FileTab; requestId?: string }
 	| { kind: "browser"; url?: string }
 	| { kind: "terminal"; summary: TerminalSummary; number: number }
+	| { kind: "plugin"; tabType: string; title?: string; state?: Record<string, unknown> }
 );
 export interface DetailTabs {
 	tabs: DetailTab[];
@@ -25,6 +26,7 @@ export type DetailTabsAction =
 	| { type: "replace"; tab: DetailTab }
 	| { type: "openFile"; path: string; line?: number; requestId: string; id: string }
 	| { type: "patchFile"; id: string; patch: Partial<FileTab> }
+	| { type: "patchPlugin"; id: string; state: Record<string, unknown>; title?: string }
 	| { type: "terminalStatus"; id: string; status: TerminalSummary["status"]; exitCode?: number; signal?: number }
 	| { type: "restoreTerminals"; tabs: DetailTab[] }
 	| { type: "move"; id: string; pane: PaneIndex; before?: string; after?: boolean }
@@ -132,6 +134,15 @@ export function detailTabsReducer(state: DetailTabs, action: DetailTabsAction): 
 				tabs: state.tabs.map((tab) =>
 					tab.id === action.id && tab.kind === "file" && tab.file
 						? { ...tab, file: { ...tab.file, ...action.patch } }
+						: tab,
+				),
+			};
+		case "patchPlugin":
+			return {
+				...state,
+				tabs: state.tabs.map((tab) =>
+					tab.id === action.id && tab.kind === "plugin"
+						? { ...tab, state: action.state, ...(action.title !== undefined ? { title: action.title } : {}) }
 						: tab,
 				),
 			};

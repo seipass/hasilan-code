@@ -1,6 +1,6 @@
 import { Select } from "./Select.tsx";
 import { AgentModelSettings } from "./AgentModelSettings.tsx";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { AGENT_CATEGORIES, type AgentModels } from "../shared/agent-categories.ts";
 import { isExternalRuntime } from "../shared/external-agents.ts";
 import {
@@ -11,6 +11,8 @@ import {
 } from "../shared/harness-mode.ts";
 import { encodeModelKey, parseModelKey } from "../shared/object-utils.ts";
 import {
+	BROWSER_TOOLS_ID,
+	COMPUTER_TOOLS_ID,
 	JEV_COMPUTER_ID,
 	NATIVE_PI_RUNTIME_ID,
 	STORAGE_USAGE_ID,
@@ -19,7 +21,12 @@ import {
 	WEB_SEARCH_ID,
 	WORKSPACE_ROUTER_ID,
 } from "../shared/plugin-profile.ts";
-import { resolveActiveSettingsTabs, useRegisteredClientPlugins } from "./plugins/registry.tsx";
+import {
+	PluginErrorBoundary,
+	resolveActiveSettingsTabContributions,
+	resolveActiveSettingsTabs,
+	useRegisteredClientPlugins,
+} from "./plugins/registry.tsx";
 import { SessionArchivePanel } from "./SessionArchivePanel.tsx";
 import { AccountUsagePanel } from "./AccountUsagePanel.tsx";
 import { CustomProviderForm } from "./CustomProviderForm.tsx";
@@ -71,7 +78,7 @@ const TABS = [
 	{ id: "updates", label: "アップデート", icon: "refresh" },
 	{ id: "beta", label: "ベータ", icon: "plus" },
 ] as const;
-export type SettingsTab = (typeof TABS)[number]["id"];
+export type SettingsTab = (typeof TABS)[number]["id"] | (string & {});
 const SEARCH_KEY_PROVIDERS = [
 	{ id: "brave", label: "Brave" },
 	{ id: "tavily", label: "Tavily" },
@@ -118,8 +125,35 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 }) {
 	const profile = usePluginProfile();
 	const registeredPlugins = useRegisteredClientPlugins();
-	const storageUsageEnabled = profile?.activeIds.includes(STORAGE_USAGE_ID) ?? false;
-	const tabs = resolveActiveSettingsTabs(profile, TABS, registeredPlugins);
+	const activeIds = profile?.activeIds;
+	const hasPlugin = (pluginId: string) => (activeIds ? activeIds.includes(pluginId) : true);
+	const storageUsageEnabled = activeIds?.includes(STORAGE_USAGE_ID) ?? false;
+	const webSearchEnabled = hasPlugin(WEB_SEARCH_ID);
+	const textTransformEnabled = hasPlugin(TEXT_TRANSFORM_ID);
+	const workspaceRouterEnabled = hasPlugin(WORKSPACE_ROUTER_ID);
+	const jevComputerEnabled = hasPlugin(JEV_COMPUTER_ID);
+	const teamToolsEnabled = hasPlugin(TEAM_TOOLS_ID);
+	const nativePiEnabled = hasPlugin(NATIVE_PI_RUNTIME_ID);
+	const browserToolsEnabled = hasPlugin(BROWSER_TOOLS_ID);
+	const computerToolsEnabled = hasPlugin(COMPUTER_TOOLS_ID);
+	const environmentEnabled = browserToolsEnabled || computerToolsEnabled;
+	const agentsSectionEnabled = nativePiEnabled || teamToolsEnabled || workspaceRouterEnabled || jevComputerEnabled;
+	const pluginSettingsTabs = useMemo(
+		() => resolveActiveSettingsTabContributions(profile, registeredPlugins),
+		[profile, registeredPlugins],
+	);
+	const tabs = useMemo(() => {
+		const builtin = resolveActiveSettingsTabs(profile, TABS, registeredPlugins).filter((entry) => {
+			if (entry.id === "environment" && !environmentEnabled) return false;
+			if (entry.id === "agents" && !agentsSectionEnabled) return false;
+			return true;
+		});
+		const seen = new Set<string>(builtin.map((entry) => entry.id));
+		const extras = pluginSettingsTabs
+			.filter((entry) => !seen.has(entry.id))
+			.map((entry) => ({ id: entry.id, label: entry.label, icon: entry.icon ?? ("settings" as const) }));
+		return [...builtin, ...extras];
+	}, [profile, registeredPlugins, environmentEnabled, agentsSectionEnabled, pluginSettingsTabs]);
 	const archiveEnabled = tabs.some((entry) => entry.id === "archive");
 	const [settings, setSettings] = useState<Settings>();
 	const [savedSettings, setSavedSettings] = useState<Settings>();
@@ -130,7 +164,12 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 		window.addEventListener("resize", onResize);
 		return () => window.removeEventListener("resize", onResize);
 	}, []);
-	const [tab, setTab] = useState<SettingsTab>(initialTab ?? "providers");
+	const [tab, setTab] = useState<SettingsTab>(initialTab ?? tabs[0]?.id ?? "providers");
+	useEffect(() => {
+		if (tabs.length > 0 && !tabs.some((entry) => entry.id === tab)) {
+			setTab(tabs[0].id);
+		}
+	}, [tabs, tab]);
 	const [error, setError] = useState<string>();
 	const [notice, setNotice] = useState<string>();
 	const [busy, setBusy] = useState(false);
@@ -179,15 +218,17 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 	useEffect(() => {
 		const controller = new AbortController();
 		setError(undefined);
+		const optionalGet = <T,>(enabled: boolean, url: string) =>
+			enabled ? api<T>(url, { signal: controller.signal }).catch(() => undefined) : Promise.resolve(undefined);
 		Promise.all([
 			api<ModelCatalog>("/api/models", { signal: controller.signal }),
-			api<Partial<Settings["search"]>>(`/api/plugin-config/${WEB_SEARCH_ID}`, { signal: controller.signal }),
-			api<Partial<Settings["translation"]>>(`/api/plugin-config/${TEXT_TRANSFORM_ID}`, { signal: controller.signal }),
-			api<Settings["jev"]>(`/api/plugin-config/${WORKSPACE_ROUTER_ID}`, { signal: controller.signal }),
-			api<{ textModel?: Settings["translation"]["model"] }>(`/api/plugin-config/${JEV_COMPUTER_ID}`, { signal: controller.signal }),
-			api<{ maxConcurrentAgents?: number; maxDepth?: number; agentModels?: AgentModels }>(`/api/plugin-config/${TEAM_TOOLS_ID}`, { signal: controller.signal }),
-			api<{ tools?: string[] }>(`/api/plugin-config/${NATIVE_PI_RUNTIME_ID}`, { signal: controller.signal }),
-			api<{ browser?: Settings["browser"]; computer?: Settings["computer"] }>("/api/environment-status", { signal: controller.signal }),
+			optionalGet<Partial<Settings["search"]>>(webSearchEnabled, `/api/plugin-config/${WEB_SEARCH_ID}`),
+			optionalGet<Partial<Settings["translation"]>>(textTransformEnabled, `/api/plugin-config/${TEXT_TRANSFORM_ID}`),
+			optionalGet<Settings["jev"]>(workspaceRouterEnabled, `/api/plugin-config/${WORKSPACE_ROUTER_ID}`),
+			optionalGet<{ textModel?: Settings["translation"]["model"] }>(jevComputerEnabled, `/api/plugin-config/${JEV_COMPUTER_ID}`),
+			optionalGet<{ maxConcurrentAgents?: number; maxDepth?: number; agentModels?: AgentModels }>(teamToolsEnabled, `/api/plugin-config/${TEAM_TOOLS_ID}`),
+			optionalGet<{ tools?: string[] }>(nativePiEnabled, `/api/plugin-config/${NATIVE_PI_RUNTIME_ID}`),
+			optionalGet<{ browser?: Settings["browser"]; computer?: Settings["computer"] }>(environmentEnabled, "/api/environment-status"),
 		])
 			.then(([models, searchCfg, translationCfg, jevCfg, jevComputerCfg, teamCfg, minimalCfg, envStatus]) => {
 				if (controller.signal.aborted) return;
@@ -222,7 +263,7 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 				if (!controller.signal.aborted) setError(`設定を読み込めませんでした。詳細: ${errorMessage(reason)}`);
 			});
 		return () => controller.abort();
-	}, [loadAttempt]);
+	}, [loadAttempt, webSearchEnabled, textTransformEnabled, workspaceRouterEnabled, jevComputerEnabled, teamToolsEnabled, nativePiEnabled, environmentEnabled]);
 	const nativeProviders = catalog?.providers.filter((provider) => !isExternalRuntime(provider.runtime)) ?? [];
 	const selectedProvider = nativeProviders.find((provider) => provider.id === llmProvider);
 	const llmKey = llmKeys[llmProvider] ?? "";
@@ -356,7 +397,7 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 			<div className="settings-main">
 			<Presence show={!!error} collapse><div className="error" role="alert"><p>{error}</p>{!settings && <button type="button" onClick={() => setLoadAttempt((value) => value + 1)}>再読み込み</button>}</div></Presence>
 			<Presence show={!!notice} collapse><p className="settings-notice" role="status">{notice}</p></Presence>
-			<Presence show={!settings && !error && tab !== "updates" && tab !== "beta" && tab !== "appearance" && tab !== "archive" && tab !== "external"} collapse><p role="status">設定を読み込み中…</p></Presence>
+			<Presence show={!settings && !error && tab !== "updates" && tab !== "beta" && tab !== "appearance" && tab !== "archive" && tab !== "external" && !pluginSettingsTabs.some((entry) => entry.id === tab)} collapse><p role="status">設定を読み込み中…</p></Presence>
 			<div ref={panelsRef} className="settings-panels">
 			<Presence show={tab === "external"}><section className="settings-content" role="tabpanel" id={`${tabsId}-external-panel`} aria-labelledby={`${tabsId}-external-tab`}>
 				<ExternalAgentSettings
@@ -503,6 +544,7 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 					</fieldset>
 				</section></Presence>
 				<Presence show={tab === "agents"} keepMounted><section className="settings-content" role="tabpanel" id={`${tabsId}-agents-panel`} aria-labelledby={`${tabsId}-agents-tab`}>
+					{nativePiEnabled && <>
 					<h3>Minimal モード（ネイティブプロバイダー）</h3>
 					<form onSubmit={(event) => {
 						event.preventDefault();
@@ -553,6 +595,8 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 							</div>
 						</fieldset>
 					</form>
+					</>}
+					{teamToolsEnabled && <>
 					<h3>サブエージェント</h3>
 					<AgentModelSettings models={settings.agentModels ?? {}} catalog={catalog} busy={busy}
 						changed={!sameAgentModels(settings.agentModels, savedSettings?.agentModels)}
@@ -562,6 +606,8 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 							setSettings((current) => current && ({ ...current, agentModels: saved.agentModels }));
 							setSavedSettings((current) => current && ({ ...current, agentModels: saved.agentModels }));
 						}, "担当タスク別のモデルを保存しました。", "担当タスク別のモデルを保存できませんでした。"); }} />
+					</>}
+					{workspaceRouterEnabled && <>
 					<h3>判断モデル · ワークスペース・会話の自動選択</h3>
 					<form onSubmit={(event) => {
 						event.preventDefault();
@@ -595,6 +641,8 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 							</div>
 						</fieldset>
 					</form>
+					</>}
+					{jevComputerEnabled && <>
 					<h3>判断モデルによる Computer Use</h3>
 					<form onSubmit={(event) => {
 						event.preventDefault();
@@ -626,6 +674,8 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 							</div>
 						</fieldset>
 					</form>
+					</>}
+					{teamToolsEnabled && <>
 					<h3>エージェントチーム</h3>
 					<p className="settings-state">現在の設定: 同時実行 {savedSettings?.teams.maxConcurrentAgents} · 最大深さ {savedSettings?.teams.maxDepth}</p>
 					<form onSubmit={(event) => { event.preventDefault(); if (!teamsChanged) return; const teams = { ...settings.teams }; void perform(async () => {
@@ -644,19 +694,20 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 							</div>
 						</fieldset>
 					</form>
+					</>}
 				</section></Presence>
 				<Presence show={tab === "environment"} keepMounted><section className="settings-content" role="tabpanel" id={`${tabsId}-environment-panel`} aria-labelledby={`${tabsId}-environment-tab`}>
 					<h3>実行環境</h3>
 					<p className="settings-description">ブラウザー操作およびデスクトップ操作ツールの準備状況を確認できます。</p>
-					<section className="settings-section">
+					{browserToolsEnabled && <section className="settings-section">
 						<div className="settings-env-header">
 							<h4>Browser use · Playwright</h4>
 							<p className="credential-status" data-configured={settings.browser?.ready}>{settings.browser?.ready ? "Chromium を利用できます。" : "Chromium の準備が必要です。"}</p>
 						</div>
 						{settings.browser?.error && <p className="error">{settings.browser.error}</p>}
 						{!settings.browser?.ready && <><p>サーバーを起動する環境で、次のコマンドを実行してください。</p><p><code className="settings-cmd-block">npx playwright install --no-shell chromium</code></p><p className="fine-print">インストール後、この設定を開き直して状態を確認してください。</p></>}
-					</section>
-					<section className="settings-section">
+					</section>}
+					{computerToolsEnabled && <section className="settings-section">
 						<div className="settings-env-header">
 							<h4>Computer use · デスクトップ操作</h4>
 							<p className="credential-status" data-configured={settings.computer?.ready}>{settings.computer?.ready ? "デスクトップを操作できます。" : "デスクトップ操作の準備が必要です。"}</p>
@@ -665,9 +716,34 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 						{settings.computer?.error && <p className="error">{settings.computer.error}</p>}
 						{!settings.computer?.ready && settings.computer?.setup.map((instruction) => <p key={instruction}><code className="settings-cmd-block">{instruction}</code></p>)}
 						<p className="fine-print">macOSは画面収録・アクセシビリティの許可が必要です。LinuxはX11に対応し、Waylandには対応していません。準備後、設定を開き直してください。</p>
-					</section>
+					</section>}
 				</section></Presence>
 			</>}
+			{pluginSettingsTabs.map((entry) => (
+				<Presence key={`${entry.pluginId}:${entry.id}`} show={tab === entry.id}>
+					<section
+						className="settings-content"
+						role="tabpanel"
+						id={`${tabsId}-${entry.id}-panel`}
+						aria-labelledby={`${tabsId}-${entry.id}-tab`}
+					>
+						<PluginErrorBoundary pluginId={entry.pluginId} area={`settingsTab:${entry.id}`}>
+							{entry.render({
+								busy,
+								onNotice: (message) => {
+									setError(undefined);
+									setNotice(message);
+								},
+								onError: (message) => {
+									setNotice(undefined);
+									setError(message);
+								},
+								onSaved,
+							})}
+						</PluginErrorBoundary>
+					</section>
+				</Presence>
+			))}
 			</div>
 			</div>
 			</div>

@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { GithubDashboard } from "../shared/home-dashboard.ts";
-import { GITHUB_DASHBOARD_ID } from "../shared/plugin-profile.ts";
+import { GITHUB_DASHBOARD_ID, USAGE_ANALYTICS_ID } from "../shared/plugin-profile.ts";
 import { aggregateUsage, cacheReadPercent, type DailyUsagePoint } from "../shared/usage.ts";
 import { api } from "./api.ts";
 import { Icon } from "./Icon.tsx";
 import { usePluginProfile } from "./plugins/profile.tsx";
+import { PluginErrorBoundary, resolveActiveHomeWidgets, useRegisteredClientPlugins } from "./plugins/registry.tsx";
 import { sessionRecency } from "./session-recency.ts";
 import { TokenUsageChart } from "./TokenUsageChart.tsx";
 import type { SessionSummary, Workspace } from "./types.ts";
@@ -16,11 +17,18 @@ const count = new Intl.NumberFormat("ja-JP", { notation: "compact", maximumFract
 const cost = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 3 });
 
 export function HomeDashboard({ sessions, workspaces, onSession }: { sessions: SessionSummary[]; workspaces: Workspace[]; onSession: (id: string) => void }) {
-	const githubEnabled = usePluginProfile()?.activeIds.includes(GITHUB_DASHBOARD_ID) ?? false;
+	const profile = usePluginProfile();
+	const registeredPlugins = useRegisteredClientPlugins();
+	const githubEnabled = profile?.activeIds.includes(GITHUB_DASHBOARD_ID) ?? false;
+	const usageAnalyticsEnabled = profile ? profile.activeIds.includes(USAGE_ANALYTICS_ID) : true;
+	const pluginWidgets = useMemo(
+		() => resolveActiveHomeWidgets(profile, registeredPlugins),
+		[profile, registeredPlugins],
+	);
 	const [github, setGithub] = useState<GithubDashboard>();
 	const [refresh, setRefresh] = useState(0);
 	const [dailyUsage, setDailyUsage] = useState<DailyUsagePoint[]>([]);
-	const [dailyLoading, setDailyLoading] = useState(true);
+	const [dailyLoading, setDailyLoading] = useState(usageAnalyticsEnabled);
 	const contributionScrollRef = useRef<HTMLDivElement>(null);
 	useEffect(() => {
 		const el = contributionScrollRef.current;
@@ -28,6 +36,11 @@ export function HomeDashboard({ sessions, workspaces, onSession }: { sessions: S
 		el.scrollLeft = el.scrollWidth;
 	}, [github?.contributions]);
 	useEffect(() => {
+		if (!usageAnalyticsEnabled) {
+			setDailyUsage([]);
+			setDailyLoading(false);
+			return;
+		}
 		const controller = new AbortController();
 		setDailyLoading(true);
 		void api<{ days: DailyUsagePoint[] }>("/api/usage/daily", { signal: controller.signal })
@@ -35,7 +48,7 @@ export function HomeDashboard({ sessions, workspaces, onSession }: { sessions: S
 			.catch(() => { if (!controller.signal.aborted) setDailyUsage([]); })
 			.finally(() => { if (!controller.signal.aborted) setDailyLoading(false); });
 		return () => controller.abort();
-	}, [sessions.length]);
+	}, [sessions.length, usageAnalyticsEnabled]);
 	useEffect(() => {
 		if (!githubEnabled) return;
 		const controller = new AbortController();
@@ -74,8 +87,13 @@ export function HomeDashboard({ sessions, workspaces, onSession }: { sessions: S
 		{githubEnabled && <section className="home-card home-pulls" aria-label="Pull Request"><header><span className="home-card-heading"><Icon name="graph" />Pull Request</span><span className="home-card-label">自分の未完了PR{github?.pullRequestCount !== undefined && ` · ${github.pullRequestCount}`}</span></header>
 			{github?.state === "ready" ? <div className="home-pull-list">{github.pullRequests?.map((pr) => <a key={pr.url} href={pr.url} target="_blank" rel="noreferrer"><span className={`home-pr-icon${pr.draft ? " is-draft" : ""}`}><Icon name="graph" /></span><span><strong>{pr.title}</strong><small>{pr.repository} #{pr.number} · {pr.draft ? "Draft" : pr.review === "APPROVED" ? "Approved" : pr.review === "CHANGES_REQUESTED" ? "Changes requested" : "Open"} · {sessionRecency(pr.updatedAt)}</small></span><Icon name="arrowUpRight" size="inline" /></a>)}{!github.pullRequests?.length && <p className="home-inline-empty">未完了の Pull Request はありません。</p>}</div> : <p className="home-inline-empty">{github ? github.message : "Pull Request を読み込み中…"}</p>}
 		</section>}
-		<section className="home-card home-token-usage" aria-label="トークン使用量"><header><span className="home-card-heading"><Icon name="gauge" />トークン使用量</span><span className="home-card-label">日別推移</span></header>
+		{usageAnalyticsEnabled && <section className="home-card home-token-usage" aria-label="トークン使用量"><header><span className="home-card-heading"><Icon name="gauge" />トークン使用量</span><span className="home-card-label">日別推移</span></header>
 			<TokenUsageChart days={dailyUsage} loading={dailyLoading} unpriced={unpriced} />
-		</section>
+		</section>}
+		{pluginWidgets.map((widget) => (
+			<PluginErrorBoundary key={`${widget.pluginId}:${widget.id}`} pluginId={widget.pluginId} area={`homeWidget:${widget.id}`}>
+				{widget.render({ sessions, workspaces, onSession })}
+			</PluginErrorBoundary>
+		))}
 	</div>;
 }

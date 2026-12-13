@@ -24,14 +24,15 @@ function postDesktopAction(action: UpdateAction): void {
 	window.postMessage(action, window.location.origin);
 }
 
-export function useUpdateState(): UpdateController {
+export function useUpdateState(enabled = true): UpdateController {
 	const [desktop] = useState(isDesktopRuntime);
 	const [state, setState] = useState<UpdateState>();
-	const [loading, setLoading] = useState(true);
+	const [loading, setLoading] = useState(enabled);
 	const [loadError, setLoadError] = useState<string>();
 	const webLoad = useRef<AbortController | undefined>(undefined);
 	const desktopDeadline = useRef<number | undefined>(undefined);
 	const syncDesktop = useCallback(() => {
+		if (!enabled) return;
 		setLoading(true);
 		setLoadError(undefined);
 		window.clearTimeout(desktopDeadline.current);
@@ -40,10 +41,16 @@ export function useUpdateState(): UpdateController {
 			setLoadError("デスクトップアプリから応答がありませんでした。");
 		}, 15000);
 		postDesktopAction({ type: "hasilan:update-action", action: "sync" });
-	}, []);
+	}, [enabled]);
 	const [webAutoCheck, setWebAutoCheck] = usePreferenceState("pi-web-auto-update-check", true);
 
 	useEffect(() => {
+		if (!enabled) {
+			setState(undefined);
+			setLoading(false);
+			setLoadError(undefined);
+			return;
+		}
 		if (!desktop) return;
 		const onMessage = (event: MessageEvent<unknown>) => {
 			if (event.source !== window || event.origin !== window.location.origin) return;
@@ -66,10 +73,11 @@ export function useUpdateState(): UpdateController {
 			window.removeEventListener("message", onMessage);
 			window.clearTimeout(desktopDeadline.current);
 		};
-	}, [desktop, syncDesktop]);
+	}, [enabled, desktop, syncDesktop]);
 
 	const loadInitial = useCallback(
 		async (signal: AbortSignal) => {
+			if (!enabled) return;
 			setLoading(true);
 			setLoadError(undefined);
 			let initial: UpdateState;
@@ -94,11 +102,11 @@ export function useUpdateState(): UpdateController {
 				}
 			}
 		},
-		[webAutoCheck],
+		[enabled, webAutoCheck],
 	);
 
 	useEffect(() => {
-		if (desktop) return;
+		if (!enabled || desktop) return;
 		const controller = new AbortController();
 		webLoad.current = controller;
 		void loadInitial(controller.signal);
@@ -115,9 +123,10 @@ export function useUpdateState(): UpdateController {
 			controller.abort();
 			window.clearInterval(interval);
 		};
-	}, [desktop, webAutoCheck, loadInitial]);
+	}, [enabled, desktop, webAutoCheck, loadInitial]);
 
 	const check = useCallback(async () => {
+		if (!enabled) return;
 		if (desktop) {
 			if (state) postDesktopAction({ type: "hasilan:update-action", action: "check" });
 			else syncDesktop();
@@ -143,7 +152,7 @@ export function useUpdateState(): UpdateController {
 					: previous,
 			);
 		}
-	}, [desktop, webAutoCheck, state, syncDesktop, loading, loadInitial]);
+	}, [enabled, desktop, webAutoCheck, state, syncDesktop, loading, loadInitial]);
 
 	const download = useCallback(() => {
 		if (desktop) postDesktopAction({ type: "hasilan:update-action", action: "download" });

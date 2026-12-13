@@ -13,5 +13,6 @@ export interface WorkspacePanel {
 	title: string;
 	icon: IconName;
 	requiresWorkspace?: boolean;
+	hideComposer?: boolean;
 	View: ComponentType<WorkspacePanelProps>;
 }

@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ATTACHMENT_LIMITS, type AttachmentUpload } from "../shared/attachments.ts";
-import { GIT_REVIEW_ID, WORKSPACE_ROUTER_ID } from "../shared/plugin-profile.ts";
+import { GIT_REVIEW_ID, PR_LIFECYCLE_ID, WORKSPACE_ROUTER_ID } from "../shared/plugin-profile.ts";
 import type { PrLifecycleSurface, WorkspaceGitSummary } from "../shared/pr-lifecycle.ts";
 import type { SurfaceAction } from "../shared/surfaces.ts";
 import type { ComposerDestination, ComposerSendResult, ConversationCandidate } from "../shared/workspace-routing.ts";
@@ -39,7 +39,7 @@ function destinationKey(candidate: ConversationCandidate): string {
 
 const annotationDrafts = new Map<string, BrowserAnnotation[]>();
 
-export function ChatPane({ session, parentSessionTitle, team, loading = false, workspaceId, workspacePath, workspaceControl, harnessModeControl, contextWindow, connected, modelSetup, draftKey, modelControl, goalControl, swarmControl, composerDock, homeDashboard, surface, gitRefreshToken = 0, gitSummary: externalGitSummary, gitSummaryManaged = false, commands = COMPOSER_COMMANDS, draftInsertion, onDraftInserted, onSend, onPendingInputAction, onSurfaceAction, onCreatePr, onFile, onStop, onParent, onModelSelect, onProviderSettings, onLoadOlder, historyLoading, historyError, onRetry, onCycleMode }: {
+export function ChatPane({ session, parentSessionTitle, team, loading = false, workspaceId, workspacePath, workspaceControl, harnessModeControl, contextWindow, connected, modelSetup, draftKey, modelControl, goalControl, swarmControl, composerDock, composerHeader, composerControls, conversationHeader, homeDashboard, surface, gitRefreshToken = 0, gitSummary: externalGitSummary, gitSummaryManaged = false, commands = COMPOSER_COMMANDS, draftInsertion, onDraftInserted, onSend, onPendingInputAction, onSurfaceAction, onCreatePr, onFile, onStop, onParent, onModelSelect, onProviderSettings, onLoadOlder, historyLoading, historyError, onRetry, onCycleMode }: {
 	session?: SessionDetail;
 	parentSessionTitle?: string;
 	team?: TeamSnapshot;
@@ -56,6 +56,9 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 	goalControl: ReactNode;
 	swarmControl?: ReactNode;
 	composerDock?: ReactNode;
+	composerHeader?: ReactNode;
+	composerControls?: ReactNode;
+	conversationHeader?: ReactNode;
 	homeDashboard?: ReactNode;
 	surface?: boolean;
 	gitRefreshToken?: number;
@@ -85,6 +88,7 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 	const [sending, setSending] = useState(false);
 	const profile = usePluginProfile();
 	const gitReviewEnabled = profile?.activeIds.includes(GIT_REVIEW_ID) ?? true;
+	const prLifecycleEnabled = profile?.activeIds.includes(PR_LIFECYCLE_ID) ?? true;
 	const workspaceRouterEnabled = profile?.activeIds.includes(WORKSPACE_ROUTER_ID) ?? true;
 	const [reviewOpen, setReviewOpen] = useState(false);
 	const [findOpen, setFindOpen] = useState(false);
@@ -201,7 +205,7 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 	const latestSettledAt = session?.latestRun?.settledAt;
 	const currentRunId = session?.currentRun?.runId;
 	useEffect(() => {
-		if (gitSummaryManaged) return;
+		if (gitSummaryManaged || !prLifecycleEnabled) return;
 		if (!sessionIdForGit || sessionAvailability !== "ready" || surface) {
 			setLocalGitSummary(undefined);
 			return;
@@ -218,7 +222,7 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 				if (!controller.signal.aborted) setLocalGitSummary(undefined);
 			});
 		return () => controller.abort();
-	}, [gitSummaryManaged, sessionIdForGit, sessionAvailability, latestSettledAt, currentRunId, gitRefreshToken, surface]);
+	}, [gitSummaryManaged, prLifecycleEnabled, sessionIdForGit, sessionAvailability, latestSettledAt, currentRunId, gitRefreshToken, surface]);
 	async function handleCreatePr() {
 		if (!onCreatePr || creatingPr) return;
 		setCreatingPr(true);
@@ -456,16 +460,17 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 			</span>
 		</div></Presence>
 		<Presence show={session?.availability === "missing"} collapse><div className="error" role="alert">保存された会話ファイルが見つかりません。新しい会話を開始してください。</div></Presence>
+		{!surface && conversationHeader}
 		{!surface && !empty && session && <Conversation messages={session.messages} tools={session.toolCalls} surfaces={session.surfaces} onSurfaceAction={onSurfaceAction} onSelectSession={onParent} activeRunId={session.currentRun?.runId} history={session.history} loading={historyLoading} error={historyError} onLoadOlder={onLoadOlder} onFile={onFile} followRequest={followRequest} fallback={latestRunFallback?.task} latestError={latestError} onRetry={onRetry ? () => onRetry() : undefined} onEdit={(_, value) => { setText(value); input.current?.focus(); }} findOpen={findOpen} findFocusToken={findFocusToken} onCloseFind={() => setFindOpen(false)} />}
 		<div className="composer-area">
 			<ComposerDock>
 				{composerDock}
-				{!surface && session?.availability === "ready" && (
+				{!surface && session?.availability === "ready" && (prLifecycleEnabled || gitReviewEnabled) && (
 					<PrDockTray
 						gitSummary={gitSummary}
 						surface={activePrSurface}
 						creating={creatingPr}
-						onCreatePr={onCreatePr ? handleCreatePr : undefined}
+						onCreatePr={prLifecycleEnabled && onCreatePr ? handleCreatePr : undefined}
 						onOpenReview={gitReviewEnabled ? () => setReviewOpen(true) : undefined}
 						onSurfaceAction={onSurfaceAction}
 						onFile={onFile}
@@ -517,6 +522,7 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 			</div></Presence>
 			<Presence show={!!goalControl}><div className="motion-contents">{goalControl}</div></Presence>
 			<Presence show={!!swarmControl}><div className="motion-contents">{swarmControl}</div></Presence>
+			{composerHeader}
 			<Presence show={!!questionnaire} collapse>{questionnaire && <QuestionnaireToolbar questionnaire={questionnaire} disabled={sending || !connected} onSubmit={(reply) => { void submitQuickReply(reply); }} onDismiss={() => setDismissedQuestionnaireId(questionnaire.messageId)} />}</Presence>
 			<form className={`composer command-picker-anchor${canRouteWorkspace ? " composer-home" : ""}${shownWidth <= 440 ? " is-compact" : ""}${dragging ? " is-dragging" : ""}`} aria-busy={sending || reading} onSubmit={(event) => { event.preventDefault(); void submit(); }} onDragOver={(event) => {
 				if (!event.dataTransfer.types.includes("Files")) return;
@@ -584,6 +590,7 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 					<div className="composer-footer-left">
 						<Tooltip label="ファイルを添付" placement="top"><button type="button" className="composer-attach-button" aria-label={reading ? "添付を読み込み中" : "ファイルを添付"} disabled={sending || reading} onClick={() => fileInput.current?.click()}><Icon name="plus" size="control" /></button></Tooltip>
 						{modelControl}
+						{composerControls}
 					</div>
 					<div className="composer-footer-right">
 						{!canRouteWorkspace && <Presence show={hasContextLimit} collapse axis="width"><div className="composer-usage-slot"><ContextWindowPopover session={session} contextWindow={contextLimit} /></div></Presence>}

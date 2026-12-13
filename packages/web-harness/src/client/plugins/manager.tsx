@@ -193,5 +193,6 @@ export const pluginManagerPanel: WorkspacePanel = {
 	title: "プラグイン",
 	icon: "settings",
 	requiresWorkspace: false,
+	hideComposer: true,
 	View: PluginManager,
 };

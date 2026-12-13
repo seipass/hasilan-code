@@ -16,13 +16,27 @@ export function saveDetailTabs(layout: DetailTabs): string {
 					? { id: tab.id, pane: tab.pane, kind: tab.kind, terminalId: tab.summary.terminalId, number: tab.number }
 					: tab.kind === "file"
 						? { id: tab.id, pane: tab.pane, kind: tab.kind, file: tab.file }
-						: tab,
+						: tab.kind === "plugin"
+							? {
+									id: tab.id,
+									pane: tab.pane,
+									kind: "plugin" as const,
+									tabType: tab.tabType,
+									...(tab.title ? { title: tab.title } : {}),
+									...(tab.state ? { state: tab.state } : {}),
+								}
+							: tab,
 			),
 	};
 	return JSON.stringify(saved);
 }
 
-export function restoreDetailTabs(raw: string | null, terminals: TerminalSummary[], filesEnabled = true): DetailTabs {
+export function restoreDetailTabs(
+	raw: string | null,
+	terminals: TerminalSummary[],
+	filesEnabled = true,
+	allowedPluginTabTypes?: ReadonlySet<string>,
+): DetailTabs {
 	const initial: DetailTabs = {
 		tabs: [{ id: "initial-files", kind: filesEnabled ? "file" : "new", pane: 0 }],
 		selected: ["initial-files", undefined],
@@ -40,7 +54,19 @@ export function restoreDetailTabs(raw: string | null, terminals: TerminalSummary
 	if (Check(savedDetailTabsSchema, parsed) && new Set(parsed.tabs.map((tab) => tab.id)).size === parsed.tabs.length) {
 		const tabs: DetailTab[] = parsed.tabs.flatMap((tab): DetailTab[] => {
 			if (tab.kind === "file" && !filesEnabled) return [];
-			if (tab.kind === "plugin") return [];
+			if (tab.kind === "plugin") {
+				if (allowedPluginTabTypes && !allowedPluginTabTypes.has(tab.tabType)) return [];
+				return [
+					{
+						id: tab.id,
+						pane: tab.pane,
+						kind: "plugin",
+						tabType: tab.tabType,
+						...(tab.title ? { title: tab.title } : {}),
+						...(tab.state ? { state: tab.state } : {}),
+					},
+				];
+			}
 			if (tab.kind !== "terminal") return [tab];
 			if (restoredTerminalIds.has(tab.terminalId)) return [];
 			restoredTerminalIds.add(tab.terminalId);

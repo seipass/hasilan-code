@@ -1,10 +1,13 @@
-import { Fragment, type ReactNode, useSyncExternalStore } from "react";
+import { Component, type ErrorInfo, Fragment, type ReactNode, useEffect, useRef, useSyncExternalStore } from "react";
 import type { AcpModeOption } from "../../shared/external-agents.ts";
 import type { GoalAction } from "../../shared/goals.ts";
 import {
 	ACCOUNT_USAGE_ID,
+	ACTION_PLAN_ID,
+	AUTH_PROVIDERS_ID,
 	BROWSER_ADJUSTMENTS_ID,
 	CANVAS_ID,
+	COMPACTION_ID,
 	EXTERNAL_AGENTS_ID,
 	GOAL_ID,
 	HYAKKI_ID,
@@ -13,35 +16,64 @@ import {
 	PLAN_EXECUTION_ID,
 	PLUGIN_MANAGER_ID,
 	type PluginProfile,
+	PR_LIFECYCLE_ID,
 	SESSION_ARCHIVE_ID,
 	SESSION_IMPORT_ID,
+	SESSION_SEARCH_ID,
+	SESSION_SPLIT_ID,
 	TERMINAL_ID,
+	TEXT_TRANSFORM_ID,
 	UPDATES_ID,
+	WEB_SEARCH_ID,
 	WORK_OVERVIEW_ID,
 	WORKSPACE_FILES_ID,
 } from "../../shared/plugin-profile.ts";
-import { matchesAppKeybinding } from "../app-keybindings.ts";
-import { Icon } from "../Icon.tsx";
+import type { SessionSurface, SurfaceAction } from "../../shared/surfaces.ts";
+import type { ComposerSendResult } from "../../shared/workspace-routing.ts";
+import { api, command } from "../api.ts";
+import {
+	type AppKeybindingDescriptor,
+	getDefaultKeysForAction,
+	matchesAppKeybinding,
+	registerAppKeybindingDefaults,
+} from "../app-keybindings.ts";
+import { Icon, type IconName } from "../Icon.tsx";
 import { LayoutSwitcherOverlay, type WorkbenchLayoutPreset } from "../LayoutSwitcherOverlay.tsx";
 import { Presence } from "../Motion.tsx";
 import { MultiSessionTray } from "../MultiSessionTray.tsx";
 import { PlanImplementationBar } from "../PlanImplementationBar.tsx";
 import { SessionImportDialog } from "../SessionImportDialog.tsx";
-import type { ComposerCommandPlugins } from "../slash-command.ts";
+import type {
+	ComposerCommandEntry,
+	ComposerCommandPlugin,
+	ComposerCommandPlugins,
+	ComposerRuntime,
+	PluginSlashCommandSpec,
+} from "../slash-command.ts";
+import type { ToolDetails, ToolView } from "../tools/tool-view.tsx";
 import { Tooltip } from "../Tooltip.tsx";
 import type { Model, SessionDetail, SessionSummary, TeamSnapshot, ThinkingLevel, Workspace } from "../types.ts";
+import type { UpdateController } from "../updates.ts";
 import { WorkOverview } from "../WorkOverview.tsx";
 import { canvasPanel } from "./canvas.tsx";
 import { externalPanel } from "./external-panel.tsx";
 import { GoalControl } from "./goal.tsx";
+import { type ClientEventBus, clientEventBus, type PluginOverlayStack } from "./host.ts";
 import { HyakkiControl } from "./hyakki.tsx";
 import { pluginManagerPanel } from "./manager.tsx";
 import { usePluginProfile } from "./profile.tsx";
 import type { WorkspacePanel } from "./workspace-panels.ts";
 
 export type PluginSlotName =
-	| "composerDock"
+	| "sidebarActions"
+	| "sidebarSearch"
 	| "cornerActions"
+	| "composerHeader"
+	| "composerDock"
+	| "composerControls"
+	| "conversationHeader"
+	| "messageActions"
+	| "homeWidgets"
 	| "goalControl"
 	| "swarmControl"
 	| "overlays";
@@ -53,9 +85,120 @@ export interface PluginSettingsTabRule {
 	readonly requiresPersistentSessions?: boolean;
 }
 
+export interface PluginSettingsTabContext {
+	readonly busy: boolean;
+	readonly onNotice: (message: string) => void;
+	readonly onError: (message: string) => void;
+	readonly onSaved: () => void;
+}
+
+export interface PluginSettingsTabContribution {
+	readonly id: string;
+	readonly label: string;
+	readonly icon?: IconName;
+	readonly order?: number;
+	readonly requiresPersistentSessions?: boolean;
+	readonly render: (context: PluginSettingsTabContext) => ReactNode;
+}
+
+export interface PluginDetailTabRenderProps {
+	readonly tabId: string;
+	readonly workspaceId: string;
+	readonly visible: boolean;
+	readonly state?: Record<string, unknown>;
+	readonly onStateChange: (next: Record<string, unknown>, title?: string) => void;
+	readonly onOpenFile: (path: string, line?: number) => void;
+}
+
+export interface PluginDetailTabContribution {
+	readonly tabType: string;
+	readonly label: string;
+	readonly icon?: IconName;
+	readonly glyph?: string;
+	readonly create?: (workspaceId: string) => { title?: string; state?: Record<string, unknown> };
+	readonly render: (props: PluginDetailTabRenderProps) => ReactNode;
+}
+
+export interface PluginDetailViewContext {
+	readonly workspaceId: string;
+	readonly visible: boolean;
+	readonly onOpenFile: (path: string, line?: number) => void;
+}
+
+export interface PluginDetailViewContribution {
+	readonly id: string;
+	readonly label: string;
+	readonly icon: IconName;
+	readonly order?: number;
+	readonly render: (context: PluginDetailViewContext) => ReactNode;
+}
+
+export interface PluginSlashCommandExecutionContext {
+	readonly sessionId?: string;
+	readonly workspaceId?: string;
+	readonly openPanel: (id: string) => void;
+	readonly openOverlay: (id: string) => void;
+	readonly sendPrompt: (text: string) => Promise<void>;
+}
+
+export interface PluginSlashCommandContribution extends ComposerCommandEntry {
+	readonly runtimes?: readonly ComposerRuntime[];
+	readonly execute: (
+		args: string,
+		context: PluginSlashCommandExecutionContext,
+	) => Promise<ComposerSendResult | undefined> | ComposerSendResult | undefined;
+}
+
 export interface PluginKeybindingRule {
-	readonly action: Parameters<typeof matchesAppKeybinding>[1];
+	readonly action: string;
+	readonly label?: string;
+	readonly description?: string;
+	readonly defaultKeys?: readonly string[];
 	readonly run: (context: PluginSlotContext) => void;
+}
+
+export interface PluginToolRendererContribution {
+	readonly toolNames: readonly string[];
+	readonly label?: string;
+	readonly kind?: string;
+	readonly summarize?: (
+		input: Record<string, unknown> | undefined,
+		result?: Record<string, unknown>,
+		details?: Record<string, unknown>,
+	) => string | undefined;
+	readonly resultNote?: (
+		result?: Record<string, unknown>,
+		details?: Record<string, unknown>,
+		structured?: Record<string, unknown>,
+	) => string | undefined;
+	readonly render?: (details: ToolDetails) => ToolView | undefined;
+}
+
+export interface PluginSurfaceRenderProps {
+	readonly surface: SessionSurface;
+	readonly onAction?: (surfaceId: string, action: SurfaceAction) => Promise<void>;
+	readonly onFile: (path: string, line?: number) => void;
+	readonly onSelectSession?: (sessionId: string) => void;
+}
+
+export interface PluginSurfaceRendererContribution {
+	readonly kind: SessionSurface["kind"];
+	readonly pluginId?: string;
+	readonly surfaceType?: string;
+	readonly anchored?: boolean;
+	readonly render: (props: PluginSurfaceRenderProps) => ReactNode;
+}
+
+export interface PluginHomeWidgetContext {
+	readonly sessions: SessionSummary[];
+	readonly workspaces: Workspace[];
+	readonly onSession: (sessionId: string) => void;
+}
+
+export interface PluginHomeWidgetContribution {
+	readonly id: string;
+	readonly order?: number;
+	readonly render: (context: PluginHomeWidgetContext) => ReactNode;
 }
 
 export interface PluginSlotContext {
@@ -66,8 +209,12 @@ export interface PluginSlotContext {
 	team?: TeamSnapshot;
 	sessionConnected: boolean;
 	persistentSessions: boolean;
+	narrowViewport?: boolean;
 	canvasMode: boolean;
 	canvasAvailable: boolean;
+	// Generic overlay stack & event bus
+	overlays: PluginOverlayStack;
+	events: ClientEventBus;
 	// Multi-session tray
 	traySessions: readonly SessionSummary[];
 	onSelectSession: (sessionId: string, workspaceId?: string) => boolean | undefined;
@@ -77,27 +224,24 @@ export interface PluginSlotContext {
 	defaultExternalModeId?: string;
 	onImplementPlan: (targetModeId: string) => Promise<void>;
 	onDismissPlanBar: () => void;
-	// Work overview
-	workOpen: boolean;
-	onOpenWork: () => void;
-	onCloseWork: () => void;
 	// Layout switcher
-	layoutSwitcherOpen: boolean;
 	currentLayoutPreset: WorkbenchLayoutPreset;
-	onToggleLayoutSwitcher: () => void;
-	onCloseLayoutSwitcher: () => void;
 	onSelectLayoutPreset: (preset: WorkbenchLayoutPreset) => void;
 	// Goal & Hyakki
 	onGoalAction: (action: GoalAction) => Promise<void>;
 	onPauseSwarm: (sessionId: string) => Promise<void>;
 	onContinueSwarm: (sessionId: string) => Promise<void>;
 	onOpenTeamBoard: () => void;
+	// Navigation & workbench helpers
+	onFocusSearch?: () => void;
+	onOpenQuickFile?: () => void;
+	onOpenSettings?: (tab?: string) => void;
+	onCloseSidebar?: () => void;
+	updater?: UpdateController;
 	// Session import
-	importOpen: boolean;
 	model?: Model;
 	thinkingLevel?: ThinkingLevel;
 	onFile: (path: string, line?: number) => void;
-	onCloseImport: () => void;
 	onImported: (imported: SessionSummary, folder: Workspace) => void;
 }
 
@@ -106,10 +250,47 @@ export interface ClientPlugin {
 	readonly order?: number;
 	readonly workspacePanel?: WorkspacePanel;
 	readonly detailTab?: DetailTabCapability;
+	readonly detailTabs?: readonly PluginDetailTabContribution[];
+	readonly detailViews?: readonly PluginDetailViewContribution[];
 	readonly settingsTab?: PluginSettingsTabRule;
-	readonly commandPlugin?: keyof ComposerCommandPlugins;
+	readonly settingsTabs?: readonly PluginSettingsTabContribution[];
+	readonly commandPlugin?: ComposerCommandPlugin;
+	readonly slashCommands?: readonly PluginSlashCommandContribution[];
 	readonly keybindings?: readonly PluginKeybindingRule[];
+	readonly toolRenderers?: readonly PluginToolRendererContribution[];
+	readonly surfaceRenderers?: readonly PluginSurfaceRendererContribution[];
+	readonly homeWidgets?: readonly PluginHomeWidgetContribution[];
 	readonly slots?: Readonly<Partial<Record<PluginSlotName, (context: PluginSlotContext) => ReactNode>>>;
+	readonly dispose?: () => void;
+}
+
+export class PluginErrorBoundary extends Component<
+	{ readonly pluginId: string; readonly area?: string; readonly children: ReactNode },
+	{ hasError: boolean; message?: string }
+> {
+	state: { hasError: boolean; message?: string } = { hasError: false };
+
+	static getDerivedStateFromError(error: unknown) {
+		return {
+			hasError: true,
+			message: error instanceof Error ? error.message : String(error),
+		};
+	}
+
+	componentDidCatch(error: Error, info: ErrorInfo) {
+		console.error(`[plugin-ui:${this.props.pluginId}${this.props.area ? `/${this.props.area}` : ""}]`, error, info);
+	}
+
+	render() {
+		if (this.state.hasError) {
+			return (
+				<span className="plugin-error-fallback" role="alert" data-plugin-error={this.props.pluginId}>
+					プラグイン UI エラー ({this.props.pluginId})
+				</span>
+			);
+		}
+		return this.props.children;
+	}
 }
 
 export const BUILTIN_CLIENT_PLUGINS: readonly ClientPlugin[] = [
@@ -125,9 +306,51 @@ export const BUILTIN_CLIENT_PLUGINS: readonly ClientPlugin[] = [
 		workspacePanel: pluginManagerPanel,
 	},
 	{
+		id: ACTION_PLAN_ID,
+		order: 10,
+		commandPlugin: "plan",
+	},
+	{
+		id: COMPACTION_ID,
+		order: 15,
+		commandPlugin: "compact",
+	},
+	{
+		id: SESSION_SPLIT_ID,
+		order: 20,
+		commandPlugin: "split",
+	},
+	{
+		id: PR_LIFECYCLE_ID,
+		order: 25,
+		commandPlugin: "pr",
+	},
+	{
 		id: WORKSPACE_FILES_ID,
 		order: 10,
 		detailTab: "file",
+		keybindings: [
+			{
+				action: "files.quickOpen",
+				label: "ファイルをすばやく開く",
+				description: "ワークスペース内のファイルを検索して開きます。",
+				defaultKeys: ["ctrl+p", "meta+p"],
+				run: (ctx) => ctx.onOpenQuickFile?.(),
+			},
+		],
+	},
+	{
+		id: SESSION_SEARCH_ID,
+		order: 15,
+		keybindings: [
+			{
+				action: "session.search",
+				label: "会話を検索",
+				description: "サイドバーの会話検索にフォーカスします。",
+				defaultKeys: ["ctrl+k", "meta+k"],
+				run: (ctx) => ctx.onFocusSearch?.(),
+			},
+		],
 	},
 	{
 		id: TERMINAL_ID,
@@ -138,6 +361,11 @@ export const BUILTIN_CLIENT_PLUGINS: readonly ClientPlugin[] = [
 		id: BROWSER_ADJUSTMENTS_ID,
 		order: 30,
 		detailTab: "browser",
+	},
+	{
+		id: AUTH_PROVIDERS_ID,
+		order: 5,
+		settingsTab: { tabId: "providers" },
 	},
 	{
 		id: EXTERNAL_AGENTS_ID,
@@ -155,9 +383,64 @@ export const BUILTIN_CLIENT_PLUGINS: readonly ClientPlugin[] = [
 		settingsTab: { tabId: "archive", requiresPersistentSessions: true },
 	},
 	{
+		id: WEB_SEARCH_ID,
+		order: 35,
+		settingsTab: { tabId: "search" },
+	},
+	{
+		id: TEXT_TRANSFORM_ID,
+		order: 38,
+		settingsTab: { tabId: "translation" },
+	},
+	{
 		id: UPDATES_ID,
-		order: 40,
+		order: 5,
 		settingsTab: { tabId: "updates" },
+		slots: {
+			cornerActions: (ctx) => {
+				const state = ctx.updater?.state;
+				if (!state) return null;
+				if (state.status === "downloaded") {
+					return (
+						<Tooltip label={`hCode v${state.latestVersion ?? ""} を再起動して適用`}>
+							<button type="button" className="topbar-update-pill is-ready" onClick={ctx.updater?.install}>
+								<Icon name="refresh" size="inline" />
+								<span>再起動して更新</span>
+							</button>
+						</Tooltip>
+					);
+				}
+				if (state.status === "downloading") {
+					return (
+						<Tooltip label={`hCode v${state.latestVersion ?? ""} をダウンロード中`}>
+							<button
+								type="button"
+								className="topbar-update-pill is-downloading"
+								onClick={() => ctx.onOpenSettings?.("updates")}
+							>
+								<Icon name="refresh" size="inline" />
+								<span>更新中 {Math.round(state.progress?.percent ?? 0)}%</span>
+							</button>
+						</Tooltip>
+					);
+				}
+				if (state.status === "available") {
+					return (
+						<Tooltip label={`hCode v${state.latestVersion ?? ""} が利用可能です`}>
+							<button
+								type="button"
+								className="topbar-update-pill is-available"
+								onClick={() => ctx.onOpenSettings?.("updates")}
+							>
+								<Icon name="refresh" size="inline" />
+								<span>v{state.latestVersion} あり</span>
+							</button>
+						</Tooltip>
+					);
+				}
+				return null;
+			},
+		},
 	},
 	{
 		id: MULTI_SESSION_TRAY_ID,
@@ -200,18 +483,18 @@ export const BUILTIN_CLIENT_PLUGINS: readonly ClientPlugin[] = [
 							type="button"
 							className="quiet-button detail-toggle pane-corner-btn"
 							aria-label="作業一覧"
-							onClick={ctx.onOpenWork}
+							onClick={() => ctx.overlays.open(WORK_OVERVIEW_ID)}
 						>
 							<Icon name="list" size="control" />
 						</button>
 					</Tooltip>
 				) : null,
 			overlays: (ctx) =>
-				ctx.workOpen ? (
+				ctx.overlays.isOpen(WORK_OVERVIEW_ID) ? (
 					<WorkOverview
-						onClose={ctx.onCloseWork}
+						onClose={() => ctx.overlays.close(WORK_OVERVIEW_ID)}
 						onSession={(id, folder) => {
-							if (ctx.onSelectSession(id, folder)) ctx.onCloseWork();
+							if (ctx.onSelectSession(id, folder)) ctx.overlays.close(WORK_OVERVIEW_ID);
 						}}
 					/>
 				) : null,
@@ -223,7 +506,10 @@ export const BUILTIN_CLIENT_PLUGINS: readonly ClientPlugin[] = [
 		keybindings: [
 			{
 				action: "layout.switcher",
-				run: (ctx) => ctx.onToggleLayoutSwitcher(),
+				label: "レイアウト切替",
+				description: "集中・標準・エディタ・チームなどの表示構成を切り替えます。",
+				defaultKeys: ["ctrl+alt+l", "meta+alt+l"],
+				run: (ctx) => ctx.overlays.toggle(LAYOUT_SWITCHER_ID),
 			},
 		],
 		slots: {
@@ -233,8 +519,8 @@ export const BUILTIN_CLIENT_PLUGINS: readonly ClientPlugin[] = [
 						type="button"
 						className="quiet-button detail-toggle pane-corner-btn"
 						aria-label="レイアウトを切り替え"
-						aria-expanded={ctx.layoutSwitcherOpen}
-						onClick={ctx.onToggleLayoutSwitcher}
+						aria-expanded={ctx.overlays.isOpen(LAYOUT_SWITCHER_ID)}
+						onClick={() => ctx.overlays.toggle(LAYOUT_SWITCHER_ID)}
 					>
 						<Icon name="dock" size="control" />
 					</button>
@@ -242,11 +528,11 @@ export const BUILTIN_CLIENT_PLUGINS: readonly ClientPlugin[] = [
 			),
 			overlays: (ctx) => (
 				<LayoutSwitcherOverlay
-					open={ctx.layoutSwitcherOpen}
+					open={ctx.overlays.isOpen(LAYOUT_SWITCHER_ID)}
 					current={ctx.currentLayoutPreset}
 					canvasEnabled={ctx.canvasAvailable}
 					onSelect={ctx.onSelectLayoutPreset}
-					onClose={ctx.onCloseLayoutSwitcher}
+					onClose={() => ctx.overlays.close(LAYOUT_SWITCHER_ID)}
 				/>
 			),
 		},
@@ -255,9 +541,28 @@ export const BUILTIN_CLIENT_PLUGINS: readonly ClientPlugin[] = [
 		id: SESSION_IMPORT_ID,
 		order: 30,
 		slots: {
+			sidebarActions: (ctx) =>
+				ctx.persistentSessions ? (
+					<Tooltip label="セッションを引き継ぐ">
+						<button
+							type="button"
+							className="session-import-trigger"
+							aria-label="セッションを引き継ぐ"
+							disabled={!ctx.workspace}
+							onClick={() => {
+								if (ctx.narrowViewport) ctx.onCloseSidebar?.();
+								ctx.overlays.open(SESSION_IMPORT_ID);
+							}}
+						>
+							<svg viewBox="0 0 24 24" aria-hidden="true">
+								<path d="M14 4h5a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-5M3 12h12m-4-4 4 4-4 4" />
+							</svg>
+						</button>
+					</Tooltip>
+				) : null,
 			overlays: (ctx) =>
 				ctx.persistentSessions ? (
-					<Presence show={ctx.importOpen && !!ctx.workspace}>
+					<Presence show={ctx.overlays.isOpen(SESSION_IMPORT_ID) && !!ctx.workspace}>
 						<div className="motion-contents">
 							{ctx.workspace && (
 								<SessionImportDialog
@@ -266,8 +571,11 @@ export const BUILTIN_CLIENT_PLUGINS: readonly ClientPlugin[] = [
 									model={ctx.model}
 									thinkingLevel={ctx.thinkingLevel}
 									onFile={ctx.onFile}
-									onClose={ctx.onCloseImport}
-									onImported={ctx.onImported}
+									onClose={() => ctx.overlays.close(SESSION_IMPORT_ID)}
+									onImported={(imported, folder) => {
+										ctx.overlays.close(SESSION_IMPORT_ID);
+										ctx.onImported(imported, folder);
+									}}
 								/>
 							)}
 						</div>
@@ -312,6 +620,7 @@ export const BUILTIN_CLIENT_PLUGINS: readonly ClientPlugin[] = [
 
 // External / dynamic client plugin registration store
 const dynamicPlugins = new Map<string, ClientPlugin>();
+const dynamicKeybindingCleanups = new Map<string, (() => void)[]>();
 const dynamicListeners = new Set<() => void>();
 let dynamicSnapshot: readonly ClientPlugin[] = BUILTIN_CLIENT_PLUGINS;
 
@@ -321,11 +630,35 @@ function rebuildDynamicSnapshot() {
 }
 
 export function registerClientPlugin(plugin: ClientPlugin): () => void {
+	const previousCleanups = dynamicKeybindingCleanups.get(plugin.id);
+	if (previousCleanups) {
+		for (const cleanup of previousCleanups) cleanup();
+		dynamicKeybindingCleanups.delete(plugin.id);
+	}
+	const keybindingCleanups: (() => void)[] = [];
+	for (const binding of plugin.keybindings ?? []) {
+		if (binding.defaultKeys?.length) {
+			keybindingCleanups.push(registerAppKeybindingDefaults(binding.action, binding.defaultKeys));
+		}
+	}
+	if (keybindingCleanups.length) {
+		dynamicKeybindingCleanups.set(plugin.id, keybindingCleanups);
+	}
 	dynamicPlugins.set(plugin.id, plugin);
 	rebuildDynamicSnapshot();
 	return () => {
 		if (dynamicPlugins.get(plugin.id) === plugin) {
 			dynamicPlugins.delete(plugin.id);
+			const cleanups = dynamicKeybindingCleanups.get(plugin.id);
+			if (cleanups) {
+				for (const cleanup of cleanups) cleanup();
+				dynamicKeybindingCleanups.delete(plugin.id);
+			}
+			try {
+				plugin.dispose?.();
+			} catch (error) {
+				console.error(`[plugin-ui:${plugin.id}] dispose error:`, error);
+			}
 			rebuildDynamicSnapshot();
 		}
 	};
@@ -344,16 +677,118 @@ export function useRegisteredClientPlugins(): readonly ClientPlugin[] {
 	return useSyncExternalStore(subscribeDynamicPlugins, getRegisteredClientPlugins, getRegisteredClientPlugins);
 }
 
+export interface ClientHostApi {
+	readonly registerClientPlugin: typeof registerClientPlugin;
+	readonly events: ClientEventBus;
+	readonly api: typeof api;
+	readonly command: typeof command;
+}
+
 declare global {
 	interface Window {
-		__HCODE_PLUGIN_HOST__?: {
-			readonly registerClientPlugin: typeof registerClientPlugin;
-		};
+		__HCODE_PLUGIN_HOST__?: ClientHostApi;
 	}
 }
 
+export const clientHostApi: ClientHostApi = {
+	registerClientPlugin,
+	events: clientEventBus,
+	api,
+	command,
+};
+
 if (typeof window !== "undefined") {
-	window.__HCODE_PLUGIN_HOST__ = { registerClientPlugin };
+	window.__HCODE_PLUGIN_HOST__ = clientHostApi;
+}
+
+interface LoadedExternalClientModule {
+	readonly dispose: () => void;
+}
+
+let clientModuleGeneration = 0;
+
+/**
+ * Automatically imports external plugin client modules declared in `profile.clientModules`
+ * and disposes/unregisters them when removed or disabled.
+ */
+export function useExternalClientModules(profile: PluginProfile | undefined): void {
+	const loadedRef = useRef<Map<string, LoadedExternalClientModule>>(new Map());
+	const loadingRef = useRef<Set<string>>(new Set());
+
+	useEffect(() => {
+		const loaded = loadedRef.current;
+		const loading = loadingRef.current;
+		const activeSet = new Set(profile?.activeIds ?? []);
+		const desired = new Set((profile?.clientModules ?? []).filter((id) => activeSet.has(id)));
+
+		// Unload modules no longer active or listed
+		for (const [id, entry] of [...loaded.entries()]) {
+			if (!desired.has(id)) {
+				loaded.delete(id);
+				try {
+					entry.dispose();
+				} catch (error) {
+					console.error(`[plugin-client-loader] failed to dispose "${id}":`, error);
+				}
+			}
+		}
+
+		// Load newly added modules
+		for (const id of desired) {
+			if (loaded.has(id) || loading.has(id)) continue;
+			loading.add(id);
+			const version = ++clientModuleGeneration;
+			const url = `/api/plugin-profile/${encodeURIComponent(id)}/client.js?v=${version}`;
+			void import(/* @vite-ignore */ url)
+				.then((mod: Record<string, unknown>) => {
+					loading.delete(id);
+					const cleanups: (() => void)[] = [];
+					const exported = mod.default ?? mod.plugin ?? mod.activate;
+					if (typeof exported === "function") {
+						const result = (exported as (host: ClientHostApi) => unknown)(clientHostApi);
+						if (typeof result === "function") {
+							cleanups.push(result as () => void);
+						} else if (result && typeof result === "object" && typeof (result as ClientPlugin).id === "string") {
+							cleanups.push(registerClientPlugin(result as ClientPlugin));
+						}
+					} else if (exported && typeof exported === "object" && typeof (exported as ClientPlugin).id === "string") {
+						cleanups.push(registerClientPlugin(exported as ClientPlugin));
+					}
+					const dispose = () => {
+						for (const cleanup of cleanups) cleanup();
+						// Also remove if registered imperatively via window.__HCODE_PLUGIN_HOST__ under the plugin's own id
+						const remaining = dynamicPlugins.get(id);
+						if (remaining) {
+							dynamicPlugins.delete(id);
+							try {
+								remaining.dispose?.();
+							} catch {
+								// ignore
+							}
+							rebuildDynamicSnapshot();
+						}
+					};
+					loaded.set(id, { dispose });
+				})
+				.catch((error: unknown) => {
+					loading.delete(id);
+					console.error(`[plugin-client-loader] failed to load "${id}" from ${url}:`, error);
+				});
+		}
+	}, [profile?.activeIds, profile?.clientModules]);
+
+	useEffect(() => {
+		return () => {
+			for (const entry of loadedRef.current.values()) {
+				try {
+					entry.dispose();
+				} catch {
+					// ignore
+				}
+			}
+			loadedRef.current.clear();
+		};
+	}, []);
 }
 
 export function resolveActiveClientPlugins(
@@ -398,23 +833,67 @@ export function resolveActiveDetailCapabilities(
 	return caps;
 }
 
+export function resolveActiveDetailTabContributions(
+	profile: PluginProfile | undefined,
+	plugins: readonly ClientPlugin[] = getRegisteredClientPlugins(),
+): readonly (PluginDetailTabContribution & { readonly pluginId: string })[] {
+	if (!profile) return [];
+	const items: (PluginDetailTabContribution & { readonly pluginId: string })[] = [];
+	for (const plugin of resolveActiveClientPlugins(profile.activeIds, plugins)) {
+		for (const tab of plugin.detailTabs ?? []) {
+			items.push({ ...tab, pluginId: plugin.id });
+		}
+	}
+	return items;
+}
+
+export function resolveActiveDetailViewContributions(
+	profile: PluginProfile | undefined,
+	plugins: readonly ClientPlugin[] = getRegisteredClientPlugins(),
+): readonly (PluginDetailViewContribution & { readonly pluginId: string })[] {
+	if (!profile) return [];
+	const items: (PluginDetailViewContribution & { readonly pluginId: string })[] = [];
+	for (const plugin of resolveActiveClientPlugins(profile.activeIds, plugins)) {
+		for (const view of plugin.detailViews ?? []) {
+			items.push({ ...view, pluginId: plugin.id });
+		}
+	}
+	return items.sort((left, right) => (left.order ?? 100) - (right.order ?? 100));
+}
+
 export function resolveActiveSettingsTabs<T extends { readonly id: string }>(
 	profile: PluginProfile | undefined,
 	allTabs: readonly T[],
 	plugins: readonly ClientPlugin[] = getRegisteredClientPlugins(),
 ): readonly T[] {
+	if (!profile) return allTabs;
 	const tabToPlugin = new Map<string, ClientPlugin>();
 	for (const plugin of plugins) {
 		if (plugin.settingsTab) tabToPlugin.set(plugin.settingsTab.tabId, plugin);
 	}
-	const active = new Set(profile?.activeIds ?? []);
+	const active = new Set(profile.activeIds);
 	return allTabs.filter((tab) => {
 		const owner = tabToPlugin.get(tab.id);
 		if (!owner?.settingsTab) return true;
 		if (!active.has(owner.id)) return false;
-		if (owner.settingsTab.requiresPersistentSessions && !profile?.persistentSessions) return false;
+		if (owner.settingsTab.requiresPersistentSessions && !profile.persistentSessions) return false;
 		return true;
 	});
+}
+
+export function resolveActiveSettingsTabContributions(
+	profile: PluginProfile | undefined,
+	plugins: readonly ClientPlugin[] = getRegisteredClientPlugins(),
+): readonly (PluginSettingsTabContribution & { readonly pluginId: string })[] {
+	if (!profile) return [];
+	const items: (PluginSettingsTabContribution & { readonly pluginId: string })[] = [];
+	for (const plugin of resolveActiveClientPlugins(profile.activeIds, plugins)) {
+		for (const tab of plugin.settingsTabs ?? []) {
+			if (tab.requiresPersistentSessions && !profile.persistentSessions) continue;
+			items.push({ ...tab, pluginId: plugin.id });
+		}
+	}
+	return items.sort((left, right) => (left.order ?? 100) - (right.order ?? 100));
 }
 
 export function resolveActiveCommandPlugins(
@@ -422,11 +901,101 @@ export function resolveActiveCommandPlugins(
 	plugins: readonly ClientPlugin[] = getRegisteredClientPlugins(),
 ): ComposerCommandPlugins {
 	if (!activeIds) return {};
+	const active = new Set(activeIds);
 	const result: ComposerCommandPlugins = {};
-	for (const plugin of resolveActiveClientPlugins(activeIds, plugins)) {
-		if (plugin.commandPlugin) result[plugin.commandPlugin] = true;
+	for (const plugin of plugins) {
+		if (plugin.commandPlugin) {
+			result[plugin.commandPlugin] = active.has(plugin.id);
+		}
 	}
 	return result;
+}
+
+export function resolveActiveSlashCommands(
+	activeIds: readonly string[] | undefined,
+	plugins: readonly ClientPlugin[] = getRegisteredClientPlugins(),
+): readonly (PluginSlashCommandContribution & PluginSlashCommandSpec)[] {
+	if (!activeIds) return [];
+	const items: (PluginSlashCommandContribution & PluginSlashCommandSpec)[] = [];
+	for (const plugin of resolveActiveClientPlugins(activeIds, plugins)) {
+		for (const cmd of plugin.slashCommands ?? []) {
+			items.push({ ...cmd, pluginId: plugin.id });
+		}
+	}
+	return items;
+}
+
+export function resolveActiveKeybindingDescriptors(
+	activeIds: readonly string[] | undefined,
+	plugins: readonly ClientPlugin[] = getRegisteredClientPlugins(),
+): readonly AppKeybindingDescriptor[] {
+	if (!activeIds) return [];
+	const seen = new Set<string>();
+	const items: AppKeybindingDescriptor[] = [];
+	for (const plugin of resolveActiveClientPlugins(activeIds, plugins)) {
+		for (const binding of plugin.keybindings ?? []) {
+			if (!binding.label || seen.has(binding.action)) continue;
+			const defaultKeys = binding.defaultKeys ?? getDefaultKeysForAction(binding.action);
+			if (!defaultKeys.length) continue;
+			seen.add(binding.action);
+			items.push({
+				id: binding.action,
+				label: binding.label,
+				description: binding.description ?? "",
+				defaultKeys,
+			});
+		}
+	}
+	return items;
+}
+
+export function resolveActiveToolRenderer(
+	toolName: string,
+	activeIds: readonly string[] | undefined,
+	plugins: readonly ClientPlugin[] = getRegisteredClientPlugins(),
+): (PluginToolRendererContribution & { readonly pluginId: string }) | undefined {
+	if (!activeIds) return undefined;
+	for (const plugin of resolveActiveClientPlugins(activeIds, plugins)) {
+		for (const renderer of plugin.toolRenderers ?? []) {
+			if (renderer.toolNames.includes(toolName)) {
+				return { ...renderer, pluginId: plugin.id };
+			}
+		}
+	}
+	return undefined;
+}
+
+export function resolveActiveSurfaceRenderer(
+	surface: SessionSurface,
+	activeIds: readonly string[] | undefined,
+	plugins: readonly ClientPlugin[] = getRegisteredClientPlugins(),
+): (PluginSurfaceRendererContribution & { readonly pluginId: string }) | undefined {
+	if (!activeIds) return undefined;
+	for (const plugin of resolveActiveClientPlugins(activeIds, plugins)) {
+		for (const renderer of plugin.surfaceRenderers ?? []) {
+			if (renderer.kind !== surface.kind) continue;
+			if (surface.kind === "plugin_custom") {
+				if (renderer.pluginId && renderer.pluginId !== surface.pluginId) continue;
+				if (renderer.surfaceType && renderer.surfaceType !== surface.surfaceType) continue;
+			}
+			return { ...renderer, pluginId: plugin.id };
+		}
+	}
+	return undefined;
+}
+
+export function resolveActiveHomeWidgets(
+	profile: PluginProfile | undefined,
+	plugins: readonly ClientPlugin[] = getRegisteredClientPlugins(),
+): readonly (PluginHomeWidgetContribution & { readonly pluginId: string })[] {
+	if (!profile) return [];
+	const items: (PluginHomeWidgetContribution & { readonly pluginId: string })[] = [];
+	for (const plugin of resolveActiveClientPlugins(profile.activeIds, plugins)) {
+		for (const widget of plugin.homeWidgets ?? []) {
+			items.push({ ...widget, pluginId: plugin.id });
+		}
+	}
+	return items.sort((left, right) => (left.order ?? 100) - (right.order ?? 100));
 }
 
 export function dispatchPluginKeybinding(
@@ -438,7 +1007,7 @@ export function dispatchPluginKeybinding(
 	if (!activeIds) return false;
 	for (const plugin of resolveActiveClientPlugins(activeIds, plugins)) {
 		for (const binding of plugin.keybindings ?? []) {
-			if (matchesAppKeybinding(event, binding.action)) {
+			if (matchesAppKeybinding(event, binding.action, binding.defaultKeys)) {
 				event.preventDefault();
 				binding.run(context);
 				return true;
@@ -458,9 +1027,23 @@ export function renderPluginSlotNodes(
 	for (const plugin of resolveActiveClientPlugins(activeIds, plugins)) {
 		const render = plugin.slots?.[slot];
 		if (!render) continue;
-		const content = render(context);
+		let content: ReactNode;
+		try {
+			content = render(context);
+		} catch (error) {
+			console.error(`[plugin-ui:${plugin.id}/${slot}]`, error);
+			content = (
+				<span className="plugin-error-fallback" role="alert" data-plugin-error={plugin.id}>
+					プラグイン UI エラー ({plugin.id})
+				</span>
+			);
+		}
 		if (content !== null && content !== undefined && content !== false) {
-			nodes.push(<Fragment key={plugin.id}>{content}</Fragment>);
+			nodes.push(
+				<PluginErrorBoundary key={plugin.id} pluginId={plugin.id} area={slot}>
+					<Fragment>{content}</Fragment>
+				</PluginErrorBoundary>,
+			);
 		}
 	}
 	return nodes;

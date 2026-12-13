@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useId, useReducer, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useReducer, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { TerminalSummary } from "../shared/terminal-protocol.ts";
 import { api, command, errorMessage } from "./api.ts";
@@ -16,7 +16,13 @@ import { TEXT_TRANSFORM_ID } from "../shared/plugin-profile.ts";
 import { MotionItems, Presence } from "./Motion.tsx";
 import { MotionSwap, useMeasuredSize } from "./MotionSwap.tsx";
 import { usePluginProfile } from "./plugins/profile.tsx";
-import { resolveActiveDetailCapabilities, useRegisteredClientPlugins } from "./plugins/registry.tsx";
+import {
+	PluginErrorBoundary,
+	resolveActiveDetailCapabilities,
+	resolveActiveDetailTabContributions,
+	resolveActiveDetailViewContributions,
+	useRegisteredClientPlugins,
+} from "./plugins/registry.tsx";
 import { preferences, usePreferenceString } from "./preferences.ts";
 import { type PaneIndex, SplitActions, SplitLayout } from "./SplitLayout.tsx";
 import { TerminalView, type TerminalViewState } from "./terminal/TerminalPane.tsx";
@@ -24,7 +30,7 @@ import { TabGestureHints } from "./TabGestureHints.tsx";
 import type { Model } from "./types.ts";
 import "./DetailPane.css";
 
-export type DetailView = "tabs" | "team" | "tools";
+export type DetailView = "tabs" | "team" | "tools" | (string & {});
 
 
 export function DetailPane({ workspaceId, target, browserTarget, browserModel, refreshToken, visible, view, onViewChange, onActiveFileChange, team, tools, filesEnabled: filesEnabledProp, terminalEnabled: terminalEnabledProp }: {
@@ -45,8 +51,21 @@ export function DetailPane({ workspaceId, target, browserTarget, browserModel, r
 	const profile = usePluginProfile();
 	const registeredPlugins = useRegisteredClientPlugins();
 	const detailCaps = resolveActiveDetailCapabilities(profile, registeredPlugins);
+	const pluginDetailTabs = useMemo(
+		() => resolveActiveDetailTabContributions(profile, registeredPlugins),
+		[profile, registeredPlugins],
+	);
+	const pluginDetailTabMap = useMemo(
+		() => new Map(pluginDetailTabs.map((entry) => [entry.tabType, entry])),
+		[pluginDetailTabs],
+	);
+	const pluginDetailViews = useMemo(
+		() => resolveActiveDetailViewContributions(profile, registeredPlugins),
+		[profile, registeredPlugins],
+	);
 	const filesEnabled = filesEnabledProp ?? (profile ? detailCaps.file : true);
 	const terminalEnabled = terminalEnabledProp ?? (profile ? detailCaps.terminal : true);
+	const browserEnabled = profile ? detailCaps.browser : true;
 	const [layout, dispatch] = useReducer(detailTabsReducer, { ...emptyDetailTabs, tabs: [{ id: "initial-files", kind: filesEnabled ? "file" : "new", pane: 0 }], selected: ["initial-files", undefined] });
 	const transformEnabled = profile?.activeIds.includes(TEXT_TRANSFORM_ID) ?? true;
 	const layoutKey = `pi-web-tabs:${workspaceId}${filesEnabled ? "" : "-no-files"}${terminalEnabled ? "" : "-no-terminal"}`;
@@ -117,8 +136,9 @@ export function DetailPane({ workspaceId, target, browserTarget, browserModel, r
 		void entries.then((items) => {
 			if (controller.signal.aborted) return;
 			const available = items.filter((item) => !dismissed.current.has(item.terminalId));
+			const allowedPluginTabs = new Set(pluginDetailTabMap.keys());
 			if (restoredTerminalsKey.current !== layoutKey) {
-				const saved = restoreDetailTabs(preferences.getItem(layoutKey), available, filesEnabled);
+				const saved = restoreDetailTabs(preferences.getItem(layoutKey), available, filesEnabled, allowedPluginTabs);
 				terminalNumber.current = Math.max(0, ...saved.tabs.map((tab) => tab.kind === "terminal" ? tab.number : 0));
 				dispatch({ type: "restoreLayout", layout: saved });
 				restoredTerminalsKey.current = layoutKey;
@@ -128,12 +148,12 @@ export function DetailPane({ workspaceId, target, browserTarget, browserModel, r
 		}).catch((reason: unknown) => { if (!controller.signal.aborted) {
 			setError(errorMessage(reason)); setListFailed(true);
 			if (restoredTerminalsKey.current !== layoutKey) {
-				dispatch({ type: "restoreLayout", layout: restoreDetailTabs(preferences.getItem(layoutKey), [], filesEnabled) });
+				dispatch({ type: "restoreLayout", layout: restoreDetailTabs(preferences.getItem(layoutKey), [], filesEnabled, new Set(pluginDetailTabMap.keys())) });
 				setLoadedLayoutKey(layoutKey);
 			}
 		} });
 		return () => controller.abort();
-	}, [workspaceId, listAttempt, layoutKey, filesEnabled, terminalEnabled]);
+	}, [workspaceId, listAttempt, layoutKey, filesEnabled, terminalEnabled, pluginDetailTabMap]);
 	useEffect(() => { if (restored && !listFailed) preferences.setItem(layoutKey, saveDetailTabs(layout)); }, [layoutKey, layout, restored, listFailed]);
 	useEffect(() => {
 		if (!restored || listFailed || savedLayout === null || savedLayout === saveDetailTabs(layoutRef.current)) return;
@@ -143,22 +163,22 @@ export function DetailPane({ workspaceId, target, browserTarget, browserModel, r
 			: Promise.resolve<TerminalSummary[]>([]);
 		void entries.then((items) => {
 			if (controller.signal.aborted) return;
-			const restored = restoreDetailTabs(savedLayout, items, filesEnabled);
+			const restored = restoreDetailTabs(savedLayout, items, filesEnabled, new Set(pluginDetailTabMap.keys()));
 			terminalNumber.current = Math.max(terminalNumber.current, ...restored.tabs.map((tab) => tab.kind === "terminal" ? tab.number : 0));
 			dispatch({ type: "restoreLayout", layout: restored });
 		}).catch((reason: unknown) => { if (!controller.signal.aborted) setError(errorMessage(reason)); });
 		return () => controller.abort();
-	}, [workspaceId, savedLayout, restored, listFailed, filesEnabled, terminalEnabled]);
+	}, [workspaceId, savedLayout, restored, listFailed, filesEnabled, terminalEnabled, pluginDetailTabMap]);
 	useEffect(() => {
 		if (!filesEnabled || !restored || !target || target.requestId === handledRequest.current) return;
 		handledRequest.current = target.requestId;
 		dispatch({ type: "openFile", ...target, id: nextClientId() });
 	}, [target, restored, filesEnabled]);
 	useEffect(() => {
-		if (!restored || !browserTarget || browserTarget.id === handledBrowserRequest.current) return;
+		if (!browserEnabled || !restored || !browserTarget || browserTarget.id === handledBrowserRequest.current) return;
 		handledBrowserRequest.current = browserTarget.id;
 		dispatch({ type: "add", tab: { id: browserTarget.id, pane: layoutRef.current.focused, kind: "browser", url: browserTarget.url } });
-	}, [browserTarget, restored]);
+	}, [browserEnabled, browserTarget, restored]);
 	useEffect(() => {
 		strip.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
 	}, [layout.selected, layout.focused]);
@@ -191,8 +211,24 @@ export function DetailPane({ workspaceId, target, browserTarget, browserModel, r
 		dispatch(tab ? { type: "replace", tab: next } : { type: "add", tab: next });
 	}
 	function chooseBrowser(tab: DetailTab | undefined, pane: PaneIndex) {
+		if (!browserEnabled) return;
 		onViewChange("tabs");
 		const next: DetailTab = { id: tab?.id ?? nextClientId(), pane, kind: "browser" };
+		dispatch(tab ? { type: "replace", tab: next } : { type: "add", tab: next });
+	}
+	function choosePluginTab(tab: DetailTab | undefined, pane: PaneIndex, tabType: string) {
+		const spec = pluginDetailTabMap.get(tabType);
+		if (!spec) return;
+		onViewChange("tabs");
+		const initial = spec.create?.(workspaceId);
+		const next: DetailTab = {
+			id: tab?.id ?? nextClientId(),
+			pane,
+			kind: "plugin",
+			tabType,
+			title: initial?.title ?? spec.label,
+			...(initial?.state ? { state: initial.state } : {}),
+		};
 		dispatch(tab ? { type: "replace", tab: next } : { type: "add", tab: next });
 	}
 	function openFile(path: string, line?: number) {
@@ -247,10 +283,14 @@ export function DetailPane({ workspaceId, target, browserTarget, browserModel, r
 		endDrag();
 	}
 	function title(tab: DetailTab): string {
-		return tab.kind === "terminal" ? `端末 ${tab.number}` : tab.kind === "file" ? tab.file?.path.split(/[\\/]/).at(-1) || "ファイルを選択" : tab.kind === "browser" ? "ブラウザ" : "新しいタブ";
+		if (tab.kind === "terminal") return `端末 ${tab.number}`;
+		if (tab.kind === "file") return tab.file?.path.split(/[\\/]/).at(-1) || "ファイルを選択";
+		if (tab.kind === "browser") return "ブラウザ";
+		if (tab.kind === "plugin") return tab.title || pluginDetailTabMap.get(tab.tabType)?.label || tab.tabType;
+		return "新しいタブ";
 	}
 	function choices(tab: DetailTab | undefined, pane: PaneIndex) {
-		return <div className="detail-new-tab"><h2 className="sr-only">新しいタブ</h2><div className="detail-new-choices"><button type="button" onClick={() => onViewChange("team")}><Icon name="graph" /><span>進捗</span></button>{filesEnabled && <button type="button" disabled={!!tab && creating.includes(tab.id)} onClick={() => chooseFile(tab, pane)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6l2 3h8v13H4z" /></svg><span>ファイル</span></button>}{terminalEnabled && <button type="button" disabled={creating.includes(tab?.id ?? "")} onClick={() => { void createTerminal(tab, pane); }}><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="m7 9 3 3-3 3m6 0h4" /></svg><span>{tab && creating.includes(tab.id) ? "作成中…" : "ターミナル"}</span></button>}{document.documentElement.dataset.desktopPlatform && <button type="button" onClick={() => chooseBrowser(tab, pane)}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18" /></svg><span>ブラウザ</span></button>}</div></div>;
+		return <div className="detail-new-tab"><h2 className="sr-only">新しいタブ</h2><div className="detail-new-choices"><button type="button" onClick={() => onViewChange("team")}><Icon name="graph" /><span>進捗</span></button>{filesEnabled && <button type="button" disabled={!!tab && creating.includes(tab.id)} onClick={() => chooseFile(tab, pane)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6l2 3h8v13H4z" /></svg><span>ファイル</span></button>}{terminalEnabled && <button type="button" disabled={creating.includes(tab?.id ?? "")} onClick={() => { void createTerminal(tab, pane); }}><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="m7 9 3 3-3 3m6 0h4" /></svg><span>{tab && creating.includes(tab.id) ? "作成中…" : "ターミナル"}</span></button>}{browserEnabled && document.documentElement.dataset.desktopPlatform && <button type="button" onClick={() => chooseBrowser(tab, pane)}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18" /></svg><span>ブラウザ</span></button>}{pluginDetailTabs.map((spec) => <button key={spec.tabType} type="button" onClick={() => choosePluginTab(tab, pane, spec.tabType)}><Icon name={spec.icon ?? "panel"} /><span>{spec.label}</span></button>)}</div></div>;
 	}
 	const selectedFiles = layout.tabs.filter((tab) => tab.kind === "file" && layout.selected[tab.pane] === tab.id && (tab.pane === 0 || layout.mode !== "single"));
 	const activeFile = selectedFiles.find((tab) => tab.pane === layout.focused) ?? selectedFiles[0];
@@ -276,7 +316,7 @@ export function DetailPane({ workspaceId, target, browserTarget, browserModel, r
 						else if (event.key === "Delete") { event.preventDefault(); void closeTab(tab); return; }
 						if (next === undefined) return;
 						event.preventDefault(); select(layout.tabs[next]); document.getElementById(`${id}-tab-${layout.tabs[next].id}`)?.focus();
-					}}><span className="detail-tab-kind" aria-hidden="true">{tab.kind === "terminal" ? ">_" : tab.kind === "file" ? "▤" : "+"}</span><span className="detail-tab-title" data-read-only={readOnly || undefined}>{title(tab)}</span>{tab.kind === "file" && tab.file && isDraftDirty(draftKey(workspaceId, tab.file.path)) && <span className="detail-tab-dirty" aria-label="未保存の変更">●</span>}</button>
+					}}><span className="detail-tab-kind" aria-hidden="true">{tab.kind === "terminal" ? ">_" : tab.kind === "file" ? "▤" : tab.kind === "plugin" ? (pluginDetailTabMap.get(tab.tabType)?.glyph ?? "◆") : "+"}</span><span className="detail-tab-title" data-read-only={readOnly || undefined}>{title(tab)}</span>{tab.kind === "file" && tab.file && isDraftDirty(draftKey(workspaceId, tab.file.path)) && <span className="detail-tab-dirty" aria-label="未保存の変更">●</span>}</button>
 					<button type="button" className="detail-tab-close" draggable={false} aria-label={`${title(tab)}を閉じる`} disabled={closing.includes(tab.id) || creating.includes(tab.id)} onClick={() => { void closeTab(tab); }}><Icon name="close" size="inline" /></button>
 				</div>; }}</MotionItems>
 			</div></div>{(tabOverflow.left || tabOverflow.right) && <div className="detail-tab-overflow"><button type="button" aria-label="左のタブへ" disabled={!tabOverflow.left} onClick={() => strip.current?.scrollBy({ left: -200 })}><Icon name="chevronLeft" size="inline" /></button><button type="button" aria-label="右のタブへ" disabled={!tabOverflow.right} onClick={() => strip.current?.scrollBy({ left: 200 })}><Icon name="chevronRight" size="inline" /></button><Select aria-label="タブ一覧" value={layout.selected[layout.focused] ?? ""} onChange={(value) => { const tab = layout.tabs.find((entry) => entry.id === value); if (tab) select(tab, true); }}>{layout.tabs.map((tab) => <option key={tab.id} value={tab.id}>{title(tab)}</option>)}</Select></div>}<div className="detail-tab-add"><button type="button" className="detail-tab-new" aria-label="新しいタブを開く" title={["クリックで新しいタブ", terminalEnabled ? "下へスライドで端末" : "", filesEnabled ? "右へスライドでファイル" : ""].filter(Boolean).join("・")} data-gesture={tabGesture} onPointerDown={(event) => {
@@ -307,6 +347,20 @@ export function DetailPane({ workspaceId, target, browserTarget, browserModel, r
 			<div className="detail-panel-actions" role="group" aria-label="詳細パネル">
 				<button type="button" className="detail-panel-icon" aria-label="チーム" title="チーム" aria-pressed={view === "team"} aria-controls={`${id}-team`} onClick={() => onViewChange(view === "team" ? "tabs" : "team")}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3" /><path d="M3 20v-2a6 6 0 0 1 12 0v2M17 5a3 3 0 0 1 0 6m1 3a5 5 0 0 1 3 4v2" /></svg></button>
 				<button type="button" className="detail-panel-icon" aria-label="ツール" title="ツール" aria-pressed={view === "tools"} aria-controls={`${id}-tools`} onClick={() => onViewChange(view === "tools" ? "tabs" : "tools")}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6a5 5 0 0 0-6 6L3 17a3 3 0 0 0 4 4l5-5a5 5 0 0 0 6-6l-3 3-4-4 3-3z" /></svg></button>
+				{pluginDetailViews.map((pv) => (
+					<button
+						key={pv.id}
+						type="button"
+						className="detail-panel-icon"
+						aria-label={pv.label}
+						title={pv.label}
+						aria-pressed={view === pv.id}
+						aria-controls={`${id}-pv-${pv.id}`}
+						onClick={() => onViewChange(view === pv.id ? "tabs" : pv.id)}
+					>
+						<Icon name={pv.icon} size="control" />
+					</button>
+				))}
 			</div>
 		</header>
 		<Presence show={!!error}><div className="detail-error" role="alert">{error}{listFailed && <button type="button" onClick={() => { setError(undefined); setListAttempt((value) => value + 1); }}>端末一覧を再取得</button>}<button type="button" aria-label="エラーを閉じる" onClick={() => setError(undefined)}><Icon name="close" size="inline" /></button></div></Presence>
@@ -318,7 +372,25 @@ export function DetailPane({ workspaceId, target, browserTarget, browserModel, r
 					const active = visible && view === "tabs" && selected;
 					if (tab.kind === "terminal") return <TerminalView key={tab.summary.terminalId} summary={tab.summary} pane={tab.pane} selected={selected} visible={active} id={`${id}-body-${tab.id}`} labelledBy={`${id}-tab-${tab.id}`} focusRequest={focusRequest.id === tab.id ? focusRequest.number : 0} onSummary={updateSummary} onState={updateViewState} onActivate={() => dispatch({ type: "focus", pane: tab.pane })} dragging={!!dragging} onTabDrop={() => dropOnPane(tab.pane)} />;
 					return <div key={tab.id} hidden={!selected} className="detail-tab-body split-tab-body" data-pane={tab.pane} data-focused={layout.focused === tab.pane} onPointerDownCapture={() => dispatch({ type: "focus", pane: tab.pane })} onFocusCapture={() => dispatch({ type: "focus", pane: tab.pane })} onDragOver={(event) => { if (dragged.current) event.preventDefault(); }} onDrop={(event) => { if (dragged.current) { event.preventDefault(); dropOnPane(tab.pane); } }}>
-						{tab.kind === "file" ? tab.file ? <FilePreview workspaceId={workspaceId} file={tab.file} transformRequest={transformRequest?.id === tab.id ? transformRequest : undefined} onTransformHandled={(requestId) => setTransformRequest((current) => current?.requestId === requestId ? undefined : current)} refreshKey={`${refreshToken}:${tab.requestId ?? ""}`} visible={active} id={`${id}-body-${tab.id}`} labelledBy={`${id}-tab-${tab.id}`} onOpen={openFile} onChange={(_path, patch) => dispatch({ type: "patchFile", id: tab.id, patch })} /> : <div className="detail-file-empty" id={`${id}-body-${tab.id}`} role="tabpanel" aria-labelledby={`${id}-tab-${tab.id}`}>ファイルを選択してください。</div> : tab.kind === "browser" ? <BrowserPane initialUrl={tab.url} visible={active} model={browserModel} /> : <div id={`${id}-body-${tab.id}`} role="tabpanel" aria-labelledby={`${id}-tab-${tab.id}`}>{choices(tab, tab.pane)}</div>}
+						{tab.kind === "file" ? tab.file ? <FilePreview workspaceId={workspaceId} file={tab.file} transformRequest={transformRequest?.id === tab.id ? transformRequest : undefined} onTransformHandled={(requestId) => setTransformRequest((current) => current?.requestId === requestId ? undefined : current)} refreshKey={`${refreshToken}:${tab.requestId ?? ""}`} visible={active} id={`${id}-body-${tab.id}`} labelledBy={`${id}-tab-${tab.id}`} onOpen={openFile} onChange={(_path, patch) => dispatch({ type: "patchFile", id: tab.id, patch })} /> : <div className="detail-file-empty" id={`${id}-body-${tab.id}`} role="tabpanel" aria-labelledby={`${id}-tab-${tab.id}`}>ファイルを選択してください。</div> : tab.kind === "browser" ? <BrowserPane initialUrl={tab.url} visible={active} model={browserModel} /> : tab.kind === "plugin" ? (() => {
+							const spec = pluginDetailTabMap.get(tab.tabType);
+							return spec ? (
+								<div id={`${id}-body-${tab.id}`} role="tabpanel" aria-labelledby={`${id}-tab-${tab.id}`}>
+									<PluginErrorBoundary pluginId={spec.pluginId} area={`detailTab:${tab.tabType}`}>
+										{spec.render({
+											tabId: tab.id,
+											workspaceId,
+											visible: active,
+											state: tab.state,
+											onStateChange: (next, nextTitle) => dispatch({ type: "patchPlugin", id: tab.id, state: next, title: nextTitle }),
+											onOpenFile: openFile,
+										})}
+									</PluginErrorBoundary>
+								</div>
+							) : (
+								<div className="detail-file-empty" id={`${id}-body-${tab.id}`} role="tabpanel" aria-labelledby={`${id}-tab-${tab.id}`}>このタブのプラグインが無効です。</div>
+							);
+						})() : <div id={`${id}-body-${tab.id}`} role="tabpanel" aria-labelledby={`${id}-tab-${tab.id}`}>{choices(tab, tab.pane)}</div>}
 					</div>;
 				})}
 				{([0, 1] as const).map((pane) => !layout.tabs.some((tab) => tab.pane === pane) && <div key={`empty-${pane}`} className="detail-tab-body split-tab-body" data-pane={pane} hidden={pane === 1 && layout.mode === "single"} onPointerDownCapture={() => dispatch({ type: "focus", pane })} onDragOver={(event) => { if (dragged.current) event.preventDefault(); }} onDrop={(event) => { if (dragged.current) { event.preventDefault(); dropOnPane(pane); } }}>{choices(undefined, pane)}</div>)}
@@ -326,7 +398,16 @@ export function DetailPane({ workspaceId, target, browserTarget, browserModel, r
 			</FilePane>
 		</div></Presence>
 		<Presence show={view === "team"} keepMounted><div id={`${id}-team`} className="detail-auxiliary">{team}</div></Presence>
-		<Presence show={view === "tools"} keepMounted><div id={`${id}-tools`} className="detail-auxiliary detail-tools">{tools}</div></Presence></div>
+		<Presence show={view === "tools"} keepMounted><div id={`${id}-tools`} className="detail-auxiliary detail-tools">{tools}</div></Presence>
+		{pluginDetailViews.map((pv) => (
+			<Presence key={pv.id} show={view === pv.id} keepMounted>
+				<div id={`${id}-pv-${pv.id}`} className="detail-auxiliary">
+					<PluginErrorBoundary pluginId={pv.pluginId} area={`detailView:${pv.id}`}>
+						{pv.render({ workspaceId, visible: visible && view === pv.id, onOpenFile: openFile })}
+					</PluginErrorBoundary>
+				</div>
+			</Presence>
+		))}</div>
 		{transformEnabled && contextMenu && createPortal(<div className="detail-context-menu" role="menu" style={{ left: contextMenu.x, top: contextMenu.y }} onPointerDown={(event) => event.stopPropagation()}>{(["translate", "summarize"] as const).map((operation) => <button key={operation} type="button" role="menuitem" onClick={() => { const tab = layout.tabs.find((entry) => entry.id === contextMenu.id); if (tab?.kind === "file" && tab.file) { select(tab); setTransformRequest({ id: tab.id, path: tab.file.path, operation, requestId: nextClientId() }); } setContextMenu(undefined); }}>{operation === "translate" ? "翻訳" : "要約"}</button>)}</div>, document.body)}
 	</div>;
 }

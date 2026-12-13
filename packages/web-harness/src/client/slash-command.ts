@@ -9,7 +9,7 @@ import { SWARM_OBJECTIVE_MAX_LENGTH } from "../shared/swarm.ts";
 import type { IconName } from "./Icon.tsx";
 
 export type ComposerRuntime = "pi" | ExternalRuntimeKind;
-export type ComposerCommandPlugin = "goal" | "swarm" | "canvas";
+export type ComposerCommandPlugin = "goal" | "swarm" | "canvas" | "plan" | "compact" | "split" | "pr";
 
 export interface ComposerCommandEntry {
 	command: string;
@@ -19,6 +19,11 @@ export interface ComposerCommandEntry {
 	badge?: string;
 	icon?: IconName;
 	requiresArg?: boolean;
+}
+
+export interface PluginSlashCommandSpec extends ComposerCommandEntry {
+	readonly pluginId: string;
+	readonly runtimes?: readonly ComposerRuntime[];
 }
 
 export type ComposerCommand =
@@ -33,23 +38,30 @@ export type ComposerCommand =
 	| { kind: "hyakki-continue" }
 	| { kind: "hyakki-pause" }
 	| { kind: "hyakki-status" }
-	| { kind: "goal"; action: GoalAction };
+	| { kind: "goal"; action: GoalAction }
+	| { kind: "plugin"; pluginId: string; command: string; args: string };
 
 export interface ComposerCommandPlugins {
 	goal?: boolean;
 	swarm?: boolean;
 	canvas?: boolean;
+	plan?: boolean;
+	compact?: boolean;
+	split?: boolean;
+	pr?: boolean;
 }
 
 export interface ComposerCommandContext {
 	externalRuntime?: ExternalRuntimeKind;
 	externalCommands?: readonly (ExternalSlashCommand | string)[];
 	plugins?: ComposerCommandPlugins;
+	extraCommands?: readonly PluginSlashCommandSpec[];
 }
 
 interface BuiltinCommandSpec extends ComposerCommandEntry {
 	runtimes: readonly ComposerRuntime[];
 	plugin?: ComposerCommandPlugin;
+	disabledMessage?: string;
 	parse: (args: string) => ComposerCommand;
 }
 
@@ -63,6 +75,8 @@ const BUILTIN_COMMAND_SPECS: readonly BuiltinCommandSpec[] = [
 		icon: "list",
 		requiresArg: true,
 		runtimes: ["pi"],
+		plugin: "plan",
+		disabledMessage: "アクションプランが無効です。",
 		parse(args) {
 			if (!args) throw new Error("使い方: /plan 実行したい作業内容");
 			if (args.length > 1024 * 1024) throw new Error("作業内容は 1,048,576 文字以内にしてください。");
@@ -76,6 +90,8 @@ const BUILTIN_COMMAND_SPECS: readonly BuiltinCommandSpec[] = [
 		icon: "sparkles",
 		requiresArg: false,
 		runtimes: ["pi", "codex-app-server"],
+		plugin: "compact",
+		disabledMessage: "コンテキスト圧縮が無効です。",
 		parse(args) {
 			return args ? { kind: "compact", instructions: args } : { kind: "compact" };
 		},
@@ -87,6 +103,8 @@ const BUILTIN_COMMAND_SPECS: readonly BuiltinCommandSpec[] = [
 		icon: "split",
 		requiresArg: true,
 		runtimes: ALL_RUNTIMES,
+		plugin: "split",
+		disabledMessage: "ワークツリー分割が無効です。",
 		parse(args) {
 			if (!args) throw new Error("使い方: /split 並列で進める作業内容");
 			if (args.length > 1024 * 1024) throw new Error("作業内容は 1,048,576 文字以内にしてください。");
@@ -100,6 +118,8 @@ const BUILTIN_COMMAND_SPECS: readonly BuiltinCommandSpec[] = [
 		icon: "gitPr",
 		requiresArg: true,
 		runtimes: ALL_RUNTIMES,
+		plugin: "pr",
+		disabledMessage: "PR ライフサイクルが無効です。",
 		parse(args) {
 			if (args.length > 200) throw new Error("PR タイトルは 200 文字以内にしてください。");
 			return args ? { kind: "pr", title: args } : { kind: "pr" };
@@ -113,6 +133,7 @@ const BUILTIN_COMMAND_SPECS: readonly BuiltinCommandSpec[] = [
 		requiresArg: true,
 		runtimes: ["pi"],
 		plugin: "swarm",
+		disabledMessage: "Hyakki-Yako が無効です。",
 		parse(args) {
 			if (!args) throw new Error("使い方: /hyakki 達成したい目的（または pause / continue / status）");
 			if (args === "continue" || args === "resume") return { kind: "hyakki-continue" };
@@ -132,6 +153,7 @@ const BUILTIN_COMMAND_SPECS: readonly BuiltinCommandSpec[] = [
 		requiresArg: false,
 		runtimes: ALL_RUNTIMES,
 		plugin: "canvas",
+		disabledMessage: "設計キャンバスが無効です。",
 		parse(args) {
 			if (args) throw new Error("/canvas に引数は指定できません。");
 			return { kind: "canvas" };
@@ -157,6 +179,7 @@ const BUILTIN_COMMAND_SPECS: readonly BuiltinCommandSpec[] = [
 		requiresArg: true,
 		runtimes: ALL_RUNTIMES,
 		plugin: "goal",
+		disabledMessage: "Goal が無効です。",
 		parse(args) {
 			const match = /^(\S+)(?:\s+([\s\S]*))?$/.exec(args);
 			const subcommand = match?.[1] ?? "status";
@@ -271,8 +294,26 @@ export function resolveComposerCommands(context?: ComposerCommandContext): Compo
 	const activeBuiltins = BUILTIN_COMMAND_SPECS.filter((spec) => isSpecActive(spec, runtime, context?.plugins)).map(
 		toCommandEntry,
 	);
+	const activeExtras: ComposerCommandEntry[] = [];
+	const builtinNames = new Set(activeBuiltins.map((entry) => entry.command.toLowerCase()));
+	for (const extra of context?.extraCommands ?? []) {
+		const cmd = extra.command.startsWith("/") ? extra.command : `/${extra.command}`;
+		if (extra.runtimes && !extra.runtimes.includes(runtime)) continue;
+		if (builtinNames.has(cmd.toLowerCase())) continue;
+		builtinNames.add(cmd.toLowerCase());
+		activeExtras.push({
+			command: cmd,
+			syntax: extra.syntax,
+			description: extra.description,
+			label: extra.label,
+			badge: extra.badge,
+			icon: extra.icon ?? "sparkles",
+			requiresArg: extra.requiresArg,
+		});
+	}
+	const combinedBuiltins = [...activeBuiltins, ...activeExtras];
 	if (runtime === "pi") {
-		return activeBuiltins;
+		return combinedBuiltins;
 	}
 	const externalEntries: ComposerCommandEntry[] = [];
 	const seen = new Set<string>();
@@ -283,7 +324,7 @@ export function resolveComposerCommands(context?: ComposerCommandContext): Compo
 		seen.add(key);
 		externalEntries.push(normalized);
 	}
-	return [...externalEntries, ...activeBuiltins.filter((entry) => !seen.has(entry.command.toLowerCase()))];
+	return [...externalEntries, ...combinedBuiltins.filter((entry) => !seen.has(entry.command.toLowerCase()))];
 }
 
 /** Only a leading slash is a command. Ordinary messages retain their original whitespace. */
@@ -304,9 +345,29 @@ export function parseComposerCommand(text: string, options?: ComposerCommandCont
 		return spec.parse(args);
 	}
 
+	const matchedExtra = (options?.extraCommands ?? []).find((entry) => {
+		const cmd = entry.command.startsWith("/") ? entry.command : `/${entry.command}`;
+		return cmd === name && (!entry.runtimes || entry.runtimes.includes(runtime));
+	});
+	if (matchedExtra) {
+		if (matchedExtra.requiresArg && !args) {
+			throw new Error(`使い方: ${matchedExtra.syntax ?? `${matchedExtra.command} 引数`}`);
+		}
+		return {
+			kind: "plugin",
+			pluginId: matchedExtra.pluginId,
+			command: matchedExtra.command.startsWith("/") ? matchedExtra.command : `/${matchedExtra.command}`,
+			args,
+		};
+	}
+
 	// ACP agents define their own slash commands; any unreserved slash command forwards verbatim.
 	if (runtime === "acp") {
 		return { kind: "prompt", text };
+	}
+
+	if (spec && !isPluginEnabled(spec.plugin, options?.plugins)) {
+		throw new Error(spec.disabledMessage ?? `${name} のプラグインが無効です。`);
 	}
 
 	if (runtime !== "pi" && spec && !spec.runtimes.includes(runtime)) {

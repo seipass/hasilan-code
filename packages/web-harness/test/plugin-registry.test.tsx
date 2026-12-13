@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createClientEventBus, type PluginOverlayStack } from "../src/client/plugins/host.ts";
 import {
 	BUILTIN_CLIENT_PLUGINS,
 	type ClientPlugin,
@@ -8,13 +9,25 @@ import {
 	resolveActiveClientPlugins,
 	resolveActiveCommandPlugins,
 	resolveActiveDetailCapabilities,
+	resolveActiveDetailTabContributions,
+	resolveActiveDetailViewContributions,
+	resolveActiveHomeWidgets,
+	resolveActiveKeybindingDescriptors,
+	resolveActiveSettingsTabContributions,
 	resolveActiveSettingsTabs,
+	resolveActiveSlashCommands,
+	resolveActiveSurfaceRenderer,
+	resolveActiveToolRenderer,
 	resolveActiveWorkspacePanels,
 } from "../src/client/plugins/registry.tsx";
+import { parseComposerCommand, resolveComposerCommands } from "../src/client/slash-command.ts";
 import {
 	ACCOUNT_USAGE_ID,
+	ACTION_PLAN_ID,
+	AUTH_PROVIDERS_ID,
 	BROWSER_ADJUSTMENTS_ID,
 	CANVAS_ID,
+	COMPACTION_ID,
 	EXTERNAL_AGENTS_ID,
 	GOAL_ID,
 	HYAKKI_ID,
@@ -23,12 +36,40 @@ import {
 	PLAN_EXECUTION_ID,
 	PLUGIN_MANAGER_ID,
 	type PluginProfile,
+	PR_LIFECYCLE_ID,
 	SESSION_ARCHIVE_ID,
+	SESSION_SEARCH_ID,
+	SESSION_SPLIT_ID,
 	TERMINAL_ID,
+	TEXT_TRANSFORM_ID,
 	UPDATES_ID,
+	WEB_SEARCH_ID,
 	WORK_OVERVIEW_ID,
 	WORKSPACE_FILES_ID,
 } from "../src/shared/plugin-profile.ts";
+
+function stubOverlays(openIds: readonly string[] = []): PluginOverlayStack {
+	const stack = [...openIds];
+	return {
+		get activeIds() {
+			return stack;
+		},
+		isOpen: (id) => stack.includes(id),
+		open: (id) => {
+			if (!stack.includes(id)) stack.push(id);
+		},
+		close: (id) => {
+			const idx = stack.indexOf(id);
+			if (idx >= 0) stack.splice(idx, 1);
+		},
+		toggle: (id) => {
+			const idx = stack.indexOf(id);
+			if (idx >= 0) stack.splice(idx, 1);
+			else stack.push(id);
+		},
+		closeTop: () => stack.pop() !== undefined,
+	};
+}
 
 function stubContext(overrides: Partial<PluginSlotContext> = {}): PluginSlotContext {
 	return {
@@ -36,28 +77,22 @@ function stubContext(overrides: Partial<PluginSlotContext> = {}): PluginSlotCont
 		persistentSessions: true,
 		canvasMode: false,
 		canvasAvailable: true,
+		overlays: stubOverlays(),
+		events: createClientEventBus(),
 		traySessions: [],
 		onSelectSession: () => true,
 		showPlanImplementationBar: false,
 		availableExternalModes: [],
 		onImplementPlan: async () => {},
 		onDismissPlanBar: () => {},
-		workOpen: false,
-		onOpenWork: () => {},
-		onCloseWork: () => {},
-		layoutSwitcherOpen: false,
 		currentLayoutPreset: "standard",
-		onToggleLayoutSwitcher: () => {},
-		onCloseLayoutSwitcher: () => {},
 		onSelectLayoutPreset: () => {},
 		onGoalAction: async () => {},
 		onPauseSwarm: async () => {},
 		onContinueSwarm: async () => {},
 		onOpenTeamBoard: () => {},
-		importOpen: false,
 		thinkingLevel: "off",
 		onFile: () => {},
-		onCloseImport: () => {},
 		onImported: () => {},
 		...overrides,
 	};
@@ -99,7 +134,7 @@ describe("client plugin registry & slots", () => {
 		expect(renderPluginSlotNodes("composerDock", ctx, [])).toHaveLength(0);
 	});
 
-	it("resolves workspace panels from active built-in client plugins", () => {
+	it("resolves workspace panels from active built-in client plugins with hideComposer metadata", () => {
 		const profile: PluginProfile = {
 			activeIds: [CANVAS_ID, PLUGIN_MANAGER_ID],
 			panels: [],
@@ -111,6 +146,7 @@ describe("client plugin registry & slots", () => {
 		};
 		const panels = resolveActiveWorkspacePanels(profile, BUILTIN_CLIENT_PLUGINS);
 		expect(panels?.map((entry) => entry.id)).toEqual([CANVAS_ID, PLUGIN_MANAGER_ID]);
+		expect(panels?.every((entry) => entry.hideComposer === true)).toBe(true);
 
 		const canvasOnly = resolveActiveWorkspacePanels({ ...profile, activeIds: [CANVAS_ID] }, BUILTIN_CLIENT_PLUGINS);
 		expect(canvasOnly?.map((entry) => entry.id)).toEqual([CANVAS_ID]);
@@ -122,11 +158,23 @@ describe("client plugin registry & slots", () => {
 			{ id: "external" },
 			{ id: "usage" },
 			{ id: "archive" },
+			{ id: "search" },
+			{ id: "translation" },
+			{ id: "appearance" },
 			{ id: "updates" },
 		] as const;
 
 		const profile: PluginProfile = {
-			activeIds: [EXTERNAL_AGENTS_ID, ACCOUNT_USAGE_ID, SESSION_ARCHIVE_ID, UPDATES_ID, WORKSPACE_FILES_ID, GOAL_ID],
+			activeIds: [
+				AUTH_PROVIDERS_ID,
+				EXTERNAL_AGENTS_ID,
+				ACCOUNT_USAGE_ID,
+				SESSION_ARCHIVE_ID,
+				WEB_SEARCH_ID,
+				UPDATES_ID,
+				WORKSPACE_FILES_ID,
+				GOAL_ID,
+			],
 			panels: [],
 			clientModules: [],
 			themes: [],
@@ -135,18 +183,22 @@ describe("client plugin registry & slots", () => {
 			application: { kind: "built-in" },
 		};
 
-		// archive requires persistentSessions === true
+		// archive requires persistentSessions === true; translation is inactive because TEXT_TRANSFORM_ID is absent
 		expect(resolveActiveSettingsTabs(profile, allTabs, BUILTIN_CLIENT_PLUGINS).map((t) => t.id)).toEqual([
 			"providers",
 			"external",
 			"usage",
+			"search",
+			"appearance",
 			"updates",
 		]);
 		expect(
-			resolveActiveSettingsTabs({ ...profile, persistentSessions: true }, allTabs, BUILTIN_CLIENT_PLUGINS).map(
-				(t) => t.id,
-			),
-		).toEqual(["providers", "external", "usage", "archive", "updates"]);
+			resolveActiveSettingsTabs(
+				{ ...profile, activeIds: [...profile.activeIds, TEXT_TRANSFORM_ID], persistentSessions: true },
+				allTabs,
+				BUILTIN_CLIENT_PLUGINS,
+			).map((t) => t.id),
+		).toEqual(["providers", "external", "usage", "archive", "search", "translation", "appearance", "updates"]);
 
 		expect(resolveActiveDetailCapabilities(profile, BUILTIN_CLIENT_PLUGINS)).toEqual({
 			file: true,
@@ -164,28 +216,168 @@ describe("client plugin registry & slots", () => {
 			browser: true,
 		});
 
-		expect(resolveActiveCommandPlugins([GOAL_ID, HYAKKI_ID, CANVAS_ID], BUILTIN_CLIENT_PLUGINS)).toEqual({
+		expect(
+			resolveActiveCommandPlugins(
+				[GOAL_ID, HYAKKI_ID, CANVAS_ID, ACTION_PLAN_ID, COMPACTION_ID, SESSION_SPLIT_ID, PR_LIFECYCLE_ID],
+				BUILTIN_CLIENT_PLUGINS,
+			),
+		).toEqual({
 			goal: true,
 			swarm: true,
 			canvas: true,
+			plan: true,
+			compact: true,
+			split: true,
+			pr: true,
 		});
-		expect(resolveActiveCommandPlugins([GOAL_ID], BUILTIN_CLIENT_PLUGINS)).toEqual({ goal: true });
+		expect(resolveActiveCommandPlugins([GOAL_ID], BUILTIN_CLIENT_PLUGINS)).toEqual({
+			goal: true,
+			swarm: false,
+			canvas: false,
+			plan: false,
+			compact: false,
+			split: false,
+			pr: false,
+		});
 	});
 
-	it("supports dynamic external client plugin registration and cleanup", () => {
+	it("isolates throwing slot renderers instead of crashing sibling plugins", () => {
+		const plugins: readonly ClientPlugin[] = [
+			{
+				id: "broken-plugin",
+				order: 1,
+				slots: {
+					cornerActions: () => {
+						throw new Error("boom");
+					},
+				},
+			},
+			{
+				id: "healthy-plugin",
+				order: 2,
+				slots: {
+					cornerActions: () => <span>ok</span>,
+				},
+			},
+		];
+		const nodes = renderPluginSlotNodes("cornerActions", stubContext(), ["broken-plugin", "healthy-plugin"], plugins);
+		expect(nodes).toHaveLength(2);
+	});
+
+	it("supports dynamic external client plugin contributions (settingsTabs, detailTabs, detailViews, slashCommands, keybindings, toolRenderers, surfaceRenderers, homeWidgets) and cleanup", () => {
+		let disposed = false;
 		const dispose = registerClientPlugin({
-			id: "ext-widget",
+			id: "ext-full",
 			order: 5,
-			slots: {
-				cornerActions: () => <span>ext</span>,
+			settingsTabs: [{ id: "ext-settings", label: "外部設定", render: () => <div>settings</div> }],
+			detailTabs: [{ tabType: "ext-tab", label: "外部タブ", render: () => <div>tab</div> }],
+			detailViews: [{ id: "ext-view", label: "外部ビュー", icon: "panel", render: () => <div>view</div> }],
+			slashCommands: [
+				{
+					command: "/hello",
+					syntax: "/hello 名前",
+					description: "挨拶を返す",
+					requiresArg: true,
+					execute: async (args) => ({ notice: `Hello ${args}` }),
+				},
+			],
+			keybindings: [
+				{
+					action: "ext.ping",
+					label: "Ping",
+					description: "外部Ping",
+					defaultKeys: ["ctrl+alt+p"],
+					run: () => {},
+				},
+			],
+			toolRenderers: [
+				{
+					toolNames: ["sample_tool"],
+					label: "Sample Tool",
+					kind: "custom",
+					summarize: () => "summary",
+				},
+			],
+			surfaceRenderers: [
+				{
+					kind: "plugin_custom",
+					pluginId: "ext-full",
+					surfaceType: "approval",
+					render: () => <div>approval</div>,
+				},
+			],
+			homeWidgets: [{ id: "ext-widget", render: () => <section>widget</section> }],
+			slots: { cornerActions: () => <span>ext</span> },
+			dispose: () => {
+				disposed = true;
 			},
 		});
+		const profile: PluginProfile = {
+			activeIds: ["ext-full", SESSION_SEARCH_ID],
+			panels: [],
+			clientModules: ["ext-full"],
+			themes: [],
+			plugins: [],
+			persistentSessions: true,
+			application: { kind: "built-in" },
+		};
 		try {
-			const nodes = renderPluginSlotNodes("cornerActions", stubContext(), ["ext-widget"]);
-			expect(nodes).toHaveLength(1);
+			expect(renderPluginSlotNodes("cornerActions", stubContext(), profile.activeIds)).toHaveLength(1);
+			expect(resolveActiveSettingsTabContributions(profile).map((t) => t.id)).toEqual(["ext-settings"]);
+			expect(resolveActiveDetailTabContributions(profile).map((t) => t.tabType)).toEqual(["ext-tab"]);
+			expect(resolveActiveDetailViewContributions(profile).map((v) => v.id)).toEqual(["ext-view"]);
+			expect(resolveActiveHomeWidgets(profile).map((w) => w.id)).toEqual(["ext-widget"]);
+			expect(resolveActiveKeybindingDescriptors(profile.activeIds).map((k) => k.id)).toEqual([
+				"ext.ping",
+				"session.search",
+			]);
+			expect(resolveActiveToolRenderer("sample_tool", profile.activeIds)?.label).toBe("Sample Tool");
+			expect(
+				resolveActiveSurfaceRenderer(
+					{
+						kind: "plugin_custom",
+						surfaceId: "s1",
+						sessionId: "sess1",
+						pluginId: "ext-full",
+						surfaceType: "approval",
+						payload: {},
+						createdAt: "",
+						updatedAt: "",
+					},
+					profile.activeIds,
+				)?.pluginId,
+			).toBe("ext-full");
+
+			const extraCommands = resolveActiveSlashCommands(profile.activeIds);
+			expect(resolveComposerCommands({ extraCommands }).some((c) => c.command === "/hello")).toBe(true);
+			expect(parseComposerCommand("/hello world", { extraCommands })).toEqual({
+				kind: "plugin",
+				pluginId: "ext-full",
+				command: "/hello",
+				args: "world",
+			});
 		} finally {
 			dispose();
 		}
-		expect(renderPluginSlotNodes("cornerActions", stubContext(), ["ext-widget"])).toHaveLength(0);
+		expect(disposed).toBe(true);
+		expect(renderPluginSlotNodes("cornerActions", stubContext(), ["ext-full"])).toHaveLength(0);
+		expect(resolveActiveSettingsTabContributions(profile)).toHaveLength(0);
+	});
+
+	it("delivers typed events over ClientEventBus with listener isolation", () => {
+		const bus = createClientEventBus();
+		const received: string[] = [];
+		const off1 = bus.on<string>("ping", () => {
+			throw new Error("listener failure");
+		});
+		const off2 = bus.on<string>("ping", (value) => {
+			received.push(value);
+		});
+		bus.emit("ping", "hello");
+		expect(received).toEqual(["hello"]);
+		off1();
+		off2();
+		bus.emit("ping", "after");
+		expect(received).toEqual(["hello"]);
 	});
 });

@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { HistoryPosition } from "../shared/session-history.ts";
-import type { SessionSurface, SurfaceAction } from "../shared/surfaces.ts";
+import type { PluginCustomSurface, SessionSurface, SurfaceAction } from "../shared/surfaces.ts";
 import { ActionPlanCard } from "./ActionPlanCard.tsx";
 import { ComputerActivity } from "./ComputerActivity.tsx";
 import { ConversationFindBar } from "./ConversationFindBar.tsx";
@@ -23,6 +23,8 @@ import { MessageActions, userText } from "./MessageActions.tsx";
 import { ToolCard } from "./ToolInspector.tsx";
 import { ThinkingTimeline, useThinkingDuration } from "./ThinkingTimeline.tsx";
 import { type TurnActivity, turnActivityLabel, turnActivityRows } from "./turn-activity.ts";
+import { usePluginProfile } from "./plugins/profile.tsx";
+import { PluginErrorBoundary, resolveActiveSurfaceRenderer, useRegisteredClientPlugins } from "./plugins/registry.tsx";
 import { usePreferenceString } from "./preferences.ts";
 import type { ChatMessage, ToolCall } from "./types.ts";
 import { Icon } from "./Icon.tsx";
@@ -177,6 +179,60 @@ function ActivityBlock({ block, onFile, expansions, opened, revealMatch, findQue
 	</div>;
 }
 
+function PluginCustomSurfaceCard({
+	surface,
+	onAction,
+}: {
+	surface: PluginCustomSurface;
+	onAction?: (surfaceId: string, action: SurfaceAction) => Promise<void>;
+}) {
+	const [busy, setBusy] = useState(false);
+	const description =
+		typeof surface.payload.description === "string"
+			? surface.payload.description
+			: typeof surface.payload.summary === "string"
+				? surface.payload.summary
+				: undefined;
+	const actions = Array.isArray(surface.payload.actions)
+		? surface.payload.actions.filter(
+				(item): item is { action: string; label: string; primary?: boolean; payload?: Record<string, unknown> } =>
+					record(item) && typeof item.action === "string" && typeof item.label === "string",
+			)
+		: [];
+	const pending = !surface.status || surface.status === "pending";
+	return (
+		<section className="surface-card plugin-custom-surface" data-plugin-id={surface.pluginId} data-surface-type={surface.surfaceType}>
+			<header className="surface-card-header">
+				<strong>{surface.title ?? `${surface.pluginId}: ${surface.surfaceType}`}</strong>
+				{surface.status && <span className={`badge status-${surface.status}`}>{surface.status}</span>}
+			</header>
+			{description && <p className="surface-card-description">{description}</p>}
+			{pending && onAction && actions.length > 0 && (
+				<div className="surface-card-actions">
+					{actions.map((item) => (
+						<button
+							key={item.action}
+							type="button"
+							disabled={busy}
+							className={item.primary ? "primary-button" : "quiet-button"}
+							onClick={() => {
+								setBusy(true);
+								void onAction(surface.surfaceId, {
+									type: "plugin_action",
+									action: item.action,
+									...(item.payload ? { payload: item.payload } : {}),
+								}).finally(() => setBusy(false));
+							}}
+						>
+							{item.label}
+						</button>
+					))}
+				</div>
+			)}
+		</section>
+	);
+}
+
 export const Conversation = memo(function Conversation({ messages: allMessages, tools, surfaces, onSurfaceAction, onSelectSession, activeRunId, history, loading, error, onLoadOlder, onFile, followRequest, fallback, latestError, onRetry, onEdit, findOpen = false, findFocusToken = 0, onCloseFind }: {
 	messages: ChatMessage[];
 	tools: ToolCall[];
@@ -198,6 +254,8 @@ export const Conversation = memo(function Conversation({ messages: allMessages, 
 	findFocusToken?: number;
 	onCloseFind?: () => void;
 }) {
+	const profile = usePluginProfile();
+	const registeredPlugins = useRegisteredClientPlugins();
 	const scroller = useRef<HTMLDivElement>(null);
 	const rowsStart = useRef<HTMLDivElement>(null);
 	const heights = useRef(new Map<string, number>());
@@ -446,6 +504,23 @@ export const Conversation = memo(function Conversation({ messages: allMessages, 
 						onEdit={onEdit ? editMessage : undefined} />)}
 				<div className="history-spacer" aria-hidden="true" style={{ height: total - offsets[end] }} />
 				{unanchoredSurfaces.map((surface) => {
+					const pluginRenderer = resolveActiveSurfaceRenderer(surface, profile?.activeIds, registeredPlugins);
+					if (pluginRenderer) {
+						return (
+							<PluginErrorBoundary
+								key={surface.surfaceId}
+								pluginId={pluginRenderer.pluginId}
+								area={`surface:${surface.kind}`}
+							>
+								{pluginRenderer.render({
+									surface,
+									onAction: onSurfaceAction,
+									onFile: openFile,
+									onSelectSession,
+								})}
+							</PluginErrorBoundary>
+						);
+					}
 					if (surface.kind === "action_plan" && onSurfaceAction)
 						return <ActionPlanCard key={surface.surfaceId} surface={surface} onAction={onSurfaceAction} onFile={openFile} />;
 					if (surface.kind === "split_proposal" && onSurfaceAction)
@@ -456,6 +531,8 @@ export const Conversation = memo(function Conversation({ messages: allMessages, 
 						return <PrLifecycleCard key={surface.surfaceId} surface={surface} onAction={onSurfaceAction} onFile={openFile} />;
 					if (surface.kind === "external_approval" && onSurfaceAction)
 						return <ExternalApprovalCard key={surface.surfaceId} surface={surface} onAction={onSurfaceAction} onFile={openFile} />;
+					if (surface.kind === "plugin_custom")
+						return <PluginCustomSurfaceCard key={surface.surfaceId} surface={surface} onAction={onSurfaceAction} />;
 					return null;
 				})}
 				<Presence show={!!latestError} collapse><div className="run-error" role="alert"><strong>応答を取得できませんでした</strong><details><summary>エラーの詳細</summary><pre>{latestError}</pre></details></div></Presence>

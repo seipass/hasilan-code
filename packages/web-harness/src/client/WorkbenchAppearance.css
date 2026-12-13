@@ -168,7 +168,7 @@ html body .pane-corner-leading .sidebar-toggle {
 .pane-corner-actions {
 	position: absolute;
 	top: calc(8px + env(safe-area-inset-top, 0px));
-	z-index: 6;
+	z-index: 7;
 	display: inline-flex;
 	align-items: center;
 	gap: 2px;

@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { api, errorMessage } from "./api.ts";
 import { Content, record } from "./Content.tsx";
+import { usePluginProfile } from "./plugins/profile.tsx";
+import { PluginErrorBoundary, resolveActiveToolRenderer, useRegisteredClientPlugins } from "./plugins/registry.tsx";
 import { browserView } from "./tools/browser.tsx";
 import { computerView } from "./tools/computer.tsx";
 import { editView } from "./tools/edit.tsx";
@@ -132,6 +134,9 @@ export function toolContext(
 export function ToolCard({ tool, onFile, expanded = false }: {
 	tool: ToolCall; onFile: (path: string, line?: number) => void; expanded?: boolean;
 }) {
+	const profile = usePluginProfile();
+	const registeredPlugins = useRegisteredClientPlugins();
+	const pluginRenderer = resolveActiveToolRenderer(tool.name, profile?.activeIds, registeredPlugins);
 	const [open, setOpen] = useState(expanded);
 	const [visited, setVisited] = useState(expanded);
 	useEffect(() => setOpen(expanded), [expanded]);
@@ -141,18 +146,27 @@ export function ToolCard({ tool, onFile, expanded = false }: {
 	const status = { running: "Running", success: "Success", error: "Error", cancelled: "Cancelled", incomplete: "未完了" }[tool.status];
 	const input = record(tool.input) ? tool.input : undefined;
 	const visual = toolVisuals[tool.name as keyof typeof toolVisuals];
-	const summary = toolContext(tool.name, input, result, details);
-	const resultNote = (tool.name === "web_search" || tool.name === "websearch") && Array.isArray(details?.results) ? countLabel(details.results.length, "result")
+	let pluginSummary: string | undefined;
+	let pluginResultNote: string | undefined;
+	try {
+		pluginSummary = pluginRenderer?.summarize?.(input, result, details);
+		pluginResultNote = pluginRenderer?.resultNote?.(result, details, structured);
+	} catch (error) {
+		console.error(`[plugin-ui:${pluginRenderer?.pluginId}/toolRenderer:${tool.name}]`, error);
+	}
+	const summary = pluginSummary ?? toolContext(tool.name, input, result, details);
+	const resultNote = pluginResultNote
+		?? ((tool.name === "web_search" || tool.name === "websearch") && Array.isArray(details?.results) ? countLabel(details.results.length, "result")
 		: (tool.name === "bash" || tool.name === "terminal" || tool.name === "shell") && typeof structured?.exit_code === "number" ? `Exit ${structured.exit_code}`
 		: tool.name === "edit" && Array.isArray(details?.files) ? countLabel(details.files.length, "file")
-		: tool.name === "write" && typeof details?.totalLines === "number" ? countLabel(details.totalLines, "line") : undefined;
-	return <details className={`tool-card tool-kind-${visual?.kind ?? "generic"} status-${tool.status}`} open={open} onToggle={(event) => {
+		: tool.name === "write" && typeof details?.totalLines === "number" ? countLabel(details.totalLines, "line") : undefined);
+	return <details className={`tool-card tool-kind-${pluginRenderer?.kind ?? visual?.kind ?? "generic"} status-${tool.status}`} open={open} onToggle={(event) => {
 		if (event.target !== event.currentTarget) return;
 		setOpen(event.currentTarget.open);
 		if (event.currentTarget.open) setVisited(true);
 	}}>
 		<summary>
-			<span className="tool-heading"><strong>{visual?.label ?? tool.name}</strong></span>
+			<span className="tool-heading"><strong>{pluginRenderer?.label ?? visual?.label ?? tool.name}</strong></span>
 			{summary && <span className="tool-summary" title={summary}>{summary}</span>}
 			{resultNote && <span className="tool-result-note">{resultNote}</span>}
 			<span key={tool.status} className={`badge status-${tool.status} motion-label`}>{status}</span>
@@ -199,6 +213,9 @@ function DeferredToolBody({ tool, onFile }: { tool: ToolCall; onFile: (path: str
 }
 
 function ToolResult({ tool, onFile }: { tool: ToolCall; onFile: (path: string, line?: number) => void }) {
+	const profile = usePluginProfile();
+	const registeredPlugins = useRegisteredClientPlugins();
+	const pluginRenderer = resolveActiveToolRenderer(tool.name, profile?.activeIds, registeredPlugins);
 	const result = record(tool.result) ? tool.result : undefined;
 	const details = result && record(result.details) ? result.details : result;
 	const structured = result && record(result.structuredContent) ? result.structuredContent : undefined;
@@ -217,9 +234,17 @@ function ToolResult({ tool, onFile }: { tool: ToolCall; onFile: (path: string, l
 	const content = tool.name === "write" ? writeResultContent(originalContent) : originalContent;
 	const textContent = Array.isArray(content) ? content.map((part: unknown) => record(part) && part.type === "text" && typeof part.text === "string" ? part.text : "").join("\n") : typeof content === "string" ? content : "";
 	const isShell = tool.name === "bash" || tool.name === "terminal" || tool.name === "shell";
-	const specialized = ["read", "write", "edit", "bash", "shell", "terminal", "browser", "computer", "web_search", "team"].includes(tool.name);
+	const specialized = Boolean(pluginRenderer?.render) || ["read", "write", "edit", "bash", "shell", "terminal", "browser", "computer", "web_search", "team"].includes(tool.name);
 	const viewDetails: ToolDetails = { input, details, result: structured, text: textContent, content, status: tool.status, onFile };
-	const view: ToolView | undefined = isShell
+	let pluginView: ToolView | undefined;
+	if (pluginRenderer?.render) {
+		try {
+			pluginView = pluginRenderer.render(viewDetails);
+		} catch (error) {
+			console.error(`[plugin-ui:${pluginRenderer.pluginId}/toolRenderer:${tool.name}]`, error);
+		}
+	}
+	const view: ToolView | undefined = pluginView ?? (isShell
 		? shellView(viewDetails)
 		: tool.name === "read"
 			? readView(viewDetails)
@@ -235,7 +260,7 @@ function ToolResult({ tool, onFile }: { tool: ToolCall; onFile: (path: string, l
 								? searchView(viewDetails)
 								: tool.name === "team"
 									? teamView(viewDetails)
-									: undefined;
+									: undefined);
 	return <div className="tool-body" data-view={isShell ? "shell" : tool.name === "read" ? "read" : tool.name === "edit" || tool.name === "write" ? tool.name : undefined}>
 			{tool.sourceStatus && <p className="muted">元の状態: {tool.sourceStatus}</p>}
 			{(tool.importedOrigin?.url || typeof result?.sourceRecord === "string") && <div className="imported-record-links">
@@ -243,8 +268,17 @@ function ToolResult({ tool, onFile }: { tool: ToolCall; onFile: (path: string, l
 				{typeof result?.sourceRecord === "string" && <a href={result.sourceRecord} target="_blank" rel="noopener noreferrer">元の結果記録</a>}
 			</div>}
 			{filePaths.size > 0 && <div className="file-links">{[...filePaths].map((path) => <button key={path} className="text-link" onClick={() => onFile(path)}>{path}</button>)}</div>}
-			{view?.meta}
-			{view?.body}
+			{pluginView && pluginRenderer ? (
+				<PluginErrorBoundary pluginId={pluginRenderer.pluginId} area={`toolRenderer:${tool.name}`}>
+					{view?.meta}
+					{view?.body}
+				</PluginErrorBoundary>
+			) : (
+				<>
+					{view?.meta}
+					{view?.body}
+				</>
+			)}
 			{tool.name === "edit" && typeof input?.input === "string" && <details className="tool-secondary"><summary>Patch</summary><pre className="tool-code">{input.input}</pre></details>}
 			{tool.result !== undefined && <>
 				{tool.status === "error" || tool.status === "cancelled"

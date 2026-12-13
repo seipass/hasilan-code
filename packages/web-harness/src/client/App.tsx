@@ -1,3 +1,4 @@
+import "./app-styles.ts";
 import type { ThinkingLevel } from "@hasilan-code/pi-agent-core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AttachmentUpload } from "../shared/attachments.ts";
@@ -12,13 +13,15 @@ import {
 } from "../shared/external-agents.ts";
 import type { Goal, GoalAction } from "../shared/goals.ts";
 import { DEFAULT_MINIMAL_TOOLS, type HarnessMode, type MinimalModeSettings, normalizeMinimalTools } from "../shared/harness-mode.ts";
-import { CANVAS_ID, GIT_REVIEW_ID, GOAL_ID, HYAKKI_ID, NATIVE_PI_RUNTIME_ID, PLUGIN_MANAGER_ID, SESSION_IMPORT_ID, SESSION_SEARCH_ID } from "../shared/plugin-profile.ts";
+import { CANVAS_ID, GIT_REVIEW_ID, GOAL_ID, HYAKKI_ID, NATIVE_PI_RUNTIME_ID, PR_LIFECYCLE_ID, SESSION_SEARCH_ID, UPDATES_ID } from "../shared/plugin-profile.ts";
 import type { WorkspaceGitSummary } from "../shared/pr-lifecycle.ts";
 import { buildActionPlanPrompt, type SurfaceAction } from "../shared/surfaces.ts";
 import type { ComposerDestination, ComposerSendResult } from "../shared/workspace-routing.ts";
 import { api, command, errorMessage } from "./api.ts";
-import { matchesAppKeybinding } from "./app-keybindings.ts";
 import { useAttention } from "./attention.ts";
+import { ApplicationFont } from "./FontAppearance.tsx";
+import { ApplicationTheme } from "./ThemeAppearance.tsx";
+import { anyDraftDirty } from "./files/file-drafts.ts";
 import { Icon } from "./Icon.tsx";
 import type { WorkbenchLayoutPreset } from "./LayoutSwitcherOverlay.tsx";
 import { userText } from "./MessageActions.tsx";
@@ -45,7 +48,9 @@ import {
 	type PluginSlotContext,
 	resolveActiveCommandPlugins,
 	resolveActiveDetailCapabilities,
+	resolveActiveSlashCommands,
 	resolveActiveWorkspacePanels,
+	useExternalClientModules,
 	usePluginSlot,
 	useRegisteredClientPlugins,
 } from "./plugins/registry.tsx";
@@ -95,17 +100,26 @@ export function App() {
 	const [dirtyPanels, setDirtyPanels] = useState<readonly string[]>([]);
 	const [openedPanels, setOpenedPanels] = useState<readonly string[]>([]);
 	const profile = usePluginProfile();
+	useExternalClientModules(profile);
 	const registeredPlugins = useRegisteredClientPlugins();
 	const detailCaps = useMemo(() => resolveActiveDetailCapabilities(profile, registeredPlugins), [profile, registeredPlugins]);
 	const filesEnabled = detailCaps.file;
 	const searchEnabled = profile?.activeIds.includes(SESSION_SEARCH_ID) ?? false;
-	const importEnabled = !!profile?.persistentSessions && profile.activeIds.includes(SESSION_IMPORT_ID);
 	const gitReviewEnabled = profile?.activeIds.includes(GIT_REVIEW_ID) ?? true;
+	const prLifecycleEnabled = profile?.activeIds.includes(PR_LIFECYCLE_ID) ?? true;
+	const updatesEnabled = profile?.activeIds.includes(UPDATES_ID) ?? false;
 	const activePanels = useMemo(() => resolveActiveWorkspacePanels(profile, registeredPlugins), [profile, registeredPlugins]);
 	const activePanel = activePanels?.find(({ id }) => id === mode);
 	const goalEnabled = profile?.activeIds.includes(GOAL_ID) ?? false;
 	const swarmEnabled = profile?.activeIds.includes(HYAKKI_ID) ?? false;
 	const canvasEnabled = activePanels?.some(({ id }) => id === CANVAS_ID) ?? false;
+	useEffect(() => {
+		const beforeUnload = (event: BeforeUnloadEvent) => {
+			if (anyDraftDirty()) event.preventDefault();
+		};
+		window.addEventListener("beforeunload", beforeUnload);
+		return () => window.removeEventListener("beforeunload", beforeUnload);
+	}, []);
 	const [draftInsertion, setDraftInsertion] = useState<{ id: string; text: string }>();
 	const [workspaceId, setWorkspaceId] = useState<string>();
 	const [sessionId, setSessionId] = useState<string | undefined>(() => preferences.getItem("pi-web-selected-session") || undefined);
@@ -141,7 +155,7 @@ export function App() {
 		}));
 	}
 	function setDraftHarnessMode(harnessMode: HarnessMode) { setDraftSelection((previous) => ({ ...previous, harnessMode })); }
-	const updater = useUpdateState();
+	const updater = useUpdateState(updatesEnabled);
 	const [settingsOpen, setSettingsOpen] = useState(false);
 	const navRevision = useRef(0);
 	useEffect(() => {
@@ -159,7 +173,7 @@ export function App() {
 	}, [openSettings]);
 	const pluginHost = usePluginHostState();
 	const pluginSlotContextRef = useRef<PluginSlotContext | undefined>(undefined);
-	const { workOpen, importOpen, layoutSwitcherOpen } = pluginHost;
+	const activeOverlayCount = pluginHost.overlays.activeIds.length;
 	const [sessionAction, setSessionAction] = useState<SessionActionTarget>();
 	const closeSessionAction = useCallback(() => setSessionAction(undefined), []);
 	const [modelOpen, setModelOpen] = useState(false);
@@ -240,7 +254,10 @@ export function App() {
 	const gitLatestSettledAt = session?.latestRun?.settledAt;
 	const gitCurrentRunId = session?.currentRun?.runId;
 	useEffect(() => {
-		if (mode !== "chat") return;
+		if (mode !== "chat" || !prLifecycleEnabled) {
+			if (!prLifecycleEnabled) setGitSummary(undefined);
+			return;
+		}
 		const endpoint =
 			gitSessionId && gitSessionAvailability === "ready"
 				? `/api/sessions/${encodeURIComponent(gitSessionId)}/git-status`
@@ -260,7 +277,7 @@ export function App() {
 				if (!controller.signal.aborted) setGitSummary(undefined);
 			});
 		return () => controller.abort();
-	}, [mode, gitSessionId, gitSessionAvailability, gitLatestSettledAt, gitCurrentRunId, workspaceId, filesVersion]);
+	}, [mode, prLifecycleEnabled, gitSessionId, gitSessionAvailability, gitLatestSettledAt, gitCurrentRunId, workspaceId, filesVersion]);
 	const rawModel = session?.model ?? draftModel;
 	const resolvedLegacyExternal =
 		rawModel && isExternalProvider(rawModel.provider) && isPlaceholderExternalModelId(rawModel.id)
@@ -291,13 +308,18 @@ export function App() {
 		() => resolveActiveCommandPlugins(profile?.activeIds, registeredPlugins),
 		[profile?.activeIds, registeredPlugins],
 	);
+	const pluginSlashCommands = useMemo(
+		() => resolveActiveSlashCommands(profile?.activeIds, registeredPlugins),
+		[profile?.activeIds, registeredPlugins],
+	);
 	const commandContext = useMemo<ComposerCommandContext>(
 		() => ({
 			externalRuntime: selectedRuntime,
 			externalCommands: externalProviderCommands,
 			plugins: commandPlugins,
+			extraCommands: pluginSlashCommands,
 		}),
-		[selectedRuntime, externalProviderCommands, commandPlugins],
+		[selectedRuntime, externalProviderCommands, commandPlugins, pluginSlashCommands],
 	);
 	const commands = useMemo<ComposerCommandEntry[]>(
 		() => resolveComposerCommands(commandContext),
@@ -444,10 +466,8 @@ export function App() {
 	}, [initialSessions, projections]);
 	useEffect(() => {
 		const keydown = (event: KeyboardEvent) => {
-			if (settingsOpen || workOpen || importOpen || layoutSwitcherOpen) return;
+			if (settingsOpen || activeOverlayCount > 0) return;
 			if (pluginSlotContextRef.current && dispatchPluginKeybinding(event, profile?.activeIds, pluginSlotContextRef.current, registeredPlugins)) return;
-			if (searchEnabled && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") { event.preventDefault(); setSidebarOpen(true); requestAnimationFrame(() => searchInput.current?.focus()); }
-			if (filesEnabled && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "p") { event.preventDefault(); setRightTab("tabs"); setRightOpen(true); window.dispatchEvent(new Event("hasilan:quick-open")); }
 			if (event.key !== "Escape") return;
 			if (modelOpen) setModelOpen(false);
 			// Overlays cover the page at or below 900px, so Escape is the only pointer-free way out.
@@ -455,13 +475,13 @@ export function App() {
 			else if (sidebarOpen && window.innerWidth <= 900) setSidebarOpen(false);
 		};
 		window.addEventListener("keydown", keydown); return () => window.removeEventListener("keydown", keydown);
-	}, [settingsOpen, workOpen, importOpen, layoutSwitcherOpen, modelOpen, rightOpen, sidebarOpen, searchEnabled, filesEnabled]);
+	}, [settingsOpen, activeOverlayCount, modelOpen, rightOpen, sidebarOpen, profile?.activeIds, registeredPlugins]);
 	// Android's back button must close one overlay instead of leaving the app. While any
 	// overlay is open we hold one extra history entry with the same URL; popping it closes
 	// the top overlay (settings, a dialog, the model sheet, then the panel and the drawer).
 	// The entry is dropped again when the last overlay closes through the UI, so a normal
 	// back press still leaves the conversation exactly once.
-	const overlayCount = (sessionAction ? 1 : 0) + (importOpen ? 1 : 0) + (settingsOpen ? 1 : 0) + (workOpen ? 1 : 0) + (modelOpen ? 1 : 0) + (narrowViewport && rightOpen ? 1 : 0) + (narrowViewport && sidebarOpen ? 1 : 0);
+	const overlayCount = (sessionAction ? 1 : 0) + activeOverlayCount + (settingsOpen ? 1 : 0) + (modelOpen ? 1 : 0) + (narrowViewport && rightOpen ? 1 : 0) + (narrowViewport && sidebarOpen ? 1 : 0);
 	const backGuard = useRef(false);
 	const overlayOpen = useRef(false);
 	overlayOpen.current = overlayCount > 0;
@@ -469,9 +489,8 @@ export function App() {
 	useEffect(() => {
 		closeTopOverlay.current = () => {
 			if (sessionAction) { closeSessionAction(); return true; }
-			if (importOpen) { pluginHost.closeImport(); return true; }
 			if (settingsOpen) { setSettingsOpen(false); return true; }
-			if (workOpen) { pluginHost.closeWork(); return true; }
+			if (pluginHost.overlays.closeTop()) return true;
 			if (modelOpen) { setModelOpen(false); return true; }
 			if (narrowViewport && rightOpen) { setRightOpen(false); return true; }
 			if (narrowViewport && sidebarOpen) { setSidebarOpen(false); return true; }
@@ -724,6 +743,25 @@ export function App() {
 				await command(`/api/sessions/${encodeURIComponent(target)}/pr`, parsed.title ? { title: parsed.title } : {});
 				if (navRevision.current === revision) setSessionId(target);
 				result = { notice: "PR ライフサイクルを開始しました。" };
+			} else if (parsed.kind === "plugin") {
+				const matched = pluginSlashCommands.find(
+					(entry) =>
+						entry.pluginId === parsed.pluginId &&
+						(entry.command.startsWith("/") ? entry.command : `/${entry.command}`) === parsed.command,
+				);
+				if (!matched) throw new Error(`コマンド ${parsed.command} のプラグインが見つかりません。`);
+				const pluginResult = await matched.execute(parsed.args, {
+					sessionId,
+					workspaceId,
+					openPanel,
+					openOverlay: pluginHost.overlays.open,
+					sendPrompt: async (promptText) => {
+						const target = await inputSession(revision);
+						await command(`/api/sessions/${encodeURIComponent(target)}/prompt`, { text: promptText, mode: executionMode });
+						if (navRevision.current === revision) setSessionId(target);
+					},
+				});
+				result = pluginResult ?? {};
 			} else {
 				const target = await inputSession(revision);
 				result = await command<{ runId: string; disposition: "queued" | "started" }>(`/api/sessions/${encodeURIComponent(target)}/prompt`, { text: parsed.text, mode: executionMode, ...(attachments.length ? { attachments } : {}) });
@@ -997,8 +1035,7 @@ export function App() {
 	const actualRightWidth = Math.min(rightWidth, rightMaximum);
 	const panelWidth = `min(${rightWidth}px, max(380px, calc(100cqw - 420px)))`;
 	const canvasMode = mode === CANVAS_ID;
-	const pluginManagerMode = mode === PLUGIN_MANAGER_ID;
-	const hideComposer = canvasMode || pluginManagerMode;
+	const hideComposer = activePanel?.hideComposer ?? false;
 	const homeBackgroundVisible = !!background && !sessionId && mode === "chat";
 	const traySessions = useMemo(() => {
 		if (!sessionId || !workspaceId) return [];
@@ -1074,8 +1111,11 @@ export function App() {
 		team,
 		sessionConnected: sessionChannel.connection === "connected",
 		persistentSessions: !!profile?.persistentSessions,
+		narrowViewport,
 		canvasMode,
 		canvasAvailable: canvasEnabled && !!workspaceId,
+		overlays: pluginHost.overlays,
+		events: pluginHost.events,
 		traySessions,
 		onSelectSession: selectSession,
 		showPlanImplementationBar,
@@ -1083,39 +1123,39 @@ export function App() {
 		defaultExternalModeId: selectedCatalogProvider?.defaultModeId,
 		onImplementPlan: implementExternalPlan,
 		onDismissPlanBar: () => setDismissedPlanBarKey(planBarKey),
-		workOpen,
-		onOpenWork: pluginHost.openWork,
-		onCloseWork: pluginHost.closeWork,
-		layoutSwitcherOpen,
 		currentLayoutPreset,
-		onToggleLayoutSwitcher: pluginHost.toggleLayoutSwitcher,
-		onCloseLayoutSwitcher: pluginHost.closeLayoutSwitcher,
 		onSelectLayoutPreset: applyLayoutPreset,
 		onGoalAction: async (action) => { await goalAction(action); },
 		onPauseSwarm: pauseSwarm,
 		onContinueSwarm: continueSwarm,
 		onOpenTeamBoard: () => { setRightTab("team"); setRightOpen(true); setTeamBoardRequest((value) => value + 1); },
-		importOpen,
+		onFocusSearch: () => { setSidebarOpen(true); requestAnimationFrame(() => searchInput.current?.focus()); },
+		onOpenQuickFile: () => { setRightTab("tabs"); setRightOpen(true); window.dispatchEvent(new Event("hasilan:quick-open")); },
+		onOpenSettings: openSettings,
+		onCloseSidebar: () => setSidebarOpen(false),
+		updater,
 		model,
 		thinkingLevel: session?.thinkingLevel ?? draftThinking,
 		onFile: openFile,
-		onCloseImport: pluginHost.closeImport,
 		onImported: (imported, folder) => {
 			setWorkspaces((previous) => previous.some((entry) => entry.workspaceId === folder.workspaceId) ? previous : [...previous, folder]);
 			setInitialSessions((previous) => [...previous.filter((entry) => entry.sessionId !== imported.sessionId), imported]);
 			setExpandedWorkspaces((previous) => ({ ...previous, [folder.workspaceId]: true }));
-			draftSession.current = undefined; setDraftInsertion(undefined); setWorkspaceId(folder.workspaceId); setSessionId(imported.sessionId); setMode("chat"); setHistoryQuery(""); setFileTarget(undefined); setError(undefined); setModelOpen(false); pluginHost.closeImport();
+			draftSession.current = undefined; setDraftInsertion(undefined); setWorkspaceId(folder.workspaceId); setSessionId(imported.sessionId); setMode("chat"); setHistoryQuery(""); setFileTarget(undefined); setError(undefined); setModelOpen(false);
 			if (folder.workspaceId !== workspaceId) { setDirtyPanels([]); setOpenedPanels([]); }
 			if (window.innerWidth <= 900) setSidebarOpen(false);
 		},
 	};
 	pluginSlotContextRef.current = pluginSlotContext;
 	const composerDock = usePluginSlot("composerDock", pluginSlotContext);
+	const composerHeaderSlot = usePluginSlot("composerHeader", pluginSlotContext);
+	const composerControlsSlot = usePluginSlot("composerControls", pluginSlotContext);
+	const conversationHeaderSlot = usePluginSlot("conversationHeader", pluginSlotContext);
 	const goalControlSlot = usePluginSlot("goalControl", pluginSlotContext);
 	const swarmControlSlot = usePluginSlot("swarmControl", pluginSlotContext);
 	const activeConversationReady = mode === "chat" && !!session && session.availability === "ready" && (session.messages.length > 0 || (session.latestRun !== undefined && session.latestRun.inputKind !== "context"));
 	const filteredWorkspaces = workspaces.filter((entry) => !historyQuery.trim() || entry.path.toLowerCase().includes(historyQuery.toLowerCase()) || history.some((item) => item.workspaceId === entry.workspaceId));
-	return <div className={`app-shell ${sidebarOpen ? "sidebar-open" : "sidebar-closed"} ${rightOpen ? "inspector-open" : ""}`} data-home-background={homeBackgroundVisible || undefined}>
+	return <><ApplicationFont /><ApplicationTheme /><div className={`app-shell ${sidebarOpen ? "sidebar-open" : "sidebar-closed"} ${rightOpen ? "inspector-open" : ""}`} data-home-background={homeBackgroundVisible || undefined}>
 		<div className="app-body" inert={settingsOpen}>
 		{workspaces.filter((entry) => entry.workspaceId !== workspaceId && (expandedWorkspaces[entry.workspaceId] ?? false)).map((entry) => <WorkspaceFeed key={entry.workspaceId} id={entry.workspaceId} onUpdate={updateProjection} onFiles={filesChanged} />)}
 		<button className="navigation-scrim" aria-label="履歴を閉じる" title="履歴を閉じる" aria-hidden={!sidebarOpen} inert={!sidebarOpen} tabIndex={-1} onClick={() => setSidebarOpen(false)} />
@@ -1132,7 +1172,7 @@ export function App() {
 					<Icon name="plus" size="control" />
 					<span className="sidebar-item-label">新しい会話</span>
 				</button>
-				{importEnabled && <Tooltip label="セッションを引き継ぐ"><button type="button" className="session-import-trigger" aria-label="セッションを引き継ぐ" disabled={!workspace} onClick={() => { if (narrowViewport) setSidebarOpen(false); pluginHost.openImport(); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h5a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-5M3 12h12m-4-4 4 4-4 4" /></svg></button></Tooltip>}
+				<PluginSlot name="sidebarActions" context={pluginSlotContext} />
 			</div>
 			{activePanels && activePanels.length > 0 && <nav className="sidebar-plugin-panels" aria-label="プラグイン">
 				{activePanels.map(({ id, title, icon, requiresWorkspace = true }) => <button type="button" key={id} aria-label={title} title={!sidebarOpen ? title : undefined} aria-current={mode === id ? "page" : undefined} disabled={requiresWorkspace && !workspaceId} onClick={() => {
@@ -1141,6 +1181,7 @@ export function App() {
 				}}><Icon name={icon} /><span className="sidebar-item-label">{title}</span></button>)}
 			</nav>}
 			{searchEnabled && <label className="history-search"><span className="sr-only">会話を検索</span><input ref={searchInput} value={historyQuery} onChange={(event) => setHistoryQuery(event.target.value)} placeholder="会話を検索" /><kbd>⌘ / Ctrl K</kbd></label>}
+			<PluginSlot name="sidebarSearch" context={pluginSlotContext} />
 			<div className="history-heading"><span>会話</span><span className="history-heading-actions"><Presence show={runningCount > 0}><button className="icon-button history-stop-all" aria-label="実行中の会話をすべて停止" title="実行中の会話をすべて停止" onClick={() => { void stopAll(); }}><Icon name="stop" size="inline" /></button></Presence><button className="icon-button workspace-add-button" aria-label="ワークスペースを追加" title="フォルダーを選択してワークスペースを追加" disabled={addingWorkspace} onClick={() => { void addWorkspace(); }}>{addingWorkspace ? "…" : <Icon name="plus" size="control" />}</button></span></div>
 			<nav className="history-navigation" aria-label="ワークスペースと会話">
 				<MotionItems items={filteredWorkspaces} itemKey={(entry) => entry.workspaceId}>{(entry) => {
@@ -1177,30 +1218,6 @@ export function App() {
 					{hideComposer && <button type="button" className="quiet-button pane-corner-back" aria-label="会話に戻る" onClick={() => setMode("chat")}><Icon name="chevronLeft" size="inline" /><span>会話に戻る</span></button>}
 				</div>
 				<div className="pane-corner-actions">
-					{updater.state?.status === "downloaded" && (
-						<Tooltip label={`hCode v${updater.state.latestVersion ?? ""} を再起動して適用`}>
-							<button type="button" className="topbar-update-pill is-ready" onClick={updater.install}>
-								<Icon name="refresh" size="inline" />
-								<span>再起動して更新</span>
-							</button>
-						</Tooltip>
-					)}
-					{updater.state?.status === "downloading" && (
-						<Tooltip label={`hCode v${updater.state.latestVersion ?? ""} をダウンロード中`}>
-							<button type="button" className="topbar-update-pill is-downloading" onClick={() => openSettings("updates")}>
-								<Icon name="refresh" size="inline" />
-								<span>更新中 {Math.round(updater.state.progress?.percent ?? 0)}%</span>
-							</button>
-						</Tooltip>
-					)}
-					{updater.state?.status === "available" && (
-						<Tooltip label={`hCode v${updater.state.latestVersion ?? ""} が利用可能です`}>
-							<button type="button" className="topbar-update-pill is-available" onClick={() => openSettings("updates")}>
-								<Icon name="refresh" size="inline" />
-								<span>v{updater.state.latestVersion} あり</span>
-							</button>
-						</Tooltip>
-					)}
 					{activeConversationReady && <Tooltip label="会話内を検索"><button type="button" className="quiet-button detail-toggle pane-corner-btn" aria-label="会話内を検索" onClick={() => window.dispatchEvent(new Event("hasilan:conversation-find"))}><Icon name="search" size="control" /></button></Tooltip>}
 					{narrowViewport && activeConversationReady && !rightOpen && gitReviewEnabled && <button type="button" className="quiet-button detail-toggle pane-corner-btn" aria-label="変更をレビュー" onClick={() => window.dispatchEvent(new Event("hasilan:git-review"))}><Icon name="pencil" size="control" /></button>}
 					<PluginSlot name="cornerActions" context={pluginSlotContext} />
@@ -1210,7 +1227,7 @@ export function App() {
 				{activePanels?.map(({ id, View }) => <Presence key={id} show={mode === id} keepMounted><div className="mode-page" inert={mode !== id}>
 					<View workspaceId={workspaceId} opened={openedPanels.includes(id)} onDraft={insertPanelDraft} onDirtyChange={(dirty) => setDirtyPanels((previous) => dirty === previous.includes(id) ? previous : dirty ? [...previous, id] : previous.filter((entry) => entry !== id))} />
 				</div></Presence>)}
-				<MotionSwap identity={`${workspaceId}:${sessionId ?? "new"}:${mode}`} ready={!sessionId || !!session} hidden={hideComposer} className={`chat-page-transition${activePanel ? " is-surface" : ""}`}><ChatPane commands={commands} loading={!!sessionId && !session} key={sessionId ?? `new:${workspaceId ?? "loading"}`} draftKey={sessionId ?? `new:${workspaceId ?? "loading"}`} workspaceId={workspaceId} workspacePath={workspace?.path} workspaceControl={workspaceControl} harnessModeControl={harnessModeControl} session={session} parentSessionTitle={session?.parentSessionId ? summaries.find((entry) => entry.sessionId === session.parentSessionId)?.title : undefined} team={team} surface={mode !== "chat"} gitRefreshToken={filesVersion} gitSummary={gitSummary} gitSummaryManaged draftInsertion={draftInsertion} onDraftInserted={clearDraftInsertion} contextWindow={catalog?.models.find((entry) => entry.provider === model?.provider && entry.id === model.id)?.contextWindow} connected={sessionId ? sessionChannel.connection === "connected" : workspaceChannel.connection === "connected"} modelSetup={modelSetup} modelControl={modelControl} composerDock={composerDock} homeDashboard={homeDashboardEnabled && !sessionId && mode === "chat" ? <HomeDashboard sessions={summaries} workspaces={workspaces} onSession={selectSession} /> : undefined} goalControl={goalControlSlot} swarmControl={swarmControlSlot} onSend={send} onPendingInputAction={mutatePendingInput} onSurfaceAction={actOnSurface} onCreatePr={createPr} onFile={openFile} onStop={() => { if (sessionId) void stop(sessionId); }} onParent={selectSession} onModelSelect={() => setModelOpen(true)} onProviderSettings={() => openSettings(isExternalProvider(model?.provider) ? "external" : "providers")} onLoadOlder={sessionChannel.loadOlder} historyLoading={sessionChannel.historyLoading} historyError={sessionChannel.historyError} onRetry={() => { void retryLast().catch((reason: unknown) => setError(errorMessage(reason))); }} onCycleMode={() => {
+				<MotionSwap identity={`${workspaceId}:${sessionId ?? "new"}:${mode}`} ready={!sessionId || !!session} hidden={hideComposer} className={`chat-page-transition${activePanel ? " is-surface" : ""}`}><ChatPane commands={commands} loading={!!sessionId && !session} key={sessionId ?? `new:${workspaceId ?? "loading"}`} draftKey={sessionId ?? `new:${workspaceId ?? "loading"}`} workspaceId={workspaceId} workspacePath={workspace?.path} workspaceControl={workspaceControl} harnessModeControl={harnessModeControl} session={session} parentSessionTitle={session?.parentSessionId ? summaries.find((entry) => entry.sessionId === session.parentSessionId)?.title : undefined} team={team} surface={mode !== "chat"} gitRefreshToken={filesVersion} gitSummary={gitSummary} gitSummaryManaged draftInsertion={draftInsertion} onDraftInserted={clearDraftInsertion} contextWindow={catalog?.models.find((entry) => entry.provider === model?.provider && entry.id === model.id)?.contextWindow} connected={sessionId ? sessionChannel.connection === "connected" : workspaceChannel.connection === "connected"} modelSetup={modelSetup} modelControl={modelControl} composerDock={composerDock} composerHeader={composerHeaderSlot} composerControls={composerControlsSlot} conversationHeader={conversationHeaderSlot} homeDashboard={homeDashboardEnabled && !sessionId && mode === "chat" ? <HomeDashboard sessions={summaries} workspaces={workspaces} onSession={selectSession} /> : undefined} goalControl={goalControlSlot} swarmControl={swarmControlSlot} onSend={send} onPendingInputAction={mutatePendingInput} onSurfaceAction={actOnSurface} onCreatePr={createPr} onFile={openFile} onStop={() => { if (sessionId) void stop(sessionId); }} onParent={selectSession} onModelSelect={() => setModelOpen(true)} onProviderSettings={() => openSettings(isExternalProvider(model?.provider) ? "external" : "providers")} onLoadOlder={sessionChannel.loadOlder} historyLoading={sessionChannel.historyLoading} historyError={sessionChannel.historyError} onRetry={() => { void retryLast().catch((reason: unknown) => setError(errorMessage(reason))); }} onCycleMode={() => {
 		if (session?.currentRun) return;
 		if (selectedRuntime === "acp" && availableExternalModes.length > 1) {
 			const idx = availableExternalModes.findIndex((entry) => entry.id === effectiveExternalMode);
@@ -1255,5 +1272,5 @@ export function App() {
 			closeSessionAction();
 		}} />}</div></Presence>
 
-	</div>;
+	</div></>;
 }

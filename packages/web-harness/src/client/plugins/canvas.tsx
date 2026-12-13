@@ -31,5 +31,6 @@ export const canvasPanel = {
 	id: "canvas",
 	title: "設計キャンバス",
 	icon: "graph",
+	hideComposer: true,
 	View: CanvasView,
 } as const satisfies WorkspacePanel;
