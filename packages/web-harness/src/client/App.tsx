@@ -23,7 +23,6 @@ import { Icon } from "./Icon.tsx";
 import { LayoutSwitcherOverlay, type WorkbenchLayoutPreset } from "./LayoutSwitcherOverlay.tsx";
 import { userText } from "./MessageActions.tsx";
 import { ChatPane } from "./ChatPane.tsx";
-import { ChatStatusBar } from "./ChatStatusBar.tsx";
 import { ComposerModelControl } from "./ComposerModelControl.tsx";
 import { DetailPane, type DetailView } from "./DetailPane.tsx";
 import type { FileTarget } from "./files/FilePane.tsx";
@@ -1096,9 +1095,8 @@ export function App() {
 					? "standard"
 					: "focus";
 	const activeConversationReady = mode === "chat" && !!session && session.availability === "ready" && (session.messages.length > 0 || (session.latestRun !== undefined && session.latestRun.inputKind !== "context"));
-	const showStatusBar = mode === "chat";
 	const filteredWorkspaces = workspaces.filter((entry) => !historyQuery.trim() || entry.path.toLowerCase().includes(historyQuery.toLowerCase()) || history.some((item) => item.workspaceId === entry.workspaceId));
-	return <div className={`app-shell ${sidebarOpen ? "sidebar-open" : "sidebar-closed"} ${rightOpen ? "inspector-open" : ""}${showStatusBar ? " has-status-bar" : ""}`} data-home-background={homeBackgroundVisible || undefined}>
+	return <div className={`app-shell ${sidebarOpen ? "sidebar-open" : "sidebar-closed"} ${rightOpen ? "inspector-open" : ""}`} data-home-background={homeBackgroundVisible || undefined}>
 		<div className="app-body" inert={settingsOpen}>
 		{workspaces.filter((entry) => entry.workspaceId !== workspaceId && (expandedWorkspaces[entry.workspaceId] ?? false)).map((entry) => <WorkspaceFeed key={entry.workspaceId} id={entry.workspaceId} onUpdate={updateProjection} onFiles={filesChanged} />)}
 		<button className="navigation-scrim" aria-label="履歴を閉じる" title="履歴を閉じる" aria-hidden={!sidebarOpen} inert={!sidebarOpen} tabIndex={-1} onClick={() => setSidebarOpen(false)} />
@@ -1223,19 +1221,6 @@ export function App() {
 			</div>
 		</div>
 		</div>
-		{showStatusBar && <ChatStatusBar
-			inert={settingsOpen}
-			session={session}
-			summaries={summaries}
-			workspaceId={workspaceId}
-			gitSummary={gitSummary}
-			preferredProvider={model?.provider}
-			connection={sessionId ? sessionChannel.connection : workspaceChannel.connection}
-			canOpenReview={gitReviewEnabled && activeConversationReady}
-			onOpenReview={() => window.dispatchEvent(new Event("hasilan:git-review"))}
-			onOpenWorkOverview={() => setWorkOpen(true)}
-			onOpenSettings={() => setSettingsOpen(true)}
-		/>}
 		{settingsOpen && <SettingsDialog initialTab={settingsTab} updater={updater} homeBackground={background} onHomeBackgroundChange={changeBackground} onClose={() => setSettingsOpen(false)} onSaved={() => { setCatalogVersion((value) => value + 1); }} onSessionRestored={async () => {
 			const [folders, sessions] = await Promise.all([api<Workspace[]>("/api/workspaces"), api<SessionSummary[]>("/api/sessions")]);
 			setWorkspaces(folders);
