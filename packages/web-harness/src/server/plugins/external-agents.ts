@@ -17,6 +17,7 @@ export interface ExternalAgentsPluginDeps {
 export function externalAgentsPlugin(deps: ExternalAgentsPluginDeps): ServerPlugin {
 	return {
 		apiVersion: 1,
+		hotReloadable: true,
 		async handleApi(request, response, url, parts) {
 			if (parts[1] !== "external-agents") return false;
 			return await handleExternalAgentsRoute({

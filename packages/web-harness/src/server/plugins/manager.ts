@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { rename, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
+import { Type } from "typebox";
 import {
 	type PluginChoice,
 	type PluginManagementEntry,
@@ -11,7 +12,11 @@ import { HttpError, readJson, sendJson } from "../http-host.ts";
 import { readPluginChoices } from "./profile-config.ts";
 import type { loadServerProfile, ServerPlugin } from "./server-profile.ts";
 
-type Runtime = Pick<Awaited<ReturnType<typeof loadServerProfile>>, "profile" | "choices" | "builtinIds">;
+type FullRuntime = Awaited<ReturnType<typeof loadServerProfile>>;
+type Runtime = Pick<FullRuntime, "profile" | "choices" | "builtinIds"> &
+	Partial<Pick<FullRuntime, "getManifest" | "isHotReloadable" | "togglePlugin" | "configStore">>;
+
+const pluginConfigPayloadSchema = Type.Record(Type.String(), Type.Unknown());
 
 export function pluginManager(agentDir: string, getRuntime: () => Runtime): ServerPlugin {
 	const path = join(agentDir, "plugins.json");
@@ -32,21 +37,55 @@ export function pluginManager(agentDir: string, getRuntime: () => Runtime): Serv
 			const builtin = runtime.builtinIds.includes(id);
 			const next = config.get(id) ?? { enabled: builtin };
 			const running = runtime.choices.get(id) ?? { enabled: builtin };
+			const base = current.get(id) ?? {
+				id,
+				title: id,
+				source: "external" as const,
+				status: "disabled" as const,
+				requires: [],
+			};
+			const manifest = base.source === "built-in" ? runtime.getManifest?.(id) : undefined;
 			return {
-				...(current.get(id) ?? { id, title: id, source: "external", status: "disabled", requires: [] }),
+				...base,
 				enabled: next.enabled,
 				canEnable: !!next.module || builtin,
 				module: next.module,
 				pending: next.enabled !== running.enabled || next.module !== running.module,
+				...(manifest
+					? { label: manifest.label, description: manifest.description, category: manifest.category }
+					: {}),
+				...(runtime.isHotReloadable?.(id) ? { hotReloadable: true } : {}),
 			};
 		});
 	}
 
 	return {
 		apiVersion: 1,
-		async handleApi(request, response, url) {
-			if (url.pathname !== "/api/plugin-management") return false;
+		async handleApi(request, response, url, parts) {
 			const runtime = getRuntime();
+			if (parts[1] === "plugin-config" && parts[2] && parts.length === 3 && runtime.configStore) {
+				const pluginId = parts[2];
+				if (request.method === "GET") {
+					sendJson(response, 200, (await runtime.configStore.get(pluginId)) ?? {});
+					return true;
+				}
+				if (request.method === "PUT") {
+					const payload = await readJson(request, pluginConfigPayloadSchema, 256 * 1024);
+					sendJson(response, 200, await runtime.configStore.set(pluginId, payload));
+					return true;
+				}
+				if (request.method === "PATCH") {
+					const payload = await readJson(request, pluginConfigPayloadSchema, 256 * 1024);
+					sendJson(response, 200, await runtime.configStore.patch(pluginId, payload));
+					return true;
+				}
+				if (request.method === "DELETE") {
+					sendJson(response, 200, { deleted: await runtime.configStore.delete(pluginId) });
+					return true;
+				}
+				throw new HttpError(405, "Method is not allowed");
+			}
+			if (url.pathname !== "/api/plugin-management") return false;
 			if (request.method === "GET") {
 				sendJson(response, 200, entries(read(), runtime));
 				return true;
@@ -75,13 +114,21 @@ export function pluginManager(agentDir: string, getRuntime: () => Runtime): Serv
 				}
 				const temp = `${path}.${randomUUID()}.tmp`;
 				try {
-					await writeFile(temp, `${JSON.stringify(Object.fromEntries(config), null, 2)}\n`, {
-						flag: "wx",
-						mode: 0o600,
-					});
+					await writeFile(
+						temp,
+						`${JSON.stringify(Object.fromEntries(config), null, 2)}
+`,
+						{
+							flag: "wx",
+							mode: 0o600,
+						},
+					);
 					await rename(temp, path);
 				} finally {
 					await rm(temp, { force: true });
+				}
+				if (action.op === "enable" && runtime.togglePlugin) {
+					await runtime.togglePlugin(action.id, action.enabled);
 				}
 				return entries(config, runtime);
 			});

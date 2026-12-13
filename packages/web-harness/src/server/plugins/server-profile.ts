@@ -10,6 +10,7 @@ import type { WebSocket } from "ws";
 import {
 	type ExternalPanelEntry,
 	type PluginChoice,
+	type PluginManifestMeta,
 	type PluginProfile,
 	type PluginStatus,
 	type ThemePlugin,
@@ -17,8 +18,16 @@ import {
 	WORKSPACE_UI_ID,
 } from "../../shared/plugin-profile.ts";
 import { validateState } from "../session-registry.ts";
+import { BUILTIN_PLUGIN_MANIFESTS } from "./builtin-manifests.ts";
+import { createPluginConfigStore, type PluginConfigStore } from "./config-store.ts";
 import { readPluginChoices } from "./profile-config.ts";
-import type { RuntimeContextFactory, ToolFactory, ToolSession } from "./session.ts";
+import type {
+	AgentLifecycleHooks,
+	BeforeToolCallResult,
+	RuntimeContextFactory,
+	ToolFactory,
+	ToolSession,
+} from "./session.ts";
 import type { SessionPersistence, SessionStorage } from "./session-storage.ts";
 
 export type PluginApi = (
@@ -30,11 +39,39 @@ export type PluginApi = (
 
 export type PluginWebSocketHandler = (socket: WebSocket, request: IncomingMessage) => void;
 
+export interface PluginServiceRegistry {
+	provide<T>(key: string, value: T): void;
+	get<T>(key: string): T | undefined;
+	has(key: string): boolean;
+	delete(key: string): boolean;
+}
+
+export function createPluginServiceRegistry(): PluginServiceRegistry {
+	const store = new Map<string, unknown>();
+	return {
+		provide<T>(key: string, value: T) {
+			store.set(key, value);
+		},
+		get<T>(key: string): T | undefined {
+			return store.get(key) as T | undefined;
+		},
+		has(key: string): boolean {
+			return store.has(key);
+		},
+		delete(key: string): boolean {
+			return store.delete(key);
+		},
+	};
+}
+
 export interface ServerPlugin {
 	readonly apiVersion: 1;
+	readonly meta?: PluginManifestMeta;
 	readonly requires?: readonly string[];
 	readonly tools?: ToolFactory;
 	readonly context?: RuntimeContextFactory;
+	readonly hooks?: AgentLifecycleHooks;
+	readonly services?: (registry: PluginServiceRegistry) => void;
 	readonly providers?: readonly Provider[];
 	readonly sessionStorage?: SessionStorage;
 	readonly handleApi?: PluginApi;
@@ -44,6 +81,7 @@ export interface ServerPlugin {
 	readonly bundledApplication?: true;
 	readonly bundledModelProviders?: true;
 	readonly clientFeature?: true;
+	readonly hotReloadable?: true;
 	readonly theme?: ThemePlugin;
 	readonly closeSession?: (sessionId: string) => void | Promise<void>;
 	readonly close?: () => void | Promise<void>;
@@ -133,7 +171,9 @@ export async function loadServerProfile(
 					"theme" in plugin ||
 					"bundledApplication" in plugin ||
 					"bundledModelProviders" in plugin ||
-					"clientFeature" in plugin
+					"clientFeature" in plugin ||
+					"hooks" in plugin ||
+					"services" in plugin
 				)
 			)
 				throw new Error("expected apiVersion 1 and a supported plugin contribution");
@@ -195,6 +235,8 @@ export async function loadServerProfile(
 			report(`Plugin ${id} failed to load: ${status.reason}`);
 		}
 	}
+	const services = createPluginServiceRegistry();
+	const configStore: PluginConfigStore = createPluginConfigStore(agentDir);
 	const active = new Map<string, ServerPlugin>();
 	const providers = new Map<string, Provider>();
 	const persistence: { selected: SessionPersistence | null } = { selected: null };
@@ -249,6 +291,14 @@ export async function loadServerProfile(
 			}
 		}
 		for (const [providerId, provider] of contributedProviders) providers.set(providerId, provider);
+		try {
+			candidate.plugin.services?.(services);
+		} catch (error) {
+			status.status = "failed";
+			status.reason = error instanceof Error ? error.message : String(error);
+			report(`Plugin ${id} failed to register services: ${status.reason}`);
+			return false;
+		}
 		status.status = "enabled";
 		active.set(id, candidate.plugin);
 		if (candidate.panel && candidate.script) {
@@ -282,19 +332,40 @@ export async function loadServerProfile(
 					if (tools.has(tool.name) || names.has(tool.name)) throw new Error(`duplicate tool name: ${tool.name}`);
 					names.add(tool.name);
 				}
-				for (const tool of contributed) tools.set(tool.name, tool);
+				for (const tool of contributed) {
+					const originalExecute = tool.execute;
+					const wrapped: ToolDefinition = {
+						...tool,
+						async execute(toolCallId, params, signal, onUpdate, ctx) {
+							const decision = await runBeforeToolCall(session, tool.name, params);
+							if (decision.block) {
+								throw new Error(decision.reason || `Tool ${tool.name} was blocked by a plugin hook.`);
+							}
+							let isError = false;
+							try {
+								return await originalExecute.call(tool, toolCallId, params, signal, onUpdate, ctx);
+							} catch (error) {
+								isError = true;
+								throw error;
+							} finally {
+								await runAfterToolCall(session, tool.name, isError);
+							}
+						},
+					};
+					tools.set(tool.name, wrapped);
+				}
 			} catch (error) {
 				report(`Plugin ${id} could not provide tools: ${error instanceof Error ? error.message : String(error)}`);
 			}
 		}
 		return [...tools.values()];
 	}
-	const contextPlugins = [...active].filter(([, plugin]) => plugin.context);
 	const contextForSession: RuntimeContextFactory = (session) => {
 		const sections: string[] = [];
-		for (const [id, plugin] of contextPlugins) {
+		for (const [id, plugin] of active) {
+			if (!plugin.context) continue;
 			try {
-				const result = plugin.context?.(session);
+				const result = plugin.context(session);
 				if (!Array.isArray(result) || result.some((section: unknown) => typeof section !== "string"))
 					throw new Error("context must return a list of strings");
 				for (const section of result) if (section.trim()) sections.push(section);
@@ -304,6 +375,159 @@ export async function loadServerProfile(
 		}
 		return sections;
 	};
+	async function runBeforePrompt(session: ToolSession, text: string): Promise<string> {
+		let current = text;
+		for (const [id, plugin] of active) {
+			const hook = plugin.hooks?.beforePrompt;
+			if (!hook) continue;
+			try {
+				const next = await hook({ session, text: current });
+				if (typeof next === "string") current = next;
+			} catch (error) {
+				report(`Plugin ${id} beforePrompt hook failed: ${error instanceof Error ? error.message : String(error)}`);
+			}
+		}
+		return current;
+	}
+	async function runAfterPrompt(session: ToolSession, text: string): Promise<void> {
+		for (const [id, plugin] of active) {
+			const hook = plugin.hooks?.afterPrompt;
+			if (!hook) continue;
+			try {
+				await hook({ session, text });
+			} catch (error) {
+				report(`Plugin ${id} afterPrompt hook failed: ${error instanceof Error ? error.message : String(error)}`);
+			}
+		}
+	}
+	async function runBeforeToolCall(
+		session: ToolSession,
+		toolName: string,
+		args: unknown,
+	): Promise<BeforeToolCallResult> {
+		for (const [id, plugin] of active) {
+			const hook = plugin.hooks?.beforeToolCall;
+			if (!hook) continue;
+			try {
+				const result = await hook({ session, toolName, args });
+				if (result?.block) return result;
+			} catch (error) {
+				report(
+					`Plugin ${id} beforeToolCall hook failed: ${error instanceof Error ? error.message : String(error)}`,
+				);
+			}
+		}
+		return {};
+	}
+	async function runAfterToolCall(session: ToolSession, toolName: string, isError: boolean): Promise<void> {
+		for (const [id, plugin] of active) {
+			const hook = plugin.hooks?.afterToolCall;
+			if (!hook) continue;
+			try {
+				await hook({ session, toolName, isError });
+			} catch (error) {
+				report(`Plugin ${id} afterToolCall hook failed: ${error instanceof Error ? error.message : String(error)}`);
+			}
+		}
+	}
+	async function runOnCompaction(session: ToolSession, instructions?: string): Promise<string | undefined> {
+		let current = instructions;
+		for (const [id, plugin] of active) {
+			const hook = plugin.hooks?.onCompaction;
+			if (!hook) continue;
+			try {
+				const next = await hook({ session, instructions: current });
+				if (typeof next === "string") current = next;
+			} catch (error) {
+				report(`Plugin ${id} onCompaction hook failed: ${error instanceof Error ? error.message : String(error)}`);
+			}
+		}
+		return current;
+	}
+	function canHotReload(plugin: ServerPlugin | undefined): boolean {
+		if (!plugin) return false;
+		if (
+			plugin.sessionStorage ||
+			plugin.providers?.length ||
+			plugin.bundledApplication ||
+			plugin.bundledModelProviders
+		) {
+			return false;
+		}
+		return plugin.clientFeature === true || plugin.hotReloadable === true;
+	}
+	function isHotReloadable(id: string): boolean {
+		const existing = active.get(id) ?? candidates.get(id)?.plugin;
+		if (existing) return canHotReload(existing);
+		const factory = builtins.get(id);
+		if (!factory) return false;
+		try {
+			return canHotReload(factory());
+		} catch {
+			return false;
+		}
+	}
+	async function togglePlugin(id: string, enabled: boolean): Promise<{ appliedLive: boolean }> {
+		const status = inventory.get(id);
+		if (!status || status.source !== "built-in") return { appliedLive: false };
+		if (!enabled) {
+			const running = active.get(id);
+			if (!running) {
+				if (!isHotReloadable(id)) return { appliedLive: false };
+				status.status = "disabled";
+				choices.set(id, { enabled: false });
+				return { appliedLive: true };
+			}
+			if (!canHotReload(running)) return { appliedLive: false };
+			// Refuse live disable if another active plugin depends on this plugin
+			for (const [otherId] of active) {
+				if (otherId !== id && inventory.get(otherId)?.requires.includes(id)) {
+					return { appliedLive: false };
+				}
+			}
+			active.delete(id);
+			status.status = "disabled";
+			status.reason = undefined;
+			choices.set(id, { enabled: false });
+			try {
+				await running.close?.();
+			} catch (error) {
+				report(
+					`Plugin ${id} failed to clean up on disable: ${error instanceof Error ? error.message : String(error)}`,
+				);
+			}
+			return { appliedLive: true };
+		}
+		if (active.has(id)) {
+			if (!canHotReload(active.get(id))) return { appliedLive: false };
+			choices.delete(id);
+			return { appliedLive: true };
+		}
+		const factory = builtins.get(id);
+		if (!factory) return { appliedLive: false };
+		const instance = candidates.get(id)?.plugin ?? factory();
+		if (!canHotReload(instance)) return { appliedLive: false };
+		const reqs = instance.requires ?? [];
+		if (reqs.some((dep) => !active.has(dep))) return { appliedLive: false };
+		try {
+			instance.services?.(services);
+		} catch (error) {
+			report(
+				`Plugin ${id} failed to register services on live enable: ${error instanceof Error ? error.message : String(error)}`,
+			);
+			return { appliedLive: false };
+		}
+		candidates.set(id, { plugin: instance });
+		active.set(id, instance);
+		status.status = "enabled";
+		status.reason = undefined;
+		choices.delete(id);
+		return { appliedLive: true };
+	}
+	function getManifest(id: string): PluginManifestMeta | undefined {
+		const loaded = active.get(id) ?? candidates.get(id)?.plugin;
+		return loaded?.meta ?? BUILTIN_PLUGIN_MANIFESTS[id];
+	}
 	const handleApi: PluginApi = async (request, response, url, parts) => {
 		for (const plugin of active.values()) {
 			if (plugin.handleApi && (await plugin.handleApi(request, response, url, parts))) return true;
@@ -319,15 +543,28 @@ export async function loadServerProfile(
 			}
 		}
 	}
+	const persistentSessions = persistence.selected !== null;
 	return {
-		profile: {
-			activeIds: [...active.keys()],
-			panels,
-			themes,
-			plugins: [...inventory.values()],
-			persistentSessions: persistence.selected !== null,
-			application,
-		} satisfies PluginProfile,
+		get profile(): PluginProfile {
+			return {
+				activeIds: [...active.keys()],
+				panels,
+				themes,
+				plugins: [...inventory.values()],
+				persistentSessions,
+				application,
+			};
+		},
+		services,
+		configStore,
+		getManifest,
+		isHotReloadable,
+		togglePlugin,
+		runBeforePrompt,
+		runAfterPrompt,
+		runBeforeToolCall,
+		runAfterToolCall,
+		runOnCompaction,
 		choices,
 		builtinIds: [...builtins.keys()],
 		includeBuiltinProviders: [...active.values()].some((plugin) => plugin.bundledModelProviders === true),

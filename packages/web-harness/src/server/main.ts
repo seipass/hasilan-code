@@ -34,6 +34,7 @@ import {
 	standardTheme,
 	TERMINAL_ID,
 	TEXT_TRANSFORM_ID,
+	UPDATES_ID,
 	WORK_OVERVIEW_ID,
 	WORKSPACE_FILES_ID,
 	WORKSPACE_ROUTER_ID,
@@ -75,6 +76,7 @@ import {
 } from "./plugins/session-history.ts";
 import { fileSessionStorage } from "./plugins/session-storage.ts";
 import { terminalPlugin } from "./plugins/terminal.ts";
+import { updatesPlugin } from "./plugins/updates.ts";
 import { webSearchPlugin } from "./plugins/web-search.ts";
 import { workspaceFilesPlugin } from "./plugins/workspace-files.ts";
 import { hashlinePlugin, shellProcessPlugin } from "./plugins/workspace-tools.ts";
@@ -266,6 +268,7 @@ async function createHarness(
 			[WORK_OVERVIEW_ID, () => ({ apiVersion: 1, clientFeature: true, requires: [WORKSPACE_UI_ID] })],
 			[LAYOUT_SWITCHER_ID, () => ({ apiVersion: 1, clientFeature: true, requires: [WORKSPACE_UI_ID] })],
 			[MULTI_SESSION_TRAY_ID, () => ({ apiVersion: 1, clientFeature: true, requires: [WORKSPACE_UI_ID] })],
+			[UPDATES_ID, () => updatesPlugin(() => updateChecker)],
 		]),
 	);
 	onPluginsLoaded(plugins.close);
@@ -322,6 +325,13 @@ async function createHarness(
 			await plugins.closeSession(id);
 		},
 	});
+	plugins.services.provide("settings", settings);
+	plugins.services.provide("registry", registry);
+	plugins.services.provide("teams", teams);
+	plugins.services.provide("files", files);
+	plugins.services.provide("externalAgents", externalAgents);
+	plugins.services.provide("acpRegistry", acpRegistry);
+	plugins.services.provide("updateChecker", updateChecker);
 	await registry.initialize();
 	await teams.initialize();
 	await registry.addWorkspace(cwd);
@@ -472,6 +482,9 @@ async function createHarness(
 						prLifecycle,
 						artifacts,
 						closePluginSession: (sessionId) => plugins.closeSession(sessionId),
+						runBeforePrompt: (session, text) => plugins.runBeforePrompt(session, text),
+						runAfterPrompt: (session, text) => plugins.runAfterPrompt(session, text),
+						runOnCompaction: (session, instructions) => plugins.runOnCompaction(session, instructions),
 						reply,
 					})
 				) {
@@ -491,13 +504,6 @@ async function createHarness(
 						if (patch.minimalMode) registry.resetIdleMinimalAdapters();
 						return reply(saved);
 					}
-				}
-				if (url.pathname === "/api/updates" && method === "GET") {
-					return reply(updateChecker.getState());
-				}
-				if (url.pathname === "/api/updates/check" && method === "POST") {
-					const force = url.searchParams.get("force") === "1";
-					return reply(await updateChecker.check({ force }));
 				}
 				if (url.pathname === "/api/models" && method === "GET") {
 					await settings.refreshModelsIfStale();

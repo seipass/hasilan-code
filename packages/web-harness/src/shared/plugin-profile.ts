@@ -7,6 +7,14 @@ export interface ExternalPanelEntry {
 	scope?: "application";
 }
 
+export type PluginCategory = "tools" | "workspace" | "sessions" | "core" | "external";
+
+export interface PluginManifestMeta {
+	label: string;
+	description: string;
+	category: Exclude<PluginCategory, "external">;
+}
+
 export interface PluginStatus {
 	id: string;
 	title: string;
@@ -50,6 +58,10 @@ export interface PluginManagementEntry extends PluginStatus {
 	canEnable: boolean;
 	module?: string;
 	pending: boolean;
+	label?: string;
+	description?: string;
+	category?: PluginCategory;
+	hotReloadable?: boolean;
 }
 
 export const PLUGIN_MANAGER_ID = "plugin-manager";
@@ -74,6 +86,7 @@ export const PLAN_EXECUTION_ID = "plan-execution";
 export const WORK_OVERVIEW_ID = "work-overview";
 export const LAYOUT_SWITCHER_ID = "layout-switcher";
 export const MULTI_SESSION_TRAY_ID = "multi-session-tray";
+export const UPDATES_ID = "updates";
 
 export const DEFAULT_THEME_ID = "theme-default";
 export const themePluginSchema = Type.Object(

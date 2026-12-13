@@ -214,6 +214,7 @@ it("applies plugin management changes on restart and preserves existing Canvas d
 				"work-overview",
 				"layout-switcher",
 				"multi-session-tray",
+				"updates",
 			],
 			panels: [],
 			application: { kind: "built-in" },
@@ -280,6 +281,7 @@ it("applies plugin management changes on restart and preserves existing Canvas d
 				"work-overview",
 				"layout-switcher",
 				"multi-session-tray",
+				"updates",
 			],
 			panels: [],
 			plugins: expect.arrayContaining([
@@ -677,6 +679,7 @@ it("runs Pi with zero built-in plugins and responds using only external plugins"
 		"work-overview",
 		"layout-switcher",
 		"multi-session-tray",
+		"updates",
 	];
 	await writeFile(
 		join(dir, "plugins.json"),

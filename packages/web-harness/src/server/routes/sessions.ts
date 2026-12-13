@@ -22,6 +22,7 @@ import { TOOL_RESULT_PAGE_CHARS } from "../../shared/session-history.ts";
 import { surfaceActionSchema } from "../../shared/surfaces.ts";
 import type { ArtifactStore } from "../artifacts.ts";
 import { HttpError, readJson } from "../http-host.ts";
+import { pluginSession, type ToolSession } from "../plugins/session.ts";
 import type { PrLifecycleManager } from "../pr-lifecycle.ts";
 import { savePromptAttachments } from "../prompt-attachments.ts";
 import type { SessionRegistry } from "../session-registry.ts";
@@ -43,6 +44,9 @@ export interface SessionsRouteContext {
 	prLifecycle: PrLifecycleManager;
 	artifacts: ArtifactStore;
 	closePluginSession: (sessionId: string) => Promise<void>;
+	runBeforePrompt?: (session: ToolSession, text: string) => Promise<string>;
+	runAfterPrompt?: (session: ToolSession, text: string) => Promise<void>;
+	runOnCompaction?: (session: ToolSession, instructions?: string) => Promise<string | undefined>;
 	reply: (data: unknown, status?: number) => boolean;
 }
 
@@ -60,6 +64,9 @@ export async function handleSessionsRoute(ctx: SessionsRouteContext): Promise<bo
 		prLifecycle,
 		artifacts,
 		closePluginSession,
+		runBeforePrompt,
+		runAfterPrompt,
+		runOnCompaction,
 		reply,
 	} = ctx;
 
@@ -147,7 +154,11 @@ export async function handleSessionsRoute(ctx: SessionsRouteContext): Promise<bo
 			}
 		}
 		const attachments = await savePromptAttachments(files, descriptor.workspaceId, input.attachments ?? []);
-		return reply(await teams.prompt(id, { text: input.text, mode: input.mode, attachments }), 202);
+		const toolSession = pluginSession(registry.descriptor(id));
+		const finalText = runBeforePrompt ? await runBeforePrompt(toolSession, input.text) : input.text;
+		const result = await teams.prompt(id, { text: finalText, mode: input.mode, attachments });
+		if (runAfterPrompt) await runAfterPrompt(toolSession, finalText);
+		return reply(result, 202);
 	}
 	if (parts[3] === "split" && parts.length === 4 && method === "POST") {
 		const input = await readJson(request, sessionSplitSchema, ATTACHMENT_LIMITS.requestBytes);
@@ -205,7 +216,9 @@ export async function handleSessionsRoute(ctx: SessionsRouteContext): Promise<bo
 	}
 	if (parts[3] === "compact" && parts.length === 4 && method === "POST") {
 		const { instructions } = await readJson(request, sessionCompactSchema);
-		return reply(await registry.compact(id, instructions));
+		const toolSession = pluginSession(registry.descriptor(id));
+		const nextInstructions = runOnCompaction ? await runOnCompaction(toolSession, instructions) : instructions;
+		return reply(await registry.compact(id, nextInstructions));
 	}
 	if (parts[3] === "usage-attribution" && parts.length === 4 && method === "GET") {
 		return reply(registry.usageAttribution(id));
