@@ -43,6 +43,7 @@ export interface ServerPlugin {
 	readonly panel?: { readonly title: string; readonly script: string; readonly scope?: "application" };
 	readonly bundledApplication?: true;
 	readonly bundledModelProviders?: true;
+	readonly clientFeature?: true;
 	readonly theme?: ThemePlugin;
 	readonly closeSession?: (sessionId: string) => void | Promise<void>;
 	readonly close?: () => void | Promise<void>;
@@ -120,6 +121,7 @@ export async function loadServerProfile(
 				("close" in plugin && typeof plugin.close !== "function") ||
 				("bundledApplication" in plugin && (modulePath || plugin.bundledApplication !== true)) ||
 				("bundledModelProviders" in plugin && (modulePath || plugin.bundledModelProviders !== true)) ||
+				("clientFeature" in plugin && (modulePath || plugin.clientFeature !== true)) ||
 				!(
 					"tools" in plugin ||
 					"context" in plugin ||
@@ -130,7 +132,8 @@ export async function loadServerProfile(
 					"panel" in plugin ||
 					"theme" in plugin ||
 					"bundledApplication" in plugin ||
-					"bundledModelProviders" in plugin
+					"bundledModelProviders" in plugin ||
+					"clientFeature" in plugin
 				)
 			)
 				throw new Error("expected apiVersion 1 and a supported plugin contribution");

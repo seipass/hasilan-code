@@ -66,6 +66,14 @@ export const GIT_REVIEW_ID = "git-review";
 export const TEXT_TRANSFORM_ID = "text-transform";
 export const BROWSER_ADJUSTMENTS_ID = "browser-adjustments";
 export const WORKSPACE_ROUTER_ID = "workspace-router";
+export const CANVAS_ID = "canvas";
+export const GOAL_ID = "goal";
+export const HYAKKI_ID = "hyakki";
+export const EXTERNAL_AGENTS_ID = "external-agents";
+export const PLAN_EXECUTION_ID = "plan-execution";
+export const WORK_OVERVIEW_ID = "work-overview";
+export const LAYOUT_SWITCHER_ID = "layout-switcher";
+export const MULTI_SESSION_TRAY_ID = "multi-session-tray";
 
 export const DEFAULT_THEME_ID = "theme-default";
 export const themePluginSchema = Type.Object(

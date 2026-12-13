@@ -16,9 +16,16 @@ import {
 import {
 	ACCOUNT_USAGE_ID,
 	BROWSER_ADJUSTMENTS_ID,
+	CANVAS_ID,
 	DEFAULT_THEME_ID,
+	EXTERNAL_AGENTS_ID,
 	GIT_REVIEW_ID,
 	GITHUB_DASHBOARD_ID,
+	GOAL_ID,
+	HYAKKI_ID,
+	LAYOUT_SWITCHER_ID,
+	MULTI_SESSION_TRAY_ID,
+	PLAN_EXECUTION_ID,
 	PLUGIN_MANAGER_ID,
 	SESSION_ARCHIVE_ID,
 	SESSION_IMPORT_ID,
@@ -27,6 +34,7 @@ import {
 	standardTheme,
 	TERMINAL_ID,
 	TEXT_TRANSFORM_ID,
+	WORK_OVERVIEW_ID,
 	WORKSPACE_FILES_ID,
 	WORKSPACE_ROUTER_ID,
 	WORKSPACE_UI_ID,
@@ -45,6 +53,7 @@ import { createHttpHost, HttpError, readJson, sendJson } from "./http-host.ts";
 import { serveWorkspaceImage } from "./image-content.ts";
 import { hydrateProcessEnvironment } from "./login-env.ts";
 import { canvasPlugin } from "./plugins/canvas.ts";
+import { externalAgentsPlugin } from "./plugins/external-agents.ts";
 import { goalPlugin } from "./plugins/goal.ts";
 import { hyakkiPlugin } from "./plugins/hyakki.ts";
 import { accountUsagePlugin, githubDashboardPlugin } from "./plugins/integrations.ts";
@@ -72,7 +81,6 @@ import { hashlinePlugin, shellProcessPlugin } from "./plugins/workspace-tools.ts
 import { PrLifecycleManager } from "./pr-lifecycle.ts";
 import { acquireProfile } from "./profile-lock.ts";
 import { readAttachmentImages } from "./prompt-attachments.ts";
-import { handleExternalAgentsRoute } from "./routes/external-agents.ts";
 import { handleSessionsRoute } from "./routes/sessions.ts";
 import { reconcileOrphanedRuntimeState } from "./runtime-recovery.ts";
 import { HarnessError, SessionRegistry } from "./session-registry.ts";
@@ -190,8 +198,8 @@ async function createHarness(
 			],
 			["model-providers", () => ({ apiVersion: 1, bundledModelProviders: true })],
 			[DEFAULT_THEME_ID, () => ({ apiVersion: 1, theme: standardTheme })],
-			["hyakki", () => hyakkiPlugin(() => teams)],
-			["goal", () => goalPlugin(() => teams)],
+			[HYAKKI_ID, () => hyakkiPlugin(() => teams)],
+			[GOAL_ID, () => goalPlugin(() => teams)],
 			[PLUGIN_MANAGER_ID, () => pluginManager(agentDir, () => plugins)],
 			[WORKSPACE_UI_ID, () => ({ apiVersion: 1, bundledApplication: true })],
 			["runtime-context", () => runtimeContextPlugin((): SessionRegistry => registry)],
@@ -233,7 +241,7 @@ async function createHarness(
 			[GITHUB_DASHBOARD_ID, githubDashboardPlugin],
 			[ACCOUNT_USAGE_ID, () => accountUsagePlugin(() => modelRuntime)],
 			[
-				"canvas",
+				CANVAS_ID,
 				() =>
 					canvasPlugin(
 						agentDir,
@@ -243,6 +251,21 @@ async function createHarness(
 						files,
 					),
 			],
+			[
+				EXTERNAL_AGENTS_ID,
+				() =>
+					externalAgentsPlugin({
+						cwd,
+						getExternalAgents: () => externalAgents,
+						getAcpRegistry: () => acpRegistry,
+						getSettings: () => settings,
+						getRegistry: (): SessionRegistry => registry,
+					}),
+			],
+			[PLAN_EXECUTION_ID, () => ({ apiVersion: 1, clientFeature: true, requires: [WORKSPACE_UI_ID] })],
+			[WORK_OVERVIEW_ID, () => ({ apiVersion: 1, clientFeature: true, requires: [WORKSPACE_UI_ID] })],
+			[LAYOUT_SWITCHER_ID, () => ({ apiVersion: 1, clientFeature: true, requires: [WORKSPACE_UI_ID] })],
+			[MULTI_SESSION_TRAY_ID, () => ({ apiVersion: 1, clientFeature: true, requires: [WORKSPACE_UI_ID] })],
 		]),
 	);
 	onPluginsLoaded(plugins.close);
@@ -475,23 +498,6 @@ async function createHarness(
 				if (url.pathname === "/api/updates/check" && method === "POST") {
 					const force = url.searchParams.get("force") === "1";
 					return reply(await updateChecker.check({ force }));
-				}
-				if (
-					await handleExternalAgentsRoute({
-						request,
-						response,
-						url,
-						method,
-						parts,
-						cwd,
-						externalAgents,
-						acpRegistry,
-						settings,
-						registry,
-						reply,
-					})
-				) {
-					return true;
 				}
 				if (url.pathname === "/api/models" && method === "GET") {
 					await settings.refreshModelsIfStale();

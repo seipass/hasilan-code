@@ -12,7 +12,7 @@ import {
 } from "../shared/external-agents.ts";
 import type { Goal, GoalAction } from "../shared/goals.ts";
 import { DEFAULT_MINIMAL_TOOLS, type HarnessMode, normalizeMinimalTools } from "../shared/harness-mode.ts";
-import { GIT_REVIEW_ID, SESSION_IMPORT_ID, SESSION_SEARCH_ID, TERMINAL_ID, WORKSPACE_FILES_ID } from "../shared/plugin-profile.ts";
+import { CANVAS_ID, GIT_REVIEW_ID, GOAL_ID, HYAKKI_ID, LAYOUT_SWITCHER_ID, PLUGIN_MANAGER_ID, SESSION_IMPORT_ID, SESSION_SEARCH_ID, TERMINAL_ID, WORKSPACE_FILES_ID } from "../shared/plugin-profile.ts";
 import type { WorkspaceGitSummary } from "../shared/pr-lifecycle.ts";
 import { buildActionPlanPrompt, type SurfaceAction } from "../shared/surfaces.ts";
 import type { ComposerDestination, ComposerSendResult } from "../shared/workspace-routing.ts";
@@ -20,7 +20,7 @@ import { api, command, errorMessage } from "./api.ts";
 import { matchesAppKeybinding } from "./app-keybindings.ts";
 import { useAttention } from "./attention.ts";
 import { Icon } from "./Icon.tsx";
-import { LayoutSwitcherOverlay, type WorkbenchLayoutPreset } from "./LayoutSwitcherOverlay.tsx";
+import type { WorkbenchLayoutPreset } from "./LayoutSwitcherOverlay.tsx";
 import { userText } from "./MessageActions.tsx";
 import { ChatPane } from "./ChatPane.tsx";
 import { ComposerModelControl } from "./ComposerModelControl.tsx";
@@ -33,24 +33,18 @@ import { nextClientId } from "./ids.ts";
 import { ModelMenu } from "./ModelMenu.tsx";
 import { MotionItems, Presence } from "./Motion.tsx";
 import { MotionSwap } from "./MotionSwap.tsx";
-import { MultiSessionTray } from "./MultiSessionTray.tsx";
-import {
-	isExternalPlanMode,
-	PLAN_IMPLEMENTATION_PROMPT,
-	PlanImplementationBar,
-} from "./PlanImplementationBar.tsx";
+import { isExternalPlanMode, PLAN_IMPLEMENTATION_PROMPT } from "./PlanImplementationBar.tsx";
 import { PanelResize } from "./PanelResize.tsx";
 import { preferences, usePreferenceState } from "./preferences.ts";
 import { PreferenceStatus } from "./PreferenceStatus.tsx";
-import { canvasPanel } from "./plugins/canvas.tsx";
-import { externalPanel } from "./plugins/external-panel.tsx";
-import { GoalControl } from "./plugins/goal.tsx";
-import { HyakkiControl } from "./plugins/hyakki.tsx";
-import { pluginManagerPanel } from "./plugins/manager.tsx";
 import { usePluginProfile } from "./plugins/profile.tsx";
-import type { WorkspacePanel } from "./plugins/workspace-panels.ts";
+import {
+	PluginSlot,
+	type PluginSlotContext,
+	resolveActiveWorkspacePanels,
+	usePluginSlot,
+} from "./plugins/registry.tsx";
 import { SessionActions, type SessionActionTarget } from "./SessionActions.tsx";
-import { SessionImportDialog } from "./SessionImportDialog.tsx";
 import { SettingsDialog, type SettingsTab } from "./SettingsDialog.tsx";
 import { Select } from "./Select.tsx";
 import { useChannel } from "./subscriptions.ts";
@@ -64,13 +58,10 @@ import { RUN_LABELS, TeamPane } from "./TeamPane.tsx";
 import { ToolInspector } from "./ToolInspector.tsx";
 import { Tooltip } from "./Tooltip.tsx";
 import { useUpdateState } from "./updates.ts";
-import { WorkOverview } from "./WorkOverview.tsx";
 import { workspaceLabel } from "./workspace-label.ts";
 import { sendWorkspacePrompt } from "./workspace-send.ts";
 import type { Model, ModelCatalog, PendingInputAction, SessionDetail, SessionSummary, Settings, Workspace, WorkspaceProjection } from "./types.ts";
 import "./WorkspaceModes.css";
-
-const workspacePanels: readonly WorkspacePanel[] = [canvasPanel, pluginManagerPanel];
 
 function sessionFromLocation(): string | undefined {
 	if (typeof location === "undefined") return undefined;
@@ -104,19 +95,12 @@ export function App() {
 	const searchEnabled = profile?.activeIds.includes(SESSION_SEARCH_ID) ?? false;
 	const importEnabled = !!profile?.persistentSessions && profile.activeIds.includes(SESSION_IMPORT_ID);
 	const gitReviewEnabled = profile?.activeIds.includes(GIT_REVIEW_ID) ?? true;
-	const activePanels = useMemo(() => {
-		if (!profile) return undefined;
-		const external = new Map(profile.panels.filter((entry) => entry.scope !== "application").map((entry) => [entry.id, externalPanel(entry)]));
-		const builtins = new Map(workspacePanels.map((panel) => [panel.id, panel]));
-		return profile.activeIds.flatMap((id) => {
-			const panel = external.get(id) ?? builtins.get(id);
-			return panel ? [panel] : [];
-		});
-	}, [profile]);
+	const activePanels = useMemo(() => resolveActiveWorkspacePanels(profile), [profile]);
 	const activePanel = activePanels?.find(({ id }) => id === mode);
-	const goalEnabled = profile?.activeIds.includes("goal") ?? false;
-	const swarmEnabled = profile?.activeIds.includes("hyakki") ?? false;
-	const canvasEnabled = activePanels?.some(({ id }) => id === canvasPanel.id) ?? false;
+	const goalEnabled = profile?.activeIds.includes(GOAL_ID) ?? false;
+	const swarmEnabled = profile?.activeIds.includes(HYAKKI_ID) ?? false;
+	const layoutSwitcherEnabled = profile?.activeIds.includes(LAYOUT_SWITCHER_ID) ?? false;
+	const canvasEnabled = activePanels?.some(({ id }) => id === CANVAS_ID) ?? false;
 	const [draftInsertion, setDraftInsertion] = useState<{ id: string; text: string }>();
 	const [workspaceId, setWorkspaceId] = useState<string>();
 	const [sessionId, setSessionId] = useState<string | undefined>(() => preferences.getItem("pi-web-selected-session") || undefined);
@@ -456,7 +440,7 @@ export function App() {
 	useEffect(() => {
 		const keydown = (event: KeyboardEvent) => {
 			if (settingsOpen || workOpen || importOpen || layoutSwitcherOpen) return;
-			if (matchesAppKeybinding(event, "layout.switcher")) { event.preventDefault(); setLayoutSwitcherOpen((value) => !value); return; }
+			if (layoutSwitcherEnabled && matchesAppKeybinding(event, "layout.switcher")) { event.preventDefault(); setLayoutSwitcherOpen((value) => !value); return; }
 			if (searchEnabled && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") { event.preventDefault(); setSidebarOpen(true); requestAnimationFrame(() => searchInput.current?.focus()); }
 			if (filesEnabled && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "p") { event.preventDefault(); setRightTab("tabs"); setRightOpen(true); window.dispatchEvent(new Event("hasilan:quick-open")); }
 			if (event.key !== "Escape") return;
@@ -644,7 +628,7 @@ export function App() {
 				if (!activePanels) throw new Error("プラグインの読み込みが完了してから開いてください。");
 				if (!canvasEnabled) throw new Error("設計キャンバスが無効です。");
 				if (!workspaceId) throw new Error("ワークスペースを選択してください。");
-				openPanel(canvasPanel.id);
+				openPanel(CANVAS_ID);
 				return {};
 			}
 			if (parsed.kind === "chat") { setMode("chat"); setModelOpen(false); return {}; }
@@ -1007,8 +991,8 @@ export function App() {
 	const rightMaximum = Math.max(380, effectiveMainWidth - 420);
 	const actualRightWidth = Math.min(rightWidth, rightMaximum);
 	const panelWidth = `min(${rightWidth}px, max(380px, calc(100cqw - 420px)))`;
-	const canvasMode = mode === canvasPanel.id;
-	const pluginManagerMode = mode === pluginManagerPanel.id;
+	const canvasMode = mode === CANVAS_ID;
+	const pluginManagerMode = mode === PLUGIN_MANAGER_ID;
 	const hideComposer = canvasMode || pluginManagerMode;
 	const homeBackgroundVisible = !!background && !sessionId && mode === "chat";
 	const traySessions = useMemo(() => {
@@ -1045,26 +1029,10 @@ export function App() {
 			setError(errorMessage(reason));
 		}
 	}
-	const composerDock =
-		traySessions.length >= 2 || showPlanImplementationBar ? (
-			<>
-				{traySessions.length >= 2 && (
-					<MultiSessionTray sessions={traySessions} activeSessionId={sessionId} onSelect={selectSession} />
-				)}
-				{showPlanImplementationBar && (
-					<PlanImplementationBar
-						modes={availableExternalModes}
-						defaultModeId={selectedCatalogProvider?.defaultModeId}
-						disabled={sessionChannel.connection !== "connected"}
-						onImplement={implementExternalPlan}
-						onDismiss={() => setDismissedPlanBarKey(planBarKey)}
-					/>
-				)}
-			</>
-		) : undefined;
+
 	function applyLayoutPreset(preset: WorkbenchLayoutPreset): void {
 		if (preset === "canvas") {
-			if (canvasEnabled && workspaceId) openPanel(canvasPanel.id);
+			if (canvasEnabled && workspaceId) openPanel(CANVAS_ID);
 			return;
 		}
 		setMode("chat");
@@ -1085,7 +1053,7 @@ export function App() {
 		}
 	}
 	const currentLayoutPreset: WorkbenchLayoutPreset =
-		mode === canvasPanel.id
+		mode === CANVAS_ID
 			? "canvas"
 			: rightOpen
 				? rightTab === "team"
@@ -1094,6 +1062,51 @@ export function App() {
 				: sidebarOpen
 					? "standard"
 					: "focus";
+	const pluginSlotContext: PluginSlotContext = {
+		session,
+		sessionId,
+		workspace,
+		team,
+		sessionConnected: sessionChannel.connection === "connected",
+		persistentSessions: !!profile?.persistentSessions,
+		canvasMode,
+		canvasAvailable: canvasEnabled && !!workspaceId,
+		traySessions,
+		onSelectSession: selectSession,
+		showPlanImplementationBar,
+		availableExternalModes,
+		defaultExternalModeId: selectedCatalogProvider?.defaultModeId,
+		onImplementPlan: implementExternalPlan,
+		onDismissPlanBar: () => setDismissedPlanBarKey(planBarKey),
+		workOpen,
+		onOpenWork: () => setWorkOpen(true),
+		onCloseWork: () => setWorkOpen(false),
+		layoutSwitcherOpen,
+		currentLayoutPreset,
+		onToggleLayoutSwitcher: () => setLayoutSwitcherOpen((value) => !value),
+		onCloseLayoutSwitcher: () => setLayoutSwitcherOpen(false),
+		onSelectLayoutPreset: applyLayoutPreset,
+		onGoalAction: async (action) => { await goalAction(action); },
+		onPauseSwarm: pauseSwarm,
+		onContinueSwarm: continueSwarm,
+		onOpenTeamBoard: () => { setRightTab("team"); setRightOpen(true); setTeamBoardRequest((value) => value + 1); },
+		importOpen,
+		model,
+		thinkingLevel: session?.thinkingLevel ?? draftThinking,
+		onFile: openFile,
+		onCloseImport: () => setImportOpen(false),
+		onImported: (imported, folder) => {
+			setWorkspaces((previous) => previous.some((entry) => entry.workspaceId === folder.workspaceId) ? previous : [...previous, folder]);
+			setInitialSessions((previous) => [...previous.filter((entry) => entry.sessionId !== imported.sessionId), imported]);
+			setExpandedWorkspaces((previous) => ({ ...previous, [folder.workspaceId]: true }));
+			draftSession.current = undefined; setDraftInsertion(undefined); setWorkspaceId(folder.workspaceId); setSessionId(imported.sessionId); setMode("chat"); setHistoryQuery(""); setFileTarget(undefined); setError(undefined); setModelOpen(false); setImportOpen(false);
+			if (folder.workspaceId !== workspaceId) { setDirtyPanels([]); setOpenedPanels([]); }
+			if (window.innerWidth <= 900) setSidebarOpen(false);
+		},
+	};
+	const composerDock = usePluginSlot("composerDock", pluginSlotContext);
+	const goalControlSlot = usePluginSlot("goalControl", pluginSlotContext);
+	const swarmControlSlot = usePluginSlot("swarmControl", pluginSlotContext);
 	const activeConversationReady = mode === "chat" && !!session && session.availability === "ready" && (session.messages.length > 0 || (session.latestRun !== undefined && session.latestRun.inputKind !== "context"));
 	const filteredWorkspaces = workspaces.filter((entry) => !historyQuery.trim() || entry.path.toLowerCase().includes(historyQuery.toLowerCase()) || history.some((item) => item.workspaceId === entry.workspaceId));
 	return <div className={`app-shell ${sidebarOpen ? "sidebar-open" : "sidebar-closed"} ${rightOpen ? "inspector-open" : ""}`} data-home-background={homeBackgroundVisible || undefined}>
@@ -1184,15 +1197,14 @@ export function App() {
 					)}
 					{activeConversationReady && <Tooltip label="会話内を検索"><button type="button" className="quiet-button detail-toggle pane-corner-btn" aria-label="会話内を検索" onClick={() => window.dispatchEvent(new Event("hasilan:conversation-find"))}><Icon name="search" size="control" /></button></Tooltip>}
 					{narrowViewport && activeConversationReady && !rightOpen && gitReviewEnabled && <button type="button" className="quiet-button detail-toggle pane-corner-btn" aria-label="変更をレビュー" onClick={() => window.dispatchEvent(new Event("hasilan:git-review"))}><Icon name="pencil" size="control" /></button>}
-					{!canvasMode && <Tooltip label="作業一覧"><button type="button" className="quiet-button detail-toggle pane-corner-btn" aria-label="作業一覧" onClick={() => setWorkOpen(true)}><Icon name="list" size="control" /></button></Tooltip>}
-					<Tooltip label="レイアウトを切り替え"><button type="button" className="quiet-button detail-toggle pane-corner-btn" aria-label="レイアウトを切り替え" aria-expanded={layoutSwitcherOpen} onClick={() => setLayoutSwitcherOpen((value) => !value)}><Icon name="dock" size="control" /></button></Tooltip>
+					<PluginSlot name="cornerActions" context={pluginSlotContext} />
 					<Tooltip label={rightOpen ? "詳細パネルを閉じる" : "詳細パネルを開く"}><button ref={rightPanelToggle} type="button" className="quiet-button detail-toggle pane-corner-btn" aria-label="詳細" aria-controls="detail-sidebar" aria-expanded={rightOpen} onClick={() => setRightOpen((value) => !value)}><Icon name="panel" size="control" /></button></Tooltip>
 				</div>
 				<Presence show={!hideComposer && !!sessionId && sessionChannel.connection !== "connected"}><p className="connection-warning">{sessionChannel.connection === "connecting" ? "会話を読み込んでいます…" : "再接続中です。サーバーの実行は継続しています。"}</p></Presence>
 				{activePanels?.map(({ id, View }) => <Presence key={id} show={mode === id} keepMounted><div className="mode-page" inert={mode !== id}>
 					<View workspaceId={workspaceId} opened={openedPanels.includes(id)} onDraft={insertPanelDraft} onDirtyChange={(dirty) => setDirtyPanels((previous) => dirty === previous.includes(id) ? previous : dirty ? [...previous, id] : previous.filter((entry) => entry !== id))} />
 				</div></Presence>)}
-				<MotionSwap identity={`${workspaceId}:${sessionId ?? "new"}:${mode}`} ready={!sessionId || !!session} hidden={hideComposer} className={`chat-page-transition${activePanel ? " is-surface" : ""}`}><ChatPane commands={commands} loading={!!sessionId && !session} key={sessionId ?? `new:${workspaceId ?? "loading"}`} draftKey={sessionId ?? `new:${workspaceId ?? "loading"}`} workspaceId={workspaceId} workspacePath={workspace?.path} workspaceControl={workspaceControl} harnessModeControl={harnessModeControl} session={session} parentSessionTitle={session?.parentSessionId ? summaries.find((entry) => entry.sessionId === session.parentSessionId)?.title : undefined} team={team} surface={mode !== "chat"} gitRefreshToken={filesVersion} gitSummary={gitSummary} gitSummaryManaged draftInsertion={draftInsertion} onDraftInserted={clearDraftInsertion} contextWindow={catalog?.models.find((entry) => entry.provider === model?.provider && entry.id === model.id)?.contextWindow} connected={sessionId ? sessionChannel.connection === "connected" : workspaceChannel.connection === "connected"} modelSetup={modelSetup} modelControl={modelControl} composerDock={composerDock} homeDashboard={homeDashboardEnabled && !sessionId && mode === "chat" ? <HomeDashboard sessions={summaries} workspaces={workspaces} onSession={selectSession} /> : undefined} goalControl={goalEnabled && session?.goal && !session.parentSessionId && <GoalControl session={session} connected={sessionChannel.connection === "connected"} onAction={async (action) => { await goalAction(action); }} />} swarmControl={swarmEnabled && session?.swarm && !session.parentSessionId && <HyakkiControl session={session} team={team} connected={sessionChannel.connection === "connected"} onPause={() => pauseSwarm(session.sessionId)} onContinue={() => continueSwarm(session.sessionId)} onOpenBoard={() => { setRightTab("team"); setRightOpen(true); setTeamBoardRequest((value) => value + 1); }} />} onSend={send} onPendingInputAction={mutatePendingInput} onSurfaceAction={actOnSurface} onCreatePr={createPr} onFile={openFile} onStop={() => { if (sessionId) void stop(sessionId); }} onParent={selectSession} onModelSelect={() => setModelOpen(true)} onProviderSettings={() => openSettings(isExternalProvider(model?.provider) ? "external" : "providers")} onLoadOlder={sessionChannel.loadOlder} historyLoading={sessionChannel.historyLoading} historyError={sessionChannel.historyError} onRetry={() => { void retryLast().catch((reason: unknown) => setError(errorMessage(reason))); }} onCycleMode={() => {
+				<MotionSwap identity={`${workspaceId}:${sessionId ?? "new"}:${mode}`} ready={!sessionId || !!session} hidden={hideComposer} className={`chat-page-transition${activePanel ? " is-surface" : ""}`}><ChatPane commands={commands} loading={!!sessionId && !session} key={sessionId ?? `new:${workspaceId ?? "loading"}`} draftKey={sessionId ?? `new:${workspaceId ?? "loading"}`} workspaceId={workspaceId} workspacePath={workspace?.path} workspaceControl={workspaceControl} harnessModeControl={harnessModeControl} session={session} parentSessionTitle={session?.parentSessionId ? summaries.find((entry) => entry.sessionId === session.parentSessionId)?.title : undefined} team={team} surface={mode !== "chat"} gitRefreshToken={filesVersion} gitSummary={gitSummary} gitSummaryManaged draftInsertion={draftInsertion} onDraftInserted={clearDraftInsertion} contextWindow={catalog?.models.find((entry) => entry.provider === model?.provider && entry.id === model.id)?.contextWindow} connected={sessionId ? sessionChannel.connection === "connected" : workspaceChannel.connection === "connected"} modelSetup={modelSetup} modelControl={modelControl} composerDock={composerDock} homeDashboard={homeDashboardEnabled && !sessionId && mode === "chat" ? <HomeDashboard sessions={summaries} workspaces={workspaces} onSession={selectSession} /> : undefined} goalControl={goalControlSlot} swarmControl={swarmControlSlot} onSend={send} onPendingInputAction={mutatePendingInput} onSurfaceAction={actOnSurface} onCreatePr={createPr} onFile={openFile} onStop={() => { if (sessionId) void stop(sessionId); }} onParent={selectSession} onModelSelect={() => setModelOpen(true)} onProviderSettings={() => openSettings(isExternalProvider(model?.provider) ? "external" : "providers")} onLoadOlder={sessionChannel.loadOlder} historyLoading={sessionChannel.historyLoading} historyError={sessionChannel.historyError} onRetry={() => { void retryLast().catch((reason: unknown) => setError(errorMessage(reason))); }} onCycleMode={() => {
 		if (session?.currentRun) return;
 		if (selectedRuntime === "acp" && availableExternalModes.length > 1) {
 			const idx = availableExternalModes.findIndex((entry) => entry.id === effectiveExternalMode);
@@ -1226,8 +1238,7 @@ export function App() {
 			setWorkspaces(folders);
 			setInitialSessions(sessions);
 		}} />}
-		{workOpen && <WorkOverview onClose={() => setWorkOpen(false)} onSession={(id, folder) => { if (selectSession(id, folder)) setWorkOpen(false); }} />}
-		<LayoutSwitcherOverlay open={layoutSwitcherOpen} current={currentLayoutPreset} canvasEnabled={canvasEnabled && !!workspaceId} onSelect={applyLayoutPreset} onClose={() => setLayoutSwitcherOpen(false)} />
+		<PluginSlot name="overlays" context={pluginSlotContext} />
 		<Presence show={!!sessionAction}><div className="motion-contents">{sessionAction && <SessionActions key={sessionAction.session.sessionId} target={sessionAction} onClose={closeSessionAction} onRename={renameSession} onDelete={deleteSession} canMoveUp={actionIndex > 0} canMoveDown={actionIndex >= 0 && actionIndex < actionOrder.length - 1} onMove={(direction) => {
 			const destination = actionIndex + direction;
 			if (!actionSession || actionIndex < 0 || destination < 0 || destination >= actionOrder.length) return;
@@ -1237,13 +1248,6 @@ export function App() {
 			setSessionOrder((previous) => ({ ...previous, [actionSession.workspaceId]: nextOrder }));
 			closeSessionAction();
 		}} />}</div></Presence>
-		{importEnabled && <Presence show={importOpen && !!workspace}><div className="motion-contents">{workspace && <SessionImportDialog key={workspace.workspaceId} workspace={workspace} model={model} thinkingLevel={session?.thinkingLevel ?? draftThinking} onFile={openFile} onClose={() => setImportOpen(false)} onImported={(imported, folder) => {
-			setWorkspaces((previous) => previous.some((entry) => entry.workspaceId === folder.workspaceId) ? previous : [...previous, folder]);
-			setInitialSessions((previous) => [...previous.filter((entry) => entry.sessionId !== imported.sessionId), imported]);
-			setExpandedWorkspaces((previous) => ({ ...previous, [folder.workspaceId]: true }));
-			draftSession.current = undefined; setDraftInsertion(undefined); setWorkspaceId(folder.workspaceId); setSessionId(imported.sessionId); setMode("chat"); setHistoryQuery(""); setFileTarget(undefined); setError(undefined); setModelOpen(false); setImportOpen(false);
-			if (folder.workspaceId !== workspaceId) { setDirtyPanels([]); setOpenedPanels([]); }
-			if (window.innerWidth <= 900) setSidebarOpen(false);
-		}} />}</div></Presence>}
+
 	</div>;
 }

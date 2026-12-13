@@ -209,6 +209,11 @@ it("applies plugin management changes on restart and preserves existing Canvas d
 				"github-dashboard",
 				"account-usage",
 				"canvas",
+				"external-agents",
+				"plan-execution",
+				"work-overview",
+				"layout-switcher",
+				"multi-session-tray",
 			],
 			panels: [],
 			application: { kind: "built-in" },
@@ -270,6 +275,11 @@ it("applies plugin management changes on restart and preserves existing Canvas d
 				"workspace-router",
 				"github-dashboard",
 				"account-usage",
+				"external-agents",
+				"plan-execution",
+				"work-overview",
+				"layout-switcher",
+				"multi-session-tray",
 			],
 			panels: [],
 			plugins: expect.arrayContaining([
@@ -662,6 +672,11 @@ it("runs Pi with zero built-in plugins and responds using only external plugins"
 		"github-dashboard",
 		"account-usage",
 		"canvas",
+		"external-agents",
+		"plan-execution",
+		"work-overview",
+		"layout-switcher",
+		"multi-session-tray",
 	];
 	await writeFile(
 		join(dir, "plugins.json"),
@@ -692,6 +707,7 @@ it("runs Pi with zero built-in plugins and responds using only external plugins"
 		const profile = await (await api("/api/plugin-profile")).json();
 		expect(profile.activeIds).toEqual(["sample-tool"]);
 		expect(profile.application).toBeNull();
+		expect((await api("/api/external-agents")).status).toBe(404);
 		const [{ workspaceId }] = await (await api("/api/workspaces")).json();
 		const { provider, id } = faux.getModel();
 		const created = await (await api("/api/sessions", { workspaceId, model: { provider, id } })).json();
