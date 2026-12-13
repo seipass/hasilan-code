@@ -104,7 +104,12 @@
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
-html body .sidebar .sidebar-close-toggle {
+html body .sidebar .sidebar-close-toggle,
+html body .pane-corner-leading .sidebar-toggle {
+	position: static;
+	top: auto;
+	left: auto;
+	z-index: auto;
 	width: 28px;
 	min-width: 28px;
 	height: 28px;
