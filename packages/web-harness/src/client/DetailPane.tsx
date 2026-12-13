@@ -16,6 +16,7 @@ import { TEXT_TRANSFORM_ID } from "../shared/plugin-profile.ts";
 import { MotionItems, Presence } from "./Motion.tsx";
 import { MotionSwap, useMeasuredSize } from "./MotionSwap.tsx";
 import { usePluginProfile } from "./plugins/profile.tsx";
+import { resolveActiveDetailCapabilities, useRegisteredClientPlugins } from "./plugins/registry.tsx";
 import { preferences, usePreferenceString } from "./preferences.ts";
 import { type PaneIndex, SplitActions, SplitLayout } from "./SplitLayout.tsx";
 import { TerminalView, type TerminalViewState } from "./terminal/TerminalPane.tsx";
@@ -26,7 +27,7 @@ import "./DetailPane.css";
 export type DetailView = "tabs" | "team" | "tools";
 
 
-export function DetailPane({ workspaceId, target, browserTarget, browserModel, refreshToken, visible, view, onViewChange, onActiveFileChange, team, tools, filesEnabled = true, terminalEnabled = true }: {
+export function DetailPane({ workspaceId, target, browserTarget, browserModel, refreshToken, visible, view, onViewChange, onActiveFileChange, team, tools, filesEnabled: filesEnabledProp, terminalEnabled: terminalEnabledProp }: {
 	workspaceId: string;
 	target?: FileTarget;
 	browserTarget?: { id: string; url: string };
@@ -41,8 +42,13 @@ export function DetailPane({ workspaceId, target, browserTarget, browserModel, r
 	filesEnabled?: boolean;
 	terminalEnabled?: boolean;
 }) {
+	const profile = usePluginProfile();
+	const registeredPlugins = useRegisteredClientPlugins();
+	const detailCaps = resolveActiveDetailCapabilities(profile, registeredPlugins);
+	const filesEnabled = filesEnabledProp ?? (profile ? detailCaps.file : true);
+	const terminalEnabled = terminalEnabledProp ?? (profile ? detailCaps.terminal : true);
 	const [layout, dispatch] = useReducer(detailTabsReducer, { ...emptyDetailTabs, tabs: [{ id: "initial-files", kind: filesEnabled ? "file" : "new", pane: 0 }], selected: ["initial-files", undefined] });
-	const transformEnabled = usePluginProfile()?.activeIds.includes(TEXT_TRANSFORM_ID) ?? true;
+	const transformEnabled = profile?.activeIds.includes(TEXT_TRANSFORM_ID) ?? true;
 	const layoutKey = `pi-web-tabs:${workspaceId}${filesEnabled ? "" : "-no-files"}${terminalEnabled ? "" : "-no-terminal"}`;
 	const [error, setError] = useState<string>();
 	const [contextMenu, setContextMenu] = useState<{ id: string; x: number; y: number }>();

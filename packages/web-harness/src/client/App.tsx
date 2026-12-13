@@ -12,7 +12,7 @@ import {
 } from "../shared/external-agents.ts";
 import type { Goal, GoalAction } from "../shared/goals.ts";
 import { DEFAULT_MINIMAL_TOOLS, type HarnessMode, normalizeMinimalTools } from "../shared/harness-mode.ts";
-import { CANVAS_ID, GIT_REVIEW_ID, GOAL_ID, HYAKKI_ID, LAYOUT_SWITCHER_ID, PLUGIN_MANAGER_ID, SESSION_IMPORT_ID, SESSION_SEARCH_ID, TERMINAL_ID, WORKSPACE_FILES_ID } from "../shared/plugin-profile.ts";
+import { CANVAS_ID, GIT_REVIEW_ID, GOAL_ID, HYAKKI_ID, PLUGIN_MANAGER_ID, SESSION_IMPORT_ID, SESSION_SEARCH_ID } from "../shared/plugin-profile.ts";
 import type { WorkspaceGitSummary } from "../shared/pr-lifecycle.ts";
 import { buildActionPlanPrompt, type SurfaceAction } from "../shared/surfaces.ts";
 import type { ComposerDestination, ComposerSendResult } from "../shared/workspace-routing.ts";
@@ -37,12 +37,17 @@ import { isExternalPlanMode, PLAN_IMPLEMENTATION_PROMPT } from "./PlanImplementa
 import { PanelResize } from "./PanelResize.tsx";
 import { preferences, usePreferenceState } from "./preferences.ts";
 import { PreferenceStatus } from "./PreferenceStatus.tsx";
+import { usePluginHostState } from "./plugins/host.ts";
 import { usePluginProfile } from "./plugins/profile.tsx";
 import {
+	dispatchPluginKeybinding,
 	PluginSlot,
 	type PluginSlotContext,
+	resolveActiveCommandPlugins,
+	resolveActiveDetailCapabilities,
 	resolveActiveWorkspacePanels,
 	usePluginSlot,
+	useRegisteredClientPlugins,
 } from "./plugins/registry.tsx";
 import { SessionActions, type SessionActionTarget } from "./SessionActions.tsx";
 import { SettingsDialog, type SettingsTab } from "./SettingsDialog.tsx";
@@ -90,16 +95,16 @@ export function App() {
 	const [dirtyPanels, setDirtyPanels] = useState<readonly string[]>([]);
 	const [openedPanels, setOpenedPanels] = useState<readonly string[]>([]);
 	const profile = usePluginProfile();
-	const filesEnabled = profile?.activeIds.includes(WORKSPACE_FILES_ID) ?? false;
-	const terminalEnabled = profile?.activeIds.includes(TERMINAL_ID) ?? false;
+	const registeredPlugins = useRegisteredClientPlugins();
+	const detailCaps = useMemo(() => resolveActiveDetailCapabilities(profile, registeredPlugins), [profile, registeredPlugins]);
+	const filesEnabled = detailCaps.file;
 	const searchEnabled = profile?.activeIds.includes(SESSION_SEARCH_ID) ?? false;
 	const importEnabled = !!profile?.persistentSessions && profile.activeIds.includes(SESSION_IMPORT_ID);
 	const gitReviewEnabled = profile?.activeIds.includes(GIT_REVIEW_ID) ?? true;
-	const activePanels = useMemo(() => resolveActiveWorkspacePanels(profile), [profile]);
+	const activePanels = useMemo(() => resolveActiveWorkspacePanels(profile, registeredPlugins), [profile, registeredPlugins]);
 	const activePanel = activePanels?.find(({ id }) => id === mode);
 	const goalEnabled = profile?.activeIds.includes(GOAL_ID) ?? false;
 	const swarmEnabled = profile?.activeIds.includes(HYAKKI_ID) ?? false;
-	const layoutSwitcherEnabled = profile?.activeIds.includes(LAYOUT_SWITCHER_ID) ?? false;
 	const canvasEnabled = activePanels?.some(({ id }) => id === CANVAS_ID) ?? false;
 	const [draftInsertion, setDraftInsertion] = useState<{ id: string; text: string }>();
 	const [workspaceId, setWorkspaceId] = useState<string>();
@@ -152,9 +157,9 @@ export function App() {
 		window.addEventListener("hasilan:open-updates", onOpenUpdates);
 		return () => window.removeEventListener("hasilan:open-updates", onOpenUpdates);
 	}, [openSettings]);
-	const [workOpen, setWorkOpen] = useState(false);
-	const [importOpen, setImportOpen] = useState(false);
-	const [layoutSwitcherOpen, setLayoutSwitcherOpen] = useState(false);
+	const pluginHost = usePluginHostState();
+	const pluginSlotContextRef = useRef<PluginSlotContext | undefined>(undefined);
+	const { workOpen, importOpen, layoutSwitcherOpen } = pluginHost;
 	const [sessionAction, setSessionAction] = useState<SessionActionTarget>();
 	const closeSessionAction = useCallback(() => setSessionAction(undefined), []);
 	const [modelOpen, setModelOpen] = useState(false);
@@ -282,17 +287,17 @@ export function App() {
 		if (!model || !isExternalProvider(model.provider)) return [];
 		return session?.availableCommands ?? selectedCatalogProvider?.commands ?? [];
 	}, [model, session?.availableCommands, selectedCatalogProvider?.commands]);
+	const commandPlugins = useMemo(
+		() => resolveActiveCommandPlugins(profile?.activeIds, registeredPlugins),
+		[profile?.activeIds, registeredPlugins],
+	);
 	const commandContext = useMemo<ComposerCommandContext>(
 		() => ({
 			externalRuntime: selectedRuntime,
 			externalCommands: externalProviderCommands,
-			plugins: {
-				goal: goalEnabled,
-				swarm: swarmEnabled,
-				canvas: canvasEnabled,
-			},
+			plugins: commandPlugins,
 		}),
-		[selectedRuntime, externalProviderCommands, goalEnabled, swarmEnabled, canvasEnabled],
+		[selectedRuntime, externalProviderCommands, commandPlugins],
 	);
 	const commands = useMemo<ComposerCommandEntry[]>(
 		() => resolveComposerCommands(commandContext),
@@ -440,7 +445,7 @@ export function App() {
 	useEffect(() => {
 		const keydown = (event: KeyboardEvent) => {
 			if (settingsOpen || workOpen || importOpen || layoutSwitcherOpen) return;
-			if (layoutSwitcherEnabled && matchesAppKeybinding(event, "layout.switcher")) { event.preventDefault(); setLayoutSwitcherOpen((value) => !value); return; }
+			if (pluginSlotContextRef.current && dispatchPluginKeybinding(event, profile?.activeIds, pluginSlotContextRef.current, registeredPlugins)) return;
 			if (searchEnabled && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") { event.preventDefault(); setSidebarOpen(true); requestAnimationFrame(() => searchInput.current?.focus()); }
 			if (filesEnabled && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "p") { event.preventDefault(); setRightTab("tabs"); setRightOpen(true); window.dispatchEvent(new Event("hasilan:quick-open")); }
 			if (event.key !== "Escape") return;
@@ -464,9 +469,9 @@ export function App() {
 	useEffect(() => {
 		closeTopOverlay.current = () => {
 			if (sessionAction) { closeSessionAction(); return true; }
-			if (importOpen) { setImportOpen(false); return true; }
+			if (importOpen) { pluginHost.closeImport(); return true; }
 			if (settingsOpen) { setSettingsOpen(false); return true; }
-			if (workOpen) { setWorkOpen(false); return true; }
+			if (workOpen) { pluginHost.closeWork(); return true; }
 			if (modelOpen) { setModelOpen(false); return true; }
 			if (narrowViewport && rightOpen) { setRightOpen(false); return true; }
 			if (narrowViewport && sidebarOpen) { setSidebarOpen(false); return true; }
@@ -1079,12 +1084,12 @@ export function App() {
 		onImplementPlan: implementExternalPlan,
 		onDismissPlanBar: () => setDismissedPlanBarKey(planBarKey),
 		workOpen,
-		onOpenWork: () => setWorkOpen(true),
-		onCloseWork: () => setWorkOpen(false),
+		onOpenWork: pluginHost.openWork,
+		onCloseWork: pluginHost.closeWork,
 		layoutSwitcherOpen,
 		currentLayoutPreset,
-		onToggleLayoutSwitcher: () => setLayoutSwitcherOpen((value) => !value),
-		onCloseLayoutSwitcher: () => setLayoutSwitcherOpen(false),
+		onToggleLayoutSwitcher: pluginHost.toggleLayoutSwitcher,
+		onCloseLayoutSwitcher: pluginHost.closeLayoutSwitcher,
 		onSelectLayoutPreset: applyLayoutPreset,
 		onGoalAction: async (action) => { await goalAction(action); },
 		onPauseSwarm: pauseSwarm,
@@ -1094,16 +1099,17 @@ export function App() {
 		model,
 		thinkingLevel: session?.thinkingLevel ?? draftThinking,
 		onFile: openFile,
-		onCloseImport: () => setImportOpen(false),
+		onCloseImport: pluginHost.closeImport,
 		onImported: (imported, folder) => {
 			setWorkspaces((previous) => previous.some((entry) => entry.workspaceId === folder.workspaceId) ? previous : [...previous, folder]);
 			setInitialSessions((previous) => [...previous.filter((entry) => entry.sessionId !== imported.sessionId), imported]);
 			setExpandedWorkspaces((previous) => ({ ...previous, [folder.workspaceId]: true }));
-			draftSession.current = undefined; setDraftInsertion(undefined); setWorkspaceId(folder.workspaceId); setSessionId(imported.sessionId); setMode("chat"); setHistoryQuery(""); setFileTarget(undefined); setError(undefined); setModelOpen(false); setImportOpen(false);
+			draftSession.current = undefined; setDraftInsertion(undefined); setWorkspaceId(folder.workspaceId); setSessionId(imported.sessionId); setMode("chat"); setHistoryQuery(""); setFileTarget(undefined); setError(undefined); setModelOpen(false); pluginHost.closeImport();
 			if (folder.workspaceId !== workspaceId) { setDirtyPanels([]); setOpenedPanels([]); }
 			if (window.innerWidth <= 900) setSidebarOpen(false);
 		},
 	};
+	pluginSlotContextRef.current = pluginSlotContext;
 	const composerDock = usePluginSlot("composerDock", pluginSlotContext);
 	const goalControlSlot = usePluginSlot("goalControl", pluginSlotContext);
 	const swarmControlSlot = usePluginSlot("swarmControl", pluginSlotContext);
@@ -1126,7 +1132,7 @@ export function App() {
 					<Icon name="plus" size="control" />
 					<span className="sidebar-item-label">新しい会話</span>
 				</button>
-				{importEnabled && <Tooltip label="セッションを引き継ぐ"><button type="button" className="session-import-trigger" aria-label="セッションを引き継ぐ" disabled={!workspace} onClick={() => { if (narrowViewport) setSidebarOpen(false); setImportOpen(true); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h5a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-5M3 12h12m-4-4 4 4-4 4" /></svg></button></Tooltip>}
+				{importEnabled && <Tooltip label="セッションを引き継ぐ"><button type="button" className="session-import-trigger" aria-label="セッションを引き継ぐ" disabled={!workspace} onClick={() => { if (narrowViewport) setSidebarOpen(false); pluginHost.openImport(); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h5a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-5M3 12h12m-4-4 4 4-4 4" /></svg></button></Tooltip>}
 			</div>
 			{activePanels && activePanels.length > 0 && <nav className="sidebar-plugin-panels" aria-label="プラグイン">
 				{activePanels.map(({ id, title, icon, requiresWorkspace = true }) => <button type="button" key={id} aria-label={title} title={!sidebarOpen ? title : undefined} aria-current={mode === id ? "page" : undefined} disabled={requiresWorkspace && !workspaceId} onClick={() => {
@@ -1225,7 +1231,7 @@ export function App() {
 			</main><div className="detail-resize-slot" aria-hidden={!rightOpen} inert={!rightOpen}><PanelResize value={actualRightWidth} minimum={380} maximum={rightMaximum} label="詳細パネルの幅" onChange={setRightWidth} onResizingChange={setRightResizing} /></div>
 				<aside ref={rightPanelRef} id="detail-sidebar" className="right-panel" aria-hidden={!rightOpen} inert={!rightOpen} data-resizing={rightResizing || undefined} data-settled-closed={(!rightOpen && rightSettledClosed) || undefined} style={{ width: viewport.width > 900 ? panelWidth : undefined, marginRight: viewport.width > 900 ? rightOpen ? 0 : `calc(-1 * ${panelWidth})` : undefined }}>
 					<div className="right-panel-body detail-panel-body">
-						<MotionSwap identity={workspaceId ?? "loading"} className="detail-content-transition">{workspaceId && <DetailPane key={workspaceId} workspaceId={workspaceId} filesEnabled={filesEnabled} terminalEnabled={terminalEnabled} target={fileTarget} browserTarget={browserTarget} refreshToken={filesVersion} visible={rightOpen} view={rightTab} onViewChange={setRightTab}
+						<MotionSwap identity={workspaceId ?? "loading"} className="detail-content-transition">{workspaceId && <DetailPane key={workspaceId} workspaceId={workspaceId} target={fileTarget} browserTarget={browserTarget} refreshToken={filesVersion} visible={rightOpen} view={rightTab} onViewChange={setRightTab}
 							browserModel={model} team={<TeamPane snapshot={team} sessions={swarmEnabled ? summaries : summaries.map((summary) => summary.swarm ? { ...summary, swarm: undefined } : summary)} selectedSessionId={sessionId} visible={rightOpen && rightTab === "team"} onSelect={selectSession} onStop={(id) => { void stop(id); }} onFile={openFile} onPauseSwarm={swarmEnabled ? pauseSwarm : undefined} onContinueSwarm={swarmEnabled ? continueSwarm : undefined} boardRequest={teamBoardRequest} />}
 							tools={<ToolInspector tools={session?.toolCalls ?? []} onFile={openFile} />} />}</MotionSwap>
 					</div>

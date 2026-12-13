@@ -1,8 +1,11 @@
-import { Fragment, type ReactNode } from "react";
+import { Fragment, type ReactNode, useSyncExternalStore } from "react";
 import type { AcpModeOption } from "../../shared/external-agents.ts";
 import type { GoalAction } from "../../shared/goals.ts";
 import {
+	ACCOUNT_USAGE_ID,
+	BROWSER_ADJUSTMENTS_ID,
 	CANVAS_ID,
+	EXTERNAL_AGENTS_ID,
 	GOAL_ID,
 	HYAKKI_ID,
 	LAYOUT_SWITCHER_ID,
@@ -10,15 +13,21 @@ import {
 	PLAN_EXECUTION_ID,
 	PLUGIN_MANAGER_ID,
 	type PluginProfile,
+	SESSION_ARCHIVE_ID,
 	SESSION_IMPORT_ID,
+	TERMINAL_ID,
+	UPDATES_ID,
 	WORK_OVERVIEW_ID,
+	WORKSPACE_FILES_ID,
 } from "../../shared/plugin-profile.ts";
+import { matchesAppKeybinding } from "../app-keybindings.ts";
 import { Icon } from "../Icon.tsx";
 import { LayoutSwitcherOverlay, type WorkbenchLayoutPreset } from "../LayoutSwitcherOverlay.tsx";
 import { Presence } from "../Motion.tsx";
 import { MultiSessionTray } from "../MultiSessionTray.tsx";
 import { PlanImplementationBar } from "../PlanImplementationBar.tsx";
 import { SessionImportDialog } from "../SessionImportDialog.tsx";
+import type { ComposerCommandPlugins } from "../slash-command.ts";
 import { Tooltip } from "../Tooltip.tsx";
 import type { Model, SessionDetail, SessionSummary, TeamSnapshot, ThinkingLevel, Workspace } from "../types.ts";
 import { WorkOverview } from "../WorkOverview.tsx";
@@ -36,6 +45,18 @@ export type PluginSlotName =
 	| "goalControl"
 	| "swarmControl"
 	| "overlays";
+
+export type DetailTabCapability = "file" | "terminal" | "browser";
+
+export interface PluginSettingsTabRule {
+	readonly tabId: string;
+	readonly requiresPersistentSessions?: boolean;
+}
+
+export interface PluginKeybindingRule {
+	readonly action: Parameters<typeof matchesAppKeybinding>[1];
+	readonly run: (context: PluginSlotContext) => void;
+}
 
 export interface PluginSlotContext {
 	// Session & workspace state
@@ -84,6 +105,10 @@ export interface ClientPlugin {
 	readonly id: string;
 	readonly order?: number;
 	readonly workspacePanel?: WorkspacePanel;
+	readonly detailTab?: DetailTabCapability;
+	readonly settingsTab?: PluginSettingsTabRule;
+	readonly commandPlugin?: keyof ComposerCommandPlugins;
+	readonly keybindings?: readonly PluginKeybindingRule[];
 	readonly slots?: Readonly<Partial<Record<PluginSlotName, (context: PluginSlotContext) => ReactNode>>>;
 }
 
@@ -92,11 +117,47 @@ export const BUILTIN_CLIENT_PLUGINS: readonly ClientPlugin[] = [
 		id: CANVAS_ID,
 		order: 10,
 		workspacePanel: canvasPanel,
+		commandPlugin: "canvas",
 	},
 	{
 		id: PLUGIN_MANAGER_ID,
 		order: 20,
 		workspacePanel: pluginManagerPanel,
+	},
+	{
+		id: WORKSPACE_FILES_ID,
+		order: 10,
+		detailTab: "file",
+	},
+	{
+		id: TERMINAL_ID,
+		order: 20,
+		detailTab: "terminal",
+	},
+	{
+		id: BROWSER_ADJUSTMENTS_ID,
+		order: 30,
+		detailTab: "browser",
+	},
+	{
+		id: EXTERNAL_AGENTS_ID,
+		order: 10,
+		settingsTab: { tabId: "external" },
+	},
+	{
+		id: ACCOUNT_USAGE_ID,
+		order: 20,
+		settingsTab: { tabId: "usage" },
+	},
+	{
+		id: SESSION_ARCHIVE_ID,
+		order: 30,
+		settingsTab: { tabId: "archive", requiresPersistentSessions: true },
+	},
+	{
+		id: UPDATES_ID,
+		order: 40,
+		settingsTab: { tabId: "updates" },
 	},
 	{
 		id: MULTI_SESSION_TRAY_ID,
@@ -159,6 +220,12 @@ export const BUILTIN_CLIENT_PLUGINS: readonly ClientPlugin[] = [
 	{
 		id: LAYOUT_SWITCHER_ID,
 		order: 20,
+		keybindings: [
+			{
+				action: "layout.switcher",
+				run: (ctx) => ctx.onToggleLayoutSwitcher(),
+			},
+		],
 		slots: {
 			cornerActions: (ctx) => (
 				<Tooltip label="レイアウトを切り替え">
@@ -211,6 +278,7 @@ export const BUILTIN_CLIENT_PLUGINS: readonly ClientPlugin[] = [
 	{
 		id: GOAL_ID,
 		order: 10,
+		commandPlugin: "goal",
 		slots: {
 			goalControl: (ctx) =>
 				ctx.session?.goal && !ctx.session.parentSessionId ? (
@@ -225,6 +293,7 @@ export const BUILTIN_CLIENT_PLUGINS: readonly ClientPlugin[] = [
 	{
 		id: HYAKKI_ID,
 		order: 10,
+		commandPlugin: "swarm",
 		slots: {
 			swarmControl: (ctx) =>
 				ctx.session?.swarm && !ctx.session.parentSessionId ? (
@@ -241,9 +310,55 @@ export const BUILTIN_CLIENT_PLUGINS: readonly ClientPlugin[] = [
 	},
 ];
 
+// External / dynamic client plugin registration store
+const dynamicPlugins = new Map<string, ClientPlugin>();
+const dynamicListeners = new Set<() => void>();
+let dynamicSnapshot: readonly ClientPlugin[] = BUILTIN_CLIENT_PLUGINS;
+
+function rebuildDynamicSnapshot() {
+	dynamicSnapshot = [...BUILTIN_CLIENT_PLUGINS, ...dynamicPlugins.values()];
+	for (const listener of dynamicListeners) listener();
+}
+
+export function registerClientPlugin(plugin: ClientPlugin): () => void {
+	dynamicPlugins.set(plugin.id, plugin);
+	rebuildDynamicSnapshot();
+	return () => {
+		if (dynamicPlugins.get(plugin.id) === plugin) {
+			dynamicPlugins.delete(plugin.id);
+			rebuildDynamicSnapshot();
+		}
+	};
+}
+
+function subscribeDynamicPlugins(listener: () => void): () => void {
+	dynamicListeners.add(listener);
+	return () => dynamicListeners.delete(listener);
+}
+
+export function getRegisteredClientPlugins(): readonly ClientPlugin[] {
+	return dynamicSnapshot;
+}
+
+export function useRegisteredClientPlugins(): readonly ClientPlugin[] {
+	return useSyncExternalStore(subscribeDynamicPlugins, getRegisteredClientPlugins, getRegisteredClientPlugins);
+}
+
+declare global {
+	interface Window {
+		__HCODE_PLUGIN_HOST__?: {
+			readonly registerClientPlugin: typeof registerClientPlugin;
+		};
+	}
+}
+
+if (typeof window !== "undefined") {
+	window.__HCODE_PLUGIN_HOST__ = { registerClientPlugin };
+}
+
 export function resolveActiveClientPlugins(
 	activeIds: readonly string[],
-	plugins: readonly ClientPlugin[] = BUILTIN_CLIENT_PLUGINS,
+	plugins: readonly ClientPlugin[] = getRegisteredClientPlugins(),
 ): readonly ClientPlugin[] {
 	const active = new Set(activeIds);
 	return plugins
@@ -253,7 +368,7 @@ export function resolveActiveClientPlugins(
 
 export function resolveActiveWorkspacePanels(
 	profile: PluginProfile | undefined,
-	plugins: readonly ClientPlugin[] = BUILTIN_CLIENT_PLUGINS,
+	plugins: readonly ClientPlugin[] = getRegisteredClientPlugins(),
 ): readonly WorkspacePanel[] | undefined {
 	if (!profile) return undefined;
 	const external = new Map(
@@ -271,11 +386,73 @@ export function resolveActiveWorkspacePanels(
 	});
 }
 
+export function resolveActiveDetailCapabilities(
+	profile: PluginProfile | undefined,
+	plugins: readonly ClientPlugin[] = getRegisteredClientPlugins(),
+): Readonly<Record<DetailTabCapability, boolean>> {
+	if (!profile) return { file: false, terminal: false, browser: false };
+	const caps: Record<DetailTabCapability, boolean> = { file: false, terminal: false, browser: false };
+	for (const plugin of resolveActiveClientPlugins(profile.activeIds, plugins)) {
+		if (plugin.detailTab) caps[plugin.detailTab] = true;
+	}
+	return caps;
+}
+
+export function resolveActiveSettingsTabs<T extends { readonly id: string }>(
+	profile: PluginProfile | undefined,
+	allTabs: readonly T[],
+	plugins: readonly ClientPlugin[] = getRegisteredClientPlugins(),
+): readonly T[] {
+	const tabToPlugin = new Map<string, ClientPlugin>();
+	for (const plugin of plugins) {
+		if (plugin.settingsTab) tabToPlugin.set(plugin.settingsTab.tabId, plugin);
+	}
+	const active = new Set(profile?.activeIds ?? []);
+	return allTabs.filter((tab) => {
+		const owner = tabToPlugin.get(tab.id);
+		if (!owner?.settingsTab) return true;
+		if (!active.has(owner.id)) return false;
+		if (owner.settingsTab.requiresPersistentSessions && !profile?.persistentSessions) return false;
+		return true;
+	});
+}
+
+export function resolveActiveCommandPlugins(
+	activeIds: readonly string[] | undefined,
+	plugins: readonly ClientPlugin[] = getRegisteredClientPlugins(),
+): ComposerCommandPlugins {
+	if (!activeIds) return {};
+	const result: ComposerCommandPlugins = {};
+	for (const plugin of resolveActiveClientPlugins(activeIds, plugins)) {
+		if (plugin.commandPlugin) result[plugin.commandPlugin] = true;
+	}
+	return result;
+}
+
+export function dispatchPluginKeybinding(
+	event: KeyboardEvent,
+	activeIds: readonly string[] | undefined,
+	context: PluginSlotContext,
+	plugins: readonly ClientPlugin[] = getRegisteredClientPlugins(),
+): boolean {
+	if (!activeIds) return false;
+	for (const plugin of resolveActiveClientPlugins(activeIds, plugins)) {
+		for (const binding of plugin.keybindings ?? []) {
+			if (matchesAppKeybinding(event, binding.action)) {
+				event.preventDefault();
+				binding.run(context);
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 export function renderPluginSlotNodes(
 	slot: PluginSlotName,
 	context: PluginSlotContext,
 	activeIds: readonly string[],
-	plugins: readonly ClientPlugin[] = BUILTIN_CLIENT_PLUGINS,
+	plugins: readonly ClientPlugin[] = getRegisteredClientPlugins(),
 ): ReactNode[] {
 	const nodes: ReactNode[] = [];
 	for (const plugin of resolveActiveClientPlugins(activeIds, plugins)) {
@@ -292,18 +469,19 @@ export function renderPluginSlotNodes(
 export function usePluginSlot(
 	slot: PluginSlotName,
 	context: PluginSlotContext,
-	plugins: readonly ClientPlugin[] = BUILTIN_CLIENT_PLUGINS,
+	plugins?: readonly ClientPlugin[],
 ): ReactNode | undefined {
 	const profile = usePluginProfile();
+	const registered = useRegisteredClientPlugins();
 	if (!profile) return undefined;
-	const nodes = renderPluginSlotNodes(slot, context, profile.activeIds, plugins);
+	const nodes = renderPluginSlotNodes(slot, context, profile.activeIds, plugins ?? registered);
 	return nodes.length > 0 ? <>{nodes}</> : undefined;
 }
 
 export function PluginSlot({
 	name,
 	context,
-	plugins = BUILTIN_CLIENT_PLUGINS,
+	plugins,
 }: {
 	name: PluginSlotName;
 	context: PluginSlotContext;

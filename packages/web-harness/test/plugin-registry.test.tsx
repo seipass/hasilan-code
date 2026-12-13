@@ -3,18 +3,31 @@ import {
 	BUILTIN_CLIENT_PLUGINS,
 	type ClientPlugin,
 	type PluginSlotContext,
+	registerClientPlugin,
 	renderPluginSlotNodes,
 	resolveActiveClientPlugins,
+	resolveActiveCommandPlugins,
+	resolveActiveDetailCapabilities,
+	resolveActiveSettingsTabs,
 	resolveActiveWorkspacePanels,
 } from "../src/client/plugins/registry.tsx";
 import {
+	ACCOUNT_USAGE_ID,
+	BROWSER_ADJUSTMENTS_ID,
 	CANVAS_ID,
+	EXTERNAL_AGENTS_ID,
+	GOAL_ID,
+	HYAKKI_ID,
 	LAYOUT_SWITCHER_ID,
 	MULTI_SESSION_TRAY_ID,
 	PLAN_EXECUTION_ID,
 	PLUGIN_MANAGER_ID,
 	type PluginProfile,
+	SESSION_ARCHIVE_ID,
+	TERMINAL_ID,
+	UPDATES_ID,
 	WORK_OVERVIEW_ID,
+	WORKSPACE_FILES_ID,
 } from "../src/shared/plugin-profile.ts";
 
 function stubContext(overrides: Partial<PluginSlotContext> = {}): PluginSlotContext {
@@ -100,5 +113,77 @@ describe("client plugin registry & slots", () => {
 
 		const canvasOnly = resolveActiveWorkspacePanels({ ...profile, activeIds: [CANVAS_ID] }, BUILTIN_CLIENT_PLUGINS);
 		expect(canvasOnly?.map((entry) => entry.id)).toEqual([CANVAS_ID]);
+	});
+
+	it("resolves settings tabs, detail capabilities, and command plugins declaratively", () => {
+		const allTabs = [
+			{ id: "providers" },
+			{ id: "external" },
+			{ id: "usage" },
+			{ id: "archive" },
+			{ id: "updates" },
+		] as const;
+
+		const profile: PluginProfile = {
+			activeIds: [EXTERNAL_AGENTS_ID, ACCOUNT_USAGE_ID, SESSION_ARCHIVE_ID, UPDATES_ID, WORKSPACE_FILES_ID, GOAL_ID],
+			panels: [],
+			themes: [],
+			plugins: [],
+			persistentSessions: false,
+			application: { kind: "built-in" },
+		};
+
+		// archive requires persistentSessions === true
+		expect(resolveActiveSettingsTabs(profile, allTabs, BUILTIN_CLIENT_PLUGINS).map((t) => t.id)).toEqual([
+			"providers",
+			"external",
+			"usage",
+			"updates",
+		]);
+		expect(
+			resolveActiveSettingsTabs({ ...profile, persistentSessions: true }, allTabs, BUILTIN_CLIENT_PLUGINS).map(
+				(t) => t.id,
+			),
+		).toEqual(["providers", "external", "usage", "archive", "updates"]);
+
+		expect(resolveActiveDetailCapabilities(profile, BUILTIN_CLIENT_PLUGINS)).toEqual({
+			file: true,
+			terminal: false,
+			browser: false,
+		});
+		expect(
+			resolveActiveDetailCapabilities(
+				{ ...profile, activeIds: [TERMINAL_ID, BROWSER_ADJUSTMENTS_ID] },
+				BUILTIN_CLIENT_PLUGINS,
+			),
+		).toEqual({
+			file: false,
+			terminal: true,
+			browser: true,
+		});
+
+		expect(resolveActiveCommandPlugins([GOAL_ID, HYAKKI_ID, CANVAS_ID], BUILTIN_CLIENT_PLUGINS)).toEqual({
+			goal: true,
+			swarm: true,
+			canvas: true,
+		});
+		expect(resolveActiveCommandPlugins([GOAL_ID], BUILTIN_CLIENT_PLUGINS)).toEqual({ goal: true });
+	});
+
+	it("supports dynamic external client plugin registration and cleanup", () => {
+		const dispose = registerClientPlugin({
+			id: "ext-widget",
+			order: 5,
+			slots: {
+				cornerActions: () => <span>ext</span>,
+			},
+		});
+		try {
+			const nodes = renderPluginSlotNodes("cornerActions", stubContext(), ["ext-widget"]);
+			expect(nodes).toHaveLength(1);
+		} finally {
+			dispose();
+		}
+		expect(renderPluginSlotNodes("cornerActions", stubContext(), ["ext-widget"])).toHaveLength(0);
 	});
 });

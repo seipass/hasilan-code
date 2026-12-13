@@ -119,9 +119,13 @@ Required checklist when adding or refactoring any feature in `packages/web-harne
    - Register UI contributions declaratively in `BUILTIN_CLIENT_PLUGINS` in `packages/web-harness/src/client/plugins/registry.tsx` using `workspacePanel` or typed `slots` (`composerDock`, `cornerActions`, `goalControl`, `swarmControl`, `overlays`). Extend `PluginSlotName` if a new host mount point is needed.
    - Do not import optional feature panels, docks, overlays, or corner buttons directly into `packages/web-harness/src/client/App.tsx`; render them via `<PluginSlot />`, `usePluginSlot(...)`, or `resolveActiveWorkspacePanels(...)`.
    - Gate feature-specific keyboard shortcuts and `SettingsDialog.tsx` tabs on `profile?.activeIds.includes(<PLUGIN_ID>)`.
-4. **Plugin Manager & Tests**:
-   - Add Japanese `label`, `description`, and `category` to `BUILTIN_META` in `packages/web-harness/src/client/plugins/manager.tsx` for every new built-in plugin.
-   - Update `packages/web-harness/test/server-profile.test.ts` (including verifying disabled routes return 404 when applicable) and cover client slot gating in `packages/web-harness/test/plugin-registry.test.tsx`.
+4. **Server Manifests, Hooks, DI & Config Store**:
+   - Declare Japanese `label`, `description`, and `category` in `ServerPlugin.meta` (or `BUILTIN_PLUGIN_MANIFESTS` in `packages/web-harness/src/server/plugins/builtin-manifests.ts`)—never duplicate metadata tables in `client/plugins/manager.tsx`.
+   - Use `ServerPlugin.services` (`PluginServiceRegistry`) to publish/consume cross-plugin capabilities, `ServerPlugin.hooks` (`beforePrompt`, `afterPrompt`, `beforeToolCall`, `afterToolCall`, `onCompaction`) to intercept agent lifecycle events, and `configStore` (`/api/plugin-config/:pluginId`) for plugin-owned settings instead of bloating `settings.ts`.
+   - Mark stateless API plugins with `hotReloadable: true` (and UI-only plugins with `clientFeature: true`) so they can be toggled live without restarting the server.
+5. **Client Slots, Tabs, Commands, Keybindings & Tests**:
+   - Declare `settingsTab`, `detailTab`, `commandPlugin`, and `keybindings` on `ClientPlugin` in `packages/web-harness/src/client/plugins/registry.tsx` (external client plugins register via `window.__HCODE_PLUGIN_HOST__.registerClientPlugin`). Keep overlay state inside `client/plugins/host.ts`, not `App.tsx`.
+   - Update `packages/web-harness/test/server-profile.test.ts`, `packages/web-harness/test/plugin-microkernel.test.ts`, and `packages/web-harness/test/plugin-registry.test.tsx` whenever adding a built-in plugin or slot.
 
 ## Writing p2 plugin code
 

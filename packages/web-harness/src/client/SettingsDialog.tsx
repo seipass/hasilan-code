@@ -10,7 +10,8 @@ import {
 	sameMinimalTools,
 } from "../shared/harness-mode.ts";
 import { encodeModelKey, parseModelKey } from "../shared/object-utils.ts";
-import { EXTERNAL_AGENTS_ID, SESSION_ARCHIVE_ID, STORAGE_USAGE_ID } from "../shared/plugin-profile.ts";
+import { STORAGE_USAGE_ID } from "../shared/plugin-profile.ts";
+import { resolveActiveSettingsTabs, useRegisteredClientPlugins } from "./plugins/registry.tsx";
 import { SessionArchivePanel } from "./SessionArchivePanel.tsx";
 import { AccountUsagePanel } from "./AccountUsagePanel.tsx";
 import { CustomProviderForm } from "./CustomProviderForm.tsx";
@@ -108,14 +109,10 @@ export function SettingsDialog({ onClose, onSaved, homeBackground, onHomeBackgro
 	updater?: UpdateController;
 }) {
 	const profile = usePluginProfile();
-	const archiveEnabled = !!profile?.persistentSessions && profile.activeIds.includes(SESSION_ARCHIVE_ID);
-	const externalAgentsEnabled = profile?.activeIds.includes(EXTERNAL_AGENTS_ID) ?? false;
+	const registeredPlugins = useRegisteredClientPlugins();
 	const storageUsageEnabled = profile?.activeIds.includes(STORAGE_USAGE_ID) ?? false;
-	const tabs = TABS.filter((entry) => {
-		if (entry.id === "archive" && !archiveEnabled) return false;
-		if (entry.id === "external" && !externalAgentsEnabled) return false;
-		return true;
-	});
+	const tabs = resolveActiveSettingsTabs(profile, TABS, registeredPlugins);
+	const archiveEnabled = tabs.some((entry) => entry.id === "archive");
 	const [settings, setSettings] = useState<Settings>();
 	const [savedSettings, setSavedSettings] = useState<Settings>();
 	const [catalog, setCatalog] = useState<ModelCatalog>();
