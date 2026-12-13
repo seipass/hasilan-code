@@ -1102,14 +1102,26 @@ export function App() {
 		<div className="app-body" inert={settingsOpen}>
 		{workspaces.filter((entry) => entry.workspaceId !== workspaceId && (expandedWorkspaces[entry.workspaceId] ?? false)).map((entry) => <WorkspaceFeed key={entry.workspaceId} id={entry.workspaceId} onUpdate={updateProjection} onFiles={filesChanged} />)}
 		<button className="navigation-scrim" aria-label="履歴を閉じる" title="履歴を閉じる" aria-hidden={!sidebarOpen} inert={!sidebarOpen} tabIndex={-1} onClick={() => setSidebarOpen(false)} />
-		<aside ref={sidebarRef} id="conversation-history" className="sidebar" aria-label="会話の履歴" aria-hidden={!sidebarOpen} inert={!sidebarOpen}>
-			<div className="sidebar-conversation-actions"><Tooltip label="履歴を閉じる"><button type="button" className="icon-button sidebar-close-toggle" aria-label="履歴を閉じる" aria-controls="conversation-history" aria-expanded={sidebarOpen} onClick={() => setSidebarOpen(false)}><Icon name="chevronLeft" size="control" /></button></Tooltip><button className="new-conversation" aria-current={!sessionId && mode === "chat" ? "page" : undefined} onClick={() => newConversation()}><Icon name="plus" size="control" />新しい会話</button>
-			{importEnabled && <Tooltip label="セッションを引き継ぐ"><button type="button" className="session-import-trigger" aria-label="セッションを引き継ぐ" disabled={!workspace} onClick={() => { if (narrowViewport) setSidebarOpen(false); setImportOpen(true); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h5a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-5M3 12h12m-4-4 4 4-4 4" /></svg></button></Tooltip>}</div>
+		<aside ref={sidebarRef} id="conversation-history" className="sidebar" aria-label="会話の履歴" aria-hidden={narrowViewport && !sidebarOpen} inert={narrowViewport && !sidebarOpen}>
+			<div className="sidebar-rail-header">
+				<Tooltip label={sidebarOpen ? "サイドバーを折りたたむ" : "サイドバーを展開"}>
+					<button ref={narrowViewport ? undefined : sidebarOpener} type="button" className="icon-button sidebar-toggle sidebar-close-toggle" aria-label={sidebarOpen ? "履歴を閉じる" : "履歴を開く"} aria-controls="conversation-history" aria-expanded={sidebarOpen} onClick={() => setSidebarOpen((value) => !value)}>
+						<Icon name={sidebarOpen ? "chevronLeft" : "menu"} size="control" />
+					</button>
+				</Tooltip>
+			</div>
+			<div className="sidebar-conversation-actions">
+				<button className="new-conversation" aria-label="新しい会話" title={!sidebarOpen ? "新しい会話" : undefined} aria-current={!sessionId && mode === "chat" ? "page" : undefined} onClick={() => newConversation()}>
+					<Icon name="plus" size="control" />
+					<span className="sidebar-item-label">新しい会話</span>
+				</button>
+				{importEnabled && <Tooltip label="セッションを引き継ぐ"><button type="button" className="session-import-trigger" aria-label="セッションを引き継ぐ" disabled={!workspace} onClick={() => { if (narrowViewport) setSidebarOpen(false); setImportOpen(true); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h5a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-5M3 12h12m-4-4 4 4-4 4" /></svg></button></Tooltip>}
+			</div>
 			{activePanels && activePanels.length > 0 && <nav className="sidebar-plugin-panels" aria-label="プラグイン">
-				{activePanels.map(({ id, title, icon, requiresWorkspace = true }) => <button type="button" key={id} aria-current={mode === id ? "page" : undefined} disabled={requiresWorkspace && !workspaceId} onClick={() => {
+				{activePanels.map(({ id, title, icon, requiresWorkspace = true }) => <button type="button" key={id} aria-label={title} title={!sidebarOpen ? title : undefined} aria-current={mode === id ? "page" : undefined} disabled={requiresWorkspace && !workspaceId} onClick={() => {
 					openPanel(id);
 					if (narrowViewport) setSidebarOpen(false);
-				}}><Icon name={icon} />{title}</button>)}
+				}}><Icon name={icon} /><span className="sidebar-item-label">{title}</span></button>)}
 			</nav>}
 			{searchEnabled && <label className="history-search"><span className="sr-only">会話を検索</span><input ref={searchInput} value={historyQuery} onChange={(event) => setHistoryQuery(event.target.value)} placeholder="会話を検索" /><kbd>⌘ / Ctrl K</kbd></label>}
 			<div className="history-heading"><span>会話</span><span className="history-heading-actions"><Presence show={runningCount > 0}><button className="icon-button history-stop-all" aria-label="実行中の会話をすべて停止" title="実行中の会話をすべて停止" onClick={() => { void stopAll(); }}><Icon name="stop" size="inline" /></button></Presence><button className="icon-button workspace-add-button" aria-label="ワークスペースを追加" title="フォルダーを選択してワークスペースを追加" disabled={addingWorkspace} onClick={() => { void addWorkspace(); }}>{addingWorkspace ? "…" : <Icon name="plus" size="control" />}</button></span></div>
@@ -1136,7 +1148,7 @@ export function App() {
 				}}</MotionItems>
 				<Presence show={filteredWorkspaces.length === 0 && !!historyQuery.trim()}><p className="history-empty" role="status">一致する会話がありません</p></Presence>
 			</nav>
-			<div className="sidebar-bottom"><button onClick={() => { if (narrowViewport) setSidebarOpen(false); openSettings(); }}><Icon name="settings" size="control" />設定{(updater.state?.status === "available" || updater.state?.status === "downloaded") && <span className="update-sidebar-dot" aria-label="アップデートがあります" />}</button></div>
+			<div className="sidebar-bottom"><button aria-label="設定" title={!sidebarOpen ? "設定" : undefined} onClick={() => { if (narrowViewport) setSidebarOpen(false); openSettings(); }}><Icon name="settings" size="control" /><span className="sidebar-item-label">設定</span>{(updater.state?.status === "available" || updater.state?.status === "downloaded") && <span className="update-sidebar-dot" aria-label="アップデートがあります" />}</button></div>
 		</aside>
 		<div className="workspace-surface">
 			<div className="home-backdrop-anchor"><HomeBackdrop background={homeBackgroundVisible ? background : undefined} /></div>
@@ -1144,7 +1156,7 @@ export function App() {
 			<Presence show={!!(error || workspaceChannel.error || sessionChannel.error)} collapse><div className="global-error" role="alert"><span>{error ?? workspaceChannel.error ?? sessionChannel.error}</span><button onClick={() => { setError(undefined); workspaceChannel.dismissError(); sessionChannel.dismissError(); }}>閉じる</button></div></Presence>
 			<div ref={mainLayoutRef} className="main-layout"><main className="chat-column" inert={(rightOpen || sidebarOpen) && viewport.width <= 900}>
 				<div className="pane-corner-leading">
-					{(!sidebarOpen || narrowViewport) && <Tooltip label="履歴を開く"><button ref={sidebarOpener} type="button" className="icon-button sidebar-toggle pane-corner-btn" aria-label="履歴を開く" aria-controls="conversation-history" aria-expanded={sidebarOpen} onClick={() => setSidebarOpen(true)}><Icon name="menu" size="control" /></button></Tooltip>}
+					{narrowViewport && !sidebarOpen && <Tooltip label="履歴を開く"><button ref={sidebarOpener} type="button" className="icon-button sidebar-toggle pane-corner-btn" aria-label="履歴を開く" aria-controls="conversation-history" aria-expanded={sidebarOpen} onClick={() => setSidebarOpen(true)}><Icon name="menu" size="control" /></button></Tooltip>}
 					{hideComposer && <button type="button" className="quiet-button pane-corner-back" aria-label="会話に戻る" onClick={() => setMode("chat")}><Icon name="chevronLeft" size="inline" /><span>会話に戻る</span></button>}
 				</div>
 				<div className="pane-corner-actions">
