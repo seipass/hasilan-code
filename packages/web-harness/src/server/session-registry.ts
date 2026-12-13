@@ -6,20 +6,13 @@ import type { AgentMessage, ThinkingLevel } from "@hasilan-code/pi-agent-core";
 import { clampThinkingLevel, getSupportedThinkingLevels, type ImageContent } from "@hasilan-code/pi-ai";
 import {
 	type AgentSessionEvent,
-	createAgentSession,
 	DEFAULT_COMPACTION_SETTINGS,
-	DefaultResourceLoader,
 	estimateProjectedContextTokens,
 	type ModelRuntime,
 	SessionManager,
 	type ToolDefinition,
 } from "@hasilan-code/pi-coding-agent";
-import {
-	attachmentPrompt,
-	isPromptAttachments,
-	type PromptAttachment,
-	parseAttachmentPrompt,
-} from "../shared/attachments.ts";
+import { attachmentPrompt, isPromptAttachments, type PromptAttachment } from "../shared/attachments.ts";
 import {
 	CONTEXT_INJECTION_CUSTOM_TYPE,
 	type ContextInjection,
@@ -30,16 +23,12 @@ import type { PendingInputAction } from "../shared/contracts.ts";
 import {
 	type AcpConfigOption,
 	type AcpModeOption,
-	CODEX_APP_SERVER_PROVIDER,
-	CODEX_BUILTIN_COMMANDS,
 	type ExternalApprovalMode,
 	type ExternalSlashCommand,
-	isCodexAppServerProvider,
 	isExternalProvider,
-	parseAcpProviderId,
 } from "../shared/external-agents.ts";
 import type { Goal } from "../shared/goals.ts";
-import { type HarnessMode, normalizeMinimalTools } from "../shared/harness-mode.ts";
+import type { HarnessMode } from "../shared/harness-mode.ts";
 import { nextId } from "../shared/ids.ts";
 import type { SessionActivity } from "../shared/session-activity.ts";
 import type { ArchivedSession } from "../shared/session-archive.ts";
@@ -69,13 +58,14 @@ import {
 } from "../shared/swarm.ts";
 import { aggregateDailyUsage, type DailyUsagePoint, type ModelUsage, type UsageAttribution } from "../shared/usage.ts";
 import type { AgentWorktree, AgentWorktrees } from "./agent-worktrees.ts";
-import { createHarnessSettings } from "./config.ts";
 import { type ActiveToolSchemaInfo, computeContextBreakdown } from "./context-breakdown.ts";
-import { AcpAgentAdapter } from "./external-agents/acp-adapter.ts";
-import { CodexAppServerAdapter } from "./external-agents/codex-adapter.ts";
-import { buildExternalContextHandoff } from "./external-agents/message-builder.ts";
-import { type ExternalAgentsService, ExternalAgentsValidationError } from "./external-agents/store.ts";
-import { modelGuidance } from "./model-guidance.ts";
+import {
+	createExecutionRuntimeRegistry,
+	type ExecutionRuntimeContext,
+	type ExecutionRuntimePlugin,
+	type ExecutionRuntimeRegistry,
+} from "./plugins/execution-runtime.ts";
+import { createNativePiAdapter, createNativePiRuntimePlugin } from "./plugins/native-pi-runtime.ts";
 import { standardRuntimeSections } from "./plugins/runtime-context.ts";
 import {
 	type BeforeToolCallResult,
@@ -87,7 +77,6 @@ import {
 } from "./plugins/session.ts";
 import { fileSessionStorage, type SessionPersistence, type SessionStorage } from "./plugins/session-storage.ts";
 import { projectAttachmentContent } from "./prompt-attachments.ts";
-import { appendRuntimeContext } from "./runtime-context.ts";
 import { listArchivedSessions, readArchivedSession, transcriptPathKey } from "./session-archive.ts";
 import { sameWorkspace } from "./session-import/common.ts";
 import { importedRecord, storeImport } from "./session-import/persistence.ts";
@@ -95,7 +84,6 @@ import { type ImportAsset, projectImport } from "./session-import/projection.ts"
 import { SessionUsage } from "./session-usage.ts";
 import { SurfaceManager } from "./surface-manager.ts";
 import type { AgentRecord, PendingInput, RunRecord, TeamRecord } from "./team-manager.ts";
-import { limitToolContext } from "./tool-context.ts";
 
 export interface ModelSelection {
 	provider: string;
@@ -241,8 +229,7 @@ export interface RegistryOptions {
 	workspaceFiles: WorkspaceDirectoryService;
 	persistence?: SessionPersistence | null;
 	modelRuntime?: ModelRuntime;
-	externalAgents?: ExternalAgentsService;
-	getExternalAgents?: () => ExternalAgentsService | undefined;
+	executionRuntimes?: ExecutionRuntimeRegistry;
 	customTools?: (descriptor: SessionDescriptor) => ToolDefinition[];
 	runtimeContext?: RuntimeContextFactory;
 	pluginOwnedTools?: readonly string[];
@@ -711,8 +698,17 @@ export class SessionRegistry {
 			: this.options.goalEnabled !== false;
 	}
 
-	private get externalAgents(): ExternalAgentsService | undefined {
-		return this.options.getExternalAgents?.() ?? this.options.externalAgents;
+	readonly executionRuntimes: ExecutionRuntimeRegistry;
+
+	private resolveRuntime(provider: string): ExecutionRuntimePlugin | undefined {
+		return this.executionRuntimes.resolve(provider);
+	}
+
+	private isExternalModelProvider(provider: string | undefined): boolean {
+		if (!provider) return false;
+		const runtime = this.resolveRuntime(provider);
+		if (runtime) return runtime.isExternal === true;
+		return isExternalProvider(provider);
 	}
 
 	get sessionStorage(): SessionStorage | undefined {
@@ -762,6 +758,12 @@ export class SessionRegistry {
 	private hydrationTimer?: ReturnType<typeof setTimeout>;
 	constructor({ persistence, ...options }: RegistryOptions) {
 		this.options = options;
+		if (options.executionRuntimes) {
+			this.executionRuntimes = options.executionRuntimes;
+		} else {
+			this.executionRuntimes = createExecutionRuntimeRegistry();
+			this.executionRuntimes.register(createNativePiRuntimePlugin(() => this.options.modelRuntime));
+		}
 		this.restoreFromDisk = persistence === undefined;
 		this.storage = this.restoreFromDisk ? fileSessionStorage(options.agentDir) : persistence?.storage;
 		this.restoredState = persistence?.restoredState;
@@ -811,8 +813,8 @@ export class SessionRegistry {
 		}
 		for (const descriptor of this.state.sessions) {
 			descriptor.cwd = this.getWorkspaceRoot(descriptor.workspaceId);
-			if (this.externalAgents && descriptor.model && isExternalProvider(descriptor.model.provider)) {
-				const resolved = this.resolveExternalModelSelection(descriptor.model);
+			if (descriptor.model) {
+				const resolved = this.resolveModelSelection(descriptor.model);
 				if (resolved.id !== descriptor.model.id) {
 					descriptor.model = resolved;
 					savedModes = true;
@@ -831,17 +833,23 @@ export class SessionRegistry {
 		if (savedModes) await this.persist();
 	}
 
-	private resolveExternalModelSelection(selection: ModelSelection): ModelSelection {
-		const externalAgents = this.externalAgents;
-		if (!externalAgents) return selection;
-		if (isCodexAppServerProvider(selection.provider)) {
-			return { provider: selection.provider, id: externalAgents.resolveCodexModelId(selection.id) };
+	private resolveModelSelection(selection: ModelSelection): ModelSelection {
+		const runtime = this.resolveRuntime(selection.provider);
+		return runtime?.resolveModelSelection ? runtime.resolveModelSelection(selection) : selection;
+	}
+
+	private assertModelSelectable(selection: ModelSelection): void {
+		const runtime = this.resolveRuntime(selection.provider);
+		if (runtime) {
+			runtime.assertSelectable?.(selection);
+			return;
 		}
-		const acpId = parseAcpProviderId(selection.provider);
-		if (acpId) {
-			return { provider: selection.provider, id: externalAgents.resolveAcpModelId(acpId, selection.id) };
+		if (isExternalProvider(selection.provider)) {
+			throw new HarnessError("External agents runtime is unavailable", 409);
 		}
-		return selection;
+		if (this.options.modelRuntime && !this.options.modelRuntime.getModel(selection.provider, selection.id)) {
+			throw new HarnessError("Model not found; select a model in the composer");
+		}
 	}
 	private runtimeContextSections(descriptor: SessionDescriptor): readonly string[] {
 		return (
@@ -1151,29 +1159,16 @@ export class SessionRegistry {
 			);
 			if (existing) return structuredClone(existing);
 			if (!source.messages.length) throw new HarnessError("取り込める会話メッセージがありません。");
-			const resolvedModel =
-				model && isExternalProvider(model.provider) ? this.resolveExternalModelSelection(model) : model;
-			if (resolvedModel) {
-				if (isExternalProvider(resolvedModel.provider)) {
-					if (!this.externalAgents) throw new HarnessError("External agents runtime is unavailable", 409);
-					try {
-						this.externalAgents.assertReady(resolvedModel.provider, resolvedModel.id);
-					} catch (error) {
-						if (error instanceof ExternalAgentsValidationError) throw new HarnessError(error.message, 409);
-						throw error;
-					}
-				} else if (
-					this.options.modelRuntime &&
-					!this.options.modelRuntime.getModel(resolvedModel.provider, resolvedModel.id)
-				) {
-					throw new HarnessError("Model not found; select a model in the composer");
-				}
-			}
-			const externalInfo =
-				resolvedModel && isExternalProvider(resolvedModel.provider)
-					? this.externalAgents?.getModelInfo(resolvedModel.provider, resolvedModel.id)
+			const resolvedModel = model ? this.resolveModelSelection(model) : undefined;
+			const runtime = resolvedModel ? this.resolveRuntime(resolvedModel.provider) : undefined;
+			if (resolvedModel) this.assertModelSelectable(resolvedModel);
+			const isExt = resolvedModel ? this.isExternalModelProvider(resolvedModel.provider) : false;
+			const defaultExternalMode =
+				resolvedModel && runtime?.supportsExternalMode
+					? runtime.getDefaultExternalMode?.(resolvedModel.provider)
 					: undefined;
-			const acpId = resolvedModel ? parseAcpProviderId(resolvedModel.provider) : undefined;
+			const defaultServiceTier =
+				resolvedModel && runtime?.supportsServiceTier ? runtime.getDefaultServiceTier?.(resolvedModel) : undefined;
 			const descriptor: SessionDescriptor = {
 				sessionId: randomUUID(),
 				workspaceId,
@@ -1183,13 +1178,11 @@ export class SessionRegistry {
 				availability: "ready",
 				model: resolvedModel ? { ...resolvedModel } : undefined,
 				thinkingLevel,
-				...(acpId ? { externalMode: this.externalAgents?.getAcpAgent(acpId)?.defaultModeId } : {}),
-				...(resolvedModel && isCodexAppServerProvider(resolvedModel.provider) && externalInfo?.defaultServiceTier
-					? { serviceTier: externalInfo.defaultServiceTier }
-					: {}),
-				...(resolvedModel && isExternalProvider(resolvedModel.provider)
+				...(defaultExternalMode ? { externalMode: defaultExternalMode } : {}),
+				...(defaultServiceTier ? { serviceTier: defaultServiceTier } : {}),
+				...(resolvedModel && isExt
 					? {
-							approvalMode: this.externalAgents?.getDefaultApprovalMode(resolvedModel.provider) ?? "ask",
+							approvalMode: runtime?.getDefaultApprovalMode?.(resolvedModel.provider) ?? "ask",
 						}
 					: {}),
 				importedFrom: {
@@ -1200,21 +1193,21 @@ export class SessionRegistry {
 					fidelityVersion: 1,
 				},
 			};
-			if (resolvedModel && isExternalProvider(resolvedModel.provider) && externalInfo) {
+			if (resolvedModel && runtime) {
+				const levels = runtime.getSupportedThinkingLevels?.(resolvedModel);
+				const defaultLevel = runtime.getDefaultThinkingLevel?.(resolvedModel);
 				if (descriptor.thinkingLevel) {
-					if (
-						externalInfo.thinkingLevels.length &&
-						!externalInfo.thinkingLevels.includes(descriptor.thinkingLevel)
-					) {
-						descriptor.thinkingLevel = externalInfo.defaultThinkingLevel ?? externalInfo.thinkingLevels[0];
+					if (runtime.clampThinkingLevel) {
+						descriptor.thinkingLevel = runtime.clampThinkingLevel(resolvedModel, descriptor.thinkingLevel);
+					} else if (levels?.length && !levels.includes(descriptor.thinkingLevel)) {
+						descriptor.thinkingLevel = defaultLevel ?? levels[0];
 					}
-				} else if (externalInfo.defaultThinkingLevel) {
-					descriptor.thinkingLevel = externalInfo.defaultThinkingLevel;
+				} else if (isExt && defaultLevel) {
+					descriptor.thinkingLevel = defaultLevel;
 				}
-			} else {
-				const selected =
-					resolvedModel && this.options.modelRuntime?.getModel(resolvedModel.provider, resolvedModel.id);
-				if (selected && thinkingLevel) descriptor.thinkingLevel = clampThinkingLevel(selected, thinkingLevel);
+			} else if (resolvedModel && thinkingLevel && this.options.modelRuntime) {
+				const selected = this.options.modelRuntime.getModel(resolvedModel.provider, resolvedModel.id);
+				if (selected) descriptor.thinkingLevel = clampThinkingLevel(selected, thinkingLevel);
 			}
 			const memory = SessionManager.inMemory(cwd, { id: descriptor.sessionId });
 			memory.appendSessionInfo(source.title);
@@ -1294,38 +1287,21 @@ export class SessionRegistry {
 	}): Promise<SessionDescriptor> {
 		if (!this.accepting) throw new HarnessError("Host is shutting down", 503);
 		const cwd = this.getWorkspaceRoot(options.workspaceId);
-		const model =
-			options.model && isExternalProvider(options.model.provider)
-				? this.resolveExternalModelSelection(options.model)
-				: options.model;
-		if (model) {
-			if (isExternalProvider(model.provider)) {
-				if (!this.externalAgents) throw new HarnessError("External agents runtime is unavailable", 409);
-				try {
-					this.externalAgents.assertReady(model.provider, model.id);
-				} catch (error) {
-					if (error instanceof ExternalAgentsValidationError) throw new HarnessError(error.message, 409);
-					throw error;
-				}
-			} else if (this.options.modelRuntime && !this.options.modelRuntime.getModel(model.provider, model.id)) {
-				throw new HarnessError("Model not found; select a model in the composer");
-			}
-		}
-		const externalInfo =
-			model && isExternalProvider(model.provider)
-				? this.externalAgents?.getModelInfo(model.provider, model.id)
-				: undefined;
-		const acpId = model ? parseAcpProviderId(model.provider) : undefined;
-		const defaultExternalMode = acpId ? this.externalAgents?.getAcpAgent(acpId)?.defaultModeId : undefined;
-		const resolvedExternalMode = acpId ? options.externalMode?.trim() || defaultExternalMode : undefined;
+		const model = options.model ? this.resolveModelSelection(options.model) : undefined;
+		const runtime = model ? this.resolveRuntime(model.provider) : undefined;
+		if (model) this.assertModelSelectable(model);
+		const isExt = model ? this.isExternalModelProvider(model.provider) : false;
+		const defaultExternalMode =
+			model && runtime?.supportsExternalMode ? runtime.getDefaultExternalMode?.(model.provider) : undefined;
+		const resolvedExternalMode =
+			model && runtime?.supportsExternalMode ? options.externalMode?.trim() || defaultExternalMode : undefined;
 		const resolvedServiceTier =
-			model && isCodexAppServerProvider(model.provider)
+			model && runtime?.supportsServiceTier
 				? options.serviceTier === null
 					? null
-					: options.serviceTier?.trim() || externalInfo?.defaultServiceTier
+					: options.serviceTier?.trim() || runtime.getDefaultServiceTier?.(model)
 				: undefined;
-		const resolvedHarnessMode =
-			model && isExternalProvider(model.provider) ? undefined : (options.harnessMode ?? undefined);
+		const resolvedHarnessMode = model && isExt ? undefined : (options.harnessMode ?? undefined);
 		const descriptor: SessionDescriptor = {
 			...options,
 			sessionId: options.parentSessionId ? nextId("s", this.state.sessions, "sessionId") : randomUUID(),
@@ -1336,20 +1312,23 @@ export class SessionRegistry {
 			externalMode: resolvedExternalMode,
 			serviceTier: resolvedServiceTier,
 			harnessMode: resolvedHarnessMode,
-			...(model && isExternalProvider(model.provider)
+			...(model && isExt
 				? {
-						approvalMode:
-							options.approvalMode ?? this.externalAgents?.getDefaultApprovalMode(model.provider) ?? "ask",
+						approvalMode: options.approvalMode ?? runtime?.getDefaultApprovalMode?.(model.provider) ?? "ask",
 					}
 				: {}),
 		};
-		if (model && isExternalProvider(model.provider) && externalInfo) {
+		if (model && runtime) {
+			const levels = runtime.getSupportedThinkingLevels?.(model);
+			const defaultLevel = runtime.getDefaultThinkingLevel?.(model);
 			if (descriptor.thinkingLevel) {
-				if (externalInfo.thinkingLevels.length && !externalInfo.thinkingLevels.includes(descriptor.thinkingLevel)) {
-					descriptor.thinkingLevel = externalInfo.defaultThinkingLevel ?? externalInfo.thinkingLevels[0];
+				if (runtime.clampThinkingLevel) {
+					descriptor.thinkingLevel = runtime.clampThinkingLevel(model, descriptor.thinkingLevel);
+				} else if (levels?.length && !levels.includes(descriptor.thinkingLevel)) {
+					descriptor.thinkingLevel = defaultLevel ?? levels[0];
 				}
-			} else if (externalInfo.defaultThinkingLevel) {
-				descriptor.thinkingLevel = externalInfo.defaultThinkingLevel;
+			} else if (isExt && defaultLevel) {
+				descriptor.thinkingLevel = defaultLevel;
 			}
 		} else if (descriptor.thinkingLevel && model && this.options.modelRuntime) {
 			const selected = this.options.modelRuntime.getModel(model.provider, model.id);
@@ -1600,14 +1579,14 @@ export class SessionRegistry {
 		const runs = agent ? this.state.runs.filter((run) => run.agentId === agent.agentId) : [];
 		const currentRun = runs.find((run) => !["completed", "failed", "cancelled", "interrupted"].includes(run.status));
 		const live = this.live.get(id);
-		const isExternal = Boolean(descriptor.model && isExternalProvider(descriptor.model.provider));
+		const runtime = descriptor.model ? this.resolveRuntime(descriptor.model.provider) : undefined;
+		const isExternal = this.isExternalModelProvider(descriptor.model?.provider);
 		let contextUsage = live?.adapter?.getContextUsage?.();
 		const modelWindow =
 			contextUsage?.contextWindow ??
 			(descriptor.model
-				? isExternal
-					? this.externalAgents?.getModelInfo(descriptor.model.provider, descriptor.model.id)?.contextWindow
-					: this.options.modelRuntime?.getModel(descriptor.model.provider, descriptor.model.id)?.contextWindow
+				? (runtime?.getContextWindow?.(descriptor.model) ??
+					this.options.modelRuntime?.getModel(descriptor.model.provider, descriptor.model.id)?.contextWindow)
 				: undefined);
 		if (live && !contextUsage && descriptor.materialized && descriptor.model) {
 			const modelKey = `${descriptor.model.provider}/${descriptor.model.id}:${descriptor.externalThreadId ?? "pending"}:${live.manager.getEntryCount()}`;
@@ -1615,20 +1594,18 @@ export class SessionRegistry {
 				let tokens: number | null;
 				if (live.idleContextUsage?.model === modelKey) {
 					tokens = live.idleContextUsage.value.tokens;
-				} else if (isExternal && !descriptor.externalThreadId) {
-					// Switched into or waiting on a brand-new external thread: estimate the compact handoff
-					// that will seed the first turn instead of raw unswitched transcript tokens.
-					const handoff = buildExternalContextHandoff(live.manager, {
-						role: descriptor.role,
-						systemPrompt: descriptor.systemPrompt,
-						runtimeSections: this.runtimeContextSections(descriptor),
-					});
-					tokens = handoff ? Math.ceil(handoff.length / 4) : 0;
 				} else {
-					tokens = estimateProjectedContextTokens(
-						live.manager.buildSessionProjection(),
-						live.manager.getBranch(),
-					).tokens;
+					const pendingEstimate = runtime?.estimatePendingContextTokens?.(descriptor, live.manager, (desc) =>
+						this.runtimeContextSections(desc),
+					);
+					if (pendingEstimate !== undefined) {
+						tokens = pendingEstimate;
+					} else {
+						tokens = estimateProjectedContextTokens(
+							live.manager.buildSessionProjection(),
+							live.manager.getBranch(),
+						).tokens;
+					}
 				}
 				contextUsage = {
 					tokens,
@@ -1662,54 +1639,13 @@ export class SessionRegistry {
 			}
 		}
 		const surfaces = this.surfaces.list(id);
-		const acpId = descriptor.model ? parseAcpProviderId(descriptor.model.provider) : undefined;
-		const isCodex = Boolean(descriptor.model && isCodexAppServerProvider(descriptor.model.provider));
-		const acpConfig = acpId ? this.externalAgents?.getAcpAgent(acpId) : undefined;
-		const availableCommands = acpId
-			? (live?.adapter?.getAvailableCommands?.() ?? acpConfig?.commands)
-			: isCodex
-				? (live?.adapter?.getAvailableCommands?.() ?? [
-						...CODEX_BUILTIN_COMMANDS,
-						...(this.externalAgents?.getConfig().codex.skills ?? []),
-					])
-				: undefined;
-		const adapterModes = acpId ? live?.adapter?.getAvailableModes?.() : undefined;
-		const availableModes = acpId
-			? adapterModes && adapterModes.length > 0
-				? adapterModes
-				: acpConfig?.modes
-			: undefined;
-		const adapterThinkingLevels = acpId ? live?.adapter?.getAvailableThinkingLevels?.() : undefined;
-		const availableThinkingLevels =
-			acpId && adapterThinkingLevels && adapterThinkingLevels.length > 0 ? adapterThinkingLevels : undefined;
-		const externalMode = acpId
-			? (live?.adapter?.getExternalMode?.() ?? descriptor.externalMode ?? acpConfig?.defaultModeId)
-			: undefined;
-		const adapterConfigOptions = acpId ? live?.adapter?.getConfigOptions?.() : undefined;
-		const externalConfigOptions = acpId
-			? adapterConfigOptions && adapterConfigOptions.length > 0
-				? adapterConfigOptions
-				: acpConfig?.configOptions
-			: undefined;
-		const adapterServiceTier = isCodex ? live?.adapter?.getServiceTier?.() : undefined;
-		const serviceTier = isCodex
-			? adapterServiceTier !== undefined
-				? adapterServiceTier
-				: descriptor.serviceTier
-			: undefined;
+		const runtimeFields = runtime?.projectSessionFields?.(descriptor, live?.adapter);
 		return {
 			...projection,
 			...descriptor,
-			...(externalMode ? { externalMode } : {}),
-			...(serviceTier !== undefined ? { serviceTier } : {}),
+			...(runtimeFields ?? {}),
 			...(descriptor.worktree?.branch ? { splitBranch: descriptor.worktree.branch } : {}),
 			...(surfaces.length > 0 ? { surfaces } : {}),
-			...(availableCommands ? { availableCommands: [...availableCommands] } : {}),
-			...(availableModes && availableModes.length > 0 ? { availableModes: [...availableModes] } : {}),
-			...(availableThinkingLevels ? { availableThinkingLevels: [...availableThinkingLevels] } : {}),
-			...(externalConfigOptions && externalConfigOptions.length > 0
-				? { externalConfigOptions: structuredClone([...externalConfigOptions]) }
-				: {}),
 			contextUsage,
 			contextBreakdown,
 			usage: this.live.get(id)?.usage.snapshot(),
@@ -1886,15 +1822,13 @@ export class SessionRegistry {
 		if (descriptor.availability !== "ready") throw new HarnessError("Conversation file is missing", 409);
 		if (this.options.adapterFactory) return;
 		if (!descriptor.model) throw new HarnessError("No model selected; choose a model in the composer");
-		if (isExternalProvider(descriptor.model.provider)) {
-			if (!this.externalAgents) throw new HarnessError("External agents runtime is unavailable", 409);
-			try {
-				this.externalAgents.assertReady(descriptor.model.provider, descriptor.model.id);
-			} catch (error) {
-				if (error instanceof ExternalAgentsValidationError) throw new HarnessError(error.message, 409);
-				throw error;
-			}
+		const registered = this.resolveRuntime(descriptor.model.provider);
+		if (registered) {
+			await registered.assertReady?.(descriptor.model);
 			return;
+		}
+		if (isExternalProvider(descriptor.model.provider)) {
+			throw new HarnessError("External agents runtime is unavailable", 409);
 		}
 		const runtime = this.options.modelRuntime;
 		if (!runtime?.getModel(descriptor.model.provider, descriptor.model.id))
@@ -1929,6 +1863,52 @@ export class SessionRegistry {
 		this.saveQueue = save.catch(() => undefined);
 		return save;
 	}
+	private buildRuntimeContext(descriptor: SessionDescriptor, live: LiveSession): ExecutionRuntimeContext {
+		return {
+			agentDir: this.options.agentDir,
+			descriptor,
+			manager: live.manager,
+			surfaces: this.surfaces,
+			modelRuntime: this.options.modelRuntime,
+			pluginHooks: this.options.pluginHooks,
+			pluginOwnedTools: this.options.pluginOwnedTools,
+			customTools: this.options.customTools,
+			getMinimalTools: this.options.getMinimalTools,
+			readAttachments: this.options.readAttachments,
+			getRuntimeSections: (desc) => this.runtimeContextSections(desc),
+			runtimeGoal: (desc) => this.runtimeGoal(desc),
+			runtimeSwarm: (desc) => this.runtimeSwarm(desc),
+			isWorkspaceManager: (sessionId) => {
+				const agent = this.state.agents.find((entry) => entry.sessionId === sessionId);
+				const team = this.state.teams.find(
+					(entry) => entry.teamId === agent?.teamId && entry.scope === "workspace",
+				);
+				return Boolean(team && team.rootAgentId === agent?.agentId);
+			},
+			isWorkspaceSpecialist: (sessionId) => {
+				const agent = this.state.agents.find((entry) => entry.sessionId === sessionId);
+				const team = this.state.teams.find(
+					(entry) => entry.teamId === agent?.teamId && entry.scope === "workspace",
+				);
+				return Boolean(team && agent?.parentAgentId === team.rootAgentId);
+			},
+			getDelegatedTools: (sessionId) => this.live.get(sessionId)?.delegatedTools,
+			setDelegatedTools: (sessionId, tools) => {
+				const entry = this.live.get(sessionId);
+				if (entry) entry.delegatedTools = tools;
+			},
+			consumeResetStandardTools: (sessionId) => {
+				const entry = this.live.get(sessionId);
+				if (!entry?.resetStandardTools) return false;
+				entry.resetStandardTools = false;
+				return true;
+			},
+			flushMutations: () => this.mutate(() => undefined),
+			persist: () => this.persist(),
+			changed: (sessionId) => this.changed(sessionId),
+		};
+	}
+
 	private async adapter(id: string): Promise<ExecutionAdapter> {
 		const descriptor = this.descriptor(id);
 		const live = this.ensureLive(id);
@@ -1937,544 +1917,19 @@ export class SessionRegistry {
 		if (!live.loading)
 			live.loading = (async () => {
 				let adapter: ExecutionAdapter;
-				if (this.options.adapterFactory) adapter = await this.options.adapterFactory(descriptor, live.manager);
-				else if (descriptor.model && isExternalProvider(descriptor.model.provider)) {
-					const externalAgents = this.externalAgents;
-					if (!externalAgents) throw new HarnessError("External agents runtime is unavailable", 409);
-					try {
-						externalAgents.assertReady(descriptor.model.provider, descriptor.model.id);
-					} catch (error) {
-						if (error instanceof ExternalAgentsValidationError) throw new HarnessError(error.message, 409);
-						throw error;
-					}
-					const readAttachments = this.options.readAttachments;
-					const bindAttachments = readAttachments
-						? (attachments: PromptAttachment[]) => readAttachments(descriptor.workspaceId, attachments)
-						: undefined;
-					const onThreadId = (threadId: string) => {
-						if (descriptor.externalThreadId === threadId) return;
-						descriptor.externalThreadId = threadId;
-						void this.persist().catch((error: unknown) => {
-							console.error(
-								`[hCode] Failed to persist externalThreadId for session ${descriptor.sessionId}:`,
-								error,
-							);
-							setTimeout(() => {
-								if (descriptor.externalThreadId === threadId) {
-									void this.persist().catch((retryError: unknown) => {
-										console.error(
-											`[hCode] Retry failed to persist externalThreadId for session ${descriptor.sessionId}:`,
-											retryError,
-										);
-									});
-								}
-							}, 1_000).unref();
-						});
-					};
-					const approvalMode =
-						descriptor.approvalMode ?? externalAgents.getDefaultApprovalMode(descriptor.model.provider);
-					descriptor.approvalMode = approvalMode;
-					if (isCodexAppServerProvider(descriptor.model.provider)) {
-						const resolvedId = externalAgents.resolveCodexModelId(descriptor.model.id);
-						if (resolvedId !== descriptor.model.id) {
-							descriptor.model = { ...descriptor.model, id: resolvedId };
-							void this.persist().catch(() => undefined);
-						}
-						const modelInfo = externalAgents.getModelInfo(descriptor.model.provider, descriptor.model.id);
-						adapter = new CodexAppServerAdapter({
-							sessionId: descriptor.sessionId,
-							cwd: descriptor.cwd,
-							config: externalAgents.getConfig().codex,
-							modelId: descriptor.model.id,
-							contextWindow: modelInfo?.contextWindow,
-							getModelWindow: (modelId) =>
-								externalAgents.getModelInfo(CODEX_APP_SERVER_PROVIDER, modelId)?.contextWindow,
-							thinkingLevel: descriptor.thinkingLevel,
-							serviceTier: descriptor.serviceTier,
-							approvalMode,
-							externalThreadId: descriptor.externalThreadId,
-							role: descriptor.role,
-							systemPrompt: descriptor.systemPrompt,
-							manager: live.manager,
-							surfaces: this.surfaces,
-							readAttachments: bindAttachments,
-							getRuntimeSections: () => this.runtimeContextSections(descriptor),
-							onThreadId,
-							onModelResolved: (resolvedModelId) => {
-								if (
-									descriptor.model &&
-									isCodexAppServerProvider(descriptor.model.provider) &&
-									descriptor.model.id !== resolvedModelId
-								) {
-									descriptor.model = { ...descriptor.model, id: resolvedModelId };
-									void this.persist().catch(() => undefined);
-									this.changed(id);
-								}
-							},
-							onModelsDiscovered: (models) => {
-								void externalAgents.recordCodexModels(models).catch(() => undefined);
-							},
-							onSkillsDiscovered: (skills) => {
-								void externalAgents.recordCodexModels([], { skills: [...skills] }).catch(() => undefined);
-								this.changed(id);
-							},
-							onAccountEmailDiscovered: (accountEmail) => {
-								void externalAgents.recordCodexModels([], { accountEmail }).catch(() => undefined);
-							},
-							onModelRerouted: (reroutedModelId) => {
-								if (
-									descriptor.model &&
-									isCodexAppServerProvider(descriptor.model.provider) &&
-									descriptor.model.id !== reroutedModelId
-								) {
-									descriptor.model = { ...descriptor.model, id: reroutedModelId };
-									void this.persist().catch(() => undefined);
-									this.changed(id);
-								}
-							},
-						});
-					} else {
-						const acpId = parseAcpProviderId(descriptor.model.provider);
-						const resolved = this.resolveExternalModelSelection(descriptor.model);
-						if (resolved.id !== descriptor.model.id) {
-							descriptor.model = resolved;
-							void this.persist().catch(() => undefined);
-						}
-						const agent = acpId ? externalAgents.getAcpAgent(acpId) : undefined;
-						if (!agent) throw new HarnessError("ACP エージェントが見つかりません。", 409);
-						const modelInfo = externalAgents.getModelInfo(descriptor.model.provider, descriptor.model.id);
-						adapter = new AcpAgentAdapter({
-							sessionId: descriptor.sessionId,
-							cwd: descriptor.cwd,
-							agentDir: this.options.agentDir,
-							agent,
-							modelId: descriptor.model.id,
-							contextWindow: modelInfo?.contextWindow,
-							thinkingLevel: descriptor.thinkingLevel,
-							externalMode: descriptor.externalMode,
-							approvalMode,
-							externalThreadId: descriptor.externalThreadId,
-							role: descriptor.role,
-							systemPrompt: descriptor.systemPrompt,
-							manager: live.manager,
-							surfaces: this.surfaces,
-							readAttachments: bindAttachments,
-							getRuntimeSections: () => this.runtimeContextSections(descriptor),
-							onThreadId,
-							onModelResolved: (resolvedModelId) => {
-								if (
-									descriptor.model &&
-									parseAcpProviderId(descriptor.model.provider) === agent.id &&
-									descriptor.model.id !== resolvedModelId
-								) {
-									descriptor.model = { ...descriptor.model, id: resolvedModelId };
-									void this.persist().catch(() => undefined);
-									this.changed(id);
-								}
-							},
-							onThinkingLevelChanged: (level) => {
-								if (descriptor.thinkingLevel !== level) {
-									descriptor.thinkingLevel = level;
-									void this.persist().catch(() => undefined);
-									this.changed(id);
-								}
-							},
-							onModeChanged: (modeId) => {
-								if (descriptor.externalMode !== modeId) {
-									descriptor.externalMode = modeId;
-									void this.persist().catch(() => undefined);
-								}
-								this.changed(id);
-							},
-							onConfigOptionsUpdated: () => {
-								this.changed(id);
-							},
-							onTitleUpdated: (title) => {
-								const trimmed = title.trim().slice(0, 200);
-								if (!descriptor.title && trimmed) {
-									descriptor.title = trimmed;
-									void this.persist().catch(() => undefined);
-									this.changed(id);
-								}
-							},
-							onDiscovery: (discovery) => {
-								void externalAgents
-									.recordAcpDiscovery(agent.id, { ...discovery, markProbed: true })
-									.catch(() => undefined);
-								this.changed(id);
-							},
-							onCommandsUpdated: () => {
-								this.changed(id);
-							},
-						});
-					}
+				if (this.options.adapterFactory) {
+					adapter = await this.options.adapterFactory(descriptor, live.manager);
 				} else {
-					const runtime = this.options.modelRuntime;
-					if (!runtime) throw new Error("Model runtime is not configured");
 					if (!descriptor.model) throw new HarnessError("No model selected; choose a model in the composer");
-					const settingsManager = createHarnessSettings(descriptor.cwd, this.options.agentDir);
-					const managedImages = new Map<string, ImageContent[]>();
-					const loader = new DefaultResourceLoader({
-						cwd: descriptor.cwd,
-						agentDir: this.options.agentDir,
-						projectConfigDirName: ".hasilan-code",
-						settingsManager,
-						extensionFactories: [
-							limitToolContext,
-							(pi) => {
-								// The SDK's managed queue accepts text only. Input hooks also run for
-								// that queue, so ordinary prompts and queued inputs load the same images.
-								pi.on("input", (event) => {
-									const { attachments } = parseAttachmentPrompt(event.text);
-									const images = managedImages.get(JSON.stringify(attachments));
-									if (!images?.length) return { action: "continue" };
-									return {
-										action: "transform",
-										text: event.text,
-										images: [...(event.images ?? []), ...images],
-									};
-								});
-								const minimalMode = descriptor.harnessMode === "minimal";
-								const minimalTools = minimalMode
-									? normalizeMinimalTools(descriptor.tools ?? this.options.getMinimalTools?.())
-									: undefined;
-								const minimalToolSet = minimalTools ? new Set(minimalTools) : undefined;
-								const pluginHooks = this.options.pluginHooks;
-								if (pluginHooks?.beforeToolCall || pluginHooks?.onPermissionRequest) {
-									pi.on("tool_call", async (event) => {
-										const toolSession = pluginSession(descriptor);
-										if (pluginHooks.onPermissionRequest) {
-											const perm = await pluginHooks.onPermissionRequest(
-												toolSession,
-												event.toolName,
-												event.input,
-											);
-											if (perm.decision === "deny") {
-												return {
-													block: true,
-													reason:
-														perm.reason ||
-														`Tool ${event.toolName} was denied by a plugin permission hook.`,
-												};
-											}
-										}
-										if (pluginHooks.beforeToolCall) {
-											const decision = await pluginHooks.beforeToolCall(
-												toolSession,
-												event.toolName,
-												event.input,
-											);
-											if (decision.block) {
-												return {
-													block: true,
-													reason:
-														decision.reason || `Tool ${event.toolName} was blocked by a plugin hook.`,
-												};
-											}
-										}
-										return undefined;
-									});
-								}
-								if (pluginHooks?.afterToolCall) {
-									pi.on("tool_result", async (event) => {
-										await pluginHooks.afterToolCall?.(
-											pluginSession(descriptor),
-											event.toolName,
-											event.isError,
-											event.input,
-											event.content,
-										);
-										return undefined;
-									});
-								}
-								pi.on("before_agent_start", (event, ctx) => {
-									event.systemPromptOptions.defaultPreamble = minimalMode
-										? "You are a concise, capable coding assistant. Use the available tools directly to accomplish the user's task."
-										: "You are an expert coding assistant. You help users by reading files, executing commands, editing code, and writing new files.";
-									event.systemPromptOptions.includeDocumentation = false;
-									const includeActionPlanGuide =
-										!descriptor.parentSessionId && (!minimalMode || minimalToolSet?.has("action_plan"));
-									const pluginGuidelines =
-										pluginHooks?.systemPromptGuidelines?.(pluginSession(descriptor), ctx.model?.id) ?? [];
-									event.systemPromptOptions.promptGuidelines.push(
-										...modelGuidance(ctx.model?.id),
-										...(includeActionPlanGuide
-											? [
-													"When the user asks for an interactive plan (e.g. via /plan) or requests planning before implementation of a multi-step change, explore the relevant files first and then call the action_plan tool with action 'propose' so the user can edit, reorder, and approve the steps before editing files. After approval, call action_plan start_step and complete_step around each approved step.",
-												]
-											: []),
-										...pluginGuidelines,
-									);
-									event.systemPromptOptions.selectedTools.sort();
-								});
-							},
-						],
-						appendSystemPrompt: [
-							descriptor.role ? `Agent role: ${descriptor.role}` : "",
-							descriptor.systemPrompt ?? "",
-						].filter(Boolean),
-					});
-					await loader.reload();
-					const model = descriptor.model
-						? runtime.getModel(descriptor.model.provider, descriptor.model.id)
-						: undefined;
-					if (descriptor.model && !model)
-						throw new HarnessError("Configured model is unavailable; select a model in the composer");
-					const minimalMode = descriptor.harnessMode === "minimal";
-					const minimalTools = minimalMode
-						? normalizeMinimalTools(descriptor.tools ?? this.options.getMinimalTools?.())
-						: undefined;
-					const minimalToolSet = minimalTools ? new Set(minimalTools) : undefined;
-					// SDK `tools` is a registration allowlist, not merely the active loadout.
-					// Coordination can become active when a conversation joins a workspace team.
-					const selectedTools = minimalMode
-						? minimalTools
-						: descriptor.tools?.includes("bash")
-							? [...new Set([...descriptor.tools, "shell_process"])]
-							: descriptor.tools;
-					const reserved =
-						minimalMode || !selectedTools
-							? []
-							: ["team", ...(!descriptor.parentSessionId ? ["goal"] : [])].filter(
-									(name) => !selectedTools.includes(name),
-								);
-					const rawPluginTools = this.options.customTools?.(descriptor) ?? [];
-					const pluginTools = minimalToolSet
-						? rawPluginTools.filter((tool) => minimalToolSet.has(tool.name))
-						: rawPluginTools;
-					const allowActionPlan =
-						!descriptor.parentSessionId && (!minimalToolSet || minimalToolSet.has("action_plan"));
-					const customTools =
-						allowActionPlan && !pluginTools.some((tool) => tool.name === "action_plan")
-							? [...pluginTools, this.surfaces.createActionPlanTool(descriptor.sessionId)]
-							: pluginTools;
-					// Do not fall back to Pi's unrestricted implementation for a tool owned by a disabled plugin.
-					const excludeTools = this.options.pluginOwnedTools?.filter(
-						(name) => !customTools.some((tool) => tool.name === name),
-					);
-					const { session } = await createAgentSession({
-						cwd: descriptor.cwd,
-						agentDir: this.options.agentDir,
-						modelRuntime: runtime,
-						model,
-						sessionManager: live.manager,
-						settingsManager,
-						resourceLoader: loader,
-						customTools,
-						excludeTools,
-						noTools: minimalMode && minimalTools!.length === 0 ? "all" : undefined,
-						tools:
-							minimalMode && minimalTools!.length === 0
-								? undefined
-								: selectedTools
-									? [...selectedTools, ...reserved]
-									: undefined,
-					});
-					if (descriptor.thinkingLevel) session.setThinkingLevel(descriptor.thinkingLevel);
-					await session.bindExtensions({});
-					const prepareRequest = session.agent.prepareRequest;
-					session.agent.prepareRequest = async (request, signal) => {
-						const prepared = (await prepareRequest?.(request, signal)) ?? undefined;
-						await this.mutate(() => undefined);
-						if (signal?.aborted) return prepared;
-						const context = prepared?.context ?? request.context;
-						const sections = this.runtimeContextSections(descriptor);
-						const messages = appendRuntimeContext(live.manager, context.messages, sections);
-						return messages === context.messages ? prepared : { ...prepared, context: { ...context, messages } };
-					};
-					if (reserved.length) session.setActiveToolsByName(selectedTools!);
-					if (live.resetStandardTools && !minimalMode && !selectedTools) {
-						live.resetStandardTools = false;
-						const defaultBuiltins = settingsManager.getDefaultTools() ?? ["read", "bash", "edit", "write"];
-						const standardTools = [
-							...new Set([
-								...defaultBuiltins.filter((name) => !excludeTools?.includes(name)),
-								...customTools.map((tool) => tool.name),
-							]),
-						].sort();
-						session.setActiveToolsByName(standardTools);
+					const ctx = this.buildRuntimeContext(descriptor, live);
+					const registered = this.resolveRuntime(descriptor.model.provider);
+					if (registered) {
+						adapter = await registered.createAdapter(ctx);
+					} else if (isExternalProvider(descriptor.model.provider)) {
+						throw new HarnessError("External agents runtime is unavailable", 409);
+					} else {
+						adapter = await createNativePiAdapter(ctx, { bare: true });
 					}
-					const managedSession = session as unknown as {
-						queueManagedInput(text: string, mode: "steer" | "followUp", inputId: string): Promise<unknown>;
-						hasQueuedInput(inputId: string): boolean;
-						mutateQueuedInput(inputId: string, action: PendingInputAction): boolean;
-						resumeContext(): Promise<void>;
-					};
-					const prepareImages = async (text: string) => {
-						const { attachments } = parseAttachmentPrompt(text);
-						if (!attachments.length) return [];
-						if (!this.options.readAttachments) throw new Error("添付ファイルを読み込めません。");
-						const images = await this.options.readAttachments(descriptor.workspaceId, attachments);
-						if (images.length && !session.model?.input.includes("image"))
-							throw new Error("このモデルは画像入力に対応していません。画像対応モデルを選択してください。");
-						return images;
-					};
-					const configureExecution = () => {
-						const activeGoal = this.runtimeGoal(descriptor)?.status === "active";
-						const activeSwarm = this.runtimeSwarm(descriptor)?.status === "active";
-						const agent = this.state.agents.find((entry) => entry.sessionId === id);
-						const team = this.state.teams.find(
-							(entry) => entry.teamId === agent?.teamId && entry.scope === "workspace",
-						);
-						const manager = team?.rootAgentId === agent?.agentId && !!team;
-						const specialist = !!team && agent?.parentAgentId === team.rootAgentId;
-						settingsManager.applyOverrides({
-							retry: { enabled: activeGoal || activeSwarm ? false : retryEnabled },
-						});
-						if (minimalMode && !activeSwarm) {
-							return;
-						}
-						if (activeSwarm || manager) {
-							// The active set can already be restricted here: a resumed transcript restores
-							// the manager's loadout, so capture what the session registered instead.
-							live.delegatedTools ??= session.getAllTools().map((tool) => tool.name);
-							session.setActiveToolsByName(
-								[
-									...live.delegatedTools.filter((name) =>
-										["read", "grep", "glob", "web_search", "edit", "bash", "shell_process"].includes(name),
-									),
-									"team",
-									...(activeGoal ? ["goal"] : []),
-								].sort(),
-							);
-						} else {
-							if (live.delegatedTools) {
-								session.setActiveToolsByName([...live.delegatedTools].sort());
-								live.delegatedTools = undefined;
-							}
-							if (activeGoal && !session.getActiveToolNames().includes("goal"))
-								session.setActiveToolsByName([...session.getActiveToolNames(), "goal"].sort());
-						}
-						if (specialist && !session.getActiveToolNames().includes("team"))
-							session.setActiveToolsByName([...session.getActiveToolNames(), "team"].sort());
-					};
-					// Disable SDK retries for autonomous modes; normal sessions retain their settings.
-					const retryEnabled = settingsManager.getRetryEnabled();
-					adapter = {
-						subscribe: (listener) =>
-							session.subscribe((event) => {
-								listener(event);
-								if (
-									(this.runtimeGoal(descriptor)?.status === "active" ||
-										this.runtimeSwarm(descriptor)?.status === "active") &&
-									event.type === "message_end" &&
-									event.message.role === "assistant" &&
-									["error", "aborted", "length"].includes(event.message.stopReason)
-								)
-									// A failed autonomous request must not trigger SDK overflow recovery or retry.
-									void session.abort().catch(() => undefined);
-							}),
-						prompt: async (text) => {
-							configureExecution();
-							const images = await prepareImages(text);
-							return session.prompt(text, { expandPromptTemplates: false, images });
-						},
-						deliverInput: async (text, mode, inputId) => {
-							const images = await prepareImages(text);
-							const key = JSON.stringify(parseAttachmentPrompt(text).attachments);
-							if (images.length) managedImages.set(key, images);
-							try {
-								await managedSession.queueManagedInput(text, mode, inputId);
-							} finally {
-								managedImages.delete(key);
-							}
-						},
-						injectContext: async (injection, activeOnly) => {
-							if (activeOnly && !session.isStreaming) return false;
-							const injected = session.sendCustomMessage(
-								{
-									customType: CONTEXT_INJECTION_CUSTOM_TYPE,
-									content: injection.content,
-									display: true,
-									details: structuredClone(injection),
-								},
-								{ triggerTurn: false },
-							);
-							// Request continuation before yielding, so a final turn cannot settle between injection and wake.
-							const resumed = activeOnly ? managedSession.resumeContext() : undefined;
-							await injected;
-							await resumed;
-							return true;
-						},
-						resumeContext: async () => {
-							configureExecution();
-							const goal = this.runtimeGoal(descriptor);
-							if (goal?.status === "active")
-								await session.sendCustomMessage(
-									{
-										customType: "harness-goal-continuation",
-										content:
-											"Continue the active goal from existing context. Handle queued user input and child results first.",
-										display: false,
-										details: { goalId: goal.id },
-									},
-									{ triggerTurn: false },
-								);
-							const swarm = this.runtimeSwarm(descriptor);
-							if (swarm?.status === "active")
-								await session.sendCustomMessage(
-									{
-										customType: "harness-swarm-continuation",
-										content:
-											"Continue managing the unfinished objective. Handle queued user input and member results first. Update planning records and integrate accepted changes directly when appropriate. Reuse existing members for substantial corrections and next assignments with team send. Explicitly complete or block with the team tool.",
-										display: false,
-										details: { swarmId: swarm.id },
-									},
-									{ triggerTurn: false },
-								);
-							await managedSession.resumeContext();
-						},
-						hasQueuedInput: (inputId) => managedSession.hasQueuedInput(inputId),
-						mutateQueuedInput: (inputId, action) => managedSession.mutateQueuedInput(inputId, action),
-						abort: () => session.abort(),
-						waitForIdle: async () => {
-							await session.waitForIdle();
-							if (this.runtimeSwarm(descriptor)?.status !== "active" && live.delegatedTools)
-								configureExecution();
-						},
-						clearQueue: () => session.clearQueue(),
-						getActiveToolNames: () => session.getActiveToolNames(),
-						getActiveToolSchemas: () => {
-							const active = new Set(session.getActiveToolNames());
-							return session
-								.getAllTools()
-								.filter((tool) => active.has(tool.name))
-								.map((tool) => ({
-									name: tool.name,
-									description: tool.description,
-									parameters: tool.parameters,
-								}));
-						},
-						getCompactionLimits: () => {
-							const compaction = settingsManager.getSettings().compaction;
-							return {
-								reserveTokens: compaction?.reserveTokens ?? DEFAULT_COMPACTION_SETTINGS.reserveTokens,
-								maxContextTokens: compaction?.maxContextTokens,
-							};
-						},
-						getContextUsage: () => session.getContextUsage(),
-						compact: async (customInstructions?: string) => {
-							const result = await session.compact(customInstructions);
-							const tokensAfter =
-								result.estimatedTokensAfter ??
-								estimateProjectedContextTokens(live.manager.buildSessionProjection(), live.manager.getBranch())
-									.tokens;
-							return {
-								tokensBefore: result.tokensBefore,
-								tokensAfter,
-								freedTokens: Math.max(0, result.tokensBefore - tokensAfter),
-								summary: result.summary,
-							};
-						},
-						getThinkingLevel: () => session.thinkingLevel,
-						setThinkingLevel: (level) => session.setThinkingLevel(level),
-						setModel: async (selection) => {
-							const selected = runtime.getModel(selection.provider, selection.id);
-							if (!selected) throw new HarnessError("Model not found");
-							await session.setModel(selected);
-						},
-						dispose: () => session.dispose(),
-					};
 				}
 				live.adapter = adapter;
 				live.unsubscribe = adapter.subscribe((event) => this.project(id, event));
@@ -2713,29 +2168,17 @@ export class SessionRegistry {
 		const descriptor = this.descriptor(id);
 		const live = this.live.get(id);
 		const adapter = live?.adapter;
-		const nextExternal = isExternalProvider(selection.provider);
-		const resolvedSelection: ModelSelection = nextExternal
-			? this.resolveExternalModelSelection(selection)
-			: selection;
-		const selected = !nextExternal
-			? this.options.modelRuntime?.getModel(resolvedSelection.provider, resolvedSelection.id)
-			: undefined;
-		if (nextExternal) {
-			if (!this.externalAgents) throw new HarnessError("External agents runtime is unavailable", 409);
-			try {
-				this.externalAgents.assertReady(resolvedSelection.provider, resolvedSelection.id);
-			} catch (error) {
-				if (error instanceof ExternalAgentsValidationError) throw new HarnessError(error.message, 409);
-				throw error;
-			}
-		} else if (!selected && this.options.modelRuntime) {
-			throw new HarnessError("Model not found");
-		}
+		const resolvedSelection: ModelSelection = this.resolveModelSelection(selection);
+		const nextRuntime = this.resolveRuntime(resolvedSelection.provider);
+		const prevRuntime = descriptor.model ? this.resolveRuntime(descriptor.model.provider) : undefined;
+		const nextExternal = this.isExternalModelProvider(resolvedSelection.provider);
+		const prevExternal = this.isExternalModelProvider(descriptor.model?.provider);
+		this.assertModelSelectable(resolvedSelection);
 
 		const providerChanged = descriptor.model?.provider !== resolvedSelection.provider;
 		const changed = providerChanged || descriptor.model?.id !== resolvedSelection.id;
 		const crossesRuntimeBoundary =
-			providerChanged && (isExternalProvider(descriptor.model?.provider) || nextExternal);
+			providerChanged && (prevExternal || nextExternal || prevRuntime?.id !== nextRuntime?.id);
 
 		if (crossesRuntimeBoundary) {
 			if (live) {
@@ -2758,65 +2201,68 @@ export class SessionRegistry {
 
 		descriptor.model = { ...resolvedSelection };
 		if (nextExternal && (!descriptor.approvalMode || providerChanged)) {
-			descriptor.approvalMode = this.externalAgents?.getDefaultApprovalMode(resolvedSelection.provider) ?? "ask";
+			descriptor.approvalMode = nextRuntime?.getDefaultApprovalMode?.(resolvedSelection.provider) ?? "ask";
 		} else if (!nextExternal) {
 			descriptor.approvalMode = undefined;
 		}
-		const nextAcpId = parseAcpProviderId(resolvedSelection.provider);
-		const nextCodex = isCodexAppServerProvider(resolvedSelection.provider);
+		const supportsExternalMode = nextRuntime?.supportsExternalMode === true;
+		const supportsServiceTier = nextRuntime?.supportsServiceTier === true;
 		if (!nextExternal) {
 			descriptor.externalMode = undefined;
 			descriptor.serviceTier = undefined;
-		} else if (nextAcpId) {
+		} else if (supportsExternalMode) {
 			descriptor.harnessMode = undefined;
 			descriptor.serviceTier = undefined;
 			if (providerChanged || !descriptor.externalMode) {
-				descriptor.externalMode = this.externalAgents?.getAcpAgent(nextAcpId)?.defaultModeId;
+				descriptor.externalMode = nextRuntime?.getDefaultExternalMode?.(resolvedSelection.provider);
 			}
-		} else if (nextCodex) {
+		} else if (supportsServiceTier) {
 			descriptor.harnessMode = undefined;
 			descriptor.externalMode = undefined;
 		}
 
 		const activeAdapter = live?.adapter;
-		const extInfo = nextExternal
-			? this.externalAgents?.getModelInfo(resolvedSelection.provider, resolvedSelection.id)
-			: undefined;
-		const liveExtLevels = nextExternal ? activeAdapter?.getAvailableThinkingLevels?.() : undefined;
-		const extLevels = liveExtLevels && liveExtLevels.length > 0 ? liveExtLevels : extInfo?.thinkingLevels;
-		if (nextCodex) {
-			const tiers = extInfo?.serviceTiers;
+		const availableLevels = nextRuntime?.getSupportedThinkingLevels?.(resolvedSelection, activeAdapter);
+		const defaultThinking = nextRuntime?.getDefaultThinkingLevel?.(resolvedSelection);
+		if (supportsServiceTier) {
+			const tiers = nextRuntime?.getSupportedServiceTiers?.(resolvedSelection);
+			const defaultTier = nextRuntime?.getDefaultServiceTier?.(resolvedSelection);
 			if (
 				providerChanged ||
 				(typeof descriptor.serviceTier === "string" &&
 					tiers?.length &&
 					!tiers.some((t) => t.id === descriptor.serviceTier))
 			) {
-				descriptor.serviceTier = extInfo?.defaultServiceTier;
+				descriptor.serviceTier = defaultTier;
 				activeAdapter?.setServiceTier?.(descriptor.serviceTier);
-			} else if (descriptor.serviceTier === undefined && extInfo?.defaultServiceTier) {
-				descriptor.serviceTier = extInfo.defaultServiceTier;
+			} else if (descriptor.serviceTier === undefined && defaultTier) {
+				descriptor.serviceTier = defaultTier;
 				activeAdapter?.setServiceTier?.(descriptor.serviceTier);
 			}
 		}
 		if (thinkingLevel) {
-			const level = selected
-				? clampThinkingLevel(selected, thinkingLevel)
-				: extLevels?.length && !extLevels.includes(thinkingLevel)
-					? extInfo?.defaultThinkingLevel && extLevels.includes(extInfo.defaultThinkingLevel)
-						? extInfo.defaultThinkingLevel
-						: extLevels[0]
-					: thinkingLevel;
+			let level: ThinkingLevel;
+			if (nextRuntime?.clampThinkingLevel) {
+				level = nextRuntime.clampThinkingLevel(resolvedSelection, thinkingLevel);
+			} else if (availableLevels?.length && !availableLevels.includes(thinkingLevel)) {
+				level = defaultThinking && availableLevels.includes(defaultThinking) ? defaultThinking : availableLevels[0];
+			} else {
+				const selected = !nextExternal
+					? this.options.modelRuntime?.getModel(resolvedSelection.provider, resolvedSelection.id)
+					: undefined;
+				level = selected ? clampThinkingLevel(selected, thinkingLevel) : thinkingLevel;
+			}
 			await activeAdapter?.setThinkingLevel?.(level);
 			descriptor.thinkingLevel = activeAdapter?.getThinkingLevel?.() ?? level;
-		} else if (selected && descriptor.thinkingLevel) {
+		} else if (nextRuntime?.clampThinkingLevel && descriptor.thinkingLevel) {
 			descriptor.thinkingLevel =
-				activeAdapter?.getThinkingLevel?.() ?? clampThinkingLevel(selected, descriptor.thinkingLevel);
-		} else if (nextExternal && (extInfo || (extLevels && extLevels.length > 0))) {
-			const available = extLevels ?? [];
+				activeAdapter?.getThinkingLevel?.() ??
+				nextRuntime.clampThinkingLevel(resolvedSelection, descriptor.thinkingLevel);
+		} else if (nextExternal && (defaultThinking || (availableLevels && availableLevels.length > 0))) {
+			const available = availableLevels ?? [];
 			const fallbackDefault =
-				extInfo?.defaultThinkingLevel && (!available.length || available.includes(extInfo.defaultThinkingLevel))
-					? extInfo.defaultThinkingLevel
+				defaultThinking && (!available.length || available.includes(defaultThinking))
+					? defaultThinking
 					: available[0];
 			if (!descriptor.thinkingLevel && fallbackDefault) {
 				descriptor.thinkingLevel = fallbackDefault;
@@ -2827,7 +2273,7 @@ export class SessionRegistry {
 			} else if (crossesRuntimeBoundary && fallbackDefault) {
 				descriptor.thinkingLevel = fallbackDefault;
 				await activeAdapter?.setThinkingLevel?.(descriptor.thinkingLevel);
-			} else if (changed && nextAcpId && descriptor.thinkingLevel && activeAdapter?.setThinkingLevel) {
+			} else if (changed && supportsExternalMode && descriptor.thinkingLevel && activeAdapter?.setThinkingLevel) {
 				await activeAdapter.setThinkingLevel(descriptor.thinkingLevel);
 			}
 		}
@@ -2836,18 +2282,16 @@ export class SessionRegistry {
 		await this.mutate(async () => {
 			if (this.get(id).currentRun) throw new HarnessError("Change thinking only while the session is idle", 409);
 			const descriptor = this.descriptor(id);
-			if (descriptor.model && isExternalProvider(descriptor.model.provider)) {
-				const liveLevels = this.live.get(id)?.adapter?.getAvailableThinkingLevels?.();
+			if (descriptor.model) {
+				const runtime = this.resolveRuntime(descriptor.model.provider);
+				const adapter = this.live.get(id)?.adapter;
 				const levels =
-					liveLevels && liveLevels.length > 0
-						? liveLevels
-						: this.externalAgents?.getModelInfo(descriptor.model.provider, descriptor.model.id)?.thinkingLevels;
+					runtime?.getSupportedThinkingLevels?.(descriptor.model, adapter) ??
+					(() => {
+						const model = this.options.modelRuntime?.getModel(descriptor.model.provider, descriptor.model.id);
+						return model ? getSupportedThinkingLevels(model) : undefined;
+					})();
 				if (levels?.length && !levels.includes(level))
-					throw new HarnessError("Thinking level is not supported by this model", 400);
-			} else {
-				const model =
-					descriptor.model && this.options.modelRuntime?.getModel(descriptor.model.provider, descriptor.model.id);
-				if (model && !getSupportedThinkingLevels(model).includes(level))
 					throw new HarnessError("Thinking level is not supported by this model", 400);
 			}
 			const adapter = this.live.get(id)?.adapter;
@@ -2870,7 +2314,8 @@ export class SessionRegistry {
 		await this.mutate(async () => {
 			if (this.get(id).currentRun) throw new HarnessError("実行中はモードを変更できません。", 409);
 			const descriptor = this.descriptor(id);
-			if (!descriptor.model || !parseAcpProviderId(descriptor.model.provider)) {
+			const runtime = descriptor.model ? this.resolveRuntime(descriptor.model.provider) : undefined;
+			if (!runtime?.supportsExternalMode) {
 				throw new HarnessError("このセッションは ACP モード切替に対応していません。", 400);
 			}
 			const trimmed = modeId.trim();
@@ -2888,7 +2333,8 @@ export class SessionRegistry {
 		await this.mutate(async () => {
 			if (this.get(id).currentRun) throw new HarnessError("実行中は設定オプションを変更できません。", 409);
 			const descriptor = this.descriptor(id);
-			if (!descriptor.model || !parseAcpProviderId(descriptor.model.provider)) {
+			const runtime = descriptor.model ? this.resolveRuntime(descriptor.model.provider) : undefined;
+			if (!runtime?.supportsExternalMode) {
 				throw new HarnessError("このセッションは ACP 設定オプションに対応していません。", 400);
 			}
 			const adapter = await this.adapter(id);
@@ -2903,7 +2349,8 @@ export class SessionRegistry {
 		await this.mutate(async () => {
 			if (this.get(id).currentRun) throw new HarnessError("実行中はサービスティアを変更できません。", 409);
 			const descriptor = this.descriptor(id);
-			if (!descriptor.model || !isCodexAppServerProvider(descriptor.model.provider)) {
+			const runtime = descriptor.model ? this.resolveRuntime(descriptor.model.provider) : undefined;
+			if (!runtime?.supportsServiceTier) {
 				throw new HarnessError("このセッションは Codex サービスティアに対応していません。", 400);
 			}
 			const next = serviceTier === null ? null : serviceTier.trim() || null;
@@ -2917,7 +2364,7 @@ export class SessionRegistry {
 		await this.mutate(async () => {
 			if (this.get(id).currentRun) throw new HarnessError("実行中はハーネスモードを変更できません。", 409);
 			const descriptor = this.descriptor(id);
-			if (descriptor.model && isExternalProvider(descriptor.model.provider)) {
+			if (this.isExternalModelProvider(descriptor.model?.provider)) {
 				throw new HarnessError("外部エージェントではハーネスモードを切り替えられません。", 400);
 			}
 			const previousMode = descriptor.harnessMode ?? "standard";
@@ -2957,7 +2404,7 @@ export class SessionRegistry {
 	resetIdleExternalAdapters(providerId?: string): void {
 		for (const descriptor of this.state.sessions) {
 			const provider = descriptor.model?.provider;
-			if (!provider || !isExternalProvider(provider)) continue;
+			if (!provider || !this.isExternalModelProvider(provider)) continue;
 			if (providerId && provider !== providerId) continue;
 			const live = this.live.get(descriptor.sessionId);
 			if (!live || live.runId) continue;

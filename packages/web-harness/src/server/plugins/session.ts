@@ -5,6 +5,7 @@ import type { SessionDescriptor } from "../session-registry.ts";
 export interface ToolSession {
 	readonly sessionId: string;
 	readonly workspaceId: string;
+	readonly parentSessionId?: string;
 	readonly cwd: string;
 	readonly isolated?: boolean;
 	readonly selectedTools?: readonly string[];
@@ -18,6 +19,7 @@ export function pluginSession(descriptor: SessionDescriptor): ToolSession {
 	return {
 		sessionId: descriptor.sessionId,
 		workspaceId: descriptor.workspaceId,
+		parentSessionId: descriptor.parentSessionId,
 		cwd: descriptor.cwd,
 		isolated: !!descriptor.worktree,
 		selectedTools: descriptor.tools?.slice(),

@@ -725,6 +725,22 @@ export class PrLifecycleManager {
 		this.surfaces = surfaces;
 	}
 
+	private getPrSurface(sessionId: string, surfaceId?: string): PrCard | undefined {
+		if (surfaceId) {
+			const exact = this.surfaces.get(sessionId, surfaceId);
+			return exact?.kind === "pr_lifecycle" ? structuredClone(exact) : undefined;
+		}
+		const prSurfaces = this.surfaces
+			.listRaw(sessionId)
+			.filter((entry): entry is PrCard => entry.kind === "pr_lifecycle");
+		const latest = prSurfaces.findLast((entry) => entry.phase !== "merged") ?? prSurfaces.at(-1);
+		return latest ? structuredClone(latest) : undefined;
+	}
+
+	private upsertPrSurface(sessionId: string, surface: PrCard, persist = true): PrCard {
+		return this.surfaces.upsert(sessionId, structuredClone(surface), persist);
+	}
+
 	inspect(cwd: string): Promise<WorkspaceGitSummary> {
 		return inspectWorkspaceGit(cwd);
 	}
@@ -736,7 +752,7 @@ export class PrLifecycleManager {
 		}
 
 		const baseBranch = options.baseBranch?.trim() || summary.baseBranch || "main";
-		const existing = this.surfaces.getPrSurface(sessionId);
+		const existing = this.getPrSurface(sessionId);
 		const now = new Date().toISOString();
 		const title =
 			options.title?.trim() || summary.openPr?.title || summary.headSubject || `${summary.branch ?? "changes"}`;
@@ -778,7 +794,7 @@ export class PrLifecycleManager {
 						updatedAt: now,
 					};
 
-		const saved = this.surfaces.upsertPrSurface(sessionId, surface, true);
+		const saved = this.upsertPrSurface(sessionId, surface, true);
 		const task = this.runCreatePipeline(sessionId, saved.surfaceId, cwd, options, summary);
 		if (options.waitForReady) {
 			return await task;
@@ -794,7 +810,7 @@ export class PrLifecycleManager {
 		options: CreatePrOptions,
 		initial: WorkspaceGitSummary,
 	): Promise<PrLifecycleSurface> {
-		let surface = this.surfaces.getPrSurface(sessionId, surfaceId);
+		let surface = this.getPrSurface(sessionId, surfaceId);
 		if (!surface) throw new HarnessError("PR カードが見つかりません。", 404);
 
 		try {
@@ -814,7 +830,7 @@ export class PrLifecycleManager {
 				}
 				surface.phase = "committing";
 				surface.statusNote = "変更をコミットしています…";
-				this.surfaces.upsertPrSurface(sessionId, surface, false);
+				this.upsertPrSurface(sessionId, surface, false);
 
 				const addRes = await runGit(cwd, ["add", "--all"]);
 				if (!addRes.ok) throw new Error(addRes.stderr.trim() || "変更をステージできませんでした。");
@@ -829,7 +845,7 @@ export class PrLifecycleManager {
 			if (initial.hasRemote) {
 				surface.phase = "pushing";
 				surface.statusNote = `${branch} をプッシュしています…`;
-				this.surfaces.upsertPrSurface(sessionId, surface, false);
+				this.upsertPrSurface(sessionId, surface, false);
 
 				const pushRes = await runGit(cwd, ["push", "-u", "origin", branch], 25_000);
 				if (!pushRes.ok) {
@@ -840,7 +856,7 @@ export class PrLifecycleManager {
 					if (!openPr) {
 						surface.phase = "opening";
 						surface.statusNote = "Pull Request を作成しています…";
-						this.surfaces.upsertPrSurface(sessionId, surface, false);
+						this.upsertPrSurface(sessionId, surface, false);
 
 						const createArgs = [
 							"pr",
@@ -877,16 +893,16 @@ export class PrLifecycleManager {
 
 				surface.phase = "fetching";
 				surface.statusNote = `${baseBranch} を取得して競合を確認しています…`;
-				this.surfaces.upsertPrSurface(sessionId, surface, false);
+				this.upsertPrSurface(sessionId, surface, false);
 			}
 
 			return await this.refreshCard(sessionId, surfaceId, cwd, diagnostic);
 		} catch (error) {
-			surface = this.surfaces.getPrSurface(sessionId, surfaceId) ?? surface;
+			surface = this.getPrSurface(sessionId, surfaceId) ?? surface;
 			surface.phase = "error";
 			surface.error = error instanceof Error ? error.message : "PR の作成に失敗しました。";
 			surface.statusNote = undefined;
-			return this.surfaces.upsertPrSurface(sessionId, surface, true);
+			return this.upsertPrSurface(sessionId, surface, true);
 		}
 	}
 
@@ -900,7 +916,7 @@ export class PrLifecycleManager {
 		cwd: string,
 		diagnostic?: string,
 	): Promise<PrLifecycleSurface> {
-		const existing = this.surfaces.getPrSurface(sessionId, surfaceId);
+		const existing = this.getPrSurface(sessionId, surfaceId);
 		if (!existing) throw new HarnessError("対象の PR カードが見つかりません。", 404);
 		if (existing.phase === "merging") return existing;
 
@@ -987,9 +1003,9 @@ export class PrLifecycleManager {
 			error: [diagnostic, fetchError].filter(Boolean).join("\n") || undefined,
 		};
 
-		const current = this.surfaces.getPrSurface(sessionId, surfaceId);
+		const current = this.getPrSurface(sessionId, surfaceId);
 		if (current?.phase === "merging" || (current?.phase === "merged" && existing.phase !== "merged")) return current;
-		const persisted = this.surfaces.upsertPrSurface(sessionId, updated, true);
+		const persisted = this.upsertPrSurface(sessionId, updated, true);
 		if (nextPhase === "checks_running") {
 			this.ensurePolling(sessionId, surfaceId, cwd);
 		} else {
@@ -999,10 +1015,10 @@ export class PrLifecycleManager {
 	}
 
 	setViewMode(sessionId: string, surfaceId: string, viewMode: PrViewMode): PrLifecycleSurface {
-		const existing = this.surfaces.getPrSurface(sessionId, surfaceId);
+		const existing = this.getPrSurface(sessionId, surfaceId);
 		if (!existing) throw new HarnessError("対象の PR カードが見つかりません。", 404);
 		existing.viewMode = viewMode;
-		return this.surfaces.upsertPrSurface(sessionId, existing, true);
+		return this.upsertPrSurface(sessionId, existing, true);
 	}
 
 	async startResolveConflicts(
@@ -1011,7 +1027,7 @@ export class PrLifecycleManager {
 		cwd: string,
 		launchPrompt: (text: string) => Promise<void>,
 	): Promise<PrLifecycleSurface> {
-		const existing = this.surfaces.getPrSurface(sessionId, surfaceId);
+		const existing = this.getPrSurface(sessionId, surfaceId);
 		if (!existing) throw new HarnessError("対象の PR カードが見つかりません。", 404);
 		const unresolved = existing.conflicts.filter((entry) => !entry.resolved);
 		if (unresolved.length === 0) {
@@ -1021,7 +1037,7 @@ export class PrLifecycleManager {
 		existing.phase = "resolving";
 		existing.statusNote = `${unresolved.length} 件の競合を解消しています…`;
 		existing.error = undefined;
-		const saved = this.surfaces.upsertPrSurface(sessionId, existing, true);
+		const saved = this.upsertPrSurface(sessionId, existing, true);
 
 		const conflictBrief = unresolved
 			.slice(0, 12)
@@ -1055,7 +1071,7 @@ export class PrLifecycleManager {
 		checkName: string | undefined,
 		launchPrompt: (text: string) => Promise<void>,
 	): Promise<PrLifecycleSurface> {
-		const existing = this.surfaces.getPrSurface(sessionId, surfaceId);
+		const existing = this.getPrSurface(sessionId, surfaceId);
 		if (!existing) throw new HarnessError("対象の PR カードが見つかりません。", 404);
 		const failedChecks = existing.checks.filter((check) => isFailedCheck(check));
 		const target =
@@ -1067,7 +1083,7 @@ export class PrLifecycleManager {
 		existing.viewMode = "docked_collapsed";
 		existing.statusNote = `${target.name} の失敗を修正しています…`;
 		existing.error = undefined;
-		const saved = this.surfaces.upsertPrSurface(sessionId, existing, true);
+		const saved = this.upsertPrSurface(sessionId, existing, true);
 
 		const failure = target.failure;
 		const details = [
@@ -1091,7 +1107,7 @@ export class PrLifecycleManager {
 		cwd: string,
 		method: "merge" | "squash" | "rebase" = "merge",
 	): Promise<PrLifecycleSurface> {
-		const existing: PrCard | undefined = this.surfaces.getPrSurface(sessionId, surfaceId);
+		const existing: PrCard | undefined = this.getPrSurface(sessionId, surfaceId);
 		if (!existing) throw new HarnessError("対象の PR カードが見つかりません。", 404);
 		if (existing.phase === "merged") return existing;
 		if (!existing.prNumber) {
@@ -1104,7 +1120,7 @@ export class PrLifecycleManager {
 		const remote = await readOpenPr(cwd);
 		const local = await runGit(cwd, ["status", "--porcelain=v2", "--branch", "--untracked-files=no"]);
 		const lines = local.stdout.split(/\r?\n/);
-		const current: PrCard | undefined = this.surfaces.getPrSurface(sessionId, surfaceId);
+		const current: PrCard | undefined = this.getPrSurface(sessionId, surfaceId);
 		if (
 			!current ||
 			current.phase === "merging" ||
@@ -1137,7 +1153,7 @@ export class PrLifecycleManager {
 		current.phase = "merging";
 		current.statusNote = `${current.baseBranch} にマージしています…`;
 		current.error = undefined;
-		this.surfaces.upsertPrSurface(sessionId, current, false);
+		this.upsertPrSurface(sessionId, current, false);
 
 		const flag = method === "squash" ? "--squash" : method === "rebase" ? "--rebase" : "--merge";
 		const args = ["pr", "merge", remote.url, flag, "--match-head-commit", existing.headSha];
@@ -1150,7 +1166,7 @@ export class PrLifecycleManager {
 			current.phase = "ready";
 			current.statusNote = undefined;
 			current.error = mergeRes.stderr.trim() || "PR のマージに失敗しました。";
-			return this.surfaces.upsertPrSurface(sessionId, current, true);
+			return this.upsertPrSurface(sessionId, current, true);
 		}
 
 		current.phase = "merged";
@@ -1158,11 +1174,11 @@ export class PrLifecycleManager {
 		current.statusNote = undefined;
 		current.error = undefined;
 		current.commits = current.commits.filter((node) => !node.isProjectedMerge);
-		return this.surfaces.upsertPrSurface(sessionId, current, true);
+		return this.upsertPrSurface(sessionId, current, true);
 	}
 
 	async onAgentSettled(sessionId: string, cwd: string): Promise<void> {
-		const pr = this.surfaces.getPrSurface(sessionId);
+		const pr = this.getPrSurface(sessionId);
 		if (!pr) return;
 		if (pr.phase !== "resolving" && pr.phase !== "fixing") return;
 		try {
@@ -1176,7 +1192,7 @@ export class PrLifecycleManager {
 		const key = `${sessionId}:${surfaceId}`;
 		if (this.pollers.has(key)) return;
 		const timer = setInterval(() => {
-			const current = this.surfaces.getPrSurface(sessionId, surfaceId);
+			const current = this.getPrSurface(sessionId, surfaceId);
 			if (!current || current.phase !== "checks_running") {
 				this.stopPolling(sessionId, surfaceId);
 				return;

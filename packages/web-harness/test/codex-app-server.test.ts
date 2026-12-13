@@ -4,12 +4,28 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SessionManager } from "@hasilan-code/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
+import { registerExternalApprovalSurfaceHandler } from "../src/server/external-agents/approval-surface.ts";
 import { ExternalAgentsService, mapThinkingLevelToCodexEffort } from "../src/server/external-agents/store.ts";
 import { ModelCatalogService } from "../src/server/model-catalog.ts";
+import { registerActionPlanSurfaceHandler } from "../src/server/plugins/action-plan.ts";
+import { createExecutionRuntimeRegistry } from "../src/server/plugins/execution-runtime.ts";
+import { registerExternalAgentRuntimes } from "../src/server/plugins/external-agents.ts";
+import { createNativePiRuntimePlugin } from "../src/server/plugins/native-pi-runtime.ts";
 import { fileSessionStorage } from "../src/server/plugins/session-storage.ts";
-import { SessionRegistry } from "../src/server/session-registry.ts";
+import { type RegistryOptions, SessionRegistry } from "../src/server/session-registry.ts";
 import { WorkspaceFiles } from "../src/server/workspace-files.ts";
 import { acpProviderId, CODEX_APP_SERVER_PROVIDER } from "../src/shared/external-agents.ts";
+
+function createExternalRegistry(options: RegistryOptions & { externalAgents: ExternalAgentsService }): SessionRegistry {
+	const { externalAgents, ...rest } = options;
+	const executionRuntimes = createExecutionRuntimeRegistry();
+	executionRuntimes.register(createNativePiRuntimePlugin(() => rest.modelRuntime));
+	registerExternalAgentRuntimes(executionRuntimes, externalAgents);
+	const registry = new SessionRegistry({ ...rest, executionRuntimes });
+	registerExternalApprovalSurfaceHandler(registry.surfaces);
+	registerActionPlanSurfaceHandler(registry.surfaces);
+	return registry;
+}
 
 const CODEX_MOCK_SCRIPT = `
 import { readFileSync, writeFileSync } from "node:fs";
@@ -539,7 +555,7 @@ describe("Codex App Server integration", () => {
 			defaultApprovalMode: mode === "auto" ? "auto" : "ask",
 		});
 
-		const registry = new SessionRegistry({
+		const registry = createExternalRegistry({
 			agentDir,
 			workspaceFiles: files,
 			externalAgents,
@@ -648,7 +664,7 @@ describe("Codex App Server integration", () => {
 		await registry.close();
 		const externalAgents2 = await ExternalAgentsService.open(agentDir);
 		const files2 = new WorkspaceFiles();
-		const registry2 = new SessionRegistry({ agentDir, workspaceFiles: files2, externalAgents: externalAgents2 });
+		const registry2 = createExternalRegistry({ agentDir, workspaceFiles: files2, externalAgents: externalAgents2 });
 		await registry2.initialize();
 		try {
 			const restored = registry2.get(created.sessionId);
@@ -901,7 +917,7 @@ rl.on("line", (line) => {
 						}
 					: undefined,
 		};
-		const registry = new SessionRegistry({
+		const registry = createExternalRegistry({
 			agentDir,
 			workspaceFiles: files,
 			externalAgents,
@@ -1021,7 +1037,7 @@ rl.on("line", (line) => {
 		await registry.close();
 		const externalAgents2 = await ExternalAgentsService.open(agentDir);
 		const files2 = new WorkspaceFiles();
-		const registry2 = new SessionRegistry({ agentDir, workspaceFiles: files2, externalAgents: externalAgents2 });
+		const registry2 = createExternalRegistry({ agentDir, workspaceFiles: files2, externalAgents: externalAgents2 });
 		await registry2.initialize();
 		try {
 			const resumedCompact = await registry2.compact(created.sessionId);
@@ -1305,7 +1321,7 @@ rl.on("line", (line) => {
 
 		const files = new WorkspaceFiles();
 		const ws = await files.register(workspaceDir);
-		const registry = new SessionRegistry({
+		const registry = createExternalRegistry({
 			agentDir,
 			workspaceFiles: files,
 			externalAgents,

@@ -9,6 +9,7 @@ import { AuthStorage } from "../../coding-agent/src/core/auth-storage.ts";
 import { EventHub } from "../src/server/events.ts";
 import { ModelCatalogService } from "../src/server/model-catalog.ts";
 import { createPluginConfigStore } from "../src/server/plugins/config-store.ts";
+import { createExecutionRuntimeRegistry } from "../src/server/plugins/execution-runtime.ts";
 import { createPluginSecretStore } from "../src/server/plugins/secret-store.ts";
 import {
 	type BuiltinPluginSpec,
@@ -19,8 +20,10 @@ import {
 } from "../src/server/plugins/server-profile.ts";
 import { pluginSession, type ToolSession } from "../src/server/plugins/session.ts";
 import { SessionRegistry } from "../src/server/session-registry.ts";
+import { SurfaceManager } from "../src/server/surface-manager.ts";
 import { TeamManager } from "../src/server/team-manager.ts";
 import { WorkspaceFiles } from "../src/server/workspace-files.ts";
+import type { PluginCustomSurface } from "../src/shared/surfaces.ts";
 import { validUiPreference } from "../src/shared/ui-preferences.ts";
 
 const tempDirs: string[] = [];
@@ -630,5 +633,135 @@ describe("server plugin microkernel (apiVersion 2)", () => {
 		dispose();
 		expect(catalog.getModels().providers).toEqual([]);
 		expect(catalog.getModels().models).toEqual([]);
+	});
+
+	it("dispatches custom ExecutionRuntimePlugin by priority and cleans up on dispose", async () => {
+		const runtimes = createExecutionRuntimeRegistry();
+		const dir = await makeTempDir();
+		const events: string[] = [];
+		const disposeLow = runtimes.register({
+			id: "low-runtime",
+			priority: 0,
+			matchesProvider: (provider) => provider === "custom-runtime",
+			async createAdapter() {
+				events.push("low");
+				throw new Error("should not be called");
+			},
+		});
+		const disposeHigh = runtimes.register({
+			id: "high-runtime",
+			priority: 20,
+			matchesProvider: (provider) => provider === "custom-runtime",
+			async createAdapter() {
+				events.push("high");
+				const listeners = new Set<(event: never) => void>();
+				return {
+					subscribe: (listener) => {
+						listeners.add(listener as never);
+						return () => listeners.delete(listener as never);
+					},
+					prompt: async (text) => {
+						for (const listener of listeners as Set<(e: unknown) => void>) {
+							listener({
+								type: "message_end",
+								message: {
+									role: "assistant",
+									content: [{ type: "text", text: `custom:${text}` }],
+									stopReason: "stop",
+								},
+							});
+							listener({ type: "agent_settled", aborted: false });
+						}
+					},
+					deliverInput: async () => {},
+					injectContext: async () => false,
+					resumeContext: async () => {},
+					hasQueuedInput: () => false,
+					mutateQueuedInput: () => false,
+					abort: async () => {},
+					waitForIdle: async () => {},
+					clearQueue: () => {},
+					getActiveToolNames: () => [],
+					setModel: async () => {},
+					dispose: () => {},
+				};
+			},
+		});
+
+		const registry = new SessionRegistry({
+			agentDir: dir,
+			workspaceFiles: new WorkspaceFiles(),
+			executionRuntimes: runtimes,
+		});
+		await registry.initialize();
+		try {
+			const ws = await registry.addWorkspace(dir);
+			const session = await registry.create({
+				workspaceId: ws.id,
+				model: { provider: "custom-runtime", id: "echo-1" },
+			});
+			const outcome = await registry.execute(session.sessionId, "run-1", "hello", new AbortController().signal);
+			expect(outcome.result).toBe("custom:hello");
+			expect(events).toEqual(["high"]);
+		} finally {
+			await registry.close();
+		}
+
+		disposeHigh();
+		expect(runtimes.resolve("custom-runtime")?.id).toBe("low-runtime");
+		disposeLow();
+		expect(runtimes.resolve("custom-runtime")).toBeUndefined();
+	});
+
+	it("supports custom plugin surfaces with generic decision waiters and plugin_action dispatch", async () => {
+		const surfaces = new SurfaceManager({
+			getManager: () => undefined,
+			getRunId: () => "run-1",
+			onChanged: () => {},
+		});
+		const unregister = surfaces.registerHandler<PluginCustomSurface>("my-plugin:approval", {
+			handleAction({ sessionId, surface, action, store }) {
+				if (action.type !== "plugin_action") throw new Error("unexpected");
+				surface.status = action.action === "approve" ? "approved" : "rejected";
+				const saved = store.upsert(sessionId, surface, false);
+				store.resolveDecision(sessionId, surface.surfaceId, {
+					approved: action.action === "approve",
+					note: action.payload?.note,
+				});
+				return saved;
+			},
+		});
+
+		const now = new Date().toISOString();
+		surfaces.upsert(
+			"s1",
+			{
+				kind: "plugin_custom",
+				surfaceId: "surf-1",
+				sessionId: "s1",
+				pluginId: "my-plugin",
+				surfaceType: "approval",
+				title: "Install plugin?",
+				status: "pending",
+				payload: { pluginId: "demo" },
+				createdAt: now,
+				updatedAt: now,
+			},
+			false,
+		);
+		const decisionPromise = surfaces.waitForDecision<{ approved: boolean; note?: unknown }>("s1", "surf-1", {
+			onCancel: () => ({ approved: false }),
+		});
+
+		const updated = surfaces.handleAction("s1", "surf-1", {
+			type: "plugin_action",
+			action: "approve",
+			payload: { note: "lgtm" },
+		});
+		expect(updated.kind).toBe("plugin_custom");
+		expect(await decisionPromise).toEqual({ approved: true, note: "lgtm" });
+
+		unregister();
+		expect(() => surfaces.handleAction("s1", "surf-1", { type: "plugin_action", action: "approve" })).toThrow();
 	});
 });

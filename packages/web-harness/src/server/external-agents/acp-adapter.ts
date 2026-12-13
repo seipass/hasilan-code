@@ -19,6 +19,7 @@ import {
 	isPlaceholderExternalModelId,
 } from "../../shared/external-agents.ts";
 import type { ExternalApprovalChoice } from "../../shared/surfaces.ts";
+import { upsertExternalPlan } from "../plugins/action-plan.ts";
 import type { ExecutionAdapter, ModelSelection } from "../session-registry.ts";
 import type { SurfaceManager } from "../surface-manager.ts";
 import { acpPermissionDisposition } from "./acp-client-policy.ts";
@@ -51,6 +52,7 @@ import {
 	buildAntigravityEditPatch,
 	readAntigravityPreEditFile,
 } from "./antigravity-edit-location.ts";
+import { requestExternalDecision } from "./approval-surface.ts";
 import { BaseExternalAdapter, extractMentionCandidates, isInsideRoot, type QueuedFollowUp } from "./base-adapter.ts";
 import { JsonRpcResponseError, JsonRpcStdioTransport, spawnExternalCommand } from "./jsonrpc-stdio.ts";
 import { type HostMcpServerEndpoint, McpOverAcpBridge } from "./mcp-over-acp-bridge.ts";
@@ -1521,7 +1523,7 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 			const tracked = this.updateStepsTracker.process(update);
 			if (tracked.handled) {
 				if (tracked.planEntries && tracked.planEntries.length > 0) {
-					this.options.surfaces.upsertExternalPlan(this.options.sessionId, { entries: tracked.planEntries });
+					upsertExternalPlan(this.options.surfaces, this.options.sessionId, { entries: tracked.planEntries });
 				}
 				return;
 			}
@@ -1643,10 +1645,10 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 				})
 				.filter((entry): entry is { content: string; status?: string; priority?: string } => Boolean(entry));
 			if (entries.length > 0) {
-				this.options.surfaces.upsertExternalPlan(this.options.sessionId, { entries });
+				upsertExternalPlan(this.options.surfaces, this.options.sessionId, { entries });
 			}
 		} else if (kind === "plan_removed") {
-			this.options.surfaces.upsertExternalPlan(this.options.sessionId, { entries: [] });
+			upsertExternalPlan(this.options.surfaces, this.options.sessionId, { entries: [] });
 		}
 	}
 
@@ -1688,7 +1690,8 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 	private async handlePermissionRequest(rec: Record<string, unknown> | undefined): Promise<unknown> {
 		const agyUserInput = extractAntigravityUserInputPrompt(rec);
 		if (agyUserInput) {
-			const outcome = await this.options.surfaces.requestExternalDecision(
+			const outcome = await requestExternalDecision(
+				this.options.surfaces,
 				this.options.sessionId,
 				{
 					runtime: "acp",
@@ -1804,7 +1807,8 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 					? "file_change"
 					: "permission";
 
-		const outcome = await this.options.surfaces.requestExternalDecision(
+		const outcome = await requestExternalDecision(
+			this.options.surfaces,
 			this.options.sessionId,
 			{
 				runtime: "acp",
@@ -1839,7 +1843,8 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 
 		if (mode === "url") {
 			const url = typeof rec?.url === "string" && rec.url.trim() ? rec.url.trim() : undefined;
-			const outcome = await this.options.surfaces.requestExternalDecision(
+			const outcome = await requestExternalDecision(
+				this.options.surfaces,
 				this.options.sessionId,
 				{
 					runtime: "acp",
@@ -1867,7 +1872,8 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 			extractAntigravityElicitationForm(rec?.requestedSchema, message ?? "追加の入力が必要です") ??
 			parseAcpElicitationForm(rec?.requestedSchema, message ?? "追加の入力が必要です");
 		if (parsedForm && parsedForm.questions.length > 0) {
-			const outcome = await this.options.surfaces.requestExternalDecision(
+			const outcome = await requestExternalDecision(
+				this.options.surfaces,
 				this.options.sessionId,
 				{
 					runtime: "acp",
@@ -1886,7 +1892,8 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 		const { fields, required } = parseElicitationSchema(rec?.requestedSchema);
 
 		if (fields.length === 0) {
-			const outcome = await this.options.surfaces.requestExternalDecision(
+			const outcome = await requestExternalDecision(
+				this.options.surfaces,
 				this.options.sessionId,
 				{
 					runtime: "acp",
@@ -1909,7 +1916,8 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 			return { action: "cancel" };
 		}
 
-		const outcome = await this.options.surfaces.requestExternalDecision(
+		const outcome = await requestExternalDecision(
+			this.options.surfaces,
 			this.options.sessionId,
 			{
 				runtime: "acp",

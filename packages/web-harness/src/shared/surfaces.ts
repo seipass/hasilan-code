@@ -138,12 +138,26 @@ export interface ExternalApprovalSurface {
 	completedAt?: string;
 }
 
+export interface PluginCustomSurface {
+	kind: "plugin_custom";
+	surfaceId: string;
+	sessionId: string;
+	pluginId: string;
+	surfaceType: string;
+	title?: string;
+	status?: string;
+	payload: Record<string, unknown>;
+	createdAt: string;
+	updatedAt: string;
+}
+
 export type SessionSurface =
 	| ActionPlanSurface
 	| SplitProposalSurface
 	| SplitNoticeSurface
 	| PrLifecycleSurface
-	| ExternalApprovalSurface;
+	| ExternalApprovalSurface
+	| PluginCustomSurface;
 
 export const surfaceActionSchema = Type.Union([
 	Type.Object(
@@ -222,6 +236,14 @@ export const surfaceActionSchema = Type.Union([
 		},
 		{ additionalProperties: false },
 	),
+	Type.Object(
+		{
+			type: Type.Literal("plugin_action"),
+			action: Type.String({ minLength: 1, maxLength: 128 }),
+			payload: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+		},
+		{ additionalProperties: false },
+	),
 ]);
 
 export type SurfaceAction = Static<typeof surfaceActionSchema>;
@@ -239,6 +261,14 @@ export function isSessionSurface(value: unknown): value is SessionSurface {
 		return (
 			typeof candidate.title === "string" &&
 			(candidate.runtime === "codex-app-server" || candidate.runtime === "acp")
+		);
+	if (candidate.kind === "plugin_custom")
+		return (
+			typeof candidate.pluginId === "string" &&
+			typeof candidate.surfaceType === "string" &&
+			typeof candidate.payload === "object" &&
+			candidate.payload !== null &&
+			!Array.isArray(candidate.payload)
 		);
 	return false;
 }

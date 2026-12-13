@@ -80,6 +80,7 @@ export const COMPUTER_TOOLS_ID = "computer-tools";
 export const JEV_COMPUTER_ID = "jev-computer";
 export const WEB_SEARCH_ID = "web-search";
 export const TEAM_TOOLS_ID = "team-tools";
+export const ACTION_PLAN_ID = "action-plan";
 export const GITHUB_DASHBOARD_ID = "github-dashboard";
 export const ACCOUNT_USAGE_ID = "account-usage";
 export const SESSION_SEARCH_ID = "session-search";

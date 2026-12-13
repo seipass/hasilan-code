@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SessionManager } from "@hasilan-code/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
+import { registerExternalApprovalSurfaceHandler } from "../src/server/external-agents/approval-surface.ts";
 import {
 	buildElicitationResponseContent,
 	ExternalTurnSession,
@@ -11,11 +12,26 @@ import {
 	parseElicitationSchema,
 } from "../src/server/external-agents/message-builder.ts";
 import { ExternalAgentsService } from "../src/server/external-agents/store.ts";
-import { SessionRegistry } from "../src/server/session-registry.ts";
+import { registerActionPlanSurfaceHandler } from "../src/server/plugins/action-plan.ts";
+import { createExecutionRuntimeRegistry } from "../src/server/plugins/execution-runtime.ts";
+import { registerExternalAgentRuntimes } from "../src/server/plugins/external-agents.ts";
+import { createNativePiRuntimePlugin } from "../src/server/plugins/native-pi-runtime.ts";
+import { type RegistryOptions, SessionRegistry } from "../src/server/session-registry.ts";
 import { TeamManager } from "../src/server/team-manager.ts";
 import { WorkspaceFiles } from "../src/server/workspace-files.ts";
 import { attachmentPrompt } from "../src/shared/attachments.ts";
 import { acpProviderId } from "../src/shared/external-agents.ts";
+
+function createExternalRegistry(options: RegistryOptions & { externalAgents: ExternalAgentsService }): SessionRegistry {
+	const { externalAgents, ...rest } = options;
+	const executionRuntimes = createExecutionRuntimeRegistry();
+	executionRuntimes.register(createNativePiRuntimePlugin(() => rest.modelRuntime));
+	registerExternalAgentRuntimes(executionRuntimes, externalAgents);
+	const registry = new SessionRegistry({ ...rest, executionRuntimes });
+	registerExternalApprovalSurfaceHandler(registry.surfaces);
+	registerActionPlanSurfaceHandler(registry.surfaces);
+	return registry;
+}
 
 const ACP_MOCK_SCRIPT = `
 import { readFileSync, writeFileSync } from "node:fs";
@@ -290,7 +306,7 @@ describe("ACP (Agent Client Protocol) integration", () => {
 			defaultApprovalMode: mode === "auto" ? "auto" : "ask",
 		});
 
-		const registry = new SessionRegistry({
+		const registry = createExternalRegistry({
 			agentDir,
 			workspaceFiles: files,
 			externalAgents,
@@ -365,7 +381,7 @@ describe("ACP (Agent Client Protocol) integration", () => {
 		await registry.close();
 		const externalAgents2 = await ExternalAgentsService.open(agentDir);
 		const files2 = new WorkspaceFiles();
-		const registry2 = new SessionRegistry({ agentDir, workspaceFiles: files2, externalAgents: externalAgents2 });
+		const registry2 = createExternalRegistry({ agentDir, workspaceFiles: files2, externalAgents: externalAgents2 });
 		await registry2.initialize();
 		try {
 			const reloadedBeforeTurn2 = registry2.get(created.sessionId);
@@ -818,7 +834,7 @@ rl.on("line", async (line) => {
 			defaultApprovalMode: "auto-edits",
 		});
 
-		const registry = new SessionRegistry({ agentDir, workspaceFiles: files, externalAgents });
+		const registry = createExternalRegistry({ agentDir, workspaceFiles: files, externalAgents });
 		await registry.initialize();
 		const ws = await registry.addWorkspace(workspaceDir);
 		cleanups.push(async () => {
@@ -905,7 +921,7 @@ rl.on("line", async (line) => {
 		await registry.close();
 		const externalAgents2 = await ExternalAgentsService.open(agentDir);
 		const files2 = new WorkspaceFiles();
-		const registry2 = new SessionRegistry({ agentDir, workspaceFiles: files2, externalAgents: externalAgents2 });
+		const registry2 = createExternalRegistry({ agentDir, workspaceFiles: files2, externalAgents: externalAgents2 });
 		await registry2.initialize();
 		try {
 			await registry2.setApprovalMode(created.sessionId, "auto");
@@ -1016,7 +1032,7 @@ rl.on("line", (line) => {
 			defaultApprovalMode: "auto",
 		});
 
-		const registry = new SessionRegistry({ agentDir, workspaceFiles: files, externalAgents });
+		const registry = createExternalRegistry({ agentDir, workspaceFiles: files, externalAgents });
 		const teams = new TeamManager(registry, { getLimits: () => ({ maxConcurrentAgents: 4, maxDepth: 2 }) });
 		await registry.initialize();
 		await teams.initialize();
@@ -1236,7 +1252,7 @@ rl.on("line", async (line) => {
 			defaultApprovalMode: "auto",
 		});
 
-		const registry = new SessionRegistry({ agentDir, workspaceFiles: files, externalAgents });
+		const registry = createExternalRegistry({ agentDir, workspaceFiles: files, externalAgents });
 		await registry.initialize();
 		const ws = await registry.addWorkspace(workspaceDir);
 		cleanups.push(async () => {
@@ -1477,7 +1493,7 @@ rl.on("line", (line) => {
 			{ sessionId: "life-s1", cwd: workspaceDir, title: "First Session", updatedAt: "2026-12-06T00:00:00Z" },
 		]);
 
-		const registry = new SessionRegistry({ agentDir, workspaceFiles: files, externalAgents });
+		const registry = createExternalRegistry({ agentDir, workspaceFiles: files, externalAgents });
 		await registry.initialize();
 		const ws = await registry.addWorkspace(workspaceDir);
 		cleanups.push(async () => {
@@ -1828,7 +1844,7 @@ rl.on("line", (line) => {
 
 		const files = new WorkspaceFiles();
 		const ws = await files.register(workspaceDir);
-		const registry = new SessionRegistry({
+		const registry = createExternalRegistry({
 			agentDir,
 			workspaceFiles: files,
 			externalAgents,
@@ -2048,7 +2064,7 @@ rl.on("line", (line) => {
 		// 3. Boot session without explicit thinkingLevel -> syncs to server default "high", never sends unsupported "off".
 		const files = new WorkspaceFiles();
 		const ws = await files.register(workspaceDir);
-		const registry = new SessionRegistry({
+		const registry = createExternalRegistry({
 			agentDir,
 			workspaceFiles: files,
 			externalAgents,

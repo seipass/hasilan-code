@@ -248,9 +248,11 @@ describe("PR lifecycle git inspection, 3-lane DAG, and conflict detection", () =
 		}
 
 		await manager.onAgentSettled("sess-1", dir);
-		const after = surfaces.getPrSurface("sess-1", created.surfaceId);
-		expect(after?.phase).toBe("ready");
-		expect(after?.conflicts[0]?.resolved).toBe(true);
+		const after = surfaces.get("sess-1", created.surfaceId);
+		expect(after?.kind).toBe("pr_lifecycle");
+		if (after?.kind !== "pr_lifecycle") throw new Error("Expected pr_lifecycle surface");
+		expect(after.phase).toBe("ready");
+		expect(after.conflicts[0]?.resolved).toBe(true);
 		manager.close();
 	});
 });

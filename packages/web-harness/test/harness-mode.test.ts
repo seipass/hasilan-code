@@ -169,6 +169,7 @@ describe("Native harness mode (Standard / Minimal)", () => {
 				fakeTool("shell_process"),
 				fakeTool("web_search"),
 				fakeTool("team"),
+				fakeTool("action_plan"),
 			],
 		});
 		await registry.initialize();

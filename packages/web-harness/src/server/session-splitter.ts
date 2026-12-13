@@ -1,7 +1,11 @@
+import { randomUUID } from "node:crypto";
 import type { ModelRuntime } from "@hasilan-code/pi-coding-agent";
 import { Type } from "typebox";
 import { Check } from "typebox/value";
+import type { SplitNoticeSurface, SplitProposalSurface } from "../shared/surfaces.ts";
 import type { JevSelection } from "../shared/workspace-routing.ts";
+import { HarnessError } from "./session-registry.ts";
+import type { SurfaceManager } from "./surface-manager.ts";
 
 const splitDecisionSchema = Type.Object({
 	answers: Type.Object({
@@ -131,4 +135,82 @@ export async function classifyMidTurnSplit(options: {
 		branchName,
 		explanation: "進行中の作業とは別のタスクです。新しいセッションで並行実行しますか？",
 	};
+}
+
+export function createSplitProposalSurface(
+	surfaces: SurfaceManager,
+	sessionId: string,
+	options: { promptText: string; suggestedTitle: string; branchName: string; explanation: string },
+): SplitProposalSurface {
+	const now = new Date().toISOString();
+	const surface: SplitProposalSurface = {
+		kind: "split_proposal",
+		surfaceId: `split-${randomUUID()}`,
+		sessionId,
+		promptText: options.promptText,
+		suggestedTitle: options.suggestedTitle,
+		branchName: options.branchName,
+		explanation: options.explanation,
+		status: "pending",
+		createdAt: now,
+		updatedAt: now,
+	};
+	return surfaces.upsert(sessionId, surface, true);
+}
+
+export function resolveSplitProposalSurface(
+	surfaces: SurfaceManager,
+	sessionId: string,
+	surfaceId: string,
+	status: "split" | "kept",
+	childSessionId?: string,
+): SplitProposalSurface {
+	const existing = surfaces.get(sessionId, surfaceId);
+	if (!existing || existing.kind !== "split_proposal") throw new HarnessError("対象の分割提案が見つかりません。", 404);
+	if (existing.status !== "pending") throw new HarnessError("この分割提案はすでに処理されています。", 409);
+	existing.status = status;
+	if (childSessionId) existing.childSessionId = childSessionId;
+	return surfaces.upsert(sessionId, existing, true);
+}
+
+export function addSplitNoticeSurface(
+	surfaces: SurfaceManager,
+	sessionId: string,
+	options: {
+		childSessionId: string;
+		childTitle: string;
+		branchName?: string;
+		changedFiles: number;
+		status: "completed" | "failed";
+	},
+): SplitNoticeSurface {
+	const existing = surfaces
+		.listRaw(sessionId)
+		.find(
+			(entry): entry is SplitNoticeSurface =>
+				entry.kind === "split_notice" && entry.childSessionId === options.childSessionId,
+		);
+	const now = new Date().toISOString();
+	const surface: SplitNoticeSurface = existing
+		? {
+				...existing,
+				childTitle: options.childTitle,
+				branchName: options.branchName,
+				changedFiles: options.changedFiles,
+				status: options.status,
+				updatedAt: now,
+			}
+		: {
+				kind: "split_notice",
+				surfaceId: `notice-${randomUUID()}`,
+				sessionId,
+				childSessionId: options.childSessionId,
+				childTitle: options.childTitle,
+				branchName: options.branchName,
+				changedFiles: options.changedFiles,
+				status: options.status,
+				createdAt: now,
+				updatedAt: now,
+			};
+	return surfaces.upsert(sessionId, surface, true);
 }

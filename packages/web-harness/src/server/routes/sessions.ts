@@ -27,7 +27,12 @@ import { pluginSession, type ToolSession } from "../plugins/session.ts";
 import type { PrLifecycleManager } from "../pr-lifecycle.ts";
 import { savePromptAttachments } from "../prompt-attachments.ts";
 import type { SessionRegistry } from "../session-registry.ts";
-import { classifyMidTurnSplit, deriveSplitMetadata } from "../session-splitter.ts";
+import {
+	classifyMidTurnSplit,
+	createSplitProposalSurface,
+	deriveSplitMetadata,
+	resolveSplitProposalSurface,
+} from "../session-splitter.ts";
 import type { TeamManager } from "../team-manager.ts";
 import type { WorkspaceFiles } from "../workspace-files.ts";
 
@@ -139,7 +144,7 @@ export async function handleSessionsRoute(ctx: SessionsRouteContext): Promise<bo
 				getClassifier: getJevModel,
 			});
 			if (decision.shouldSplit) {
-				const proposal = registry.surfaces.createSplitProposal(id, {
+				const proposal = createSplitProposalSurface(registry.surfaces, id, {
 					promptText: input.text,
 					suggestedTitle: decision.suggestedTitle,
 					branchName: decision.branchName,
@@ -280,9 +285,9 @@ export async function handleSessionsRoute(ctx: SessionsRouteContext): Promise<bo
 				});
 				await teams.ensureRoot(child.sessionId);
 				await teams.prompt(child.sessionId, { text: surface.promptText, mode: "prompt" });
-				return reply(registry.surfaces.resolveSplitProposal(id, parts[4], "split", child.sessionId));
+				return reply(resolveSplitProposalSurface(registry.surfaces, id, parts[4], "split", child.sessionId));
 			}
-			const resolved = registry.surfaces.resolveSplitProposal(id, parts[4], "kept");
+			const resolved = resolveSplitProposalSurface(registry.surfaces, id, parts[4], "kept");
 			const current = registry.projection(id).currentRun;
 			await teams.prompt(id, { text: surface.promptText, mode: current ? "steer" : "prompt" });
 			return reply(resolved);

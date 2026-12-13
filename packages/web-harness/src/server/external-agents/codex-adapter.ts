@@ -16,8 +16,10 @@ import {
 	isPlaceholderExternalModelId,
 } from "../../shared/external-agents.ts";
 import type { ExternalApprovalChoice, ExternalApprovalQuestion } from "../../shared/surfaces.ts";
+import { upsertExternalPlan } from "../plugins/action-plan.ts";
 import type { ExecutionAdapter, ModelSelection } from "../session-registry.ts";
 import type { SurfaceManager } from "../surface-manager.ts";
+import { requestExternalDecision } from "./approval-surface.ts";
 import { BaseExternalAdapter, extractMentionCandidates, isInsideRoot, type QueuedFollowUp } from "./base-adapter.ts";
 import {
 	buildCodexAppServerArgs,
@@ -1027,7 +1029,7 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 			if (entries.length > 0) {
 				const explanation =
 					typeof rec?.explanation === "string" && rec.explanation.trim() ? rec.explanation.trim() : undefined;
-				this.options.surfaces.upsertExternalPlan(this.options.sessionId, {
+				upsertExternalPlan(this.options.surfaces, this.options.sessionId, {
 					...(explanation ? { title: explanation } : {}),
 					entries,
 				});
@@ -1296,7 +1298,8 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 				{ id: "decline", label: "拒否して続行", kind: "reject_once" },
 				{ id: "cancel", label: "中断", kind: "reject_always" },
 			];
-			const outcome = await this.options.surfaces.requestExternalDecision(
+			const outcome = await requestExternalDecision(
+				this.options.surfaces,
 				this.options.sessionId,
 				{
 					runtime: "codex-app-server",
@@ -1322,7 +1325,8 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 				{ id: "decline", label: "拒否して続行", kind: "reject_once" },
 				{ id: "cancel", label: "中断", kind: "reject_always" },
 			];
-			const outcome = await this.options.surfaces.requestExternalDecision(
+			const outcome = await requestExternalDecision(
+				this.options.surfaces,
 				this.options.sessionId,
 				{
 					runtime: "codex-app-server",
@@ -1342,7 +1346,8 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 				return { permissions: rec?.permissions ?? {}, scope: "turn" };
 			}
 			const reason = typeof rec?.reason === "string" ? rec.reason : undefined;
-			const outcome = await this.options.surfaces.requestExternalDecision(
+			const outcome = await requestExternalDecision(
+				this.options.surfaces,
 				this.options.sessionId,
 				{
 					runtime: "codex-app-server",
@@ -1393,7 +1398,8 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 				})
 				.filter((q): q is ExternalApprovalQuestion => q !== undefined);
 			if (questions.length === 0) return { answers: {} };
-			const outcome = await this.options.surfaces.requestExternalDecision(
+			const outcome = await requestExternalDecision(
+				this.options.surfaces,
 				this.options.sessionId,
 				{
 					runtime: "codex-app-server",
@@ -1418,7 +1424,8 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 			const mode = typeof rec?.mode === "string" ? rec.mode : "";
 			if (mode === "url") {
 				const url = typeof rec?.url === "string" ? rec.url : undefined;
-				const outcome = await this.options.surfaces.requestExternalDecision(
+				const outcome = await requestExternalDecision(
+					this.options.surfaces,
 					this.options.sessionId,
 					{
 						runtime: "codex-app-server",
@@ -1442,7 +1449,8 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 			}
 			const { fields, required } = parseElicitationSchema(rec?.requestedSchema);
 			if (fields.length > 0 && !described.isPersistenceOnlyForm) {
-				const outcome = await this.options.surfaces.requestExternalDecision(
+				const outcome = await requestExternalDecision(
+					this.options.surfaces,
 					this.options.sessionId,
 					{
 						runtime: "codex-app-server",
@@ -1462,7 +1470,8 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 					_meta: null,
 				};
 			}
-			const outcome = await this.options.surfaces.requestExternalDecision(
+			const outcome = await requestExternalDecision(
+				this.options.surfaces,
 				this.options.sessionId,
 				{
 					runtime: "codex-app-server",
@@ -1494,7 +1503,8 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 			const { paths, diffPreview } = isPatch
 				? extractDiffPreview(rec?.changes ?? rec?.fileChanges)
 				: { paths: [] as string[], diffPreview: "" };
-			const outcome = await this.options.surfaces.requestExternalDecision(
+			const outcome = await requestExternalDecision(
+				this.options.surfaces,
 				this.options.sessionId,
 				{
 					runtime: "codex-app-server",

@@ -12,6 +12,7 @@ import {
 import { normalizeMinimalTools } from "../shared/harness-mode.ts";
 import {
 	ACCOUNT_USAGE_ID,
+	ACTION_PLAN_ID,
 	BROWSER_ADJUSTMENTS_ID,
 	BROWSER_TOOLS_ID,
 	CANVAS_ID,
@@ -62,11 +63,13 @@ import { createHttpHost, HttpError, readJson, sendJson } from "./http-host.ts";
 import { serveWorkspaceImage } from "./image-content.ts";
 import { hydrateProcessEnvironment } from "./login-env.ts";
 import { ModelCatalogService, ModelCatalogValidationError } from "./model-catalog.ts";
+import { ACTION_PLAN_META, actionPlanPlugin } from "./plugins/action-plan.ts";
 import { BROWSER_TOOLS_META, browserToolsPlugin } from "./plugins/browser-tools.ts";
 import { CANVAS_META, canvasPlugin } from "./plugins/canvas.ts";
 import { COMPUTER_TOOLS_META, computerToolsPlugin } from "./plugins/computer-tools.ts";
 import { PluginConfigValidationError } from "./plugins/config-store.ts";
 import { CORE_SERVICES, createEnvironmentStatusRegistry } from "./plugins/core-services.ts";
+import { createExecutionRuntimeRegistry } from "./plugins/execution-runtime.ts";
 import { EXTERNAL_AGENTS_META, externalAgentsPlugin } from "./plugins/external-agents.ts";
 import { GOAL_META, goalPlugin } from "./plugins/goal.ts";
 import { HYAKKI_META, hyakkiPlugin } from "./plugins/hyakki.ts";
@@ -120,6 +123,7 @@ import { readAttachmentImages } from "./prompt-attachments.ts";
 import { handleSessionsRoute } from "./routes/sessions.ts";
 import { reconcileOrphanedRuntimeState } from "./runtime-recovery.ts";
 import { HarnessError, SessionRegistry } from "./session-registry.ts";
+import { addSplitNoticeSurface } from "./session-splitter.ts";
 import { TeamManager } from "./team-manager.ts";
 import { UiPreferencesStore } from "./ui-preferences.ts";
 import { FILE_PREVIEW_LIMIT, WorkspaceFiles } from "./workspace-files.ts";
@@ -202,6 +206,7 @@ async function createHarness(
 	const agentWorktrees = new AgentWorktrees(agentDir);
 	const isolatedFiles = new WorkspaceFiles();
 	const environmentStatus = createEnvironmentStatusRegistry();
+	const executionRuntimes = createExecutionRuntimeRegistry();
 	const uiPreferences = await UiPreferencesStore.open(agentDir);
 
 	const builtinSpecs: BuiltinPluginSpec[] = [
@@ -252,6 +257,12 @@ async function createHarness(
 			meta: TEAM_TOOLS_META,
 			hotReloadable: true,
 			load: () => teamToolsPlugin(),
+		}),
+		defineBuiltinPlugin({
+			id: ACTION_PLAN_ID,
+			meta: ACTION_PLAN_META,
+			hotReloadable: true,
+			load: () => actionPlanPlugin(),
 		}),
 		defineBuiltinPlugin({
 			id: MODEL_PROVIDERS_ID,
@@ -483,6 +494,7 @@ async function createHarness(
 				services.provide(CORE_SERVICES.isolatedFiles, isolatedFiles);
 				services.provide(CORE_SERVICES.agentWorktrees, agentWorktrees);
 				services.provide(CORE_SERVICES.environmentStatus, environmentStatus);
+				services.provide(CORE_SERVICES.executionRuntimes, executionRuntimes);
 				services.provide(CORE_SERVICES.uiPreferences, uiPreferences);
 			},
 		},
@@ -514,7 +526,7 @@ async function createHarness(
 		isolatedFiles,
 		agentDir,
 		modelRuntime,
-		getExternalAgents: () => plugins.services.get(CORE_SERVICES.externalAgents),
+		executionRuntimes,
 		workspaceFiles: files,
 		persistence: plugins.takePersistence(),
 		goalEnabled: () => plugins.isBuiltinActive(GOAL_ID),
@@ -554,6 +566,7 @@ async function createHarness(
 		},
 	});
 	plugins.services.provide(CORE_SERVICES.registry, registry);
+	plugins.services.provide(CORE_SERVICES.surfaces, registry.surfaces);
 	plugins.services.provide(CORE_SERVICES.teams, teams);
 	await registry.initialize();
 	await teams.initialize();
@@ -595,7 +608,7 @@ async function createHarness(
 		if (!registry.state.sessions.some((entry) => entry.sessionId === child.splitFromSessionId)) return;
 		const snapshot = registry.projection(sessionId);
 		const failed = snapshot.latestRun?.status === "failed";
-		registry.surfaces.addSplitNotice(child.splitFromSessionId, {
+		addSplitNoticeSurface(registry.surfaces, child.splitFromSessionId, {
 			childSessionId: sessionId,
 			childTitle: snapshot.title ?? "分割セッション",
 			branchName: child.worktree?.branch,

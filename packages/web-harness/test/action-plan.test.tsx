@@ -2,7 +2,12 @@ import { SessionManager } from "@hasilan-code/pi-coding-agent";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { ActionPlanCard } from "../src/client/ActionPlanCard.tsx";
-import { parseTestSummary, SurfaceManager } from "../src/server/surface-manager.ts";
+import {
+	createActionPlanTool,
+	parseTestSummary,
+	registerActionPlanSurfaceHandler,
+} from "../src/server/plugins/action-plan.ts";
+import { SurfaceManager } from "../src/server/surface-manager.ts";
 import type { ActionPlanSurface } from "../src/shared/surfaces.ts";
 
 describe("ActionPlan SurfaceManager and card", () => {
@@ -16,7 +21,8 @@ describe("ActionPlan SurfaceManager and card", () => {
 				changes++;
 			},
 		});
-		const tool = surfaces.createActionPlanTool("s1");
+		registerActionPlanSurfaceHandler(surfaces);
+		const tool = createActionPlanTool(surfaces, "s1");
 
 		const proposePromise = tool.execute(
 			"call-plan-1",

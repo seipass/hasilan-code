@@ -7,12 +7,14 @@ import type { ExternalAgentsService } from "../external-agents/store.ts";
 import type { ModelCatalogService } from "../model-catalog.ts";
 import type { PrLifecycleManager } from "../pr-lifecycle.ts";
 import type { SessionRegistry } from "../session-registry.ts";
+import type { SurfaceManager } from "../surface-manager.ts";
 import type { TeamManager } from "../team-manager.ts";
 import type { ComputerManager } from "../tools/computer/index.ts";
 import type { UiPreferencesStore } from "../ui-preferences.ts";
 import type { UpdateChecker } from "../updates.ts";
 import type { WorkspaceFiles } from "../workspace-files.ts";
 import type { PluginConfigStore } from "./config-store.ts";
+import type { ExecutionRuntimeRegistry } from "./execution-runtime.ts";
 import { createServiceKey } from "./kernel.ts";
 
 export interface EnvironmentStatusItem {
@@ -36,6 +38,8 @@ export const CORE_SERVICES = {
 	modelRuntime: createServiceKey<ModelRuntime>("core:model-runtime"),
 	modelCatalog: createServiceKey<ModelCatalogService>("core:model-catalog"),
 	configStore: createServiceKey<PluginConfigStore>("core:config-store"),
+	executionRuntimes: createServiceKey<ExecutionRuntimeRegistry>("core:execution-runtimes"),
+	surfaces: createServiceKey<SurfaceManager>("core:surfaces"),
 	registry: createServiceKey<SessionRegistry>("core:registry"),
 	teams: createServiceKey<TeamManager>("core:teams"),
 	events: createServiceKey<EventHub>("core:events"),
