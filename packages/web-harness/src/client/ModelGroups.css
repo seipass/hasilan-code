@@ -88,13 +88,10 @@
 	background: var(--cursor-bg-secondary, var(--surface-hover));
 	color: var(--on-surface);
 }
-.ext-approval-mode-chip.is-auto-edits {
-	background: var(--composer-mode-spec-bg);
-	color: var(--composer-mode-spec-fg);
-}
+.ext-approval-mode-chip.is-auto-edits,
 .ext-approval-mode-chip.is-auto {
-	background: var(--composer-mode-auto-bg);
-	color: var(--composer-mode-auto-fg);
+	background: var(--cursor-bg-secondary, var(--surface-hover));
+	color: var(--on-surface);
 }
 .ext-mode-select {
 	display: inline-flex;
@@ -125,10 +122,6 @@
 .ext-mode-select[data-mode-tone="chat"] .select-trigger {
 	background: var(--composer-mode-chat-bg);
 	color: var(--composer-mode-chat-fg);
-}
-.ext-mode-select[data-mode-tone="spec"] .select-trigger {
-	background: var(--composer-mode-spec-bg);
-	color: var(--composer-mode-spec-fg);
 }
 .ext-mode-select[data-mode-tone="debug"] .select-trigger {
 	background: var(--composer-mode-debug-bg);

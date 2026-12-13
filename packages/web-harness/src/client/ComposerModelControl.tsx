@@ -66,15 +66,13 @@ export function ComposerModelControl({
 	const activeExternalModeInfo = availableExternalModes.find((entry) => entry.id === effectiveExternalMode);
 	const approvalMeta = APPROVAL_MODE_META[effectiveApprovalMode];
 	const modeKey = `${effectiveExternalMode ?? ""} ${activeExternalModeInfo?.name ?? ""}`.toLowerCase();
-	const externalModeTone = /plan|planning|architect/.test(modeKey)
+	const externalModeTone = /\b(?:plan|planning|architect)\b/.test(modeKey)
 		? "plan"
-		: /debug|fix|triage/.test(modeKey)
+		: /\b(?:debug|triage)\b/.test(modeKey)
 			? "debug"
-			: /ask|chat|read|review/.test(modeKey)
+			: /\b(?:ask|chat)\b/.test(modeKey)
 				? "chat"
-				: /accept|auto|yolo|bypass|spec/.test(modeKey)
-					? "spec"
-					: "default";
+				: "default";
 
 	return (
 		<div className="model-control">

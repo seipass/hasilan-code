@@ -13,31 +13,23 @@
 	--cursor-box-shadow-base: 0 0 0 1px var(--stroke-tertiary), 0 0 4px 0 rgba(0, 0, 0, 0.22), 0 8px 24px 0 rgba(0, 0, 0, 0.3);
 	--cursor-box-shadow-lg: 0 0 0 1px var(--stroke-tertiary), 0 0 4px 0 rgba(0, 0, 0, 0.22), 0 16px 36px 0 rgba(0, 0, 0, 0.36);
 	--workbench-widget-shadow: var(--cursor-box-shadow-base);
-	/* Cursor 3.30.8 semantic composer mode palette */
-	--composer-mode-plan-bg: rgba(246, 159, 22, 0.16);
-	--composer-mode-plan-fg: #f6b74b;
-	--composer-mode-chat-bg: rgba(65, 203, 126, 0.15);
-	--composer-mode-chat-fg: #5cd691;
-	--composer-mode-spec-bg: rgba(86, 182, 194, 0.16);
-	--composer-mode-spec-fg: #67cad6;
-	--composer-mode-debug-bg: rgba(255, 97, 97, 0.16);
-	--composer-mode-debug-fg: #ff7f7a;
-	--composer-mode-auto-bg: rgba(173, 144, 255, 0.16);
-	--composer-mode-auto-fg: #baa3ff;
+	/* Refined low-chroma semantic composer mode palette */
+	--composer-mode-plan-bg: rgba(235, 179, 80, 0.13);
+	--composer-mode-plan-fg: #e2b86b;
+	--composer-mode-chat-bg: rgba(115, 214, 151, 0.12);
+	--composer-mode-chat-fg: #7fd4a0;
+	--composer-mode-debug-bg: rgba(255, 127, 122, 0.13);
+	--composer-mode-debug-fg: #f28b86;
 }
 
 :root[data-theme="light"] {
 	--cursor-bg-card: rgba(28, 28, 28, 0.04);
-	--composer-mode-plan-bg: rgba(180, 100, 0, 0.11);
-	--composer-mode-plan-fg: #945200;
-	--composer-mode-chat-bg: rgba(0, 114, 62, 0.10);
-	--composer-mode-chat-fg: #006b39;
-	--composer-mode-spec-bg: rgba(1, 115, 140, 0.10);
-	--composer-mode-spec-fg: #006780;
-	--composer-mode-debug-bg: rgba(173, 31, 42, 0.10);
-	--composer-mode-debug-fg: #a31c26;
-	--composer-mode-auto-bg: rgba(117, 71, 208, 0.11);
-	--composer-mode-auto-fg: #6538bf;
+	--composer-mode-plan-bg: rgba(170, 104, 0, 0.10);
+	--composer-mode-plan-fg: #8c5300;
+	--composer-mode-chat-bg: rgba(0, 114, 62, 0.09);
+	--composer-mode-chat-fg: #0a6b3c;
+	--composer-mode-debug-bg: rgba(173, 31, 42, 0.09);
+	--composer-mode-debug-fg: #9e212b;
 	--cursor-bg-input-field: color-mix(in srgb, #1c1c1c 2%, #ffffff);
 	--cursor-bg-secondary-hover: color-mix(in srgb, var(--on-surface) 12%, transparent);
 	--cursor-box-shadow-sm: 0 0 0 1px rgba(28, 28, 28, 0.08), 0 2px 8px 0 rgba(0, 0, 0, 0.08);
