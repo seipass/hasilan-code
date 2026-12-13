@@ -115,7 +115,7 @@ html body .sidebar .sidebar-close-toggle {
 	pointer-events: none;
 }
 .pane-corner-leading {
-	left: 10px;
+	left: 8px;
 }
 .pane-corner-actions {
 	right: 10px;
@@ -127,10 +127,10 @@ html body .sidebar .sidebar-close-toggle {
 html body .pane-corner-btn {
 	display: grid;
 	place-items: center;
-	width: 26px;
-	min-width: 26px;
-	height: 26px;
-	min-height: 26px;
+	width: 28px;
+	min-width: 28px;
+	height: 28px;
+	min-height: 28px;
 	padding: 0;
 	border: 0;
 	border-radius: 6px;
