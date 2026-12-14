@@ -249,4 +249,13 @@ describe("workspace media streaming", () => {
 		}
 		await expect(mediaView(f.files, f.workspace.id, "../outside.mp3")).rejects.toThrow("Path escapes workspace");
 	});
+	it("gracefully falls back to empty audio tags when optional music-metadata is unavailable", async () => {
+		const tags = id3([{ id: "TIT2", data: Buffer.concat([Buffer.from([3]), Buffer.from("Optional Tag")]) }], 4);
+		const f = await fixture("optional-fallback.mp3", mp3(tags));
+		const view = await mediaView(f.files, f.workspace.id, "optional-fallback.mp3", {
+			loadTagDeps: () => undefined,
+		});
+		expect(view).toMatchObject({ kind: "audio", mime: "audio/mpeg", audio: {} });
+		expect(view?.audio?.title).toBeUndefined();
+	});
 });

@@ -60,15 +60,17 @@
 		"@hasilan-code/pi-coding-agent": "1.8.0",
 		"@xterm/addon-serialize": "0.14.0",
 		"@xterm/headless": "6.0.0",
-		"music-metadata": "12.2.3",
-		"node-pty": "1.1.0",
-		"playwright": "1.64.0",
 		"qrcode": "1.5.4",
-		"strtok3": "10.6.2",
 		"typebox": "1.3.27",
 		"typescript": "7.0.2",
 		"ws": "8.22.0",
 		"xxhashjs": "0.2.2"
+	},
+	"optionalDependencies": {
+		"music-metadata": "12.2.3",
+		"node-pty": "1.1.0",
+		"playwright": "1.64.0",
+		"strtok3": "10.6.2"
 	},
 	"devDependencies": {
 		"@types/proper-lockfile": "4.1.4",

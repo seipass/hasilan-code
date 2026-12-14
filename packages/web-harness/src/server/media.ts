@@ -1,9 +1,10 @@
 import type { FileHandle } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { createRequire } from "node:module";
 import { extname } from "node:path";
 import { pipeline } from "node:stream/promises";
-import { parseFromTokenizer, selectCover } from "music-metadata";
-import { FileTokenizer } from "strtok3";
+import type { IAudioMetadata, IOptions, IPicture } from "music-metadata";
+import type { FileTokenizer, ITokenizer } from "strtok3";
 import type { AudioMetadata } from "../shared/media.ts";
 import { HttpError } from "./http-host.ts";
 import { imageMime, type WorkspaceFiles } from "./workspace-files.ts";
@@ -27,10 +28,38 @@ const AUDIO_MIMES = new Map([
 	[".aifc", "audio/aiff"],
 ]);
 
-// Reuse the validated handle so metadata can seek to end tags without reopening a path or reading the whole track.
-class MediaTokenizer extends FileTokenizer {
-	constructor(handle: FileHandle, size: number, mimeType: string) {
-		super(handle, { fileInfo: { size, mimeType }, maxBufferSize: 8 * 1024 * 1024 });
+export interface AudioTagDeps {
+	parseFromTokenizer: (tokenizer: ITokenizer, options?: IOptions) => Promise<IAudioMetadata>;
+	selectCover: (pictures?: IPicture[]) => IPicture | null;
+	createTokenizer: (handle: FileHandle, size: number, mimeType: string) => ITokenizer;
+}
+
+let cachedAudioTagDeps: AudioTagDeps | null | undefined;
+
+function loadOptionalAudioTagDeps(): AudioTagDeps | undefined {
+	if (cachedAudioTagDeps !== undefined) return cachedAudioTagDeps ?? undefined;
+	try {
+		const require = createRequire(import.meta.url);
+		const mm = require("music-metadata") as {
+			parseFromTokenizer: AudioTagDeps["parseFromTokenizer"];
+			selectCover: AudioTagDeps["selectCover"];
+		};
+		const s3 = require("strtok3") as { FileTokenizer: typeof FileTokenizer };
+		// Reuse the validated handle so metadata can seek to end tags without reopening a path or reading the whole track.
+		class MediaTokenizer extends s3.FileTokenizer {
+			constructor(handle: FileHandle, size: number, mimeType: string) {
+				super(handle, { fileInfo: { size, mimeType }, maxBufferSize: 8 * 1024 * 1024 });
+			}
+		}
+		cachedAudioTagDeps = {
+			parseFromTokenizer: mm.parseFromTokenizer,
+			selectCover: mm.selectCover,
+			createTokenizer: (handle, size, mimeType) => new MediaTokenizer(handle, size, mimeType),
+		};
+		return cachedAudioTagDeps;
+	} catch {
+		cachedAudioTagDeps = null;
+		return undefined;
 	}
 }
 
@@ -117,27 +146,39 @@ async function openMedia(files: WorkspaceFiles, workspaceId: string, path: strin
 	}
 }
 
-export async function mediaView(files: WorkspaceFiles, workspaceId: string, path: string) {
+export async function mediaView(
+	files: WorkspaceFiles,
+	workspaceId: string,
+	path: string,
+	options?: { loadTagDeps?: () => AudioTagDeps | undefined },
+) {
 	const media = await openMedia(files, workspaceId, path);
 	if (!media) return undefined;
 	try {
 		const audio: AudioMetadata = {};
 		if (media.kind === "audio") {
-			try {
-				const metadata = await parseFromTokenizer(new MediaTokenizer(media.handle, media.size, media.mime), {
-					duration: false,
-					maxMemoryAllocation: 8 * 1024 * 1024,
-				});
-				audio.title = metadata.common.title?.trim().slice(0, 1024) || undefined;
-				audio.artist = (metadata.common.artist ?? metadata.common.albumartist)?.trim().slice(0, 1024) || undefined;
-				const cover = selectCover(metadata.common.picture);
-				if (cover && cover.data.length <= 2 * 1024 * 1024) {
-					const bytes = Buffer.from(cover.data);
-					const mime = imageMime(bytes);
-					if (mime && mime !== "image/bmp") audio.cover = `data:${mime};base64,${bytes.toString("base64")}`;
+			const deps = (options?.loadTagDeps ?? loadOptionalAudioTagDeps)();
+			if (deps) {
+				try {
+					const metadata = await deps.parseFromTokenizer(
+						deps.createTokenizer(media.handle, media.size, media.mime),
+						{
+							duration: false,
+							maxMemoryAllocation: 8 * 1024 * 1024,
+						},
+					);
+					audio.title = metadata.common.title?.trim().slice(0, 1024) || undefined;
+					audio.artist =
+						(metadata.common.artist ?? metadata.common.albumartist)?.trim().slice(0, 1024) || undefined;
+					const cover = deps.selectCover(metadata.common.picture);
+					if (cover && cover.data.length <= 2 * 1024 * 1024) {
+						const bytes = Buffer.from(cover.data);
+						const mime = imageMime(bytes);
+						if (mime && mime !== "image/bmp") audio.cover = `data:${mime};base64,${bytes.toString("base64")}`;
+					}
+				} catch {
+					// Missing or damaged tags must not prevent playback of the audio stream.
 				}
-			} catch {
-				// Missing or damaged tags must not prevent playback of the audio stream.
 			}
 		}
 		return {

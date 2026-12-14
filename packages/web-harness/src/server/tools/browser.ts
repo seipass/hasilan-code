@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
+import { createRequire } from "node:module";
 import type { AgentToolResult, ToolDefinition } from "@hasilan-code/pi-coding-agent";
-import { type Browser, type BrowserContext, chromium, type Page } from "playwright";
+import type { Browser, BrowserContext, BrowserType, Page } from "playwright";
 import { Check } from "typebox/value";
 import type { ArtifactStore } from "../artifacts.ts";
 import { type BrowserStatus, type BrowserToolDetails, browserSchema } from "./browser-schema.ts";
@@ -20,6 +21,25 @@ interface SessionBrowser {
 	tabs: Map<string, Tab>;
 }
 const installMessage = "Chromium is not installed. Run npx playwright install --no-shell chromium";
+const playwrightMissingMessage =
+	"Playwright is not installed. Install optional dependency 'playwright' and run npx playwright install --no-shell chromium";
+
+type ChromiumLauncher = Pick<BrowserType, "executablePath" | "launch">;
+
+let cachedChromium: ChromiumLauncher | null | undefined;
+
+function loadOptionalChromium(): ChromiumLauncher | undefined {
+	if (cachedChromium !== undefined) return cachedChromium ?? undefined;
+	try {
+		const require = createRequire(import.meta.url);
+		const pw = require("playwright") as Partial<{ chromium: ChromiumLauncher }>;
+		cachedChromium = pw.chromium ?? null;
+		return cachedChromium ?? undefined;
+	} catch {
+		cachedChromium = null;
+		return undefined;
+	}
+}
 
 function truncateUtf8(text: string, limit: number): string {
 	const bytes = Buffer.from(text, "utf8");
@@ -44,17 +64,21 @@ function navigationUrl(value: string): string {
 /** Browser contexts belong to agent sessions; no default/current tab is shared. */
 export class BrowserManager {
 	private readonly artifacts: Pick<ArtifactStore, "put">;
+	private readonly loadChromium: () => ChromiumLauncher | undefined;
 	private browser: Promise<Browser> | undefined;
 	private readonly sessions = new Map<string, Promise<SessionBrowser>>();
 	private readonly closingSessions = new Map<string, Promise<void>>();
 	private closed = false;
 	private launchError: string | undefined;
 
-	constructor(artifacts: Pick<ArtifactStore, "put">) {
+	constructor(artifacts: Pick<ArtifactStore, "put">, options?: { loadChromium?: () => ChromiumLauncher | undefined }) {
 		this.artifacts = artifacts;
+		this.loadChromium = options?.loadChromium ?? loadOptionalChromium;
 	}
 
 	status(): BrowserStatus {
+		const chromium = this.loadChromium();
+		if (!chromium) return { ready: false, error: playwrightMissingMessage };
 		if (!existsSync(chromium.executablePath())) return { ready: false, error: installMessage };
 		return this.launchError ? { ready: false, error: this.launchError } : { ready: true };
 	}
@@ -237,6 +261,11 @@ export class BrowserManager {
 
 	private async getBrowser(): Promise<Browser> {
 		if (this.closed) throw new Error("Browser manager is closed");
+		const chromium = this.loadChromium();
+		if (!chromium) {
+			this.launchError = playwrightMissingMessage;
+			throw new Error(playwrightMissingMessage);
+		}
 		if (!this.browser) {
 			const launching = chromium.launch({ channel: "chromium", headless: true });
 			this.browser = launching;

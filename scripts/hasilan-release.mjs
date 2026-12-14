@@ -158,7 +158,15 @@ export async function packHasilan({ root, out, tag, skipBuild = false }) {
 			lockfileVersion: 3,
 			requires: true,
 			packages: {
-				"": { name: manifest.name, version, dependencies: installManifest.dependencies, engines: manifest.engines },
+				"": {
+					name: manifest.name,
+					version,
+					dependencies: installManifest.dependencies,
+					...(installManifest.optionalDependencies
+						? { optionalDependencies: installManifest.optionalDependencies }
+						: {}),
+					engines: manifest.engines,
+				},
 			},
 		};
 		for (const [path, entry] of Object.entries(rootLock.packages)) {

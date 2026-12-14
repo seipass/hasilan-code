@@ -3,6 +3,7 @@ import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ArtifactStore } from "../src/server/artifacts.ts";
+import { BrowserManager as DirectBrowserManager } from "../src/server/tools/browser.ts";
 import { LazyBrowserManager as BrowserManager } from "../src/server/tools/lazy-browser.ts";
 
 describe("Playwright browser consumer boundaries (requires installed Chromium)", () => {
@@ -216,5 +217,17 @@ describe("Playwright browser consumer boundaries (requires installed Chromium)",
 		expect(Reflect.get(manager, "worker")).toBeUndefined();
 		await manager.execute("session", "agent", { action: "open", url: base });
 		expect((await manager.status()).ready).toBe(true);
+	});
+
+	it("reports unavailable cleanly when optional playwright dependency is absent", async () => {
+		const missing = new DirectBrowserManager(artifacts, { loadChromium: () => undefined });
+		expect(missing.status()).toMatchObject({
+			ready: false,
+			error: expect.stringContaining("Playwright is not installed"),
+		});
+		await expect(missing.execute("session", "agent", { action: "open", url: base })).rejects.toThrow(
+			"Playwright is not installed",
+		);
+		await missing.close();
 	});
 });

@@ -31,8 +31,18 @@ try {
 				throw new Error(`Unknown setup option: ${option}`);
 		}
 		const require = createRequire(import.meta.url);
-		const ptyRoot = dirname(require.resolve("node-pty/package.json"));
+		let ptyRoot;
+		try {
+			ptyRoot = dirname(require.resolve("node-pty/package.json"));
+		} catch {
+			ptyRoot = undefined;
+		}
 		if (args.includes("--build-pty")) {
+			if (!ptyRoot) {
+				throw new Error(
+					"Optional dependency 'node-pty' is not installed. Reinstall without --omit=optional before running setup --build-pty.",
+				);
+			}
 			console.log("Building node-pty only; this explicitly runs its reviewed install scripts.");
 			const command = process.platform === "win32" ? "cmd.exe" : "npm";
 			const prefix = process.platform === "win32" ? ["/d", "/s", "/c", "npm"] : [];
@@ -47,7 +57,7 @@ try {
 					"node-pty build failed. Install your platform's C++ build tools and Python before retrying.",
 				);
 		}
-		if (process.platform === "darwin") {
+		if (ptyRoot && process.platform === "darwin") {
 			for (const directory of [`prebuilds/darwin-${process.arch}`, "build/Release"]) {
 				const helper = join(ptyRoot, directory, "spawn-helper");
 				if (existsSync(helper)) chmodSync(helper, 0o755);
@@ -58,8 +68,17 @@ try {
 			if (failure) throw failure;
 		}
 		if (!args.includes("--skip-browser")) {
-			const { chromium } = require("playwright");
-			if (existsSync(chromium.executablePath()))
+			let playwright;
+			try {
+				playwright = require("playwright");
+			} catch {
+				playwright = undefined;
+			}
+			if (!playwright) {
+				console.log(
+					"Optional dependency 'playwright' is not installed; skipping Chromium setup (install without --omit=optional to enable browser tools).",
+				);
+			} else if (existsSync(playwright.chromium.executablePath()))
 				console.log("Compatible Chromium is already installed; skipping download.");
 			else {
 				const cli = join(dirname(require.resolve("playwright/package.json")), "cli.js");
