@@ -103,9 +103,6 @@
 		overflow: auto;
 		background: transparent;
 	}
-	/* FitAddon subtracts the xterm element's padding, not its parent's padding. */
-	.terminal-emulator .xterm { height: 100%; padding: 6px 8px; }
-	.terminal-emulator .xterm-viewport { background-color: transparent; }
 	.terminal-error {
 		flex-shrink: 0;
 		max-height: 80px;
@@ -122,6 +119,13 @@
 	@media (max-width: 600px) {
 		.terminal-header { gap: 3px; padding-inline: 4px; }
 		.terminal-status-controls { gap: 4px; }
-		.terminal-emulator .xterm { padding-inline: 4px; }
 	}
+}
+
+/* xterm.css is unlayered; keep .xterm overrides unlayered so padding and transparent viewport win cleanly. */
+/* FitAddon subtracts the xterm element's padding, not its parent's padding. */
+.terminal-emulator .xterm { height: 100%; padding: 6px 8px; }
+.terminal-emulator .xterm-viewport { background-color: transparent; }
+@media (max-width: 600px) {
+	.terminal-emulator .xterm { padding-inline: 4px; }
 }

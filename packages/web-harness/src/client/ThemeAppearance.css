@@ -483,11 +483,8 @@
 	.theme-import-actions { display: flex; justify-content: flex-end; gap: 6px; }
 
 	.message-content, .files-markdown { font-family: var(--font-content, inherit); }
-	:root .file-editor-body .cm-editor, :root .files-source-lines { background: var(--editor-surface, var(--surface)); color: var(--code-text, var(--on-surface-secondary)); }
+	:root .files-source-lines { background: var(--editor-surface, var(--surface)); color: var(--code-text, var(--on-surface-secondary)); }
 	:root .message-content pre, :root .files-markdown pre { background: var(--code-surface, var(--surface-panel)); color: var(--code-text, var(--on-surface-secondary)); }
-	:root .file-editor-body .cm-content { caret-color: var(--editor-cursor, #8e8e8e); }
-	:root .file-editor-body .cm-editor :is(.cm-cursor, .cm-dropCursor) { border-left-color: var(--editor-cursor, #8e8e8e); }
-	:root .file-editor-body .cm-editor .cm-gutters { background: var(--editor-gutter, #191919); color: var(--editor-line-number, #a3a3a3); }
 	:root[data-translucent-sidebar="true"] .sidebar { background: var(--glass-panel); backdrop-filter: var(--glass-filter); }
 
 	@media (max-width: 560px) {
@@ -501,3 +498,9 @@
 		.appearance-stack .appearance-jump-nav button { min-height: 38px; }
 	}
 }
+
+/* Keep CodeMirror theme overrides unlayered to beat CodeMirror's dynamically injected styles. */
+:root .file-editor-body .cm-editor { background: var(--editor-surface, var(--surface)); color: var(--code-text, var(--on-surface-secondary)); }
+:root .file-editor-body .cm-content { caret-color: var(--editor-cursor, #8e8e8e); }
+:root .file-editor-body .cm-editor :is(.cm-cursor, .cm-dropCursor) { border-left-color: var(--editor-cursor, #8e8e8e); }
+:root .file-editor-body .cm-editor .cm-gutters { background: var(--editor-gutter, #191919); color: var(--editor-line-number, #a3a3a3); }
