@@ -319,7 +319,7 @@ describe("ACP (Agent Client Protocol) integration", () => {
 
 		cleanups.push(async () => {
 			await registry.close();
-			await rm(root, { recursive: true, force: true });
+			await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 		});
 
 		return { root, agentDir, workspaceDir, logPath, externalAgents, registry, ws };
@@ -842,7 +842,7 @@ rl.on("line", async (line) => {
 		const ws = await registry.addWorkspace(workspaceDir);
 		cleanups.push(async () => {
 			await registry.close();
-			await rm(root, { recursive: true, force: true });
+			await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 		});
 
 		// 1. Probe before auth -> detects authRequired & authMethods
@@ -1045,7 +1045,7 @@ rl.on("line", (line) => {
 			goalEngine.dispose();
 			await teams.close();
 			await registry.close();
-			await rm(root, { recursive: true, force: true });
+			await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 		});
 
 		const created = await registry.create({
@@ -1262,7 +1262,7 @@ rl.on("line", async (line) => {
 		const ws = await registry.addWorkspace(workspaceDir);
 		cleanups.push(async () => {
 			await registry.close();
-			await rm(root, { recursive: true, force: true });
+			await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 		});
 
 		const created = await registry.create({
@@ -1503,7 +1503,7 @@ rl.on("line", (line) => {
 		const ws = await registry.addWorkspace(workspaceDir);
 		cleanups.push(async () => {
 			await registry.close();
-			await rm(root, { recursive: true, force: true });
+			await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 		});
 
 		const created = await registry.create({
@@ -1583,7 +1583,7 @@ rl.on("line", (line) => {
 		const agentDir = join(root, "agent");
 		await mkdir(agentDir, { recursive: true });
 		cleanups.push(async () => {
-			await rm(root, { recursive: true, force: true });
+			await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 		});
 
 		const externalAgents = await ExternalAgentsService.open(agentDir);
@@ -1728,7 +1728,7 @@ rl.on("line", (line) => {
 
 		// 2. Store & Adapter integration: empty {} response on set_mode/set_config_option, default->off, cancelled tool, env preservation, commands: [], importSession.
 		const root = await mkdtemp(join(tmpdir(), "acp-regressions-"));
-		cleanups.push(() => rm(root, { recursive: true, force: true }));
+		cleanups.push(() => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
 		const agentDir = join(root, "agent");
 		const workspaceDir = join(root, "ws");
 		await mkdir(agentDir, { recursive: true });
@@ -1906,7 +1906,7 @@ rl.on("line", (line) => {
 
 	it("handles agy-acp-style thought_level without off, non-thinking orchestrator models, and re-probe after command fix", async () => {
 		const root = await mkdtemp(join(tmpdir(), "acp-agy-thinking-"));
-		cleanups.push(() => rm(root, { recursive: true, force: true }));
+		cleanups.push(() => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
 		const agentDir = join(root, "agent");
 		const workspaceDir = join(root, "ws");
 		await mkdir(agentDir, { recursive: true });

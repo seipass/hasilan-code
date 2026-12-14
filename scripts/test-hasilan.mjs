@@ -26,11 +26,15 @@ execFileSync(process.execPath, ["--test", "scripts/hasilan-release.test.mjs", "s
 	cwd: root,
 	stdio: "inherit",
 });
-execFileSync(process.execPath, [vitest, "--run", "--maxWorkers=2", ...files], {
-	cwd: web,
-	stdio: "inherit",
-	env: { ...process.env, PI_OFFLINE: "1", PI_NO_LOCAL_LLM: "1" },
-});
+execFileSync(
+	process.execPath,
+	[vitest, "--run", "--maxWorkers=2", ...(process.platform === "win32" ? ["--testTimeout=30000"] : []), ...files],
+	{
+		cwd: web,
+		stdio: "inherit",
+		env: { ...process.env, PI_OFFLINE: "1", PI_NO_LOCAL_LLM: "1" },
+	},
+);
 // Real Chromium launch and navigation are integration operations, not five-second unit work.
 execFileSync(
 	process.execPath,

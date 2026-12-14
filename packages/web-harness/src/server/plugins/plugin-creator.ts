@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { extname, join, relative, resolve } from "node:path";
+import { extname, isAbsolute, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { type Static, Type } from "typebox";
 import { PLUGIN_CREATOR_ID, type PluginChoice } from "../../shared/plugin-profile.ts";
@@ -572,7 +572,8 @@ export function pluginCreatorPlugin(agentDir: string, getRuntime: () => CreatorR
 							const description = params.description?.trim() || `${title} custom plugin`;
 							const template = params.template ?? "tool";
 							const targetDir = resolve(pluginsDir, id);
-							if (!targetDir.startsWith(`${pluginsDir}/`) && targetDir !== pluginsDir) {
+							const rel = relative(pluginsDir, targetDir);
+							if (rel.startsWith("..") || isAbsolute(rel)) {
 								throw new Error("Invalid plugin directory path");
 							}
 							await mkdir(targetDir, { recursive: true });

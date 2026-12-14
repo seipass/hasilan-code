@@ -565,7 +565,7 @@ describe("Codex App Server integration", () => {
 
 		cleanups.push(async () => {
 			await registry.close();
-			await rm(root, { recursive: true, force: true });
+			await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 		});
 
 		return { root, agentDir, workspaceDir, logPath, files, externalAgents, registry, ws };
@@ -794,7 +794,7 @@ rl.on("line", (line) => {
 
 		cleanups.push(async () => {
 			delete process.env.MOCK_ACP_HANDOFF_LOG;
-			await rm(root, { recursive: true, force: true });
+			await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 		});
 
 		// Default disabled config must not emit synthetic "Codex Default"
@@ -1211,7 +1211,7 @@ rl.on("line", (line) => {
 		expect(mapThinkingLevelToCodexEffort("off")).toBe("none");
 
 		const root = await mkdtemp(join(tmpdir(), "codex-regressions-"));
-		cleanups.push(() => rm(root, { recursive: true, force: true }));
+		cleanups.push(() => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
 		const agentDir = join(root, "agent");
 		const workspaceDir = join(root, "ws");
 		await mkdir(agentDir, { recursive: true });
