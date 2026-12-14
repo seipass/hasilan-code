@@ -18,6 +18,7 @@ import { AuthStorage } from "../../coding-agent/src/core/auth-storage.ts";
 import { createHttpHost, HttpError } from "../src/server/http-host.ts";
 import { CORE_SERVICES } from "../src/server/plugins/core-services.ts";
 import { goalPlugin } from "../src/server/plugins/goal.ts";
+import { GoalEngine } from "../src/server/plugins/goal-engine.ts";
 import { defineBuiltinPlugin, loadServerProfile } from "../src/server/plugins/server-profile.ts";
 import { HarnessError, SessionRegistry } from "../src/server/session-registry.ts";
 import { TeamManager } from "../src/server/team-manager.ts";
@@ -43,6 +44,7 @@ async function fixture(responses: FauxResponseStep[] = [], limit = 4, goalEnable
 	});
 	modelRuntime.registerNativeProvider(faux.provider);
 	let teams: TeamManager;
+	let goalEngine: GoalEngine;
 	const held = new Map<number, { release: () => void; done: Promise<void> }>();
 	const started = new Set<number>();
 	const abortGoals: string[] = [];
@@ -55,7 +57,7 @@ async function fixture(responses: FauxResponseStep[] = [], limit = 4, goalEnable
 		customTools: (descriptor) =>
 			[
 				teams.createTool(descriptor.sessionId),
-				...(goalEnabled ? [teams.createGoalTool(descriptor.sessionId)] : []),
+				...(goalEnabled ? [goalEngine.createGoalTool(descriptor.sessionId)] : []),
 				{
 					name: "progress",
 					label: "Deterministic progress",
@@ -86,6 +88,7 @@ async function fixture(responses: FauxResponseStep[] = [], limit = 4, goalEnable
 			] as unknown as ToolDefinition[],
 	});
 	teams = new TeamManager(registry, { getLimits: () => ({ maxConcurrentAgents: limit, maxDepth: 3 }) });
+	goalEngine = new GoalEngine(teams);
 	await registry.initialize();
 	await teams.initialize();
 	const workspace = await registry.addWorkspace(workspacePath);
@@ -98,11 +101,25 @@ async function fixture(responses: FauxResponseStep[] = [], limit = 4, goalEnable
 	});
 	await teams.ensureRoot(session.sessionId);
 	cleanups.push(async () => {
+		goalEngine.dispose();
 		await teams.close();
 		await registry.close();
 		await rm(root, { recursive: true, force: true });
 	});
-	return { root, workspace, session, registry, teams, faux, held, started, abortGoals, modelRuntime, model };
+	return {
+		root,
+		workspace,
+		session,
+		registry,
+		teams,
+		goalEngine,
+		faux,
+		held,
+		started,
+		abortGoals,
+		modelRuntime,
+		model,
+	};
 }
 
 const complete = () =>
@@ -142,7 +159,7 @@ describe("Goal mode production SDK boundaries", () => {
 		await idle(f.registry, id);
 		expect(f.faux.state.callCount).toBe(1);
 		expect(f.registry.descriptor(id).goal).toEqual(goal);
-		await expect(f.teams.goal(id, { op: "get" })).rejects.toThrow("Goal plugin is disabled");
+		await expect(f.goalEngine.goal(id, { op: "get" })).rejects.toThrow("Goal plugin is disabled");
 	});
 	it("leaves ordinary sessions at one successful run", async () => {
 		const f = await fixture([fauxAssistantMessage("ordinary response")]);
@@ -168,7 +185,7 @@ describe("Goal mode production SDK boundaries", () => {
 				return fauxAssistantMessage("Verified");
 			},
 		]);
-		await f.teams.goal(f.session.sessionId, { op: "create", objective: "Cache-stable work" });
+		await f.goalEngine.goal(f.session.sessionId, { op: "create", objective: "Cache-stable work" });
 		await idle(f.registry, f.session.sessionId);
 		expect(requests).toHaveLength(3);
 		expect(requests[1].slice(0, requests[0].length)).toEqual(requests[0]);
@@ -209,7 +226,7 @@ describe("Goal mode production SDK boundaries", () => {
 				return fauxAssistantMessage("Final wrap-up");
 			},
 		]);
-		const goal = await f.teams.goal(f.session.sessionId, { op: "create", objective: "Verify the objective" });
+		const goal = await f.goalEngine.goal(f.session.sessionId, { op: "create", objective: "Verify the objective" });
 		await expect.poll(() => f.registry.get(f.session.sessionId).goal?.status, { timeout: 10000 }).toBe("complete");
 		await idle(f.registry, f.session.sessionId);
 		const snapshot = f.registry.get(f.session.sessionId);
@@ -241,7 +258,7 @@ describe("Goal mode production SDK boundaries", () => {
 
 	it("pauses goals after an autonomous round without tool progress", async () => {
 		const f = await fixture([fauxAssistantMessage("First prose"), fauxAssistantMessage("More prose")]);
-		await f.teams.goal(f.session.sessionId, { op: "create", objective: "Keep working" });
+		await f.goalEngine.goal(f.session.sessionId, { op: "create", objective: "Keep working" });
 		await expect.poll(() => f.registry.get(f.session.sessionId).goal?.status).toBe("paused");
 		await idle(f.registry, f.session.sessionId);
 		expect(f.registry.get(f.session.sessionId).goal?.reason).toContain("no tool progress");
@@ -257,7 +274,7 @@ describe("Goal mode production SDK boundaries", () => {
 			progress(1),
 			fauxAssistantMessage("Round two"),
 		]);
-		await f.teams.goal(f.session.sessionId, { op: "create", objective: "Avoid repeating work" });
+		await f.goalEngine.goal(f.session.sessionId, { op: "create", objective: "Avoid repeating work" });
 		await expect.poll(() => f.registry.get(f.session.sessionId).goal?.status).toBe("paused");
 		await idle(f.registry, f.session.sessionId);
 		expect(f.registry.get(f.session.sessionId).goal?.reason).toContain("repeated");
@@ -276,7 +293,7 @@ describe("Goal mode production SDK boundaries", () => {
 			},
 			fauxAssistantMessage("Wrap-up"),
 		]);
-		await f.teams.goal(f.session.sessionId, { op: "create", objective: "Continue working" });
+		await f.goalEngine.goal(f.session.sessionId, { op: "create", objective: "Continue working" });
 		await expect.poll(() => f.registry.get(f.session.sessionId).goal?.status).toBe("complete");
 		await idle(f.registry, f.session.sessionId);
 		const goal = f.registry.get(f.session.sessionId).goal;
@@ -296,7 +313,7 @@ describe("Goal mode production SDK boundaries", () => {
 				errorMessage: stopReason === "error" ? "overloaded_error" : undefined,
 			}),
 		]);
-		await f.teams.goal(f.session.sessionId, { op: "create", objective: "Do not retry failures" });
+		await f.goalEngine.goal(f.session.sessionId, { op: "create", objective: "Do not retry failures" });
 		await expect.poll(() => f.registry.get(f.session.sessionId).goal?.status).toBe("paused");
 		await idle(f.registry, f.session.sessionId);
 		expect(f.faux.state.callCount).toBe(1);
@@ -309,7 +326,7 @@ describe("Goal mode production SDK boundaries", () => {
 			}),
 			fauxAssistantMessage("Please grant access"),
 		]);
-		await f.teams.goal(f.session.sessionId, { op: "create", objective: "Read repository" });
+		await f.goalEngine.goal(f.session.sessionId, { op: "create", objective: "Read repository" });
 		await idle(f.registry, f.session.sessionId);
 		expect(f.registry.get(f.session.sessionId).goal).toMatchObject({
 			status: "blocked",
@@ -323,7 +340,7 @@ describe("Goal mode production SDK boundaries", () => {
 		});
 		expect(f.registry.get(f.session.sessionId).goal?.status).toBe("blocked");
 		f.faux.setResponses([complete(), fauxAssistantMessage("Access granted")]);
-		await f.teams.goal(f.session.sessionId, { op: "resume" });
+		await f.goalEngine.goal(f.session.sessionId, { op: "resume" });
 		await expect.poll(() => f.registry.get(f.session.sessionId).goal?.status).toBe("complete");
 		await idle(f.registry, f.session.sessionId);
 	});
@@ -345,7 +362,7 @@ describe("Goal mode production SDK boundaries", () => {
 			],
 			1,
 		);
-		await f.teams.goal(f.session.sessionId, { op: "create", objective: "Integrate child results" });
+		await f.goalEngine.goal(f.session.sessionId, { op: "create", objective: "Integrate child results" });
 		await expect.poll(() => f.started.has(1)).toBe(true);
 		const children = (
 			await f.teams.spawn(f.session.sessionId, [
@@ -380,7 +397,7 @@ describe("Goal mode production SDK boundaries", () => {
 
 	it("durably pauses before cancelling the root subtree and can drop then create a distinct goal", async () => {
 		const f = await fixture([progress(1, true), progress(2, true)]);
-		await f.teams.goal(f.session.sessionId, { op: "create", objective: "Long running goal" });
+		await f.goalEngine.goal(f.session.sessionId, { op: "create", objective: "Long running goal" });
 		await expect.poll(() => f.started.has(1)).toBe(true);
 		const child = (
 			await f.teams.spawn(f.session.sessionId, [{ name: "child", task: "child task", tools: ["progress"] }])
@@ -393,10 +410,10 @@ describe("Goal mode production SDK boundaries", () => {
 		expect(f.registry.get(f.session.sessionId).pendingInput).toHaveLength(0);
 		expect(f.registry.state.runs).toHaveLength(2);
 		const oldId = f.registry.get(f.session.sessionId).goal?.id;
-		await f.teams.goal(f.session.sessionId, { op: "drop" });
+		await f.goalEngine.goal(f.session.sessionId, { op: "drop" });
 		expect(f.registry.get(f.session.sessionId).goal?.status).toBe("dropped");
 		f.faux.setResponses([complete(), fauxAssistantMessage("done")]);
-		const next = await f.teams.goal(f.session.sessionId, { op: "create", objective: "New goal" });
+		const next = await f.goalEngine.goal(f.session.sessionId, { op: "create", objective: "New goal" });
 		expect(next?.id).not.toBe(oldId);
 		await expect.poll(() => f.registry.get(f.session.sessionId).goal?.status).toBe("complete");
 		await idle(f.registry, f.session.sessionId);
@@ -413,7 +430,7 @@ describe("Goal mode production SDK boundaries", () => {
 			},
 			fauxAssistantMessage("User follow-up handled"),
 		]);
-		await f.teams.goal(f.session.sessionId, { op: "create", objective: "Follow user guidance" });
+		await f.goalEngine.goal(f.session.sessionId, { op: "create", objective: "Follow user guidance" });
 		await expect.poll(() => f.started.has(1)).toBe(true);
 		await f.teams.prompt(f.session.sessionId, { text: "Prioritize my correction", mode: "followUp" });
 		f.held.get(1)?.release();
@@ -426,15 +443,17 @@ describe("Goal mode production SDK boundaries", () => {
 
 	it("rejects illegal transitions, child goals, busy starts, and missing model/auth before activating", async () => {
 		const f = await fixture([progress(1, true)]);
-		await expect(f.teams.goal(f.session.sessionId, { op: "resume" })).rejects.toMatchObject({ statusCode: 409 });
-		await expect(f.teams.goal(f.session.sessionId, { op: "pause" })).rejects.toMatchObject({ statusCode: 409 });
-		await expect(f.teams.goal(f.session.sessionId, { op: "create", objective: "  " })).rejects.toMatchObject({
+		await expect(f.goalEngine.goal(f.session.sessionId, { op: "resume" })).rejects.toMatchObject({ statusCode: 409 });
+		await expect(f.goalEngine.goal(f.session.sessionId, { op: "pause" })).rejects.toMatchObject({ statusCode: 409 });
+		await expect(f.goalEngine.goal(f.session.sessionId, { op: "create", objective: "  " })).rejects.toMatchObject({
 			statusCode: 400,
 		});
 		const missing = await f.registry.create({ workspaceId: f.workspace.id });
-		await expect(f.teams.goal(missing.sessionId, { op: "create", objective: "No model" })).rejects.toMatchObject({
-			statusCode: 400,
-		});
+		await expect(f.goalEngine.goal(missing.sessionId, { op: "create", objective: "No model" })).rejects.toMatchObject(
+			{
+				statusCode: 400,
+			},
+		);
 		expect(f.registry.get(missing.sessionId).goal).toBeUndefined();
 		const unavailable = fauxProvider({ provider: "goal-faux-no-auth" });
 		f.modelRuntime.registerNativeProvider({
@@ -445,17 +464,17 @@ describe("Goal mode production SDK boundaries", () => {
 			workspaceId: f.workspace.id,
 			model: { provider: unavailable.getModel().provider, id: unavailable.getModel().id },
 		});
-		await expect(f.teams.goal(noAuth.sessionId, { op: "create", objective: "No auth" })).rejects.toMatchObject({
+		await expect(f.goalEngine.goal(noAuth.sessionId, { op: "create", objective: "No auth" })).rejects.toMatchObject({
 			statusCode: 400,
 		});
 		expect(f.registry.get(noAuth.sessionId).goal).toBeUndefined();
 		await f.teams.prompt(f.session.sessionId, { text: "ordinary active run", mode: "prompt" });
 		await expect.poll(() => f.started.has(1)).toBe(true);
-		await expect(f.teams.goal(f.session.sessionId, { op: "create", objective: "busy" })).rejects.toMatchObject({
+		await expect(f.goalEngine.goal(f.session.sessionId, { op: "create", objective: "busy" })).rejects.toMatchObject({
 			statusCode: 409,
 		});
 		const child = (await f.teams.spawn(f.session.sessionId, [{ name: "queued child", task: "work" }])).agents[0];
-		await expect(f.teams.goal(child.sessionId, { op: "create", objective: "child" })).rejects.toMatchObject({
+		await expect(f.goalEngine.goal(child.sessionId, { op: "create", objective: "child" })).rejects.toMatchObject({
 			statusCode: 409,
 		});
 		await f.teams.stop(f.session.sessionId);
@@ -463,7 +482,7 @@ describe("Goal mode production SDK boundaries", () => {
 
 	it("restores active goals paused without constructing an adapter or paying for automatic replay", async () => {
 		const f = await fixture([progress(1, true)]);
-		await f.teams.goal(f.session.sessionId, { op: "create", objective: "Restart safely" });
+		await f.goalEngine.goal(f.session.sessionId, { op: "create", objective: "Restart safely" });
 		await expect.poll(() => f.started.has(1)).toBe(true);
 		await f.registry.persist();
 		const restored = new SessionRegistry({
@@ -506,9 +525,10 @@ describe("Goal mode production SDK boundaries", () => {
 				workspaceFiles: new WorkspaceFiles(),
 				modelRuntime: f.modelRuntime,
 				customTools: (descriptor) =>
-					[restoredTeams.createGoalTool(descriptor.sessionId)] as unknown as ToolDefinition[],
+					[restoredGoalEngine.createGoalTool(descriptor.sessionId)] as unknown as ToolDefinition[],
 			});
 			const restoredTeams = new TeamManager(restored);
+			const restoredGoalEngine = new GoalEngine(restoredTeams);
 			await restored.initialize();
 			await restoredTeams.initialize();
 			const goal = restored.get(f.session.sessionId).goal;
@@ -521,10 +541,11 @@ describe("Goal mode production SDK boundaries", () => {
 			const saved = JSON.parse(await readFile(statePath, "utf8")).sessions[0].goal;
 			expect(saved).toEqual(goal);
 			f.faux.setResponses([complete(), fauxAssistantMessage("Saved work completed")]);
-			await restoredTeams.goal(f.session.sessionId, { op: "resume" });
+			await restoredGoalEngine.goal(f.session.sessionId, { op: "resume" });
 			await expect.poll(() => restored.get(f.session.sessionId).goal?.status).toBe("complete");
 			await idle(restored, f.session.sessionId);
 			expect(f.faux.state.callCount).toBe(2);
+			restoredGoalEngine.dispose();
 			await restoredTeams.close();
 			await restored.close();
 		},

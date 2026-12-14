@@ -14,6 +14,8 @@ import { Type } from "typebox";
 import { Check } from "typebox/value";
 import { afterEach, describe, expect, it } from "vitest";
 import { AuthStorage } from "../../coding-agent/src/core/auth-storage.ts";
+import { GoalEngine } from "../src/server/plugins/goal-engine.ts";
+import { HyakkiEngine } from "../src/server/plugins/hyakki-engine.ts";
 import { SessionRegistry } from "../src/server/session-registry.ts";
 import { TeamManager } from "../src/server/team-manager.ts";
 import { WorkspaceFiles } from "../src/server/workspace-files.ts";
@@ -38,6 +40,8 @@ async function fixture(limit = 2, swarmEnabled = true) {
 	});
 	modelRuntime.registerNativeProvider(faux.provider);
 	let teams: TeamManager;
+	let goalEngine: GoalEngine;
+	let hyakki: HyakkiEngine;
 	const held = new Map<string, () => void>();
 	const gateParameters = Type.Object({ name: Type.String() });
 	const registry = new SessionRegistry({
@@ -48,7 +52,7 @@ async function fixture(limit = 2, swarmEnabled = true) {
 		customTools: (descriptor) =>
 			[
 				teams.createTool(descriptor.sessionId),
-				teams.createGoalTool(descriptor.sessionId),
+				goalEngine.createGoalTool(descriptor.sessionId),
 				{
 					name: "gate",
 					label: "Deterministic work gate",
@@ -73,6 +77,8 @@ async function fixture(limit = 2, swarmEnabled = true) {
 			] as unknown as ToolDefinition[],
 	});
 	teams = new TeamManager(registry, { getLimits: () => ({ maxConcurrentAgents: limit, maxDepth: 3 }) });
+	goalEngine = new GoalEngine(teams);
+	hyakki = new HyakkiEngine(teams);
 	await registry.initialize();
 	await teams.initialize();
 	const workspace = await registry.addWorkspace(workspacePath);
@@ -141,11 +147,27 @@ async function fixture(limit = 2, swarmEnabled = true) {
 		faux.setResponses(Array.from({ length: 64 }, () => respond));
 	}
 	cleanups.push(async () => {
+		hyakki.dispose();
+		goalEngine.dispose();
 		await teams.close();
 		await registry.close();
 		await rm(root, { recursive: true, force: true });
 	});
-	return { root, faux, modelRuntime, model, registry, teams, workspace, session, held, requests, script };
+	return {
+		root,
+		faux,
+		modelRuntime,
+		model,
+		registry,
+		teams,
+		hyakki,
+		goalEngine,
+		workspace,
+		session,
+		held,
+		requests,
+		script,
+	};
 }
 
 async function idle(registry: SessionRegistry, sessionId: string) {
@@ -183,19 +205,19 @@ describe("Hyakki-Yako real SDK orchestration", () => {
 		expect(request).not.toContain("Saved swarm objective");
 		expect(f.registry.descriptor(id).swarm).toEqual(swarm);
 		expect(Check(f.teams.createTool(id).parameters, { action: "swarm", op: "complete", reason: "test" })).toBe(false);
-		await expect(f.teams.continueSwarm(id)).rejects.toThrow("Hyakki-Yako plugin is disabled");
+		await expect(f.hyakki.continueSwarm(id)).rejects.toThrow("Hyakki-Yako plugin is disabled");
 	});
 	it("continues a stopped swarm with the same objective, identity, and team", async () => {
 		const f = await fixture(2);
-		await expect(f.teams.continueSwarm(f.session.sessionId)).rejects.toMatchObject({ statusCode: 409 });
+		await expect(f.hyakki.continueSwarm(f.session.sessionId)).rejects.toMatchObject({ statusCode: 409 });
 		f.script();
-		const original = await f.teams.startSwarm(f.session.sessionId, { objective: "Resume the same work" });
+		const original = await f.hyakki.startSwarm(f.session.sessionId, { objective: "Resume the same work" });
 		await expect.poll(() => f.held.size, { timeout: 10000 }).toBe(2);
-		await expect(f.teams.continueSwarm(f.session.sessionId)).rejects.toMatchObject({ statusCode: 409 });
+		await expect(f.hyakki.continueSwarm(f.session.sessionId)).rejects.toMatchObject({ statusCode: 409 });
 		await f.teams.stop(f.session.sessionId);
 		const members = f.teams.snapshot(f.workspace.id).agents.map((agent) => agent.agentId);
 		f.script();
-		const resumed = await f.teams.continueSwarm(f.session.sessionId);
+		const resumed = await f.hyakki.continueSwarm(f.session.sessionId);
 		expect(resumed.swarm).toMatchObject({
 			id: original.swarm.id,
 			rootRunId: original.swarm.rootRunId,
@@ -216,7 +238,7 @@ describe("Hyakki-Yako real SDK orchestration", () => {
 		await idle(f.registry, f.session.sessionId);
 		expect(f.registry.activeTools(f.session.sessionId)).not.toContain("team");
 		f.script();
-		const admission = await f.teams.startSwarm(f.session.sessionId, {
+		const admission = await f.hyakki.startSwarm(f.session.sessionId, {
 			objective: "  Integrate two independent slices  ",
 		});
 		expect(admission.swarm.objective).toBe("Integrate two independent slices");
@@ -253,11 +275,11 @@ describe("Hyakki-Yako real SDK orchestration", () => {
 	it("runs independent children concurrently within the existing permits and cancels the entire waiting subtree", async () => {
 		const f = await fixture(2);
 		f.script();
-		await f.teams.startSwarm(f.session.sessionId, { objective: "Parallel work" });
+		await f.hyakki.startSwarm(f.session.sessionId, { objective: "Parallel work" });
 		await expect.poll(() => f.held.size, { timeout: 10000 }).toBe(2);
 		expect(f.registry.state.runs.filter((run) => run.status === "running")).toHaveLength(2);
 		expect(f.registry.get(f.session.sessionId).currentRun?.status).toBe("waiting");
-		await expect(f.teams.startSwarm(f.session.sessionId, { objective: "Conflicting work" })).rejects.toMatchObject({
+		await expect(f.hyakki.startSwarm(f.session.sessionId, { objective: "Conflicting work" })).rejects.toMatchObject({
 			statusCode: 409,
 		});
 		await f.teams.stop(f.session.sessionId);
@@ -319,10 +341,10 @@ describe("Hyakki-Yako real SDK orchestration", () => {
 			);
 		};
 		f.faux.setResponses(Array.from({ length: 12 }, () => respond));
-		await f.teams.startSwarm(f.session.sessionId, { objective: "Integrate late results" });
+		await f.hyakki.startSwarm(f.session.sessionId, { objective: "Integrate late results" });
 		await expect.poll(() => f.held.has("alpha"), { timeout: 10000 }).toBe(true);
 		await idle(f.registry, f.session.sessionId);
-		await expect(f.teams.startSwarm(f.session.sessionId, { objective: "Too early" })).rejects.toMatchObject({
+		await expect(f.hyakki.startSwarm(f.session.sessionId, { objective: "Too early" })).rejects.toMatchObject({
 			statusCode: 409,
 		});
 		f.held.get("alpha")?.();
@@ -340,7 +362,7 @@ describe("Hyakki-Yako real SDK orchestration", () => {
 	it("retains swarm identity on restart and marks all in-flight work interrupted without replaying a model call", async () => {
 		const f = await fixture(2);
 		f.script();
-		const { swarm } = await f.teams.startSwarm(f.session.sessionId, { objective: "Restart without replay" });
+		const { swarm } = await f.hyakki.startSwarm(f.session.sessionId, { objective: "Restart without replay" });
 		await expect.poll(() => f.held.size, { timeout: 10000 }).toBe(2);
 		await f.registry.persist();
 		const calls = f.faux.state.callCount;
@@ -351,6 +373,7 @@ describe("Hyakki-Yako real SDK orchestration", () => {
 		});
 		await restored.initialize();
 		const restoredTeams = new TeamManager(restored);
+		const restoredHyakki = new HyakkiEngine(restoredTeams);
 		await restoredTeams.initialize();
 		expect(restored.get(f.session.sessionId).swarm).toMatchObject({ id: swarm.id, status: "paused" });
 		expect(
@@ -358,6 +381,7 @@ describe("Hyakki-Yako real SDK orchestration", () => {
 		).toBe("paused");
 		expect(restored.state.runs.map((run) => run.status)).toEqual(["interrupted", "interrupted", "interrupted"]);
 		expect(f.faux.state.callCount).toBe(calls);
+		restoredHyakki.dispose();
 		await restoredTeams.close();
 		await restored.close();
 	});
@@ -366,11 +390,11 @@ describe("Hyakki-Yako real SDK orchestration", () => {
 		const f = await fixture();
 		expect(Check(swarmStartSchema, { objective: "work", extra: true })).toBe(false);
 		expect(Check(swarmStartSchema, { objective: "x".repeat(65537) })).toBe(false);
-		await expect(f.teams.startSwarm(f.session.sessionId, { objective: "  " })).rejects.toMatchObject({
+		await expect(f.hyakki.startSwarm(f.session.sessionId, { objective: "  " })).rejects.toMatchObject({
 			statusCode: 400,
 		});
 		const missing = await f.registry.create({ workspaceId: f.workspace.id });
-		await expect(f.teams.startSwarm(missing.sessionId, { objective: "No model" })).rejects.toMatchObject({
+		await expect(f.hyakki.startSwarm(missing.sessionId, { objective: "No model" })).rejects.toMatchObject({
 			statusCode: 400,
 		});
 		expect(f.registry.get(missing.sessionId).swarm).toBeUndefined();
@@ -383,7 +407,7 @@ describe("Hyakki-Yako real SDK orchestration", () => {
 			workspaceId: f.workspace.id,
 			model: { provider: noAuthProvider.getModel().provider, id: noAuthProvider.getModel().id },
 		});
-		await expect(f.teams.startSwarm(noAuth.sessionId, { objective: "No auth" })).rejects.toMatchObject({
+		await expect(f.hyakki.startSwarm(noAuth.sessionId, { objective: "No auth" })).rejects.toMatchObject({
 			statusCode: 400,
 		});
 		expect(f.registry.get(noAuth.sessionId).swarm).toBeUndefined();
@@ -395,24 +419,24 @@ describe("Hyakki-Yako real SDK orchestration", () => {
 			createdAt: now,
 			updatedAt: now,
 		};
-		await expect(f.teams.startSwarm(f.session.sessionId, { objective: "Conflict" })).rejects.toMatchObject({
+		await expect(f.hyakki.startSwarm(f.session.sessionId, { objective: "Conflict" })).rejects.toMatchObject({
 			statusCode: 409,
 		});
 		expect(f.registry.get(f.session.sessionId).swarm).toBeUndefined();
 		delete f.registry.descriptor(f.session.sessionId).goal;
 		f.script();
-		await f.teams.startSwarm(f.session.sessionId, { objective: "Root" });
+		await f.hyakki.startSwarm(f.session.sessionId, { objective: "Root" });
 		await expect.poll(() => f.held.size, { timeout: 10000 }).toBe(2);
 		const child = f.registry.state.sessions.find((session) => session.parentSessionId === f.session.sessionId)!;
 		await expect(
-			f.teams.startSwarm(child.sessionId, { objective: "Child cannot coordinate a new swarm" }),
+			f.hyakki.startSwarm(child.sessionId, { objective: "Child cannot coordinate a new swarm" }),
 		).rejects.toMatchObject({ statusCode: 409 });
 	});
 
 	it("continues across multiple root turns only until explicit completion and preserves ordinary chat", async () => {
 		const f = await fixture(1);
 		f.script();
-		await f.teams.startSwarm(f.session.sessionId, { objective: "Finish all delegated work" });
+		await f.hyakki.startSwarm(f.session.sessionId, { objective: "Finish all delegated work" });
 		await expect.poll(() => f.held.has("alpha")).toBe(true);
 		f.held.get("alpha")?.();
 		await expect.poll(() => f.held.has("beta")).toBe(true);
@@ -451,7 +475,7 @@ describe("Hyakki-Yako real SDK orchestration", () => {
 					errorMessage: stopReason === "error" ? "overloaded_error" : undefined,
 				}),
 			]);
-			await f.teams.startSwarm(f.session.sessionId, { objective: "Do not retry model failures" });
+			await f.hyakki.startSwarm(f.session.sessionId, { objective: "Do not retry model failures" });
 			await expect.poll(() => f.registry.get(f.session.sessionId).swarm?.status).toBe("paused");
 			await idle(f.registry, f.session.sessionId);
 			expect(f.faux.state.callCount).toBe(1);
@@ -496,7 +520,7 @@ describe("Hyakki-Yako real SDK orchestration", () => {
 			return fauxAssistantMessage("Need the missing prerequisite");
 		};
 		f.faux.setResponses(Array.from({ length: 12 }, () => respond));
-		await f.teams.startSwarm(f.session.sessionId, { objective: "Respect real child failure" });
+		await f.hyakki.startSwarm(f.session.sessionId, { objective: "Respect real child failure" });
 		await idle(f.registry, f.session.sessionId);
 		expect(f.registry.get(f.session.sessionId).swarm).toMatchObject({
 			status: "blocked",
@@ -519,7 +543,7 @@ describe("Hyakki-Yako real SDK orchestration", () => {
 			}),
 			fauxAssistantMessage("No real work"),
 		]);
-		await f.teams.startSwarm(f.session.sessionId, { objective: "Require real delegation" });
+		await f.hyakki.startSwarm(f.session.sessionId, { objective: "Require real delegation" });
 		await expect.poll(() => f.registry.get(f.session.sessionId).swarm?.status).toBe("paused");
 		await idle(f.registry, f.session.sessionId);
 		expect(f.registry.get(f.session.sessionId).toolCalls[0]).toMatchObject({ status: "error" });
@@ -536,7 +560,7 @@ describe("Hyakki-Yako real SDK orchestration", () => {
 			fauxAssistantMessage(fauxToolCall("team", { action: "profiles" }), { stopReason: "toolUse" }),
 			fauxAssistantMessage("Inspected the same profiles"),
 		]);
-		await f.teams.startSwarm(f.session.sessionId, { objective: "Avoid no-work loops" });
+		await f.hyakki.startSwarm(f.session.sessionId, { objective: "Avoid no-work loops" });
 		await expect.poll(() => f.registry.get(f.session.sessionId).swarm?.status).toBe("paused");
 		await idle(f.registry, f.session.sessionId);
 		expect(f.registry.get(f.session.sessionId).swarm?.reason).toContain("repeated");
@@ -554,7 +578,7 @@ describe("Hyakki-Yako real SDK orchestration", () => {
 			),
 			fauxAssistantMessage("Implementation belongs to a child"),
 		]);
-		await f.teams.startSwarm(f.session.sessionId, { objective: "Coordinate, do not implement" });
+		await f.hyakki.startSwarm(f.session.sessionId, { objective: "Coordinate, do not implement" });
 		await idle(f.registry, f.session.sessionId);
 		expect(f.held.size).toBe(0);
 		expect(f.registry.get(f.session.sessionId).swarm?.status).toBe("blocked");
@@ -576,7 +600,7 @@ describe("Hyakki-Yako real SDK orchestration", () => {
 			)
 				stopping = f.teams.stop(f.session.sessionId);
 		});
-		await f.teams.startSwarm(f.session.sessionId, { objective: "Allow user interruption between rounds" });
+		await f.hyakki.startSwarm(f.session.sessionId, { objective: "Allow user interruption between rounds" });
 		await expect.poll(() => f.registry.get(f.session.sessionId).swarm?.status).toBe("paused");
 		await stopping;
 		unsubscribe();
@@ -621,7 +645,7 @@ describe("Hyakki-Yako real SDK orchestration", () => {
 			return fauxAssistantMessage("Waiting for the user's decision");
 		};
 		f.faux.setResponses(Array.from({ length: 16 }, () => respond));
-		await f.teams.startSwarm(f.session.sessionId, { objective: "Do not wake blocked orchestration" });
+		await f.hyakki.startSwarm(f.session.sessionId, { objective: "Do not wake blocked orchestration" });
 		await expect.poll(() => f.held.has("alpha")).toBe(true);
 		await idle(f.registry, f.session.sessionId);
 		expect(f.registry.get(f.session.sessionId).swarm?.status).toBe("blocked");
@@ -660,6 +684,7 @@ describe("Hyakki-Yako real SDK orchestration", () => {
 		const restored = new SessionRegistry({ agentDir: f.root, workspaceFiles: new WorkspaceFiles() });
 		await restored.initialize();
 		const restoredTeams = new TeamManager(restored);
+		const restoredHyakki = new HyakkiEngine(restoredTeams);
 		await restoredTeams.initialize();
 		expect(restored.get(f.session.sessionId).swarm).toMatchObject({ ...legacy, status: "paused" });
 		expect(restored.get(f.session.sessionId).messages).toContainEqual(
@@ -675,6 +700,7 @@ describe("Hyakki-Yako real SDK orchestration", () => {
 		expect(await readFile(f.session.path!, "utf8")).toBe(history);
 		const saved = JSON.parse(await readFile(statePath, "utf8"));
 		expect(saved.sessions[0].swarm).toMatchObject({ ...legacy, status: "paused", updatedAt: expect.any(String) });
+		restoredHyakki.dispose();
 		await restoredTeams.close();
 		await restored.close();
 	});

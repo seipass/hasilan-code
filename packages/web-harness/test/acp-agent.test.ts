@@ -15,6 +15,7 @@ import { ExternalAgentsService } from "../src/server/external-agents/store.ts";
 import { registerActionPlanSurfaceHandler } from "../src/server/plugins/action-plan.ts";
 import { createExecutionRuntimeRegistry } from "../src/server/plugins/execution-runtime.ts";
 import { registerExternalAgentRuntimes } from "../src/server/plugins/external-agents.ts";
+import { GoalEngine } from "../src/server/plugins/goal-engine.ts";
 import { createNativePiRuntimePlugin } from "../src/server/plugins/native-pi-runtime.ts";
 import { type RegistryOptions, SessionRegistry } from "../src/server/session-registry.ts";
 import { TeamManager } from "../src/server/team-manager.ts";
@@ -1034,10 +1035,12 @@ rl.on("line", (line) => {
 
 		const registry = createExternalRegistry({ agentDir, workspaceFiles: files, externalAgents });
 		const teams = new TeamManager(registry, { getLimits: () => ({ maxConcurrentAgents: 4, maxDepth: 2 }) });
+		const goalEngine = new GoalEngine(teams);
 		await registry.initialize();
 		await teams.initialize();
 		const ws = await registry.addWorkspace(workspaceDir);
 		cleanups.push(async () => {
+			goalEngine.dispose();
 			await teams.close();
 			await registry.close();
 			await rm(root, { recursive: true, force: true });
@@ -1048,7 +1051,7 @@ rl.on("line", (line) => {
 			model: { provider: acpProviderId("goal-acp"), id: "default" },
 		});
 
-		const started = await teams.goal(created.sessionId, { op: "create", objective: "Port app cleanly" });
+		const started = await goalEngine.goal(created.sessionId, { op: "create", objective: "Port app cleanly" });
 		expect(started?.status).toBe("active");
 
 		await waitFor(() => {

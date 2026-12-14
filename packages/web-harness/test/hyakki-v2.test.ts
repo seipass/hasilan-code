@@ -14,6 +14,7 @@ import { ModelRuntime, type ToolDefinition } from "@hasilan-code/pi-coding-agent
 import { afterEach, describe, expect, it } from "vitest";
 import { AuthStorage } from "../../coding-agent/src/core/auth-storage.ts";
 import { AgentWorktrees } from "../src/server/agent-worktrees.ts";
+import { HyakkiEngine } from "../src/server/plugins/hyakki-engine.ts";
 import { SessionRegistry } from "../src/server/session-registry.ts";
 import { TeamManager } from "../src/server/team-manager.ts";
 import { WorkspaceFiles } from "../src/server/workspace-files.ts";
@@ -61,6 +62,7 @@ async function createFixture(options: { withGit?: boolean; tools?: string[] } = 
 		agentWorktrees,
 		getLimits: () => ({ maxConcurrentAgents: 4, maxDepth: 3 }),
 	});
+	const hyakki = new HyakkiEngine(teams);
 	await registry.initialize();
 	await teams.initialize();
 	const workspace = await registry.addWorkspace(workspacePath);
@@ -72,11 +74,12 @@ async function createFixture(options: { withGit?: boolean; tools?: string[] } = 
 	});
 	await teams.ensureRoot(session.sessionId);
 	cleanups.push(async () => {
+		hyakki.dispose();
 		await teams.close();
 		await registry.close();
 		await rm(root, { recursive: true, force: true });
 	});
-	return { root, workspacePath, faux, modelRuntime, registry, teams, workspace, session };
+	return { root, workspacePath, faux, modelRuntime, registry, teams, hyakki, workspace, session };
 }
 
 async function idle(registry: SessionRegistry, sessionId: string) {
@@ -147,12 +150,12 @@ describe("Hyakki-Yako v2 shared board, ownership guards, worktree sync, and veri
 		};
 		f.faux.setResponses(Array.from({ length: 24 }, () => respond));
 
-		await f.teams.startSwarm(managerId, { objective: "Implement auth with independent review and checks" });
+		await f.hyakki.startSwarm(managerId, { objective: "Implement auth with independent review and checks" });
 		await expect.poll(() => f.registry.get(managerId).currentRun?.status).toBe("running");
 
 		// 1. Plan tasks + verification check (also verify cycle rejection).
 		await expect(
-			f.teams.boardPlan(managerId, {
+			f.hyakki.boardPlan(managerId, {
 				tasks: [
 					{ id: "a", title: "A", dependsOn: ["b"] },
 					{ id: "b", title: "B", dependsOn: ["a"] },
@@ -160,7 +163,7 @@ describe("Hyakki-Yako v2 shared board, ownership guards, worktree sync, and veri
 			}),
 		).rejects.toThrow("Dependency cycle");
 
-		const planned = await f.teams.boardPlan(managerId, {
+		const planned = await f.hyakki.boardPlan(managerId, {
 			tasks: [
 				{
 					id: "t1",
@@ -212,40 +215,40 @@ describe("Hyakki-Yako v2 shared board, ownership guards, worktree sync, and veri
 		await idle(f.registry, reviewer.sessionId);
 
 		// 3. Assign t1 to coder (in_progress) and verify guards.
-		await f.teams.boardUpdateTask(managerId, { taskId: "t1", ownerAgentId: coder.agentId, status: "in_progress" });
+		await f.hyakki.boardUpdateTask(managerId, { taskId: "t1", ownerAgentId: coder.agentId, status: "in_progress" });
 		// Overlapping path on concurrent in_progress task t2 must be rejected.
-		await expect(f.teams.boardUpdateTask(managerId, { taskId: "t2", status: "in_progress" })).rejects.toMatchObject({
+		await expect(f.hyakki.boardUpdateTask(managerId, { taskId: "t2", status: "in_progress" })).rejects.toMatchObject({
 			statusCode: 409,
 		});
 		// Dependent task t3 cannot start before t1 is done.
-		await expect(f.teams.boardUpdateTask(managerId, { taskId: "t3", status: "in_progress" })).rejects.toMatchObject({
+		await expect(f.hyakki.boardUpdateTask(managerId, { taskId: "t3", status: "in_progress" })).rejects.toMatchObject({
 			statusCode: 409,
 		});
 		// Cancel t2 and move t1 to in_review.
-		await f.teams.boardUpdateTask(managerId, { taskId: "t2", status: "cancelled" });
-		await f.teams.boardUpdateTask(coder.sessionId, {
+		await f.hyakki.boardUpdateTask(managerId, { taskId: "t2", status: "cancelled" });
+		await f.hyakki.boardUpdateTask(coder.sessionId, {
 			taskId: "t1",
 			status: "in_review",
 			resultSummary: "Added auth.ts",
 		});
 
 		// 4. Coder cannot mark needsReview task done directly or self-approve it.
-		await expect(f.teams.boardUpdateTask(coder.sessionId, { taskId: "t1", status: "done" })).rejects.toThrow(
+		await expect(f.hyakki.boardUpdateTask(coder.sessionId, { taskId: "t1", status: "done" })).rejects.toThrow(
 			"independent approval",
 		);
 		await expect(
-			f.teams.boardReviewTask(coder.sessionId, { taskId: "t1", verdict: "approved", summary: "Self LGTM" }),
+			f.hyakki.boardReviewTask(coder.sessionId, { taskId: "t1", verdict: "approved", summary: "Self LGTM" }),
 		).rejects.toMatchObject({ statusCode: 403 });
 
 		// 5. Run check BEFORE adopting auth.ts -> must fail with exitCode 1.
-		const failedCheck = await f.teams.boardVerify(managerId, { checkId: "c1" });
+		const failedCheck = await f.hyakki.boardVerify(managerId, { checkId: "c1" });
 		expect(failedCheck.check).toMatchObject({ status: "failed", exitCode: 1 });
 
 		// Also verify adopting invalidates an already-passed check back to pending.
-		await f.teams.boardPlan(managerId, {
+		await f.hyakki.boardPlan(managerId, {
 			checks: [{ id: "c2", name: "always-pass", command: `node -e "process.exit(0)"` }],
 		});
-		const preAdoptPass = await f.teams.boardVerify(managerId, { checkId: "c2" });
+		const preAdoptPass = await f.hyakki.boardVerify(managerId, { checkId: "c2" });
 		expect(preAdoptPass.check).toMatchObject({ status: "passed", exitCode: 0 });
 
 		// 6. Adopt coder's worktree -> invalidates c2 back to pending and reports staleAgents containing reviewer.
@@ -267,13 +270,13 @@ describe("Hyakki-Yako v2 shared board, ownership guards, worktree sync, and veri
 		expect(reviewerRequests.at(-1)).toContain("Auth export contract");
 
 		// 8. Reviewer requests changes -> t1 goes back to in_progress; then approves -> t1 goes to done.
-		const reqChanges = await f.teams.boardReviewTask(reviewer.sessionId, {
+		const reqChanges = await f.hyakki.boardReviewTask(reviewer.sessionId, {
 			taskId: "t1",
 			verdict: "changes_requested",
 			summary: "Confirm export type",
 		});
 		expect(reqChanges.task.status).toBe("in_progress");
-		const approved = await f.teams.boardReviewTask(reviewer.sessionId, {
+		const approved = await f.hyakki.boardReviewTask(reviewer.sessionId, {
 			taskId: "t1",
 			verdict: "approved",
 			summary: "Verified auth.ts exports authReady",
@@ -281,8 +284,8 @@ describe("Hyakki-Yako v2 shared board, ownership guards, worktree sync, and veri
 		expect(approved.task.status).toBe("done");
 
 		// 9. Now t3 can start & finish (needsReview=false), but swarm complete is still blocked by unpassed checks!
-		await f.teams.boardUpdateTask(managerId, { taskId: "t3", status: "in_progress" });
-		await f.teams.boardUpdateTask(managerId, { taskId: "t3", status: "done" });
+		await f.hyakki.boardUpdateTask(managerId, { taskId: "t3", status: "in_progress" });
+		await f.hyakki.boardUpdateTask(managerId, { taskId: "t3", status: "done" });
 		await expect(
 			managerTool.execute(
 				"complete-before-checks",
@@ -294,11 +297,11 @@ describe("Hyakki-Yako v2 shared board, ownership guards, worktree sync, and veri
 		).rejects.toThrow("verification checks");
 
 		// 10. Run both verification checks -> both pass -> swarm complete succeeds!
-		expect((await f.teams.boardVerify(managerId, { checkId: "c1" })).check).toMatchObject({
+		expect((await f.hyakki.boardVerify(managerId, { checkId: "c1" })).check).toMatchObject({
 			status: "passed",
 			exitCode: 0,
 		});
-		expect((await f.teams.boardVerify(managerId, { checkId: "c2" })).check).toMatchObject({
+		expect((await f.hyakki.boardVerify(managerId, { checkId: "c2" })).check).toMatchObject({
 			status: "passed",
 			exitCode: 0,
 		});
@@ -341,19 +344,19 @@ describe("Hyakki-Yako v2 shared board, ownership guards, worktree sync, and veri
 				return fauxAssistantMessage("Stopped");
 			},
 		]);
-		await f.teams.startSwarm(managerId, { objective: "Test pause and permission boundary" });
+		await f.hyakki.startSwarm(managerId, { objective: "Test pause and permission boundary" });
 		await expect.poll(() => f.registry.get(managerId).currentRun?.status).toBe("running");
 
 		// Restricted root without bash must not be able to run shell verification commands.
 		await expect(
-			f.teams.boardVerify(managerId, { name: "restricted", command: `node -e "process.exit(0)"` }),
+			f.hyakki.boardVerify(managerId, { name: "restricted", command: `node -e "process.exit(0)"` }),
 		).rejects.toMatchObject({ statusCode: 403 });
 
-		const paused = await f.teams.pauseSwarm(managerId);
+		const paused = await f.hyakki.pauseSwarm(managerId);
 		release.resolve();
 		expect(paused).toMatchObject({ status: "paused", reason: "Paused by user" });
 		expect(paused.events?.some((event) => event.kind === "paused")).toBe(true);
-		await expect(f.teams.pauseSwarm(managerId)).rejects.toMatchObject({ statusCode: 409 });
+		await expect(f.hyakki.pauseSwarm(managerId)).rejects.toMatchObject({ statusCode: 409 });
 	}, 15_000);
 
 	it("rejects corrupt persisted v2 swarm board fields without overwriting state.json", async () => {

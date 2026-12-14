@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { type AgentSessionEvent, type ToolDefinition, truncateMiddle } from "@hasilan-code/pi-coding-agent";
-import { type Static, Type } from "typebox";
+import { type Static, type TSchema, Type } from "typebox";
 import { type AgentCategory, type AgentModels, agentCategorySchema } from "../shared/agent-categories.ts";
 
 import { attachmentPrompt, type PromptAttachment } from "../shared/attachments.ts";
@@ -10,31 +10,10 @@ import {
 	isContextInjection,
 } from "../shared/context-injection.ts";
 import type { PendingInputAction } from "../shared/contracts.ts";
-import { isExternalProvider } from "../shared/external-agents.ts";
-import type { Goal, GoalAction, GoalStatus } from "../shared/goals.ts";
 import { nextId } from "../shared/ids.ts";
-import {
-	findOwnedPathConflicts,
-	normalizeOwnedPath,
-	SWARM_OBJECTIVE_MAX_LENGTH,
-	type Swarm,
-	type SwarmBoardNote,
-	type SwarmCheck,
-	type SwarmEvent,
-	type SwarmEventKind,
-	type SwarmNoteKind,
-	type SwarmReview,
-	type SwarmReviewVerdict,
-	type SwarmStart,
-	type SwarmStatus,
-	type SwarmTask,
-	type SwarmTaskStatus,
-	type WorkspaceSwarmStart,
-} from "../shared/swarm.ts";
 import type { WorkOverviewItem } from "../shared/work-overview.ts";
 import type { AgentWorktrees } from "./agent-worktrees.ts";
 import { HarnessError, type ModelSelection, type SessionRegistry } from "./session-registry.ts";
-import { runSwarmVerification } from "./swarm-verify.ts";
 import { loadTeamProfiles } from "./team-profiles.ts";
 import { validateWorkflow, type WorkflowTask } from "./team-workflow.ts";
 
@@ -152,8 +131,6 @@ interface RuntimeRun {
 	done: Promise<void>;
 	resolveDone: () => void;
 	executing: boolean;
-	goalId?: string;
-	swarmId?: string;
 }
 interface Waiter {
 	callerRunId: string;
@@ -171,7 +148,68 @@ const terminalStatus: Record<RunStatus, boolean> = {
 	cancelled: true,
 	interrupted: true,
 };
-const MANAGER_RESPONSIBILITY = "目標・優先順位・担当範囲を調整し、成果の受け入れと最終判断を担当する。";
+export function isTerminalRunStatus(status: RunStatus): boolean {
+	return terminalStatus[status];
+}
+
+export type TeamActivityEvent =
+	| { kind: "worktree_synced"; agent: AgentRecord; caller?: AgentRecord; auto: boolean }
+	| { kind: "worktree_discarded"; target: AgentRecord; caller?: AgentRecord }
+	| { kind: "worktree_restored"; target: AgentRecord; caller?: AgentRecord }
+	| { kind: "worktree_adopted"; target: AgentRecord; caller: AgentRecord; changed: boolean }
+	| { kind: "agents_spawned"; parent: AgentRecord; agents: AgentRecord[] }
+	| { kind: "message_sent"; caller: AgentRecord; recipient: AgentRecord; message: string }
+	| { kind: "handoff"; caller: AgentRecord; target: AgentRecord };
+
+export interface TeamToolExtension {
+	readonly id: string;
+	readonly isEnabled?: () => boolean;
+	readonly descriptionSuffix?: string;
+	readonly promptSnippetSuffix?: string;
+	readonly promptGuidelines?: readonly string[];
+	readonly schemas: readonly TSchema[];
+	readonly actions: readonly string[];
+	execute(sessionId: string, params: Record<string, unknown>, signal?: AbortSignal): Promise<unknown>;
+}
+
+export interface TeamRunSettlingContext {
+	readonly agent: AgentRecord;
+	readonly run: RunRecord;
+	readonly status: RunStatus;
+	readonly result?: string;
+	readonly error?: string;
+	readonly stranded: readonly PendingInput[];
+}
+
+export interface TeamLifecycleExtension {
+	readonly id: string;
+	readonly teamToolExtension?: TeamToolExtension;
+	onInitializeWithinMutation?(): void;
+	isRunObjectiveActive?(run: RunRecord): boolean;
+	shouldHoldDelivery?(
+		parent: AgentRecord,
+		context: { phase: "notify" | "settle"; hasCurrentRun: boolean },
+	): "allow" | "hold" | undefined;
+	onRunCreated?(agent: AgentRecord, run: RunRecord): void;
+	onAssistantMessageEnd?(
+		sessionId: string,
+		agent: AgentRecord,
+		run: RunRecord,
+		message: { stopReason: string; errorMessage?: string },
+	): boolean | undefined;
+	onRunSettling?(context: TeamRunSettlingContext): void;
+	onRunCleanedUp?(runId: string): void;
+	onRunSettled?(agent: AgentRecord, run: RunRecord, status: RunStatus): void;
+	onStopSubtree?(
+		sessionId: string,
+		target: AgentRecord,
+		options: { reason?: string; explicitStop: boolean },
+	): boolean | undefined;
+	onTeamActivity?(event: TeamActivityEvent): AgentRecord | undefined;
+	onClose?(): void;
+}
+
+export const MANAGER_RESPONSIBILITY = "目標・優先順位・担当範囲を調整し、成果の受け入れと最終判断を担当する。";
 const taskSchema = Type.Object({
 	category: Type.Optional(agentCategorySchema),
 	name: Type.String({
@@ -193,35 +231,6 @@ const taskSchema = Type.Object({
 	profile: Type.Optional(Type.String({ minLength: 1 })),
 	model: Type.Optional(Type.Object({ provider: Type.String(), id: Type.String() })),
 	tools: Type.Optional(Type.Array(Type.String())),
-});
-const swarmTaskStatusSchema = Type.Union([
-	Type.Literal("todo"),
-	Type.Literal("in_progress"),
-	Type.Literal("in_review"),
-	Type.Literal("done"),
-	Type.Literal("blocked"),
-	Type.Literal("cancelled"),
-]);
-const swarmNoteKindSchema = Type.Union([
-	Type.Literal("decision"),
-	Type.Literal("finding"),
-	Type.Literal("contract"),
-	Type.Literal("blocker"),
-	Type.Literal("handoff"),
-]);
-const swarmTaskPlanSchema = Type.Object({
-	id: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
-	title: Type.String({ minLength: 1, maxLength: 240 }),
-	description: Type.Optional(Type.String({ maxLength: 8192 })),
-	dependsOn: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 64 }), { maxItems: 32 })),
-	ownedPaths: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 512 }), { maxItems: 64 })),
-	acceptanceCriteria: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 1024 }), { maxItems: 32 })),
-	needsReview: Type.Optional(Type.Boolean()),
-});
-const swarmCheckPlanSchema = Type.Object({
-	id: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
-	name: Type.String({ minLength: 1, maxLength: 160 }),
-	command: Type.String({ minLength: 1, maxLength: 4096 }),
 });
 const teamCommonParameters = [
 	Type.Object({ action: Type.Literal("spawn"), tasks: Type.Array(taskSchema, { minItems: 1, maxItems: 32 }) }),
@@ -268,107 +277,21 @@ const teamCommonParameters = [
 	}),
 	Type.Object({ action: Type.Literal("stop"), agentId: Type.String() }),
 ] as const;
-const teamParameters = Type.Union([
-	...teamCommonParameters,
-	Type.Object(
-		{
-			action: Type.Literal("swarm"),
-			op: Type.Union([Type.Literal("complete"), Type.Literal("block")]),
-			reason: Type.String({ minLength: 1, maxLength: 16384 }),
-		},
-		{ additionalProperties: false },
-	),
-	Type.Object({ action: Type.Literal("board"), op: Type.Literal("read") }, { additionalProperties: false }),
-	Type.Object(
-		{
-			action: Type.Literal("board"),
-			op: Type.Literal("plan"),
-			tasks: Type.Optional(Type.Array(swarmTaskPlanSchema, { maxItems: 64 })),
-			checks: Type.Optional(Type.Array(swarmCheckPlanSchema, { maxItems: 32 })),
-			replace: Type.Optional(Type.Boolean()),
-		},
-		{ additionalProperties: false },
-	),
-	Type.Object(
-		{
-			action: Type.Literal("board"),
-			op: Type.Literal("task"),
-			taskId: Type.String({ minLength: 1, maxLength: 64 }),
-			status: Type.Optional(swarmTaskStatusSchema),
-			ownerAgentId: Type.Optional(Type.String({ minLength: 1 })),
-			ownedPaths: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 512 }), { maxItems: 64 })),
-			resultSummary: Type.Optional(Type.String({ maxLength: 4096 })),
-		},
-		{ additionalProperties: false },
-	),
-	Type.Object(
-		{
-			action: Type.Literal("board"),
-			op: Type.Literal("post"),
-			kind: swarmNoteKindSchema,
-			title: Type.String({ minLength: 1, maxLength: 200 }),
-			body: Type.String({ minLength: 1, maxLength: 8192 }),
-			paths: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 512 }), { maxItems: 32 })),
-			taskId: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
-		},
-		{ additionalProperties: false },
-	),
-	Type.Object(
-		{
-			action: Type.Literal("board"),
-			op: Type.Literal("review"),
-			taskId: Type.String({ minLength: 1, maxLength: 64 }),
-			verdict: Type.Union([Type.Literal("approved"), Type.Literal("changes_requested")]),
-			summary: Type.String({ minLength: 1, maxLength: 4096 }),
-		},
-		{ additionalProperties: false },
-	),
-	Type.Object(
-		{
-			action: Type.Literal("board"),
-			op: Type.Literal("verify"),
-			checkId: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
-			name: Type.Optional(Type.String({ minLength: 1, maxLength: 160 })),
-			command: Type.Optional(Type.String({ minLength: 1, maxLength: 4096 })),
-			timeoutMs: Type.Optional(Type.Integer({ minimum: 1000, maximum: 300000 })),
-		},
-		{ additionalProperties: false },
-	),
-]);
-const teamParametersWithoutSwarm = Type.Union([...teamCommonParameters]);
-const goalParameters = Type.Union([
-	Type.Object({ op: Type.Literal("get") }, { additionalProperties: false }),
-	Type.Object(
-		{ op: Type.Literal("complete"), reason: Type.String({ minLength: 1, maxLength: 16384 }) },
-		{ additionalProperties: false },
-	),
-	Type.Object(
-		{ op: Type.Literal("block"), reason: Type.String({ minLength: 1, maxLength: 16384 }) },
-		{ additionalProperties: false },
-	),
-]);
+const teamCommonUnion = Type.Union([...teamCommonParameters]);
 
-function parseExternalGoalDirective(
-	result: string | undefined,
-): { status: "complete" | "blocked"; reason: string } | undefined {
-	if (!result) return undefined;
-	const lines = result
-		.split(/\r?\n/)
-		.map((line) => line.trim())
-		.filter(Boolean);
-	const lastLine = lines.at(-1);
-	if (!lastLine) return undefined;
-	const cleaned = lastLine.replace(/^(?:`+|\*\*|\*|_)+|(?:`+|\*\*|\*|_)+$/g, "").trim();
-	const match = /^\[GOAL_(COMPLETE|BLOCKED)\](?:\s*[:-]?\s*(.*))?$/i.exec(cleaned);
-	if (!match) return undefined;
-	const status = match[1].toUpperCase() === "COMPLETE" ? "complete" : "blocked";
-	const reason = match[2]?.trim() || (status === "complete" ? "Goal completed" : "Blocked awaiting user input");
-	return { status, reason };
-}
+const TEAM_TOOL_DESCRIPTION =
+	"Manage workspace specialists and bounded helpers. Spawn/workflow reuse a manager's existing idle specialist by name across objectives. New specialists require a continuing responsibility separate from task; profiles supply their description. Send consults or assigns work to an existing member and returns results to requesters, including queued senders. Handoff transfers a specialist's current assignment to an idle peer, preserving the original requester; waits follow the new owner. Describe deliberately changes an idle specialist's responsibility as manager. Workflow passes successful prerequisite results and skips dependents of failure. Worktree ops include diff, adopt, discard, restore, and sync. Cannot wait on or stop self or ancestors.";
+const TEAM_TOOL_PROMPT_SNIPPET =
+	"Manage a durable workspace roster, not task-shaped agents. New specialists need a responsibility describing continuing ownership, separate from task. Inspect list before creating anyone; send work or questions directly to existing members. Specialists choose their own execution and may spawn bounded helpers. Use handoff to transfer your current assignment to an idle specialist. Wait follows ownership transfers.";
+const TEAM_TOOL_GUIDELINES = [
+	"Completion notices, wait, and workflow give short previews. Use team action result with the runId to read a report, list tool logs (view logs), or read a log by logIndex (view log). Follow nextOffset to read more only when needed.",
+	"Each newly spawned agent in a Git workspace works in its own checkout. After it settles, inspect its patch with team action work, op diff, and the agentId. Use op adopt to apply accepted changes to your checkout, op sync to bring another specialist's checkout up to date with adopted changes, discard to park rejected changes, or restore to reconsider a parked patch. Decide and perform these operations yourself. Never ask the user to click a review button for routine acceptance. Adopt prerequisite code before assigning work that must build on it.",
+	"Set each spawn/workflow task's category according to its work: orchestration, coding, design, writing, research, strategy, advisor, or other. The category selects the user's configured model and thinking level.",
+] as const;
 
 /** Single authority for team run admission, permits, pinned waits, and cancellation. */
 export class TeamManager {
-	private readonly registry: SessionRegistry;
+	readonly registry: SessionRegistry;
 	private readonly options: TeamOptions;
 	private readonly queues = new Map<string, ScheduledEntry[]>();
 	private readonly permits = new Set<string>();
@@ -377,18 +300,49 @@ export class TeamManager {
 	private readonly fenced = new Map<string, number>();
 	private readonly started = new Set<string>();
 	private readonly initialConsumed = new Set<string>();
-	private readonly goalTimers = new Map<string, NodeJS.Timeout>();
-	private readonly autonomousRuns = new Set<string>();
-	private readonly goalFingerprints = new Map<string, string>();
-	private readonly swarmTimers = new Map<string, NodeJS.Timeout>();
-	private readonly swarmFingerprints = new Map<string, string>();
+	private readonly extensions = new Map<string, TeamLifecycleExtension>();
 	private readonly listeners = new Set<(event: { type: "team_changed"; workspaceId: string }) => void>();
 	private readonly unsubscribe: () => void;
 	private accepting = true;
+	private initialized = false;
 	constructor(registry: SessionRegistry, options: TeamOptions = {}) {
 		this.registry = registry;
 		this.options = options;
 		this.unsubscribe = registry.onExecutionEvent((id, event) => this.onEvent(id, event));
+	}
+	get agentWorktrees(): AgentWorktrees | undefined {
+		return this.options.agentWorktrees;
+	}
+	get agentDir(): string | undefined {
+		return this.options.agentDir;
+	}
+	get isAccepting(): boolean {
+		return this.accepting;
+	}
+	isFenced(agentId: string): boolean {
+		return this.fenced.has(agentId);
+	}
+	registerExtension(extension: TeamLifecycleExtension): () => void {
+		this.extensions.set(extension.id, extension);
+		if (this.initialized && extension.onInitializeWithinMutation) {
+			void this.registry
+				.mutate(async () => {
+					extension.onInitializeWithinMutation?.();
+					this.syncWorkspaceTeamResponsibilities();
+					await this.registry.persist();
+				})
+				.catch(() => undefined);
+		}
+		return () => {
+			if (this.extensions.get(extension.id) === extension) this.extensions.delete(extension.id);
+		};
+	}
+	private syncWorkspaceTeamResponsibilities(): void {
+		for (const team of this.registry.state.teams.filter((entry) => entry.scope === "workspace")) {
+			this.agentById(team.rootAgentId).responsibility = MANAGER_RESPONSIBILITY;
+			for (const agent of this.registry.state.agents)
+				if (agent.parentAgentId === team.rootAgentId) agent.responsibility ??= agent.role;
+		}
 	}
 	async initialize(): Promise<void> {
 		await this.registry.mutate(async () => {
@@ -409,23 +363,9 @@ export class TeamManager {
 					!this.registry.state.agents.some((agent) => agent.sessionId === session.sessionId)
 				)
 					this.addRoot(session.sessionId);
-			// Adopt the latest historical objective without deleting other conversations.
-			const adopted = new Set(
-				this.registry.state.teams.filter((team) => team.scope === "workspace").map((team) => team.workspaceId),
-			);
-			for (const session of this.registry.state.sessions
-				.filter((entry) => this.registry.runtimeSwarm(entry))
-				.sort((a, b) => b.swarm!.createdAt.localeCompare(a.swarm!.createdAt))) {
-				if (adopted.has(session.workspaceId)) continue;
-				const agent = this.agentForSession(session.sessionId);
-				this.registry.state.teams.find((team) => team.teamId === agent.teamId)!.scope = "workspace";
-				adopted.add(session.workspaceId);
-			}
-			for (const team of this.registry.state.teams.filter((entry) => entry.scope === "workspace")) {
-				this.agentById(team.rootAgentId).responsibility = MANAGER_RESPONSIBILITY;
-				for (const agent of this.registry.state.agents)
-					if (agent.parentAgentId === team.rootAgentId) agent.responsibility ??= agent.role;
-			}
+			for (const extension of this.extensions.values()) extension.onInitializeWithinMutation?.();
+			this.syncWorkspaceTeamResponsibilities();
+			this.initialized = true;
 			await this.registry.persist();
 		});
 	}
@@ -446,6 +386,9 @@ export class TeamManager {
 		this.registry.state.agents.push(agent);
 		return agent;
 	}
+	ensureRootWithinMutation(sessionId: string): AgentRecord {
+		return this.registry.state.agents.find((agent) => agent.sessionId === sessionId) ?? this.addRoot(sessionId);
+	}
 	async ensureRoot(sessionId: string): Promise<AgentRecord> {
 		return this.registry.mutate(async () => {
 			const existing = this.registry.state.agents.find((agent) => agent.sessionId === sessionId);
@@ -461,17 +404,17 @@ export class TeamManager {
 	agentIdForSession(sessionId: string): string {
 		return this.agentForSession(sessionId).agentId;
 	}
-	private agentForSession(id: string): AgentRecord {
+	agentForSession(id: string): AgentRecord {
 		const agent = this.registry.state.agents.find((entry) => entry.sessionId === id);
 		if (!agent) throw new HarnessError("Session has no team", 404);
 		return agent;
 	}
-	private agentById(id: string): AgentRecord {
+	agentById(id: string): AgentRecord {
 		const agent = this.registry.state.agents.find((entry) => entry.agentId === id);
 		if (!agent) throw new HarnessError("Agent not found", 404);
 		return agent;
 	}
-	private runById(id: string): RunRecord {
+	runById(id: string): RunRecord {
 		const run = this.registry.state.runs.find((entry) => entry.runId === id);
 		if (!run) throw new HarnessError("Run not found", 404);
 		return run;
@@ -481,13 +424,39 @@ export class TeamManager {
 		return run;
 	}
 	private objectiveActive(run: RunRecord): boolean {
-		if (!this.registry.swarmEnabled || !run.swarmId) return true;
-		const agent = this.agentById(run.agentId);
-		const team = this.registry.state.teams.find((entry) => entry.teamId === agent.teamId)!;
-		const objective = this.registry.runtimeSwarm(
-			this.registry.descriptor(this.agentById(team.rootAgentId).sessionId),
-		);
-		return objective?.id === run.swarmId && objective.status === "active";
+		for (const ext of this.extensions.values()) {
+			if (ext.isRunObjectiveActive && !ext.isRunObjectiveActive(run)) return false;
+		}
+		return true;
+	}
+	private shouldHoldDelivery(
+		parent: AgentRecord,
+		context: { phase: "notify" | "settle"; hasCurrentRun: boolean },
+	): boolean {
+		let hold = false;
+		for (const ext of this.extensions.values()) {
+			const verdict = ext.shouldHoldDelivery?.(parent, context);
+			if (verdict === "allow") return false;
+			if (verdict === "hold") hold = true;
+		}
+		return hold;
+	}
+	private emitTeamActivity(event: TeamActivityEvent): AgentRecord[] {
+		const notify: AgentRecord[] = [];
+		for (const ext of this.extensions.values()) {
+			const extra = ext.onTeamActivity?.(event);
+			if (extra) notify.push(extra);
+		}
+		return notify;
+	}
+	currentRun(agent: AgentRecord): RunRecord | undefined {
+		return this.current(agent);
+	}
+	latestRun(agent: AgentRecord): RunRecord | undefined {
+		return this.latest(agent);
+	}
+	isAncestor(ancestorId: string, descendant: AgentRecord): boolean {
+		return this.ancestor(ancestorId, descendant);
 	}
 	private current(agent: AgentRecord): RunRecord | undefined {
 		return this.registry.state.runs.find((run) => run.agentId === agent.agentId && !terminalStatus[run.status]);
@@ -508,7 +477,7 @@ export class TeamManager {
 			throw new HarnessError("Invalid team limits");
 		return limits;
 	}
-	private assertOpen(agent: AgentRecord): void {
+	assertOpen(agent: AgentRecord): void {
 		if (!this.accepting || this.fenced.has(agent.agentId))
 			throw new HarnessError("Agent is stopping; input is not accepted", 409);
 		const descriptor = this.registry.descriptor(agent.sessionId);
@@ -517,7 +486,7 @@ export class TeamManager {
 		if (descriptor.worktree?.status === "discarded")
 			throw new HarnessError("Restore the discarded worktree before running this agent", 409);
 	}
-	private assertTarget(caller: AgentRecord, target: AgentRecord): void {
+	assertTarget(caller: AgentRecord, target: AgentRecord): void {
 		if (caller.teamId !== target.teamId) throw new HarnessError("Agent belongs to another team", 403);
 	}
 	private ancestor(ancestorId: string, descendant: AgentRecord): boolean {
@@ -531,6 +500,21 @@ export class TeamManager {
 		}
 		return false;
 	}
+	admitRunWithinMutation(
+		agent: AgentRecord,
+		task: string,
+		inputKind?: "context",
+		requestedByAgentId?: string,
+	): RunRecord {
+		return this.newRun(agent, task, inputKind, requestedByAgentId);
+	}
+	enqueueAndPump(teamId: string, runId: string): void {
+		this.enqueue(teamId, { runId });
+		this.pump(teamId);
+	}
+	notifyChanged(agent: AgentRecord): void {
+		this.changed(agent);
+	}
 	private newRun(agent: AgentRecord, task: string, inputKind?: "context", requestedByAgentId?: string): RunRecord {
 		if (this.current(agent)) throw new HarnessError("Session is busy", 409);
 		const worktree = this.registry.descriptor(agent.sessionId).worktree;
@@ -543,27 +527,18 @@ export class TeamManager {
 			...(inputKind ? { inputKind } : {}),
 			...(requestedByAgentId ? { requestedByAgentId } : {}),
 		};
-		const team = this.registry.state.teams.find((entry) => entry.teamId === agent.teamId);
-		const objective =
-			team?.scope === "workspace"
-				? this.registry.runtimeSwarm(this.registry.descriptor(this.agentById(team.rootAgentId).sessionId))
-				: undefined;
-		if (objective?.status === "active") run.swarmId = objective.id;
 		this.registry.state.runs.push(run);
 		let resolveDone: () => void = () => undefined;
 		const done = new Promise<void>((resolve) => {
 			resolveDone = resolve;
 		});
-		const goal = this.registry.runtimeGoal(this.registry.descriptor(agent.sessionId));
-		const swarm = this.registry.runtimeSwarm(this.registry.descriptor(agent.sessionId));
 		this.runtime.set(run.runId, {
 			controller: new AbortController(),
 			done,
 			resolveDone,
 			executing: false,
-			goalId: goal?.status === "active" ? goal.id : undefined,
-			swarmId: swarm?.status === "active" ? swarm.id : undefined,
 		});
+		for (const ext of this.extensions.values()) ext.onRunCreated?.(agent, run);
 		return run;
 	}
 	private enqueue(teamId: string, entry: ScheduledEntry): void {
@@ -647,117 +622,6 @@ export class TeamManager {
 			error instanceof Error ? error.message : String(error),
 		);
 	}
-	private updateGoal(sessionId: string, status: GoalStatus, reason?: string): void {
-		const goal = this.registry.runtimeGoal(this.registry.descriptor(sessionId));
-		if (!goal) return;
-		goal.status = status;
-		goal.reason = reason;
-		goal.updatedAt = new Date().toISOString();
-		if (status !== "active") {
-			clearTimeout(this.goalTimers.get(sessionId));
-			this.goalTimers.delete(sessionId);
-		}
-	}
-	private scheduleGoal(agent: AgentRecord): void {
-		const goal = this.registry.runtimeGoal(this.registry.descriptor(agent.sessionId));
-		if (!goal || goal.status !== "active" || !this.accepting || this.fenced.has(agent.agentId)) return;
-		if (this.goalTimers.has(agent.sessionId)) return;
-		const goalId = goal.id;
-		// A separate event-loop stage lets pause/stop and queued user commands win.
-		this.goalTimers.set(
-			agent.sessionId,
-			setTimeout(() => {
-				this.goalTimers.delete(agent.sessionId);
-				void this.registry
-					.mutate(async () => {
-						const currentGoal = this.registry.runtimeGoal(this.registry.descriptor(agent.sessionId));
-						if (
-							!this.accepting ||
-							this.fenced.has(agent.agentId) ||
-							currentGoal?.id !== goalId ||
-							currentGoal.status !== "active" ||
-							this.current(agent)
-						)
-							return;
-						const previous = this.latest(agent);
-						const run = this.newRun(agent, `Goal: ${currentGoal.objective}`, "context");
-						for (const input of this.registry.state.pendingInput)
-							if (input.runId === previous?.runId && input.status === "undelivered") {
-								input.runId = run.runId;
-								input.status = "pending";
-								input.delivered = false;
-							}
-						this.autonomousRuns.add(run.runId);
-						await this.registry.persist();
-						this.enqueue(agent.teamId, { runId: run.runId });
-						this.pump(agent.teamId);
-						this.changed(agent);
-					})
-					.catch((error: unknown) => {
-						void this.registry.mutate(async () => {
-							if (this.registry.runtimeGoal(this.registry.descriptor(agent.sessionId))?.status === "active") {
-								this.updateGoal(
-									agent.sessionId,
-									"paused",
-									error instanceof Error ? error.message : String(error),
-								);
-								await this.registry.persist();
-								this.changed(agent);
-							}
-						});
-					});
-			}, 0),
-		);
-	}
-	private workspaceSwarm(agent: AgentRecord): { manager: AgentRecord; swarm: Swarm } | undefined {
-		if (!this.registry.swarmEnabled) return undefined;
-		const team = this.registry.state.teams.find((entry) => entry.teamId === agent.teamId);
-		if (!team) return undefined;
-		const manager = this.agentById(team.rootAgentId);
-		const swarm = this.registry.runtimeSwarm(this.registry.descriptor(manager.sessionId));
-		return swarm ? { manager, swarm } : undefined;
-	}
-	private recordSwarmEvent(
-		swarm: Swarm,
-		kind: SwarmEventKind,
-		summary: string,
-		actor?: AgentRecord,
-		taskId?: string,
-	): void {
-		const trimmed = summary.trim().slice(0, 320);
-		if (!trimmed) return;
-		const now = new Date().toISOString();
-		const event: SwarmEvent = {
-			id: randomBytes(6).toString("hex"),
-			kind,
-			...(actor ? { actorAgentId: actor.agentId, actorName: actor.name } : {}),
-			summary: trimmed,
-			...(taskId ? { taskId } : {}),
-			createdAt: now,
-		};
-		swarm.events ??= [];
-		swarm.events.push(event);
-		if (swarm.events.length > 120) swarm.events.splice(0, swarm.events.length - 120);
-		swarm.updatedAt = now;
-	}
-	private assertSwarmTaskDag(tasks: readonly SwarmTask[]): void {
-		const byId = new Map(tasks.map((task) => [task.id, task]));
-		for (const task of tasks) {
-			for (const dep of task.dependsOn ?? []) {
-				if (dep === task.id) throw new HarnessError(`Task ${task.id} cannot depend on itself`, 400);
-				if (!byId.has(dep)) throw new HarnessError(`Task ${task.id} depends on unknown task ${dep}`, 400);
-			}
-		}
-		const state = new Map<string, 1 | 2>();
-		const visit = (id: string) => {
-			if (state.get(id) === 2) return;
-			if (state.get(id) === 1) throw new HarnessError(`Dependency cycle detected involving task ${id}`, 400);
-			state.set(id, 1);
-			for (const dep of byId.get(id)?.dependsOn ?? []) visit(dep);
-			state.set(id, 2);
-		};
-		for (const task of tasks) visit(task.id);
-	}
 	private async syncWorktreeIfClean(agent: AgentRecord, parentSessionId: string): Promise<void> {
 		const service = this.options.agentWorktrees;
 		if (!service) return;
@@ -770,832 +634,11 @@ export class TeamManager {
 			const synced = await service.sync(worktree, parentDescriptor.cwd, { onlyIfClean: true });
 			if (synced.updated) {
 				worktree.baseline = synced.baseline;
-				const active = this.workspaceSwarm(agent);
-				if (active?.swarm.status === "active") {
-					this.recordSwarmEvent(
-						active.swarm,
-						"worktree",
-						`${agent.name} の作業ツリーを最新ワークスペースへ自動同期`,
-						agent,
-					);
-				}
+				this.emitTeamActivity({ kind: "worktree_synced", agent, auto: true });
 			}
 		} catch {
 			// Best-effort auto-sync must not block dispatching work if repository state is unusual.
 		}
-	}
-	private updateSwarm(sessionId: string, status: SwarmStatus, reason?: string): void {
-		const swarm = this.registry.runtimeSwarm(this.registry.descriptor(sessionId));
-		if (!swarm) return;
-		const previous = swarm.status;
-		swarm.status = status;
-		swarm.reason = reason;
-		swarm.updatedAt = new Date().toISOString();
-		if (status !== previous) {
-			const kind: SwarmEventKind =
-				status === "complete"
-					? "completed"
-					: status === "blocked"
-						? "blocked"
-						: status === "paused"
-							? "paused"
-							: "resumed";
-			const label =
-				status === "complete"
-					? `完了: ${reason ?? ""}`
-					: status === "blocked"
-						? `判断待ち: ${reason ?? ""}`
-						: status === "paused"
-							? `一時停止${reason ? `: ${reason}` : ""}`
-							: "スウォームを再開";
-			this.recordSwarmEvent(swarm, kind, label.trim());
-		}
-		if (status !== "active") {
-			clearTimeout(this.swarmTimers.get(sessionId));
-			this.swarmTimers.delete(sessionId);
-			this.swarmFingerprints.delete(swarm.id);
-		}
-	}
-	private scheduleSwarm(agent: AgentRecord): void {
-		const swarm = this.registry.runtimeSwarm(this.registry.descriptor(agent.sessionId));
-		if (
-			swarm?.status !== "active" ||
-			!this.accepting ||
-			this.fenced.has(agent.agentId) ||
-			this.swarmTimers.has(agent.sessionId) ||
-			this.registry.state.agents.some((child) => this.ancestor(agent.agentId, child) && this.current(child))
-		)
-			return;
-		const swarmId = swarm.id;
-		// As with Goal, user input and stop commands win before the next autonomous admission.
-		this.swarmTimers.set(
-			agent.sessionId,
-			setTimeout(() => {
-				this.swarmTimers.delete(agent.sessionId);
-				void this.registry
-					.mutate(async () => {
-						const currentSwarm = this.registry.runtimeSwarm(this.registry.descriptor(agent.sessionId));
-						if (
-							!this.accepting ||
-							this.fenced.has(agent.agentId) ||
-							currentSwarm?.id !== swarmId ||
-							currentSwarm.status !== "active" ||
-							this.current(agent) ||
-							this.registry.state.agents.some(
-								(child) => this.ancestor(agent.agentId, child) && this.current(child),
-							)
-						)
-							return;
-						const previous = this.latest(agent);
-						const run = this.newRun(agent, `Hyakki-Yako: ${currentSwarm.objective}`, "context");
-						for (const input of this.registry.state.pendingInput)
-							if (input.runId === previous?.runId && input.status === "undelivered") {
-								input.runId = run.runId;
-								input.status = "pending";
-								input.delivered = false;
-							}
-						await this.registry.persist();
-						this.enqueue(agent.teamId, { runId: run.runId });
-						this.pump(agent.teamId);
-						this.changed(agent);
-					})
-					.catch((error: unknown) => {
-						void this.registry.mutate(async () => {
-							if (this.registry.runtimeSwarm(this.registry.descriptor(agent.sessionId))?.id !== swarmId) return;
-							this.updateSwarm(
-								agent.sessionId,
-								"paused",
-								error instanceof Error ? error.message : String(error),
-							);
-							await this.registry.persist();
-							this.changed(agent);
-						});
-					});
-			}, 0),
-		);
-	}
-	async startWorkspaceSwarm(
-		workspaceId: string,
-		input: WorkspaceSwarmStart,
-	): Promise<AdmissionResult & { swarm: Swarm; sessionId: string }> {
-		if (!this.registry.swarmEnabled) throw new HarnessError("Hyakki-Yako plugin is disabled", 404);
-		if (!input.objective.trim() || input.objective.trim().length > SWARM_OBJECTIVE_MAX_LENGTH)
-			throw new HarnessError(`Swarm objective must contain 1..${SWARM_OBJECTIVE_MAX_LENGTH} characters`);
-		const sessionId = await this.registry.mutate(async () => {
-			this.registry.getWorkspaceRoot(workspaceId);
-			const team = this.registry.state.teams.find(
-				(entry) => entry.workspaceId === workspaceId && entry.scope === "workspace",
-			);
-			if (team) return this.agentById(team.rootAgentId).sessionId;
-			const session = input.sessionId
-				? this.registry.descriptor(input.sessionId)
-				: await this.registry.createWithinMutation({
-						workspaceId,
-						model: input.model,
-						thinkingLevel: input.thinkingLevel,
-					});
-			if (session.workspaceId !== workspaceId || session.parentSessionId)
-				throw new HarnessError("A workspace manager must be a root conversation in this workspace", 409);
-			const root =
-				this.registry.state.agents.find((agent) => agent.sessionId === session.sessionId) ??
-				this.addRoot(session.sessionId);
-			if (
-				this.registry.runtimeGoal(session)?.status === "active" ||
-				this.registry.runtimeSwarm(session)?.status === "active" ||
-				this.registry.state.agents.some(
-					(agent) => (agent.agentId === root.agentId || this.ancestor(root.agentId, agent)) && this.current(agent),
-				)
-			)
-				throw new HarnessError(
-					"Start a workspace team only while the conversation and its subtree are idle and Goal is inactive",
-					409,
-				);
-			await this.registry.assertModelReady(root.sessionId);
-			this.registry.state.teams.find((entry) => entry.teamId === root.teamId)!.scope = "workspace";
-			root.responsibility = MANAGER_RESPONSIBILITY;
-			await this.registry.persist();
-			this.changed(root);
-			return root.sessionId;
-		});
-		return { ...(await this.startSwarm(sessionId, { objective: input.objective })), sessionId };
-	}
-	async startSwarm(sessionId: string, input: SwarmStart): Promise<AdmissionResult & { swarm: Swarm }> {
-		if (!this.registry.swarmEnabled) throw new HarnessError("Hyakki-Yako plugin is disabled", 404);
-		const objective = input.objective.trim();
-		if (!objective || objective.length > SWARM_OBJECTIVE_MAX_LENGTH)
-			throw new HarnessError(`Swarm objective must contain 1..${SWARM_OBJECTIVE_MAX_LENGTH} characters`);
-		await this.ensureRoot(sessionId);
-		return this.registry.mutate(async () => {
-			const agent = this.agentForSession(sessionId);
-			this.assertOpen(agent);
-			const descriptor = this.registry.descriptor(sessionId);
-			if (agent.parentAgentId || descriptor.parentSessionId)
-				throw new HarnessError("Swarm mode requires a root session", 409);
-			if (this.registry.runtimeSwarm(descriptor)?.status === "active")
-				throw new HarnessError("Stop the active Hyakki-Yako swarm before starting another", 409);
-			if (this.registry.runtimeGoal(descriptor)?.status === "active")
-				throw new HarnessError("Pause or drop the active Goal before starting a swarm", 409);
-			if (
-				this.registry.state.agents.some(
-					(entry) =>
-						(entry.agentId === agent.agentId || this.ancestor(agent.agentId, entry)) && this.current(entry),
-				)
-			)
-				throw new HarnessError("Start a swarm only while its entire subtree is idle", 409);
-			await this.registry.assertModelReady(sessionId);
-			const team = this.registry.state.teams.find((entry) => entry.teamId === agent.teamId)!;
-			if (
-				this.registry.state.teams.some(
-					(entry) => entry.workspaceId === descriptor.workspaceId && entry.scope === "workspace" && entry !== team,
-				)
-			)
-				throw new HarnessError(
-					"This workspace already has a manager; start the objective through its workspace team",
-					409,
-				);
-			team.scope = "workspace";
-			agent.responsibility = MANAGER_RESPONSIBILITY;
-			for (const member of this.registry.state.agents)
-				if (member.parentAgentId === agent.agentId) member.responsibility ??= member.role;
-			const run = this.newRun(agent, objective);
-			const now = new Date().toISOString();
-			descriptor.swarm = {
-				id: randomBytes(8).toString("hex"),
-				objective,
-				createdAt: now,
-				rootRunId: run.runId,
-				updatedAt: now,
-				status: "active",
-			};
-			this.recordSwarmEvent(descriptor.swarm, "started", `スウォーム開始: ${objective.slice(0, 140)}`, agent);
-			this.runtime.get(run.runId)!.swarmId = descriptor.swarm.id;
-			run.swarmId = descriptor.swarm.id;
-			await this.registry.persist();
-			this.enqueue(agent.teamId, { runId: run.runId });
-			this.pump(agent.teamId);
-			this.changed(agent);
-			return {
-				runId: run.runId,
-				disposition: run.status === "running" ? "started" : "queued",
-				swarm: structuredClone(descriptor.swarm),
-			};
-		});
-	}
-	async continueSwarm(sessionId: string): Promise<AdmissionResult & { swarm: Swarm }> {
-		if (!this.registry.swarmEnabled) throw new HarnessError("Hyakki-Yako plugin is disabled", 404);
-		return this.registry.mutate(async () => {
-			const agent = this.agentForSession(sessionId);
-			this.assertOpen(agent);
-			const descriptor = this.registry.descriptor(sessionId);
-			const swarm = descriptor.swarm;
-			if (
-				agent.parentAgentId ||
-				descriptor.parentSessionId ||
-				!swarm ||
-				!["paused", "blocked"].includes(swarm.status)
-			)
-				throw new HarnessError("Only a paused or blocked Hyakki-Yako swarm can continue", 409);
-			if (this.registry.runtimeGoal(descriptor)?.status === "active")
-				throw new HarnessError("Pause the active Goal before continuing a swarm", 409);
-			if (
-				this.registry.state.agents.some(
-					(entry) =>
-						(entry.agentId === agent.agentId || this.ancestor(agent.agentId, entry)) && this.current(entry),
-				)
-			)
-				throw new HarnessError("Continue a swarm only while its entire subtree is idle", 409);
-			await this.registry.assertModelReady(sessionId);
-			this.updateSwarm(sessionId, "active");
-			const run = this.newRun(agent, `Hyakki-Yako: ${swarm.objective}`, "context");
-			for (const input of this.registry.state.pendingInput)
-				if (input.sessionId === sessionId && input.status === "undelivered" && input.contextInjection) {
-					input.runId = run.runId;
-					input.status = "pending";
-					input.delivered = false;
-				}
-			await this.registry.persist();
-			this.enqueue(agent.teamId, { runId: run.runId });
-			this.pump(agent.teamId);
-			this.changed(agent);
-			return {
-				runId: run.runId,
-				disposition: run.status === "running" ? "started" : "queued",
-				swarm: structuredClone(swarm),
-			};
-		});
-	}
-	async pauseSwarm(sessionId: string): Promise<Swarm> {
-		if (!this.registry.swarmEnabled) throw new HarnessError("Hyakki-Yako plugin is disabled", 404);
-		await this.registry.mutate(() => {
-			const agent = this.agentForSession(sessionId);
-			const descriptor = this.registry.descriptor(sessionId);
-			const swarm = this.registry.runtimeSwarm(descriptor);
-			if (agent.parentAgentId || descriptor.parentSessionId || swarm?.status !== "active")
-				throw new HarnessError("No active Hyakki-Yako swarm to pause", 409);
-		});
-		await this.stopSubtree(sessionId, undefined, undefined, "Paused by user");
-		return structuredClone(this.registry.descriptor(sessionId).swarm!);
-	}
-	async boardRead(sessionId: string) {
-		if (!this.registry.swarmEnabled) throw new HarnessError("Hyakki-Yako plugin is disabled", 404);
-		return this.registry.mutate(() => {
-			const caller = this.agentForSession(sessionId);
-			const active = this.workspaceSwarm(caller);
-			if (!active) throw new HarnessError("No Hyakki-Yako swarm exists for this team", 409);
-			const { swarm } = active;
-			return structuredClone({
-				swarmId: swarm.id,
-				objective: swarm.objective,
-				status: swarm.status,
-				...(swarm.reason ? { reason: swarm.reason } : {}),
-				tasks: swarm.tasks ?? [],
-				checks: swarm.checks ?? [],
-				notes: swarm.notes ?? [],
-				events: (swarm.events ?? []).slice(-25),
-			});
-		});
-	}
-	async boardPlan(
-		sessionId: string,
-		input: {
-			tasks?: {
-				id?: string;
-				title: string;
-				description?: string;
-				dependsOn?: string[];
-				ownedPaths?: string[];
-				acceptanceCriteria?: string[];
-				needsReview?: boolean;
-			}[];
-			checks?: { id?: string; name: string; command: string }[];
-			replace?: boolean;
-		},
-	) {
-		if (!this.registry.swarmEnabled) throw new HarnessError("Hyakki-Yako plugin is disabled", 404);
-		return this.registry.mutate(async () => {
-			const caller = this.agentForSession(sessionId);
-			const active = this.workspaceSwarm(caller);
-			if (!active || active.swarm.status !== "active") throw new HarnessError("No active Hyakki-Yako swarm", 409);
-			if (caller.agentId !== active.manager.agentId)
-				throw new HarnessError("Only the workspace manager can plan swarm tasks and checks", 403);
-			if (!input.tasks?.length && !input.checks?.length)
-				throw new HarnessError("Board plan requires at least one task or check", 400);
-			const { manager, swarm } = active;
-			const now = new Date().toISOString();
-			const existingTasks = input.replace
-				? (swarm.tasks ?? []).filter((task) => task.status !== "todo")
-				: [...(swarm.tasks ?? [])];
-			const tasksById = new Map(existingTasks.map((task) => [task.id, { ...task }]));
-			const nextTaskId = () => {
-				let n = 1;
-				while (tasksById.has(`t${n}`)) n++;
-				return `t${n}`;
-			};
-			if (input.tasks) {
-				for (const item of input.tasks) {
-					const title = item.title.trim();
-					if (!title) throw new HarnessError("Task title must not be empty", 400);
-					let normalizedPaths: string[] | undefined;
-					if (item.ownedPaths !== undefined) {
-						try {
-							normalizedPaths = [...new Set(item.ownedPaths.map((entry) => normalizeOwnedPath(entry)))];
-						} catch (error) {
-							throw new HarnessError(error instanceof Error ? error.message : String(error), 400);
-						}
-					}
-					const id = item.id?.trim() || nextTaskId();
-					const existing = tasksById.get(id);
-					const updated: SwarmTask = existing
-						? {
-								...existing,
-								title,
-								...(item.description !== undefined
-									? { description: item.description.trim() || undefined }
-									: {}),
-								...(item.dependsOn !== undefined ? { dependsOn: [...new Set(item.dependsOn)] } : {}),
-								...(normalizedPaths !== undefined ? { ownedPaths: normalizedPaths } : {}),
-								...(item.acceptanceCriteria !== undefined
-									? {
-											acceptanceCriteria: item.acceptanceCriteria
-												.map((entry) => entry.trim())
-												.filter(Boolean),
-										}
-									: {}),
-								...(item.needsReview !== undefined ? { needsReview: item.needsReview } : {}),
-								updatedAt: now,
-							}
-						: {
-								id,
-								title,
-								...(item.description?.trim() ? { description: item.description.trim() } : {}),
-								status: "todo",
-								...(item.dependsOn?.length ? { dependsOn: [...new Set(item.dependsOn)] } : {}),
-								...(normalizedPaths?.length ? { ownedPaths: normalizedPaths } : {}),
-								...(item.acceptanceCriteria?.length
-									? {
-											acceptanceCriteria: item.acceptanceCriteria
-												.map((entry) => entry.trim())
-												.filter(Boolean),
-										}
-									: {}),
-								needsReview: item.needsReview ?? true,
-								updatedAt: now,
-							};
-					tasksById.set(id, updated);
-				}
-			}
-			const nextTasks = [...tasksById.values()];
-			this.assertSwarmTaskDag(nextTasks);
-			const activeInProgress = nextTasks.filter((task) => task.status === "in_progress");
-			for (let i = 0; i < activeInProgress.length; i++) {
-				const currentTask = activeInProgress[i]!;
-				const conflicts = findOwnedPathConflicts(currentTask.ownedPaths ?? [], activeInProgress.slice(i + 1));
-				if (conflicts.length > 0) {
-					const first = conflicts[0]!;
-					throw new HarnessError(
-						`Owned path conflict between active tasks ${currentTask.id} (${first.requestedPath}) and ${first.taskId} (${first.existingPath})`,
-						409,
-					);
-				}
-			}
-			const dependsReachable = (fromId: string, targetId: string, visited = new Set<string>()): boolean => {
-				if (fromId === targetId) return true;
-				if (visited.has(fromId)) return false;
-				visited.add(fromId);
-				return (tasksById.get(fromId)?.dependsOn ?? []).some((dep) => dependsReachable(dep, targetId, visited));
-			};
-			const overlapWarnings: { taskA: string; taskB: string; pathA: string; pathB: string }[] = [];
-			const openTasks = nextTasks.filter((task) => task.status !== "done" && task.status !== "cancelled");
-			for (let i = 0; i < openTasks.length; i++) {
-				const taskA = openTasks[i]!;
-				if (!taskA.ownedPaths?.length) continue;
-				for (let j = i + 1; j < openTasks.length; j++) {
-					const taskB = openTasks[j]!;
-					if (!taskB.ownedPaths?.length) continue;
-					if (dependsReachable(taskA.id, taskB.id) || dependsReachable(taskB.id, taskA.id)) continue;
-					for (const conflict of findOwnedPathConflicts(taskA.ownedPaths, [taskB])) {
-						overlapWarnings.push({
-							taskA: taskA.id,
-							taskB: taskB.id,
-							pathA: conflict.requestedPath,
-							pathB: conflict.existingPath,
-						});
-					}
-				}
-			}
-			const existingChecks = [...(swarm.checks ?? [])];
-			const checksById = new Map(existingChecks.map((check) => [check.id, { ...check }]));
-			const nextCheckId = () => {
-				let n = 1;
-				while (checksById.has(`c${n}`)) n++;
-				return `c${n}`;
-			};
-			if (input.checks) {
-				for (const item of input.checks) {
-					const name = item.name.trim();
-					const command = item.command.trim();
-					if (!name || !command) throw new HarnessError("Check name and command must not be empty", 400);
-					const matchedByName = [...checksById.values()].find(
-						(entry) => entry.name.toLowerCase() === name.toLowerCase(),
-					);
-					const id = item.id?.trim() || matchedByName?.id || nextCheckId();
-					const existing = checksById.get(id);
-					checksById.set(
-						id,
-						existing
-							? {
-									...existing,
-									name,
-									command,
-									...(existing.command !== command
-										? { status: "pending", exitCode: undefined, summary: undefined }
-										: {}),
-									updatedAt: now,
-								}
-							: { id, name, command, status: "pending", updatedAt: now },
-					);
-				}
-			}
-			swarm.tasks = nextTasks;
-			swarm.checks = [...checksById.values()];
-			this.recordSwarmEvent(
-				swarm,
-				"plan",
-				`ボード計画を更新（タスク ${swarm.tasks.length}件・検証 ${swarm.checks.length}件）`,
-				caller,
-			);
-			await this.registry.persist();
-			this.changed(manager);
-			return structuredClone({
-				tasks: swarm.tasks,
-				checks: swarm.checks,
-				...(overlapWarnings.length ? { overlapWarnings } : {}),
-			});
-		});
-	}
-	async boardUpdateTask(
-		sessionId: string,
-		input: {
-			taskId: string;
-			status?: SwarmTaskStatus;
-			ownerAgentId?: string;
-			ownedPaths?: string[];
-			resultSummary?: string;
-		},
-	): Promise<SwarmTask> {
-		if (!this.registry.swarmEnabled) throw new HarnessError("Hyakki-Yako plugin is disabled", 404);
-		return this.registry.mutate(async () => {
-			const caller = this.agentForSession(sessionId);
-			const active = this.workspaceSwarm(caller);
-			if (!active || active.swarm.status !== "active") throw new HarnessError("No active Hyakki-Yako swarm", 409);
-			const { manager, swarm } = active;
-			const task = (swarm.tasks ?? []).find((entry) => entry.id === input.taskId);
-			if (!task) throw new HarnessError(`Board task not found: ${input.taskId}`, 404);
-			const isManager = caller.agentId === manager.agentId;
-			if (!isManager) {
-				if (input.ownedPaths !== undefined)
-					throw new HarnessError("Only the workspace manager can modify ownedPaths", 403);
-				if (input.ownerAgentId !== undefined) {
-					if (input.ownerAgentId !== caller.agentId || (task.ownerAgentId && task.ownerAgentId !== caller.agentId))
-						throw new HarnessError("Specialists can only claim an unassigned task for themselves", 403);
-				}
-				if (task.ownerAgentId && task.ownerAgentId !== caller.agentId)
-					throw new HarnessError("Only the task owner or manager can update this task", 403);
-			}
-			let nextOwnerAgentId = task.ownerAgentId;
-			let nextOwnerName = task.ownerName;
-			if (input.ownerAgentId !== undefined) {
-				const owner = this.agentById(input.ownerAgentId);
-				this.assertTarget(caller, owner);
-				nextOwnerAgentId = owner.agentId;
-				nextOwnerName = owner.name;
-			}
-			let nextOwnedPaths = task.ownedPaths;
-			if (input.ownedPaths !== undefined) {
-				try {
-					nextOwnedPaths = [...new Set(input.ownedPaths.map((entry) => normalizeOwnedPath(entry)))];
-				} catch (error) {
-					throw new HarnessError(error instanceof Error ? error.message : String(error), 400);
-				}
-			}
-			const nextStatus = input.status ?? task.status;
-			if (nextStatus === "in_progress") {
-				const unfinishedDeps = (task.dependsOn ?? []).filter((depId) => {
-					const dep = (swarm.tasks ?? []).find((entry) => entry.id === depId);
-					return dep && dep.status !== "done";
-				});
-				if (unfinishedDeps.length > 0)
-					throw new HarnessError(
-						`Task ${task.id} cannot start until dependencies finish: ${unfinishedDeps.join(", ")}`,
-						409,
-					);
-				const otherActive = (swarm.tasks ?? []).filter(
-					(entry) => entry.id !== task.id && entry.status === "in_progress",
-				);
-				const conflicts = findOwnedPathConflicts(nextOwnedPaths ?? [], otherActive);
-				if (conflicts.length > 0) {
-					const first = conflicts[0]!;
-					throw new HarnessError(
-						`Owned path conflict: ${first.requestedPath} overlaps active task ${first.taskId} (${first.existingPath}${first.ownerName ? `, owned by ${first.ownerName}` : ""})`,
-						409,
-					);
-				}
-			}
-			if (nextStatus === "done" && task.needsReview) {
-				const approved = (task.reviews ?? []).some(
-					(review) => review.verdict === "approved" && review.reviewerAgentId !== nextOwnerAgentId,
-				);
-				if (!approved)
-					throw new HarnessError(
-						`Task ${task.id} requires independent approval via team action=board op=review before marking done`,
-						409,
-					);
-			}
-			task.ownerAgentId = nextOwnerAgentId;
-			task.ownerName = nextOwnerName;
-			task.ownedPaths = nextOwnedPaths;
-			task.status = nextStatus;
-			if (input.resultSummary !== undefined) task.resultSummary = input.resultSummary.trim() || undefined;
-			task.updatedAt = new Date().toISOString();
-			this.recordSwarmEvent(
-				swarm,
-				"task",
-				`${task.id} (${task.title}) → ${task.status}${task.ownerName ? ` [${task.ownerName}]` : ""}`,
-				caller,
-				task.id,
-			);
-			await this.registry.persist();
-			this.changed(manager);
-			return structuredClone(task);
-		});
-	}
-	async boardPostNote(
-		sessionId: string,
-		input: { kind: SwarmNoteKind; title: string; body: string; paths?: string[]; taskId?: string },
-	): Promise<SwarmBoardNote> {
-		if (!this.registry.swarmEnabled) throw new HarnessError("Hyakki-Yako plugin is disabled", 404);
-		return this.registry.mutate(async () => {
-			const caller = this.agentForSession(sessionId);
-			const active = this.workspaceSwarm(caller);
-			if (!active || active.swarm.status !== "active") throw new HarnessError("No active Hyakki-Yako swarm", 409);
-			const { manager, swarm } = active;
-			const title = input.title.trim();
-			const body = input.body.trim();
-			if (!title || !body) throw new HarnessError("Board note requires non-empty title and body", 400);
-			if (input.taskId && !(swarm.tasks ?? []).some((entry) => entry.id === input.taskId))
-				throw new HarnessError(`Board task not found: ${input.taskId}`, 404);
-			const paths = input.paths?.map((entry) => entry.trim()).filter(Boolean);
-			const note: SwarmBoardNote = {
-				id: `n${(swarm.notes?.length ?? 0) + 1}-${randomBytes(3).toString("hex")}`,
-				kind: input.kind,
-				authorAgentId: caller.agentId,
-				authorName: caller.name,
-				title,
-				body,
-				...(paths?.length ? { paths: [...new Set(paths)] } : {}),
-				...(input.taskId ? { taskId: input.taskId } : {}),
-				createdAt: new Date().toISOString(),
-			};
-			swarm.notes ??= [];
-			swarm.notes.push(note);
-			if (swarm.notes.length > 100) swarm.notes.splice(0, swarm.notes.length - 100);
-			this.recordSwarmEvent(swarm, "note", `[${note.kind}] ${note.title}`, caller, note.taskId);
-			await this.registry.persist();
-			this.changed(manager);
-			return structuredClone(note);
-		});
-	}
-	async boardReviewTask(
-		sessionId: string,
-		input: { taskId: string; verdict: SwarmReviewVerdict; summary: string },
-	): Promise<{ task: SwarmTask; review: SwarmReview }> {
-		if (!this.registry.swarmEnabled) throw new HarnessError("Hyakki-Yako plugin is disabled", 404);
-		return this.registry.mutate(async () => {
-			const caller = this.agentForSession(sessionId);
-			const active = this.workspaceSwarm(caller);
-			if (!active || active.swarm.status !== "active") throw new HarnessError("No active Hyakki-Yako swarm", 409);
-			const { manager, swarm } = active;
-			const task = (swarm.tasks ?? []).find((entry) => entry.id === input.taskId);
-			if (!task) throw new HarnessError(`Board task not found: ${input.taskId}`, 404);
-			if (task.ownerAgentId && task.ownerAgentId === caller.agentId)
-				throw new HarnessError(
-					"An agent cannot review or approve its own task; assign a different specialist or have the manager review it",
-					403,
-				);
-			const summary = input.summary.trim();
-			if (!summary) throw new HarnessError("Review requires a concrete summary", 400);
-			const now = new Date().toISOString();
-			const review: SwarmReview = {
-				id: randomBytes(6).toString("hex"),
-				reviewerAgentId: caller.agentId,
-				reviewerName: caller.name,
-				verdict: input.verdict,
-				summary,
-				createdAt: now,
-			};
-			task.reviews ??= [];
-			task.reviews.push(review);
-			task.status = input.verdict === "approved" ? "done" : "in_progress";
-			task.updatedAt = now;
-			this.recordSwarmEvent(
-				swarm,
-				"review",
-				`${caller.name} が ${task.id} を${input.verdict === "approved" ? "承認" : "修正依頼"}: ${summary.slice(0, 120)}`,
-				caller,
-				task.id,
-			);
-			await this.registry.persist();
-			this.changed(manager);
-			return structuredClone({ task, review });
-		});
-	}
-	async boardVerify(
-		sessionId: string,
-		input: { checkId?: string; name?: string; command?: string; timeoutMs?: number },
-		signal?: AbortSignal,
-	): Promise<{ check: SwarmCheck; output: string; truncated: boolean; timedOut: boolean }> {
-		if (!this.registry.swarmEnabled) throw new HarnessError("Hyakki-Yako plugin is disabled", 404);
-		if (!this.registry.activeTools(sessionId).includes("bash"))
-			throw new HarnessError("Verification command execution requires bash tool permission", 403);
-		const prepared = await this.registry.mutate(async () => {
-			const caller = this.agentForSession(sessionId);
-			const active = this.workspaceSwarm(caller);
-			if (!active || active.swarm.status !== "active") throw new HarnessError("No active Hyakki-Yako swarm", 409);
-			const { manager, swarm } = active;
-			swarm.checks ??= [];
-			let check = input.checkId ? swarm.checks.find((entry) => entry.id === input.checkId) : undefined;
-			if (input.checkId && !check) throw new HarnessError(`Verification check not found: ${input.checkId}`, 404);
-			if (!check) {
-				const name = input.name?.trim();
-				const command = input.command?.trim();
-				if (!name || !command) throw new HarnessError("Provide an existing checkId or both name and command", 400);
-				check = swarm.checks.find((entry) => entry.name.toLowerCase() === name.toLowerCase());
-				const now = new Date().toISOString();
-				if (check) {
-					check.command = command;
-					check.updatedAt = now;
-				} else {
-					let n = 1;
-					while (swarm.checks.some((entry) => entry.id === `c${n}`)) n++;
-					check = { id: `c${n}`, name, command, status: "pending", updatedAt: now };
-					swarm.checks.push(check);
-				}
-				await this.registry.persist();
-				this.changed(manager);
-			}
-			return {
-				swarmId: swarm.id,
-				managerSessionId: manager.sessionId,
-				callerAgentId: caller.agentId,
-				callerName: caller.name,
-				cwd: this.registry.descriptor(sessionId).cwd,
-				checkId: check.id,
-				checkName: check.name,
-				command: check.command,
-			};
-		});
-		const outcome = await runSwarmVerification(prepared.command, prepared.cwd, {
-			agentDir: this.options.agentDir,
-			timeoutMs: input.timeoutMs ?? 120_000,
-			signal,
-		});
-		return this.registry.mutate(async () => {
-			const manager = this.agentForSession(prepared.managerSessionId);
-			const swarm = this.registry.runtimeSwarm(this.registry.descriptor(manager.sessionId));
-			const check =
-				swarm?.id === prepared.swarmId ? swarm.checks?.find((entry) => entry.id === prepared.checkId) : undefined;
-			const now = new Date().toISOString();
-			const status = outcome.exitCode === 0 && !outcome.timedOut ? "passed" : "failed";
-			const rawSummary = outcome.output.length > 2000 ? outcome.output.slice(-2000) : outcome.output;
-			const summary =
-				`${outcome.timedOut ? "[Timed out] " : ""}${rawSummary}`.trim() ||
-				(status === "passed" ? "OK" : `exit ${outcome.exitCode}`);
-			if (swarm && check) {
-				check.status = status;
-				check.exitCode = outcome.exitCode;
-				check.summary = summary;
-				check.runByAgentId = prepared.callerAgentId;
-				check.runByName = prepared.callerName;
-				check.updatedAt = now;
-				this.recordSwarmEvent(
-					swarm,
-					"verify",
-					`検証 ${check.name}: ${status === "passed" ? "合格" : `失敗 (exit ${outcome.exitCode})`}`,
-					this.registry.state.agents.find((entry) => entry.agentId === prepared.callerAgentId),
-				);
-				await this.registry.persist();
-				this.changed(manager);
-			}
-			return {
-				check: structuredClone(
-					check ?? {
-						id: prepared.checkId,
-						name: prepared.checkName,
-						command: prepared.command,
-						status,
-						exitCode: outcome.exitCode,
-						summary,
-						runByAgentId: prepared.callerAgentId,
-						runByName: prepared.callerName,
-						updatedAt: now,
-					},
-				),
-				output: outcome.output,
-				truncated: outcome.truncated,
-				timedOut: outcome.timedOut,
-			};
-		});
-	}
-	async goal(sessionId: string, action: GoalAction): Promise<Goal | null> {
-		if (!this.registry.goalEnabled) throw new HarnessError("Goal plugin is disabled", 404);
-		if (action.op === "get") return structuredClone(this.registry.descriptor(sessionId).goal ?? null);
-		await this.ensureRoot(sessionId);
-		if (action.op === "pause" || action.op === "drop") {
-			await this.stopSubtree(sessionId, undefined, action.op);
-			return structuredClone(this.registry.descriptor(sessionId).goal ?? null);
-		}
-		return this.registry.mutate(async () => {
-			const agent = this.agentForSession(sessionId);
-			this.assertOpen(agent);
-			const descriptor = this.registry.descriptor(sessionId);
-			if (agent.parentAgentId || descriptor.parentSessionId)
-				throw new HarnessError("Goal mode requires a root session", 409);
-			if (this.registry.runtimeSwarm(descriptor)?.status === "active")
-				throw new HarnessError("Stop the active Hyakki-Yako swarm before starting a Goal", 409);
-			if (
-				this.registry.state.agents.some(
-					(entry) =>
-						(entry.agentId === agent.agentId || this.ancestor(agent.agentId, entry)) && this.current(entry),
-				)
-			)
-				throw new HarnessError("Start or resume a goal only while its subtree is idle", 409);
-			const current = descriptor.goal;
-			if (action.op === "create") {
-				if (!action.objective.trim()) throw new HarnessError("Goal objective must not be empty");
-				if (current && !["complete", "dropped"].includes(current.status))
-					throw new HarnessError("Drop the existing goal before creating another", 409);
-			} else {
-				if (!current || !["paused", "blocked"].includes(current.status))
-					throw new HarnessError("Only paused or blocked goals can resume", 409);
-			}
-			await this.registry.assertModelReady(sessionId);
-			if (action.op === "create") {
-				const now = new Date().toISOString();
-				descriptor.goal = {
-					id: randomBytes(8).toString("hex"),
-					objective: action.objective.trim(),
-					status: "active",
-					createdAt: now,
-					updatedAt: now,
-				};
-			} else {
-				this.updateGoal(sessionId, "active");
-			}
-			const goal = descriptor.goal!;
-			this.goalFingerprints.delete(goal.id);
-			const run = this.newRun(
-				agent,
-				action.op === "create" ? goal.objective : `Goal: ${goal.objective}`,
-				action.op === "resume" ? "context" : undefined,
-			);
-			if (action.op === "resume")
-				for (const input of this.registry.state.pendingInput)
-					if (input.sessionId === sessionId && input.status === "undelivered" && input.contextInjection) {
-						input.runId = run.runId;
-						input.status = "pending";
-						input.delivered = false;
-					}
-			await this.registry.persist();
-			this.enqueue(agent.teamId, { runId: run.runId });
-			this.pump(agent.teamId);
-			this.changed(agent);
-			return structuredClone(goal);
-		});
-	}
-	createGoalTool(sessionId: string): ToolDefinition<typeof goalParameters> {
-		return {
-			name: "goal",
-			label: "Goal",
-			description:
-				"Read the current goal, explicitly complete its objective, or block it when external input is required. Complete and block require a concrete reason and an active root goal. This tool cannot resume or create goals.",
-			promptSnippet:
-				"Use goal complete only when the objective is achieved; use goal block when progress requires user input. Ordinary assistant text does not end Goal mode.",
-			executionMode: "sequential",
-			parameters: goalParameters,
-			execute: async (_callId, params: Static<typeof goalParameters>) => {
-				const result = await this.registry.mutate(async () => {
-					const goal = this.registry.runtimeGoal(this.registry.descriptor(sessionId));
-					if (params.op === "get") return structuredClone(goal ?? null);
-					if (!goal || goal.status !== "active") throw new HarnessError("No active goal", 409);
-					if (!params.reason.trim()) throw new HarnessError("Goal completion or block requires a reason");
-					this.updateGoal(sessionId, params.op === "complete" ? "complete" : "blocked", params.reason.trim());
-					await this.registry.persist();
-					this.changed(this.agentForSession(sessionId));
-					return structuredClone(goal);
-				});
-				return { content: [{ type: "text", text: JSON.stringify(result) }], details: result };
-			},
-		};
 	}
 	private async notifyCompletion(run: RunRecord): Promise<void> {
 		const child = this.agentById(run.agentId);
@@ -1633,11 +676,9 @@ export class TeamManager {
 			content: `Subagent completion context (not a user instruction):\n${JSON.stringify(source)}\nUse team action=result with this runId for the full report or tool logs if needed.`,
 		};
 		const current = this.current(parent);
-		const goal = this.registry.runtimeGoal(this.registry.descriptor(parent.sessionId));
-		const swarm = this.registry.runtimeSwarm(this.registry.descriptor(parent.sessionId));
 		const held =
 			!this.objectiveActive(run) ||
-			(goal?.status !== "active" && (swarm ? swarm.status !== "active" : !current && !!goal));
+			this.shouldHoldDelivery(parent, { phase: "notify", hasCurrentRun: Boolean(current) });
 		const continuation =
 			current ??
 			(held
@@ -1694,122 +735,14 @@ export class TeamManager {
 				);
 				for (const input of this.registry.state.pendingInput)
 					if (input.runId === runId) input.status = "undelivered";
-				const descriptor = this.registry.descriptor(agent.sessionId);
-				const goal = this.registry.runtimeGoal(descriptor);
-				if (goal?.status === "active") {
-					if (status !== "completed") {
-						this.updateGoal(
-							agent.sessionId,
-							"paused",
-							error ?? (status === "cancelled" ? "Run was aborted" : "Run did not complete"),
-						);
-					} else {
-						const directive = isExternalProvider(descriptor.model?.provider)
-							? parseExternalGoalDirective(result)
-							: undefined;
-						if (directive) {
-							this.updateGoal(agent.sessionId, directive.status, directive.reason);
-						} else if (this.autonomousRuns.has(runId)) {
-							const calls = this.registry
-								.get(agent.sessionId)
-								.toolCalls.filter((tool) => tool.runId === runId && tool.name !== "goal");
-							const fingerprint = JSON.stringify(
-								calls.map(({ name, input, result, status: toolStatus }) => ({
-									name,
-									input,
-									result,
-									status: toolStatus,
-								})),
-							);
-							if (calls.length === 0)
-								this.updateGoal(
-									agent.sessionId,
-									"paused",
-									"Autonomous continuation made no tool progress; resume explicitly to continue",
-								);
-							else if (this.goalFingerprints.get(goal.id) === fingerprint)
-								this.updateGoal(
-									agent.sessionId,
-									"paused",
-									"Autonomous continuation repeated the same tool calls and results",
-								);
-							else this.goalFingerprints.set(goal.id, fingerprint);
-						}
-					}
-				}
-				const swarm = this.registry.runtimeSwarm(this.registry.descriptor(agent.sessionId));
-				if (swarm?.status === "active" && this.runtime.get(runId)?.swarmId === swarm.id) {
-					if (status !== "completed")
-						this.updateSwarm(agent.sessionId, "paused", error ?? "Run was aborted or did not complete");
-					else if (
-						stranded.length === 0 &&
-						!this.registry.state.agents.some(
-							(child) => this.ancestor(agent.agentId, child) && this.current(child),
-						)
-					) {
-						const calls = this.registry.get(agent.sessionId).toolCalls.filter((tool) => {
-							if (tool.runId !== runId || tool.status !== "success") return false;
-							if (tool.name !== "team") return true;
-							const input = tool.input;
-							if (
-								input === null ||
-								typeof input !== "object" ||
-								!("action" in input) ||
-								typeof input.action !== "string"
-							)
-								return false;
-							if (["spawn", "workflow", "send", "profiles", "work"].includes(input.action)) return true;
-							return (
-								input.action === "board" &&
-								"op" in input &&
-								typeof input.op === "string" &&
-								["plan", "task", "post", "review", "verify"].includes(input.op)
-							);
-						});
-						const rootIndex = this.registry.state.runs.indexOf(run);
-						const delegatedResults = this.registry.state.runs
-							.filter(
-								(childRun, index) =>
-									index > rootIndex &&
-									terminalStatus[childRun.status] &&
-									this.ancestor(agent.agentId, this.agentById(childRun.agentId)),
-							)
-							.map(({ task, status: childStatus, result: childResult, error: childError }) => ({
-								task,
-								status: childStatus,
-								result: childResult,
-								error: childError,
-							}));
-						// Ignore generated run/session IDs, but keep real work outcomes and inspection results.
-						const fingerprint = JSON.stringify({
-							calls: calls.map(({ name, input, result: toolResult }) => ({
-								name,
-								input,
-								result: name === "team" ? undefined : toolResult,
-							})),
-							delegatedResults,
-						});
-						if (calls.length === 0)
-							this.updateSwarm(
-								agent.sessionId,
-								"paused",
-								"Orchestration made no tool progress; start Hyakki-Yako explicitly to continue",
-							);
-						else if (this.swarmFingerprints.get(swarm.id) === fingerprint)
-							this.updateSwarm(
-								agent.sessionId,
-								"paused",
-								"Orchestration repeated the same tool calls and results",
-							);
-						else this.swarmFingerprints.set(swarm.id, fingerprint);
-					}
-				}
+				for (const ext of this.extensions.values())
+					ext.onRunSettling?.({ agent, run, status, result, error, stranded });
 				if (
 					status === "completed" &&
 					!run.handoffToRunId &&
 					this.objectiveActive(run) &&
 					stranded.length > 0 &&
-					(goal?.status === "active" || (swarm ? swarm.status === "active" : !goal)) &&
+					!this.shouldHoldDelivery(agent, { phase: "settle", hasCurrentRun: false }) &&
 					this.accepting &&
 					!this.fenced.has(agent.agentId)
 				) {
@@ -1826,7 +759,7 @@ export class TeamManager {
 				this.changed(agent);
 			} finally {
 				this.permits.delete(runId);
-				this.autonomousRuns.delete(runId);
+				for (const ext of this.extensions.values()) ext.onRunCleanedUp?.(runId);
 				this.runtime.get(runId)?.resolveDone();
 				this.runtime.delete(runId);
 				for (const waiter of [...this.waiters])
@@ -1838,10 +771,7 @@ export class TeamManager {
 						waiter.finish(false);
 				this.pump(agent.teamId);
 			}
-			if (status === "completed") {
-				this.scheduleGoal(agent);
-				this.scheduleSwarm(agent);
-			}
+			for (const ext of this.extensions.values()) ext.onRunSettled?.(agent, run, status);
 		});
 	}
 	async prompt(
@@ -2125,15 +1055,11 @@ export class TeamManager {
 				);
 				admitted.push({ agent, run });
 			}
-			const activeSwarm = this.workspaceSwarm(parent);
-			if (activeSwarm?.swarm.status === "active") {
-				this.recordSwarmEvent(
-					activeSwarm.swarm,
-					"task",
-					`作業を割り当て: ${admitted.map(({ agent }) => agent.name).join(", ")}`,
-					parent,
-				);
-			}
+			this.emitTeamActivity({
+				kind: "agents_spawned",
+				parent,
+				agents: admitted.map(({ agent }) => agent),
+			});
 			await this.registry.persist();
 			for (const { run } of admitted) this.enqueue(parent.teamId, { runId: run.runId });
 			this.pump(parent.teamId);
@@ -2280,16 +1206,7 @@ export class TeamManager {
 				await this.syncWorktreeIfClean(recipient, this.agentById(recipient.parentAgentId).sessionId);
 			}
 			const run = current ?? this.newRun(recipient, `Team message: ${caller.name}`, "context", caller.agentId);
-			const activeSwarm = this.workspaceSwarm(caller);
-			if (activeSwarm?.swarm.status === "active") {
-				const snippet = message.replace(/\s+/g, " ").trim().slice(0, 90);
-				this.recordSwarmEvent(
-					activeSwarm.swarm,
-					"message",
-					`${caller.name} → ${recipient.name}: ${snippet}`,
-					caller,
-				);
-			}
+			this.emitTeamActivity({ kind: "message_sent", caller, recipient, message });
 			const pending: PendingInput = {
 				inputId,
 				sessionId: recipient.sessionId,
@@ -2370,10 +1287,7 @@ export class TeamManager {
 			if (source.replyToAgentIds) run.replyToAgentIds = [...source.replyToAgentIds];
 			run.handoffFromRunId = source.runId;
 			source.handoffToRunId = run.runId;
-			const activeSwarm = this.workspaceSwarm(caller);
-			if (activeSwarm?.swarm.status === "active") {
-				this.recordSwarmEvent(activeSwarm.swarm, "handoff", `${caller.name} が ${target.name} へ引き継ぎ`, caller);
-			}
+			this.emitTeamActivity({ kind: "handoff", caller, target });
 			for (const waiter of this.waiters)
 				this.runById(waiter.callerRunId).waitingOnRunIds = waiter.targets.map(
 					(id) => this.assignmentOwner(this.runById(id)).runId,
@@ -2550,33 +1464,20 @@ export class TeamManager {
 				const run = this.current(agent);
 				if (!run) return;
 				if (event.type === "message_end" && event.message.role === "assistant") {
-					const goal = this.registry.runtimeGoal(this.registry.descriptor(sessionId));
-					if (goal && this.runtime.get(run.runId)?.goalId === goal.id && goal.status === "active") {
-						if (event.message.stopReason === "error" || event.message.stopReason === "aborted")
-							this.updateGoal(
-								sessionId,
-								"paused",
-								event.message.errorMessage ?? "Model request failed or was aborted",
-							);
-						else if (event.message.stopReason === "length")
-							this.updateGoal(sessionId, "paused", "Model output limit reached; resume explicitly to continue");
+					let mutated = false;
+					for (const ext of this.extensions.values()) {
+						if (
+							ext.onAssistantMessageEnd?.(sessionId, agent, run, {
+								stopReason: event.message.stopReason,
+								errorMessage: event.message.errorMessage,
+							})
+						) {
+							mutated = true;
+						}
+					}
+					if (mutated) {
 						await this.registry.persist();
 						this.changed(agent);
-					}
-					const swarm = this.registry.runtimeSwarm(this.registry.descriptor(sessionId));
-					if (swarm?.status === "active" && this.runtime.get(run.runId)?.swarmId === swarm.id) {
-						if (["error", "aborted", "length"].includes(event.message.stopReason)) {
-							this.updateSwarm(
-								sessionId,
-								"paused",
-								event.message.errorMessage ??
-									(event.message.stopReason === "length"
-										? "Model output limit reached; start Hyakki-Yako explicitly to continue"
-										: "Model request failed or was aborted"),
-							);
-							await this.registry.persist();
-							this.changed(agent);
-						}
 					}
 					return;
 				}
@@ -2642,11 +1543,10 @@ export class TeamManager {
 	async stop(sessionId: string, callerSessionId?: string): Promise<{ status: "cancelled" }> {
 		return this.stopSubtree(sessionId, callerSessionId);
 	}
-	private async stopSubtree(
+	async stopSubtree(
 		sessionId: string,
 		callerSessionId?: string,
-		goalAction?: "pause" | "drop",
-		swarmReason = "Stopped by user",
+		options?: { reason?: string; beforeStop?: (target: AgentRecord) => boolean | undefined },
 	): Promise<{ status: "cancelled" }> {
 		let affected: AgentRecord[] = [];
 		const idle: Promise<void>[] = [];
@@ -2659,25 +1559,19 @@ export class TeamManager {
 					if (caller.agentId === target.agentId || this.ancestor(target.agentId, caller))
 						throw new HarnessError("Cannot stop self or an ancestor");
 				}
-				const goal = this.registry.runtimeGoal(this.registry.descriptor(sessionId));
-				if (goalAction) {
+				let persistBeforeAbort = options?.beforeStop?.(target) === true;
+				for (const ext of this.extensions.values()) {
 					if (
-						target.parentAgentId ||
-						!goal ||
-						["complete", "dropped"].includes(goal.status) ||
-						(goalAction === "pause" && goal.status !== "active")
-					)
-						throw new HarnessError("Illegal goal transition", 409);
-					this.updateGoal(
-						sessionId,
-						goalAction === "drop" ? "dropped" : "paused",
-						goalAction === "drop" ? "Dropped by user" : "Paused by user",
-					);
-				} else if (goal?.status === "active") this.updateGoal(sessionId, "paused", "Stopped by user");
-				const swarm = this.registry.runtimeSwarm(this.registry.descriptor(sessionId));
-				if (swarm?.status === "active") this.updateSwarm(sessionId, "paused", swarmReason);
+						ext.onStopSubtree?.(sessionId, target, {
+							reason: options?.reason,
+							explicitStop: Boolean(options?.beforeStop),
+						})
+					) {
+						persistBeforeAbort = true;
+					}
+				}
 				// Persist lifecycle transitions before aborting: settlement must never requeue them.
-				if (goal || swarm) await this.registry.persist();
+				if (persistBeforeAbort) await this.registry.persist();
 				affected = this.registry.state.agents.filter(
 					(agent) => agent.agentId === target.agentId || this.ancestor(target.agentId, agent),
 				);
@@ -2819,15 +1713,11 @@ export class TeamManager {
 					throw new HarnessError("Only discarded work can be restored", 409);
 				const previous = worktree.status;
 				worktree.status = op === "discard" ? "discarded" : "active";
-				const activeSwarm = caller ? this.workspaceSwarm(caller) : undefined;
-				if (activeSwarm?.swarm.status === "active") {
-					this.recordSwarmEvent(
-						activeSwarm.swarm,
-						"worktree",
-						`${target.name} の変更を${op === "discard" ? "破棄" : "復元"}`,
-						caller,
-					);
-				}
+				const extraNotify = this.emitTeamActivity({
+					kind: op === "discard" ? "worktree_discarded" : "worktree_restored",
+					target,
+					caller,
+				});
 				try {
 					await this.registry.persist();
 				} catch (error) {
@@ -2835,7 +1725,7 @@ export class TeamManager {
 					throw error;
 				}
 				this.changed(target);
-				if (activeSwarm?.swarm.status === "active") this.changed(activeSwarm.manager);
+				for (const extra of extraNotify) this.changed(extra);
 				return { status: worktree.status };
 			}
 			if (op === "sync") {
@@ -2856,13 +1746,12 @@ export class TeamManager {
 				}
 				worktree.baseline = synced.baseline;
 				if (synced.hadLocalChanges) worktree.status = "active";
-				const activeSwarm = this.workspaceSwarm(caller);
-				if (synced.updated && activeSwarm?.swarm.status === "active") {
-					this.recordSwarmEvent(activeSwarm.swarm, "worktree", `${target.name} の作業ツリーを最新へ同期`, caller);
-				}
+				const extraNotify = synced.updated
+					? this.emitTeamActivity({ kind: "worktree_synced", agent: target, caller, auto: false })
+					: [];
 				await this.registry.persist();
 				this.changed(target);
-				if (activeSwarm?.swarm.status === "active") this.changed(activeSwarm.manager);
+				for (const extra of extraNotify) this.changed(extra);
 				return { status: worktree.status, updated: synced.updated, hadLocalChanges: synced.hadLocalChanges };
 			}
 			if (worktree.status === "discarded") throw new HarnessError("Restore discarded work before adopting it", 409);
@@ -2881,18 +1770,12 @@ export class TeamManager {
 			}
 			worktree.baseline = result.baseline;
 			worktree.status = "adopted";
-			const activeSwarm = this.workspaceSwarm(caller);
-			if (result.changed && activeSwarm?.swarm.status === "active") {
-				const now = new Date().toISOString();
-				for (const check of activeSwarm.swarm.checks ?? []) {
-					if (check.status === "passed") {
-						check.status = "pending";
-						check.summary = "新たな変更を採用したため再検証が必要です";
-						check.updatedAt = now;
-					}
-				}
-				this.recordSwarmEvent(activeSwarm.swarm, "worktree", `${target.name} の変更をワークスペースへ採用`, caller);
-			}
+			const extraNotify = this.emitTeamActivity({
+				kind: "worktree_adopted",
+				target,
+				caller,
+				changed: result.changed,
+			});
 			const staleAgents = result.changed
 				? this.registry.state.agents
 						.filter((entry) => {
@@ -2908,7 +1791,7 @@ export class TeamManager {
 				: [];
 			await this.registry.persist();
 			this.changed(target);
-			if (activeSwarm?.swarm.status === "active") this.changed(activeSwarm.manager);
+			for (const extra of extraNotify) this.changed(extra);
 			return {
 				status: worktree.status,
 				changed: result.changed,
@@ -2916,260 +1799,125 @@ export class TeamManager {
 			};
 		});
 	}
-	createTool(sessionId: string): ToolDefinition<typeof teamParameters | typeof teamParametersWithoutSwarm> {
+	createTool(sessionId: string): ToolDefinition<TSchema> {
+		const registeredToolExtensions = [...this.extensions.values()]
+			.map((ext) => ext.teamToolExtension)
+			.filter((ext): ext is TeamToolExtension => Boolean(ext));
+		const activeExtensions = registeredToolExtensions.filter((ext) => ext.isEnabled?.() ?? true);
+		const parameters =
+			activeExtensions.length > 0
+				? Type.Union([...teamCommonParameters, ...activeExtensions.flatMap((ext) => ext.schemas)])
+				: teamCommonUnion;
 		return {
 			name: "team",
 			label: "Agent team",
-			description: `Manage workspace specialists and bounded helpers. Spawn/workflow reuse a manager's existing idle specialist by name across objectives. New specialists require a continuing responsibility separate from task; profiles supply their description. Send consults or assigns work to an existing member and returns results to requesters, including queued senders. Handoff transfers a specialist's current assignment to an idle peer, preserving the original requester; waits follow the new owner. Describe deliberately changes an idle specialist's responsibility as manager. Workflow passes successful prerequisite results and skips dependents of failure. Worktree ops include diff, adopt, discard, restore, and sync. Cannot wait on or stop self or ancestors.${
-				this.registry.swarmEnabled
-					? " In Hyakki-Yako, use action=board (plan, read, task, post, review, verify) to manage shared tasks with ownedPaths conflict guards, blackboard notes, independent reviews, and real command verification. Complete requires settled worktrees, completed/reviewed board tasks, and passing verification checks."
-					: ""
-			}`,
+			description: TEAM_TOOL_DESCRIPTION + activeExtensions.map((ext) => ext.descriptionSuffix ?? "").join(""),
 			promptSnippet:
-				"Manage a durable workspace roster, not task-shaped agents. New specialists need a responsibility describing continuing ownership, separate from task. Inspect list before creating anyone; send work or questions directly to existing members. Specialists choose their own execution and may spawn bounded helpers. Use action=board in Hyakki-Yako to plan tasks with non-overlapping ownedPaths, post shared notes/contracts, record independent reviews, and execute verification checks. Use handoff to transfer your current assignment to an idle specialist. Wait follows ownership transfers.",
+				TEAM_TOOL_PROMPT_SNIPPET + activeExtensions.map((ext) => ext.promptSnippetSuffix ?? "").join(""),
 			executionMode: "sequential",
-			parameters: this.registry.swarmEnabled ? teamParameters : teamParametersWithoutSwarm,
-			promptGuidelines: [
-				"Completion notices, wait, and workflow give short previews. Use team action result with the runId to read a report, list tool logs (view logs), or read a log by logIndex (view log). Follow nextOffset to read more only when needed.",
-				"Each newly spawned agent in a Git workspace works in its own checkout. After it settles, inspect its patch with team action work, op diff, and the agentId. Use op adopt to apply accepted changes to your checkout, op sync to bring another specialist's checkout up to date with adopted changes, discard to park rejected changes, or restore to reconsider a parked patch. Decide and perform these operations yourself. Never ask the user to click a review button for routine acceptance. Adopt prerequisite code before assigning work that must build on it.",
-				"In Hyakki-Yako, use action=board op=plan to declare tasks (with ownedPaths, dependsOn, acceptanceCriteria, needsReview) and verification checks, op=task to assign/update progress, op=post to share decisions/contracts/findings, op=review for independent non-author sign-off, and op=verify to execute real verification commands.",
-				"Set each spawn/workflow task's category according to its work: orchestration, coding, design, writing, research, strategy, advisor, or other. The category selects the user's configured model and thinking level.",
-			],
-			execute: async (_callId, params: Static<typeof teamParameters>, signal) => {
+			parameters,
+			promptGuidelines: [...TEAM_TOOL_GUIDELINES, ...activeExtensions.flatMap((ext) => ext.promptGuidelines ?? [])],
+			execute: async (_callId, rawParams: unknown, signal) => {
+				const params = rawParams as Static<typeof teamCommonUnion> | { action: string };
 				let result: unknown;
-				switch (params.action) {
-					case "board":
-						if (!this.registry.swarmEnabled) throw new HarnessError("Hyakki-Yako plugin is disabled", 404);
-						switch (params.op) {
-							case "read":
-								result = await this.boardRead(sessionId);
-								break;
-							case "plan":
-								result = await this.boardPlan(sessionId, {
-									tasks: params.tasks,
-									checks: params.checks,
-									replace: params.replace,
-								});
-								break;
-							case "task":
-								result = await this.boardUpdateTask(sessionId, {
-									taskId: params.taskId,
-									status: params.status,
-									ownerAgentId: params.ownerAgentId,
-									ownedPaths: params.ownedPaths,
-									resultSummary: params.resultSummary,
-								});
-								break;
-							case "post":
-								result = await this.boardPostNote(sessionId, {
-									kind: params.kind,
-									title: params.title,
-									body: params.body,
-									paths: params.paths,
-									taskId: params.taskId,
-								});
-								break;
-							case "review":
-								result = await this.boardReviewTask(sessionId, {
-									taskId: params.taskId,
-									verdict: params.verdict,
-									summary: params.summary,
-								});
-								break;
-							case "verify":
-								result = await this.boardVerify(
-									sessionId,
-									{
-										checkId: params.checkId,
-										name: params.name,
-										command: params.command,
-										timeoutMs: params.timeoutMs,
-									},
-									signal,
-								);
-								break;
-						}
-						break;
-					case "swarm":
-						if (!this.registry.swarmEnabled) throw new HarnessError("Hyakki-Yako plugin is disabled", 404);
-						result = await this.registry.mutate(async () => {
-							const swarm = this.registry.runtimeSwarm(this.registry.descriptor(sessionId));
+				const extension = registeredToolExtensions.find((ext) => ext.actions.includes(params.action));
+				if (extension) {
+					result = await extension.execute(sessionId, params as Record<string, unknown>, signal);
+				} else {
+					const common = params as Static<typeof teamCommonUnion>;
+					switch (common.action) {
+						case "spawn":
+							result = await this.spawn(sessionId, common.tasks);
+							break;
+						case "workflow":
+							result = await this.workflow(sessionId, common.tasks, common.timeoutMs, signal);
+							break;
+						case "profiles":
+							result = (await this.profiles(sessionId)).map(({ name, description, model, tools }) => ({
+								name,
+								description,
+								model,
+								tools,
+							}));
+							break;
+						case "work":
+							result = await this.agentWork(this.agentById(common.agentId).sessionId, common.op, sessionId);
+							break;
+						case "list": {
 							const agent = this.agentForSession(sessionId);
-							const current = this.current(agent);
-							if (agent.parentAgentId || !swarm || !current)
-								throw new HarnessError("No active Hyakki-Yako root run", 409);
-							if (!params.reason.trim()) throw new HarnessError("Swarm completion or block requires a reason");
-							// A plain user prompt to the root is not tagged with the swarm id but still speaks
-							// for it. Blocking an already blocked swarm is a no-op rather than an error.
-							if (swarm.status !== "active") {
-								if (params.op === "block" && swarm.status === "blocked") return structuredClone(swarm);
-								throw new HarnessError("Hyakki-Yako is not active", 409);
-							}
-							if (params.op === "complete") {
-								const descendants = this.registry.state.agents.filter((child) =>
-									this.ancestor(agent.agentId, child),
-								);
-								if (descendants.some((child) => this.current(child)))
-									throw new HarnessError("Await all delegated work before completing Hyakki-Yako", 409);
-								for (const child of descendants) {
-									if (child.parentAgentId !== agent.agentId) continue;
-									const worktree = this.registry.descriptor(child.sessionId).worktree;
-									if (
-										worktree?.status === "active" &&
-										(await this.options.agentWorktrees?.changes(worktree))?.changed
-									)
-										throw new HarnessError(
-											`Review and adopt or discard ${child.name}'s isolated changes before completing Hyakki-Yako`,
-											409,
-										);
-								}
-								const initial = this.registry.state.runs.findIndex((run) => run.runId === swarm.rootRunId);
-								if (
-									!this.registry.state.runs.some(
-										(run, index) =>
-											index > initial &&
-											run.status === "completed" &&
-											!run.handoffToRunId &&
-											descendants.some((child) => child.agentId === run.agentId),
-									)
-								)
-									throw new HarnessError("Hyakki-Yako completion requires successful delegated work", 409);
-								const tasks = swarm.tasks ?? [];
-								if (tasks.length > 0) {
-									const unfinished = tasks.filter(
-										(task) => task.status !== "done" && task.status !== "cancelled",
-									);
-									if (unfinished.length > 0)
-										throw new HarnessError(
-											`Complete or cancel all board tasks before completing Hyakki-Yako: ${unfinished.map((task) => `${task.id} (${task.status})`).join(", ")}`,
-											409,
-										);
-									const unreviewed = tasks.filter(
-										(task) =>
-											task.status === "done" &&
-											task.needsReview &&
-											!(task.reviews ?? []).some(
-												(review) =>
-													review.verdict === "approved" && review.reviewerAgentId !== task.ownerAgentId,
-											),
-									);
-									if (unreviewed.length > 0)
-										throw new HarnessError(
-											`Tasks require independent approval before completing Hyakki-Yako: ${unreviewed.map((task) => task.id).join(", ")}`,
-											409,
-										);
-								}
-								const checks = swarm.checks ?? [];
-								if (checks.length > 0) {
-									const unpassed = checks.filter((check) => check.status !== "passed");
-									if (unpassed.length > 0)
-										throw new HarnessError(
-											`Run and pass all verification checks before completing Hyakki-Yako: ${unpassed.map((check) => `${check.name} (${check.status})`).join(", ")}`,
-											409,
-										);
-								}
-							}
-							this.updateSwarm(
-								sessionId,
-								params.op === "complete" ? "complete" : "blocked",
-								params.reason.trim(),
-							);
-							await this.registry.persist();
-							this.changed(agent);
-							return structuredClone(swarm);
-						});
-						break;
-					case "spawn":
-						result = await this.spawn(sessionId, params.tasks);
-						break;
-					case "workflow":
-						result = await this.workflow(sessionId, params.tasks, params.timeoutMs, signal);
-						break;
-					case "profiles":
-						result = (await this.profiles(sessionId)).map(({ name, description, model, tools }) => ({
-							name,
-							description,
-							model,
-							tools,
-						}));
-						break;
-					case "work":
-						result = await this.agentWork(this.agentById(params.agentId).sessionId, params.op, sessionId);
-						break;
-					case "list": {
-						const agent = this.agentForSession(sessionId);
-						result = {
-							agents: this.snapshot(this.registry.descriptor(sessionId).workspaceId)
-								.agents.filter((entry) => entry.teamId === agent.teamId)
-								.map((entry) => ({
-									...entry,
-									currentRun: entry.currentRun && {
-										...entry.currentRun,
-										result: resultPreview(entry.currentRun.result),
-										error: resultPreview(entry.currentRun.error),
-									},
-									latestRun: entry.latestRun && {
-										...entry.latestRun,
-										result: resultPreview(entry.latestRun.result),
-										error: resultPreview(entry.latestRun.error),
-									},
-									worktree: this.registry.descriptor(entry.sessionId).worktree?.status,
-								})),
-						};
-						break;
-					}
-					case "result": {
-						const caller = this.agentForSession(sessionId);
-						const run = this.runById(params.runId);
-						const target = this.agentById(run.agentId);
-						this.assertTarget(caller, target);
-						const offset = params.offset ?? 0;
-						if (params.view === "logs") {
-							const logs = this.registry.teamRunLogs(target.sessionId, run);
-							const page = logs.slice(offset, offset + 20);
 							result = {
-								runId: run.runId,
-								logs: page.map((log, index) => ({
-									logIndex: offset + index,
-									tool: log.toolName,
-									isError: log.isError,
-								})),
-								nextOffset: offset + page.length < logs.length ? offset + page.length : undefined,
+								agents: this.snapshot(this.registry.descriptor(sessionId).workspaceId)
+									.agents.filter((entry) => entry.teamId === agent.teamId)
+									.map((entry) => ({
+										...entry,
+										currentRun: entry.currentRun && {
+											...entry.currentRun,
+											result: resultPreview(entry.currentRun.result),
+											error: resultPreview(entry.currentRun.error),
+										},
+										latestRun: entry.latestRun && {
+											...entry.latestRun,
+											result: resultPreview(entry.latestRun.result),
+											error: resultPreview(entry.latestRun.error),
+										},
+										worktree: this.registry.descriptor(entry.sessionId).worktree?.status,
+									})),
 							};
 							break;
 						}
-						let text = [run.result, run.error].filter(Boolean).join("\n\n");
-						if (params.view === "log") {
-							const log = this.registry.teamRunLogs(target.sessionId, run)[params.logIndex ?? -1];
-							if (!log) throw new HarnessError("Tool log not found", 404);
-							text = log.content.map((block) => (block.type === "text" ? block.text : "[image]")).join("\n");
+						case "result": {
+							const caller = this.agentForSession(sessionId);
+							const run = this.runById(common.runId);
+							const target = this.agentById(run.agentId);
+							this.assertTarget(caller, target);
+							const offset = common.offset ?? 0;
+							if (common.view === "logs") {
+								const logs = this.registry.teamRunLogs(target.sessionId, run);
+								const page = logs.slice(offset, offset + 20);
+								result = {
+									runId: run.runId,
+									logs: page.map((log, index) => ({
+										logIndex: offset + index,
+										tool: log.toolName,
+										isError: log.isError,
+									})),
+									nextOffset: offset + page.length < logs.length ? offset + page.length : undefined,
+								};
+								break;
+							}
+							let text = [run.result, run.error].filter(Boolean).join("\n\n");
+							if (common.view === "log") {
+								const log = this.registry.teamRunLogs(target.sessionId, run)[common.logIndex ?? -1];
+								if (!log) throw new HarnessError("Tool log not found", 404);
+								text = log.content.map((block) => (block.type === "text" ? block.text : "[image]")).join("\n");
+							}
+							let end = Math.min(offset + 2_000, text.length);
+							// Keep offsets on UTF-16 character boundaries.
+							if (end < text.length && /[\uDC00-\uDFFF]/.test(text.charAt(end))) end--;
+							result = {
+								runId: run.runId,
+								status: run.status,
+								text: text.slice(offset, end),
+								nextOffset: end < text.length ? end : undefined,
+							};
+							break;
 						}
-						let end = Math.min(offset + 2_000, text.length);
-						// Keep offsets on UTF-16 character boundaries.
-						if (end < text.length && /[\uDC00-\uDFFF]/.test(text.charAt(end))) end--;
-						result = {
-							runId: run.runId,
-							status: run.status,
-							text: text.slice(offset, end),
-							nextOffset: end < text.length ? end : undefined,
-						};
-						break;
+						case "send":
+							result = await this.send(sessionId, common.agentId, common.message);
+							break;
+						case "describe":
+							result = await this.describe(sessionId, common.agentId, common.responsibility);
+							break;
+						case "handoff":
+							result = await this.handoff(sessionId, common.agentId, common.task);
+							break;
+						case "wait":
+							result = await this.wait(sessionId, common.agentIds, common.timeoutMs, signal, common.mode);
+							break;
+						case "stop":
+							result = await this.stop(this.agentById(common.agentId).sessionId, sessionId);
+							break;
 					}
-					case "send":
-						result = await this.send(sessionId, params.agentId, params.message);
-						break;
-					case "describe":
-						result = await this.describe(sessionId, params.agentId, params.responsibility);
-						break;
-					case "handoff":
-						result = await this.handoff(sessionId, params.agentId, params.task);
-						break;
-					case "wait":
-						result = await this.wait(sessionId, params.agentIds, params.timeoutMs, signal, params.mode);
-						break;
-					case "stop":
-						result = await this.stop(this.agentById(params.agentId).sessionId, sessionId);
-						break;
 				}
 				return { content: [{ type: "text", text: JSON.stringify(result) }], details: result };
 			},
@@ -3177,6 +1925,7 @@ export class TeamManager {
 	}
 	async close(): Promise<void> {
 		this.accepting = false;
+		for (const ext of this.extensions.values()) ext.onClose?.();
 		const roots = this.registry.state.teams.map((team) => this.agentById(team.rootAgentId).sessionId);
 		const results = await Promise.allSettled(roots.map((id) => this.stop(id)));
 		this.unsubscribe();

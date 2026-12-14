@@ -19,6 +19,8 @@ import type { UpdateChecker } from "../updates.ts";
 import type { WorkspaceFiles } from "../workspace-files.ts";
 import type { PluginConfigStore } from "./config-store.ts";
 import type { ExecutionRuntimeRegistry } from "./execution-runtime.ts";
+import type { GoalEngine } from "./goal-engine.ts";
+import type { HyakkiEngine } from "./hyakki-engine.ts";
 import { createServiceKey } from "./kernel.ts";
 import type { ToolSession } from "./session.ts";
 
@@ -76,6 +78,8 @@ export const CORE_SERVICES = {
 	acpRegistry: createServiceKey<AcpRegistryService>("plugin:external-agents:acp-registry"),
 	updateChecker: createServiceKey<UpdateChecker>("plugin:updates:checker"),
 	computerManager: createServiceKey<ComputerManager>("plugin:computer-tools:manager"),
+	goalEngine: createServiceKey<GoalEngine>("plugin:goal:engine"),
+	hyakkiEngine: createServiceKey<HyakkiEngine>("plugin:hyakki:engine"),
 } as const;
 
 export function createEnvironmentStatusRegistry(): EnvironmentStatusRegistry {
