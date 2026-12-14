@@ -1,6 +1,16 @@
+import { unlink } from "node:fs/promises";
+import { isAbsolute, join } from "node:path";
+import type { ArchivedSession } from "../../shared/session-archive.ts";
 import { HttpError, sendJson } from "../http-host.ts";
+import { listArchivedSessions, readArchivedSession, transcriptPathKey } from "../session-archive.ts";
 import { handleSessionImport } from "../session-import/routes.ts";
 import { SessionImportService } from "../session-import/service.ts";
+import {
+	HarnessError,
+	type SessionDescriptor,
+	type SessionRegistry,
+	type WorkspaceDirectory,
+} from "../session-registry.ts";
 import { readStorageUsage } from "../storage-usage.ts";
 import { CORE_SERVICES } from "./core-services.ts";
 import { defineServerPlugin, type ServerPlugin } from "./server-profile.ts";
@@ -29,6 +39,116 @@ export const STORAGE_USAGE_META = {
 	category: "sessions",
 } as const;
 
+/** Substring search over user and assistant text, newest conversations first. */
+export function searchSessions(
+	registry: SessionRegistry,
+	query: string,
+	limit = 50,
+): { sessionId: string; snippet: string; role: string }[] {
+	const needle = query.trim().toLowerCase();
+	if (needle.length < 2) return [];
+	const results: { sessionId: string; snippet: string; role: string }[] = [];
+	const ordered = [...registry.state.sessions].reverse();
+	for (const session of ordered) {
+		if (results.length >= limit) break;
+		let entries: ReturnType<SessionRegistry["getSessionEntries"]>;
+		try {
+			entries = registry.getSessionEntries(session.sessionId);
+		} catch {
+			continue;
+		}
+		for (const entry of entries) {
+			if (results.length >= limit) break;
+			if (entry.type !== "message") continue;
+			const message = entry.message;
+			if (message.role !== "user" && message.role !== "assistant") continue;
+			const text =
+				typeof message.content === "string"
+					? message.content
+					: message.content
+							.filter((part) => part.type === "text")
+							.map((part) => part.text)
+							.join("\n");
+			const index = text.toLowerCase().indexOf(needle);
+			if (index < 0) continue;
+			const start = Math.max(0, index - 40);
+			results.push({
+				sessionId: session.sessionId,
+				role: message.role,
+				snippet: `${start > 0 ? "…" : ""}${text.slice(start, index + needle.length + 60).replace(/\s+/g, " ")}${index + needle.length + 60 < text.length ? "…" : ""}`,
+			});
+		}
+	}
+	return results;
+}
+
+export async function listArchivedSessionsForRegistry(registry: SessionRegistry): Promise<ArchivedSession[]> {
+	const storage = registry.sessionStorage;
+	if (!storage) return [];
+	const entries = await listArchivedSessions(storage.sessionsDirectory, registry.sessionPaths());
+	return entries.map((entry) => ({
+		...entry,
+		title: registry.state.archiveMetadata?.[entry.file]?.title ?? entry.title,
+	}));
+}
+
+export async function changeArchivedSessionForRegistry(
+	registry: SessionRegistry,
+	file: string,
+	action: "restore" | "delete",
+): Promise<void> {
+	await registry.mutate(async () => {
+		if (!registry.isAccepting) throw new HarnessError("Host is shutting down", 503);
+		const storage = registry.sessionStorage;
+		if (!storage) throw new HarnessError("Session storage is disabled", 404);
+		const entry = await readArchivedSession(storage.sessionsDirectory, file);
+		if (!entry) throw new HarnessError("アーカイブが見つかりません。", 404);
+		const path = join(storage.sessionsDirectory, entry.file);
+		const key = transcriptPathKey(path);
+		if (registry.sessionPaths().some((active) => transcriptPathKey(active) === key))
+			throw new HarnessError("使用中の会話です。", 409);
+		if (action === "delete") {
+			await unlink(path);
+			if (registry.state.archiveMetadata?.[file]) {
+				delete registry.state.archiveMetadata[file];
+				await registry.persist();
+			}
+			return;
+		}
+		if (registry.state.sessions.some((session) => session.sessionId === entry.sessionId))
+			throw new HarnessError("同じIDの会話がすでにあります。", 409);
+		if (!isAbsolute(entry.cwd)) throw new HarnessError("元の作業フォルダーを特定できません。", 409);
+		let workspace: WorkspaceDirectory;
+		try {
+			workspace = await registry.registerWorkspacePath(entry.cwd);
+		} catch {
+			throw new HarnessError("元の作業フォルダーを開けません。", 409);
+		}
+		const metadata = registry.state.archiveMetadata?.[file];
+		const descriptor: SessionDescriptor = {
+			sessionId: entry.sessionId,
+			workspaceId: workspace.id,
+			cwd: workspace.path,
+			path,
+			materialized: true,
+			availability: "ready",
+			title: metadata?.title ?? entry.title,
+			model: metadata?.model,
+			thinkingLevel: metadata?.thinkingLevel,
+		};
+		registry.state.sessions.push(descriptor);
+		if (registry.state.archiveMetadata) delete registry.state.archiveMetadata[file];
+		try {
+			await registry.persist();
+		} catch (error) {
+			registry.state.sessions.pop();
+			if (metadata && registry.state.archiveMetadata) registry.state.archiveMetadata[file] = metadata;
+			throw error;
+		}
+		registry.notifyWorkspaceChanged(workspace.id);
+	});
+}
+
 export function sessionSearchPlugin(): ServerPlugin {
 	return defineServerPlugin({
 		apiVersion: 2,
@@ -39,7 +159,7 @@ export function sessionSearchPlugin(): ServerPlugin {
 				if (request.method !== "GET" || url.pathname !== "/api/sessions/search") return false;
 				const query = url.searchParams.get("q") ?? "";
 				if (query.length > 200) throw new HttpError(400, "Search text is too long");
-				sendJson(response, 200, ctx.requireService(CORE_SERVICES.registry).searchText(query));
+				sendJson(response, 200, searchSessions(ctx.requireService(CORE_SERVICES.registry), query));
 				return true;
 			});
 		},
@@ -76,11 +196,15 @@ export function sessionArchivePlugin(): ServerPlugin {
 				const registry = ctx.requireService(CORE_SERVICES.registry);
 				if (!registry.sessionStorage) return false;
 				if (url.pathname === "/api/session-archive" && request.method === "GET") {
-					sendJson(response, 200, await registry.listSessionArchive());
+					sendJson(response, 200, await listArchivedSessionsForRegistry(registry));
 					return true;
 				}
 				if (parts.length !== 3 || (request.method !== "POST" && request.method !== "DELETE")) return false;
-				await registry.changeArchivedSession(parts[2], request.method === "POST" ? "restore" : "delete");
+				await changeArchivedSessionForRegistry(
+					registry,
+					parts[2],
+					request.method === "POST" ? "restore" : "delete",
+				);
 				sendJson(response, 200, { ok: true });
 				return true;
 			});

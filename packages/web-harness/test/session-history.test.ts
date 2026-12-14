@@ -2,6 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { importSessionForRegistry } from "../src/server/session-import/registry-ops.ts";
 import { SessionRegistry } from "../src/server/session-registry.ts";
 import {
 	applyHistoryPatch,
@@ -42,7 +43,8 @@ describe("session history pages and streaming", () => {
 		try {
 			await registry.initialize();
 			await registry.addWorkspace(root);
-			const imported = await registry.importSession(
+			const imported = await importSessionForRegistry(
+				registry,
 				"w",
 				{
 					source: "codex",

@@ -17,6 +17,8 @@ import { createExecutionRuntimeRegistry } from "../src/server/plugins/execution-
 import { registerExternalAgentRuntimes } from "../src/server/plugins/external-agents.ts";
 import { GoalEngine } from "../src/server/plugins/goal-engine.ts";
 import { createNativePiRuntimePlugin } from "../src/server/plugins/native-pi-runtime.ts";
+import { createSplitSessionForRegistry } from "../src/server/plugins/session-split.ts";
+import { importSessionForRegistry } from "../src/server/session-import/registry-ops.ts";
 import { type RegistryOptions, SessionRegistry } from "../src/server/session-registry.ts";
 import { TeamManager } from "../src/server/team-manager.ts";
 import { WorkspaceFiles } from "../src/server/workspace-files.ts";
@@ -1556,7 +1558,7 @@ rl.on("line", (line) => {
 		expect(outcome2.error).toBeUndefined();
 		expect(outcome2.result).toContain("Steered!");
 
-		const split = await registry.createSplitSession(created.sessionId, {
+		const split = await createSplitSessionForRegistry(registry, created.sessionId, {
 			title: "Forked branch",
 			branchName: "fork-branch",
 		});
@@ -1881,7 +1883,8 @@ rl.on("line", (line) => {
 		expect(effortCalls.map((c) => c.params?.value)).toEqual(["none", "high"]);
 
 		// importSession must accept external ACP models without throwing "Model not found".
-		const imported = await registry.importSession(
+		const imported = await importSessionForRegistry(
+			registry,
 			ws.id,
 			{
 				source: "codex",

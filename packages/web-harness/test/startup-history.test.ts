@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SessionManager } from "@hasilan-code/pi-coding-agent";
 import { expect, it, vi } from "vitest";
+import { importSessionForRegistry } from "../src/server/session-import/registry-ops.ts";
 import { SessionRegistry } from "../src/server/session-registry.ts";
 
 it("starts without loading every conversation and opens history on demand", async () => {
@@ -17,7 +18,8 @@ it("starts without loading every conversation and opens history on demand", asyn
 	try {
 		await registry.initialize();
 		await registry.addWorkspace(root);
-		const session = await registry.importSession(
+		const session = await importSessionForRegistry(
+			registry,
 			"w",
 			{
 				source: "codex",
@@ -29,7 +31,8 @@ it("starts without loading every conversation and opens history on demand", asyn
 			},
 			"revision",
 		);
-		const second = await registry.importSession(
+		const second = await importSessionForRegistry(
+			registry,
 			"w",
 			{
 				source: "codex",

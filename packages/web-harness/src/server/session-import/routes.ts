@@ -13,6 +13,7 @@ import { HttpError, readJson, sendJson } from "../http-host.ts";
 import type { SessionRegistry } from "../session-registry.ts";
 import { HarnessError } from "../session-registry.ts";
 import { sameWorkspace } from "./common.ts";
+import { getImportedAsset, getImportedRecord, getImportedRecords, importSessionForRegistry } from "./registry-ops.ts";
 import type { SessionImportService } from "./service.ts";
 
 export async function handleSessionImport(
@@ -33,7 +34,7 @@ export async function handleSessionImport(
 		const archive = /^\/api\/session-imports\/([^/]+)\/records$/.exec(url.pathname);
 		const saved = /^\/api\/session-imports\/([^/]+)\/(records|assets)\/([^/]+)$/.exec(url.pathname);
 		if (archive && request.method === "GET") {
-			const records = registry.importRecords(decodeURIComponent(archive[1]));
+			const records = getImportedRecords(registry, decodeURIComponent(archive[1]));
 			response.writeHead(200, {
 				"Content-Type": "application/x-ndjson; charset=utf-8",
 				"Content-Disposition": 'attachment; filename="imported-records.jsonl"',
@@ -50,9 +51,9 @@ export async function handleSessionImport(
 		} else if (saved && request.method === "GET") {
 			const sessionId = decodeURIComponent(saved[1]);
 			const id = decodeURIComponent(saved[3]);
-			if (saved[2] === "records") sendJson(response, 200, registry.importRecord(sessionId, id));
+			if (saved[2] === "records") sendJson(response, 200, getImportedRecord(registry, sessionId, id));
 			else {
-				const asset = registry.importAsset(sessionId, id);
+				const asset = getImportedAsset(registry, sessionId, id);
 				const info = await stat(asset.path);
 				const inline =
 					/^(image\/(png|jpeg|gif|webp)|audio\/(mpeg|mp3|wav|ogg|webm|mp4)|video\/(mp4|webm|ogg))$/.test(
@@ -89,7 +90,8 @@ export async function handleSessionImport(
 			const { data, revision } = await service.read(options.candidateId, options.revision);
 			if (!(await sameWorkspace(data.cwd, workspace.path)))
 				throw new HarnessError("このセッションは現在のワークスペースの履歴ではありません。");
-			const session = await registry.importSession(
+			const session = await importSessionForRegistry(
+				registry,
 				workspace.id,
 				data,
 				revision,

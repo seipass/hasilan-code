@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fauxAssistantMessage } from "@hasilan-code/pi-ai";
 import { SessionManager } from "@hasilan-code/pi-coding-agent";
 import { expect, it, vi } from "vitest";
+import { searchSessions } from "../src/server/plugins/session-history.ts";
 import { type SessionDescriptor, SessionRegistry } from "../src/server/session-registry.ts";
 
 it("hydrates billing without retaining every saved transcript, and keeps history searchable", async () => {
@@ -55,7 +56,7 @@ it("hydrates billing without retaining every saved transcript, and keeps history
 		console.log(`Hydration retained ${loaded.size} of ${sessions.length} transcript managers`);
 		expect(loaded.size).toBeLessThanOrEqual(4);
 		expect(registry.list().every((session) => session.usage?.[0]?.responses === 1)).toBe(true);
-		expect(registry.searchText("needle-0")).toHaveLength(1);
+		expect(searchSessions(registry, "needle-0")).toHaveLength(1);
 		expect(loaded.size).toBeLessThanOrEqual(4);
 		expect(JSON.stringify(registry.page(sessions[0].sessionId).messages)).toContain("needle-0");
 		const release = registry.retainHistory(sessions[0].sessionId);

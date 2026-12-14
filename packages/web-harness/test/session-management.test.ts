@@ -2,7 +2,12 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import {
+	changeArchivedSessionForRegistry,
+	listArchivedSessionsForRegistry,
+} from "../src/server/plugins/session-history.ts";
 import { parseClaude } from "../src/server/session-import/jsonl-formats.ts";
+import { importSessionForRegistry } from "../src/server/session-import/registry-ops.ts";
 import { SessionRegistry } from "../src/server/session-registry.ts";
 import { TeamManager } from "../src/server/team-manager.ts";
 import { WorkspaceFiles } from "../src/server/workspace-files.ts";
@@ -52,7 +57,7 @@ describe("conversation management", () => {
 			"original-id",
 			[],
 		);
-		const session = await state.registry.importSession(state.workspace.id, transcript, "revision");
+		const session = await importSessionForRegistry(state.registry, state.workspace.id, transcript, "revision");
 		const original = await readFile(session.path!);
 		await state.registry.renameSession(session.sessionId, "  新しい会話名  ");
 		expect(state.registry.page(session.sessionId).title).toBe("新しい会話名");
@@ -65,22 +70,24 @@ describe("conversation management", () => {
 		expect(state.registry.list()).toEqual([]);
 		expect(() => state.registry.page(session.sessionId)).toThrow("Session not found");
 		const file = basename(session.path!);
-		expect(await state.registry.listSessionArchive()).toEqual([
+		expect(await listArchivedSessionsForRegistry(state.registry)).toEqual([
 			expect.objectContaining({ file, title: "新しい会話名" }),
 		]);
-		await state.registry.changeArchivedSession(file, "restore");
+		await changeArchivedSessionForRegistry(state.registry, file, "restore");
 		expect(state.registry.page(session.sessionId).title).toBe("新しい会話名");
-		expect(await state.registry.listSessionArchive()).toEqual([]);
-		await expect(state.registry.changeArchivedSession(file, "delete")).rejects.toThrow("使用中の会話");
+		expect(await listArchivedSessionsForRegistry(state.registry)).toEqual([]);
+		await expect(changeArchivedSessionForRegistry(state.registry, file, "delete")).rejects.toThrow("使用中の会話");
 		expect(await readFile(session.path!)).toEqual(original);
 
 		await state.registry.deleteSession(session.sessionId);
 		delete state.registry.state.archiveMetadata;
 		await state.registry.persist();
 		await state.restart();
-		expect(await state.registry.listSessionArchive()).toEqual([expect.objectContaining({ file })]);
-		await expect(state.registry.changeArchivedSession(`../${file}`, "delete")).rejects.toThrow("見つかりません");
-		await state.registry.changeArchivedSession(file, "delete");
+		expect(await listArchivedSessionsForRegistry(state.registry)).toEqual([expect.objectContaining({ file })]);
+		await expect(changeArchivedSessionForRegistry(state.registry, `../${file}`, "delete")).rejects.toThrow(
+			"見つかりません",
+		);
+		await changeArchivedSessionForRegistry(state.registry, file, "delete");
 		await expect(readFile(session.path!)).rejects.toMatchObject({ code: "ENOENT" });
 	});
 	it("removes the selected root's whole team without affecting other conversations", async () => {

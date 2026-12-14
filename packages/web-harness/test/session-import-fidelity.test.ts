@@ -14,6 +14,11 @@ import { createHttpHost } from "../src/server/http-host.ts";
 import { record } from "../src/server/session-import/common.ts";
 import { parseClaude, parseCodex, parseOhMyPi } from "../src/server/session-import/jsonl-formats.ts";
 import { parseGrok, parseOpenCode } from "../src/server/session-import/other-formats.ts";
+import {
+	getImportedAsset,
+	getImportedRecords,
+	importSessionForRegistry,
+} from "../src/server/session-import/registry-ops.ts";
 import { handleSessionImport } from "../src/server/session-import/routes.ts";
 import { readSessionDatabase, SessionImportService } from "../src/server/session-import/service.ts";
 import { SessionRegistry } from "../src/server/session-registry.ts";
@@ -45,7 +50,7 @@ it("replays parallel Codex calls as one assistant turn without synthetic or dupl
 	const registry = new SessionRegistry({ agentDir: join(root, "target"), workspaceFiles: new WorkspaceFiles() });
 	await registry.initialize();
 	const workspace = await registry.addWorkspace(root);
-	const imported = await registry.importSession(workspace.id, parseCodex(rows, "parallel", []), "r");
+	const imported = await importSessionForRegistry(registry, workspace.id, parseCodex(rows, "parallel", []), "r");
 	const messages = SessionManager.open(imported.path!)
 		.buildSessionContext()
 		.messages.filter(
@@ -96,7 +101,7 @@ it("keeps identical tool IDs on different source branches and later local turns 
 	let registry = new SessionRegistry(options);
 	await registry.initialize();
 	const workspace = await registry.addWorkspace(root);
-	const imported = await registry.importSession(workspace.id, parseClaude(rows, "branches", []), "r");
+	const imported = await importSessionForRegistry(registry, workspace.id, parseClaude(rows, "branches", []), "r");
 	const before = registry.get(imported.sessionId).toolCalls;
 	expect(before.map((tool) => record(tool.result).content)).toEqual([
 		[{ type: "text", text: "old result" }],
@@ -142,7 +147,7 @@ it("keeps pre-compaction and rolled-back history visible without putting it back
 	const registry = new SessionRegistry({ agentDir: join(root, "target"), workspaceFiles: new WorkspaceFiles() });
 	await registry.initialize();
 	const workspace = await registry.addWorkspace(root);
-	const imported = await registry.importSession(workspace.id, parseCodex(rows, "source", []), "revision");
+	const imported = await importSessionForRegistry(registry, workspace.id, parseCodex(rows, "source", []), "revision");
 	const visible = JSON.stringify(registry.get(imported.sessionId).messages);
 	expect(visible).toContain("original answer");
 	expect(visible).toContain("abandoned branch");
@@ -201,7 +206,7 @@ it("retains Claude tool pairing, thinking signatures, image bytes and branch par
 	const registry = new SessionRegistry({ agentDir: join(root, "target"), workspaceFiles: new WorkspaceFiles() });
 	await registry.initialize();
 	const workspace = await registry.addWorkspace(root);
-	const imported = await registry.importSession(workspace.id, source, "revision");
+	const imported = await importSessionForRegistry(registry, workspace.id, source, "revision");
 	const snapshot = registry.get(imported.sessionId);
 	expect(snapshot.toolCalls).toContainEqual(
 		expect.objectContaining({ callId: "call-1", name: "read", input: { path: "main.ts" }, status: "error" }),
@@ -319,8 +324,8 @@ it("retains oh my pi's inactive branch, native tool IDs and compaction archive",
 	const registry = new SessionRegistry({ agentDir: join(root, "target"), workspaceFiles: new WorkspaceFiles() });
 	await registry.initialize();
 	const workspace = await registry.addWorkspace(root);
-	const imported = await registry.importSession(workspace.id, parseOhMyPi(rows, "omp", []), "r");
-	expect([...registry.importRecords(imported.sessionId)]).toEqual(rows);
+	const imported = await importSessionForRegistry(registry, workspace.id, parseOhMyPi(rows, "omp", []), "r");
+	expect([...getImportedRecords(registry, imported.sessionId)]).toEqual(rows);
 	expect(JSON.stringify(registry.page(imported.sessionId).messages)).toContain("other branch");
 	expect(registry.get(imported.sessionId).toolCalls[0]).toMatchObject({
 		callId: "c",
@@ -373,8 +378,8 @@ it("preserves OpenCode's reverted rows, completed tools, model attributes and in
 	const registry = new SessionRegistry({ agentDir: join(root, "target"), workspaceFiles: new WorkspaceFiles() });
 	await registry.initialize();
 	const workspace = await registry.addWorkspace(root);
-	const imported = await registry.importSession(workspace.id, parseOpenCode(source, "oc", []), "r");
-	expect([...registry.importRecords(imported.sessionId)]).toEqual([source.info, ...source.messages]);
+	const imported = await importSessionForRegistry(registry, workspace.id, parseOpenCode(source, "oc", []), "r");
+	expect([...getImportedRecords(registry, imported.sessionId)]).toEqual([source.info, ...source.messages]);
 	expect(JSON.stringify(registry.get(imported.sessionId).messages)).toContain("reverted request");
 	expect(registry.get(imported.sessionId).toolCalls[0]).toMatchObject({
 		callId: "c",
@@ -409,7 +414,8 @@ it("keeps Grok chunks as messages, merges structured tool updates and retains re
 	const registry = new SessionRegistry({ agentDir: join(root, "target"), workspaceFiles: new WorkspaceFiles() });
 	await registry.initialize();
 	const workspace = await registry.addWorkspace(root);
-	const imported = await registry.importSession(
+	const imported = await importSessionForRegistry(
+		registry,
 		workspace.id,
 		parseGrok(rows, { info: { id: "g", cwd: root } }, [], new Map(), "g", []),
 		"r",
@@ -514,11 +520,11 @@ it("resolves DeepSeek attachment objects and preserves replaced surface nodes an
 	const registry = new SessionRegistry({ agentDir: join(root, "target"), workspaceFiles: new WorkspaceFiles() });
 	await registry.initialize();
 	const workspace = await registry.addWorkspace(root);
-	const imported = await registry.importSession(workspace.id, data, revision);
-	expect([...registry.importRecords(imported.sessionId)]).toEqual(rows);
+	const imported = await importSessionForRegistry(registry, workspace.id, data, revision);
+	expect([...getImportedRecords(registry, imported.sessionId)]).toEqual(rows);
 	expect(JSON.stringify(registry.get(imported.sessionId).messages)).toContain("before replacement");
 	expect(registry.get(imported.sessionId).toolCalls[0]).toMatchObject({ callId: "c", status: "error" });
-	expect(await readFile(registry.importAsset(imported.sessionId, hash).path)).toEqual(image);
+	expect(await readFile(getImportedAsset(registry, imported.sessionId, hash).path)).toEqual(image);
 	const context = JSON.stringify(SessionManager.open(imported.path!).buildSessionContext().messages);
 	expect(context).toContain(image.toString("base64"));
 	expect(context).not.toContain("before replacement");
@@ -551,7 +557,7 @@ it("serves copied attachment bodies and original records only through authentica
 	const registry = new SessionRegistry({ agentDir: join(root, "target"), workspaceFiles: new WorkspaceFiles() });
 	await registry.initialize();
 	const workspace = await registry.addWorkspace(root);
-	const imported = await registry.importSession(workspace.id, source, "r");
+	const imported = await importSessionForRegistry(registry, workspace.id, source, "r");
 	await unlink(path);
 	const projected = record((registry.get(imported.sessionId).messages[0].content as unknown[])[1]);
 	expect(projected.url).toEqual(expect.stringContaining("/assets/"));

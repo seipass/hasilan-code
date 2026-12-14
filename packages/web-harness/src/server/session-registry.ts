@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
-import { mkdir, open, rm, unlink } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { basename, dirname } from "node:path";
 import type { AgentMessage, ThinkingLevel } from "@hasilan-code/pi-agent-core";
 import { clampThinkingLevel, getSupportedThinkingLevels, type ImageContent } from "@hasilan-code/pi-ai";
 import {
@@ -31,7 +30,6 @@ import type { Goal } from "../shared/goals.ts";
 import type { HarnessMode } from "../shared/harness-mode.ts";
 import { nextId } from "../shared/ids.ts";
 import type { SessionActivity } from "../shared/session-activity.ts";
-import type { ArchivedSession } from "../shared/session-archive.ts";
 import {
 	HistoryCursorError,
 	type HistoryMessage,
@@ -39,13 +37,7 @@ import {
 	type HistoryTool,
 	historyPage,
 } from "../shared/session-history.ts";
-import {
-	type ImportedFrom,
-	type ImportedTranscript,
-	SESSION_IMPORT_CONTEXT_TYPE,
-	SESSION_IMPORT_RECORD_TYPE,
-	SESSION_IMPORT_SOURCES,
-} from "../shared/session-import.ts";
+import { type ImportedFrom, SESSION_IMPORT_CONTEXT_TYPE, SESSION_IMPORT_SOURCES } from "../shared/session-import.ts";
 import type { SessionSurface } from "../shared/surfaces.ts";
 import {
 	SWARM_CHECK_STATUSES,
@@ -56,7 +48,7 @@ import {
 	SWARM_TASK_STATUSES,
 	type Swarm,
 } from "../shared/swarm.ts";
-import { aggregateDailyUsage, type DailyUsagePoint, type ModelUsage, type UsageAttribution } from "../shared/usage.ts";
+import type { DailyUsagePoint, ModelUsage } from "../shared/usage.ts";
 import type { AgentWorktree, AgentWorktrees } from "./agent-worktrees.ts";
 import { type ActiveToolSchemaInfo, computeContextBreakdown } from "./context-breakdown.ts";
 import {
@@ -77,9 +69,6 @@ import {
 } from "./plugins/session.ts";
 import { fileSessionStorage, type SessionPersistence, type SessionStorage } from "./plugins/session-storage.ts";
 import { projectAttachmentContent } from "./prompt-attachments.ts";
-import { listArchivedSessions, readArchivedSession, transcriptPathKey } from "./session-archive.ts";
-import { sameWorkspace } from "./session-import/common.ts";
-import { importedRecord, storeImport } from "./session-import/persistence.ts";
 import { type ImportAsset, projectImport } from "./session-import/projection.ts";
 import { SessionUsage } from "./session-usage.ts";
 import { SurfaceManager } from "./surface-manager.ts";
@@ -716,6 +705,144 @@ export class SessionRegistry {
 		return this.storage;
 	}
 
+	get isAccepting(): boolean {
+		return this.accepting;
+	}
+
+	getSessionEntries(sessionId: string): ReturnType<SessionManager["getEntries"]> {
+		return this.ensureLive(sessionId)?.manager.getEntries() ?? [];
+	}
+
+	getSessionEntry(sessionId: string, entryId: string): ReturnType<SessionManager["getEntry"]> {
+		return this.ensureLive(sessionId)?.manager.getEntry(entryId);
+	}
+
+	getLiveImportAsset(sessionId: string, assetId: string): ImportAsset | undefined {
+		return this.ensureLive(sessionId)?.importAssets.get(assetId);
+	}
+
+	registerWorkspacePath(path: string): Promise<WorkspaceDirectory> {
+		return this.options.workspaceFiles.register(path);
+	}
+
+	notifyWorkspaceChanged(workspaceId: string): void {
+		this.emit({ type: "workspace_changed", workspaceId });
+	}
+
+	resolveNewSessionModelFields(
+		model?: ModelSelection,
+		thinkingLevel?: ThinkingLevel,
+	): {
+		model?: ModelSelection;
+		thinkingLevel?: ThinkingLevel;
+		externalMode?: string;
+		serviceTier?: string | null;
+		approvalMode?: ExternalApprovalMode;
+	} {
+		const resolvedModel = model ? this.resolveModelSelection(model) : undefined;
+		const runtime = resolvedModel ? this.resolveRuntime(resolvedModel.provider) : undefined;
+		if (resolvedModel) this.assertModelSelectable(resolvedModel);
+		const isExt = resolvedModel ? this.isExternalModelProvider(resolvedModel.provider) : false;
+		const defaultExternalMode =
+			resolvedModel && runtime?.supportsExternalMode
+				? runtime.getDefaultExternalMode?.(resolvedModel.provider)
+				: undefined;
+		const defaultServiceTier =
+			resolvedModel && runtime?.supportsServiceTier ? runtime.getDefaultServiceTier?.(resolvedModel) : undefined;
+		let resolvedThinkingLevel = thinkingLevel;
+		if (resolvedModel && runtime) {
+			const levels = runtime.getSupportedThinkingLevels?.(resolvedModel);
+			const defaultLevel = runtime.getDefaultThinkingLevel?.(resolvedModel);
+			if (resolvedThinkingLevel) {
+				if (runtime.clampThinkingLevel) {
+					resolvedThinkingLevel = runtime.clampThinkingLevel(resolvedModel, resolvedThinkingLevel);
+				} else if (levels?.length && !levels.includes(resolvedThinkingLevel)) {
+					resolvedThinkingLevel = defaultLevel ?? levels[0];
+				}
+			} else if (isExt && defaultLevel) {
+				resolvedThinkingLevel = defaultLevel;
+			}
+		} else if (resolvedModel && resolvedThinkingLevel && this.options.modelRuntime) {
+			const selected = this.options.modelRuntime.getModel(resolvedModel.provider, resolvedModel.id);
+			if (selected) resolvedThinkingLevel = clampThinkingLevel(selected, resolvedThinkingLevel);
+		}
+		return {
+			model: resolvedModel ? { ...resolvedModel } : undefined,
+			thinkingLevel: resolvedThinkingLevel,
+			...(defaultExternalMode ? { externalMode: defaultExternalMode } : {}),
+			...(defaultServiceTier !== undefined ? { serviceTier: defaultServiceTier } : {}),
+			...(resolvedModel && isExt
+				? { approvalMode: runtime?.getDefaultApprovalMode?.(resolvedModel.provider) ?? "ask" }
+				: {}),
+		};
+	}
+
+	prepareSessionManagerPath(descriptor: SessionDescriptor): string | undefined {
+		return this.newManager(descriptor).getSessionFile();
+	}
+
+	registerAttachedSessionWithinMutation(descriptor: SessionDescriptor, manager: SessionManager): void {
+		this.state.sessions.push(descriptor);
+		this.addLive(descriptor, manager);
+	}
+
+	createAndAttachSessionWithinMutation(descriptor: SessionDescriptor): void {
+		const manager = this.newManager(descriptor);
+		descriptor.path = manager.getSessionFile();
+		this.state.sessions.push(descriptor);
+		this.addLive(descriptor, manager);
+	}
+
+	rollbackAttachedSession(descriptor: SessionDescriptor): void {
+		this.state.sessions = this.state.sessions.filter((entry) => entry !== descriptor);
+		this.live.delete(descriptor.sessionId);
+	}
+
+	async createWorktreeForDescriptor(
+		descriptor: SessionDescriptor,
+		parentCwd: string,
+		branchName?: string,
+	): Promise<void> {
+		if (!this.options.agentWorktrees) return;
+		const worktree = await this.options.agentWorktrees.create(parentCwd, branchName);
+		if (worktree) {
+			descriptor.worktree = worktree;
+			await this.registerWorktree(descriptor);
+		}
+	}
+
+	async forkExternalThreadIfSupported(parentSessionId: string, targetCwd: string): Promise<string | undefined> {
+		const parentLive = this.live.get(parentSessionId);
+		if (!parentLive?.adapter?.forkExternalThread) return undefined;
+		return parentLive.adapter.forkExternalThread(targetCwd).catch(() => undefined);
+	}
+
+	getSessionUsageView(sessionId: string): {
+		liveUsage?: SessionUsage;
+		cachedDaily?: DailyUsagePoint[];
+		cached5h?: number;
+		cached7d?: { provider: string; model: string; tokens: number }[];
+	} {
+		const live = this.live.get(sessionId);
+		return {
+			liveUsage: live?.usage,
+			cachedDaily: this.dailyUsageSummaries.get(sessionId),
+			cached5h: this.window5hSummaries.get(sessionId),
+			cached7d: this.window7dSummaries.get(sessionId),
+		};
+	}
+
+	cacheSessionUsageSummary(sessionId: string, usage: SessionUsage): DailyUsagePoint[] {
+		const daily = usage.dailySnapshot();
+		this.usageSummaries.set(sessionId, usage.snapshot());
+		this.dailyUsageSummaries.set(sessionId, daily);
+		this.window5hSummaries.set(sessionId, usage.windowTokens(Date.now() - 5 * 60 * 60 * 1000).totalTokens);
+		this.window7dSummaries.set(sessionId, [
+			...usage.windowTokens(Date.now() - 7 * 24 * 60 * 60 * 1000).byModel.values(),
+		]);
+		return daily;
+	}
+
 	runtimeGoal(descriptor: Pick<SessionDescriptor, "goal">): Goal | undefined {
 		return this.goalEnabled ? descriptor.goal : undefined;
 	}
@@ -1091,187 +1218,6 @@ export class SessionRegistry {
 	}): Promise<SessionDescriptor> {
 		return this.mutate(() => this.createWithinMutation(options));
 	}
-	createSplitSession(
-		parentSessionId: string,
-		options: { title: string; branchName: string },
-	): Promise<SessionDescriptor> {
-		return this.mutate(async () => {
-			if (!this.accepting) throw new HarnessError("Host is shutting down", 503);
-			const parent = this.descriptor(parentSessionId);
-			const descriptor: SessionDescriptor = {
-				sessionId: randomUUID(),
-				workspaceId: parent.workspaceId,
-				cwd: this.getWorkspaceRoot(parent.workspaceId),
-				materialized: false,
-				availability: "ready",
-				splitFromSessionId: parentSessionId,
-				title: options.title.trim().slice(0, 200) || undefined,
-				model: parent.model ? { ...parent.model } : undefined,
-				thinkingLevel: parent.thinkingLevel,
-				...(parent.approvalMode ? { approvalMode: parent.approvalMode } : {}),
-				...(parent.externalMode ? { externalMode: parent.externalMode } : {}),
-				...(parent.serviceTier !== undefined ? { serviceTier: parent.serviceTier } : {}),
-				...(parent.harnessMode ? { harnessMode: parent.harnessMode } : {}),
-			};
-			if (this.options.agentWorktrees) {
-				const worktree = await this.options.agentWorktrees.create(
-					this.getWorkspaceRoot(parent.workspaceId),
-					options.branchName,
-				);
-				if (worktree) {
-					descriptor.worktree = worktree;
-					await this.registerWorktree(descriptor);
-				}
-			}
-			const parentLive = this.live.get(parentSessionId);
-			if (parentLive?.adapter?.forkExternalThread) {
-				const forkedThreadId = await parentLive.adapter.forkExternalThread(descriptor.cwd).catch(() => undefined);
-				if (forkedThreadId) descriptor.externalThreadId = forkedThreadId;
-			}
-			const manager = this.newManager(descriptor);
-			descriptor.path = manager.getSessionFile();
-			this.state.sessions.push(descriptor);
-			this.addLive(descriptor, manager);
-			await this.persist();
-			this.changed(descriptor.sessionId);
-			return structuredClone(descriptor);
-		});
-	}
-	importSession(
-		workspaceId: string,
-		source: ImportedTranscript,
-		revision: string,
-		model?: ModelSelection,
-		thinkingLevel?: ThinkingLevel,
-	): Promise<SessionDescriptor> {
-		return this.mutate(async () => {
-			if (!this.storage) throw new HarnessError("Session storage is disabled", 409);
-			if (!this.accepting) throw new HarnessError("Host is shutting down", 503);
-			const cwd = this.getWorkspaceRoot(workspaceId);
-			if (!(await sameWorkspace(source.cwd, cwd)))
-				throw new HarnessError("このセッションは現在のワークスペースの履歴ではありません。");
-			const existing = this.state.sessions.find(
-				(entry) =>
-					entry.workspaceId === workspaceId &&
-					entry.importedFrom?.source === source.source &&
-					entry.importedFrom.sourceSessionId === source.sourceSessionId &&
-					entry.importedFrom.revision === revision &&
-					entry.importedFrom.fidelityVersion === 1,
-			);
-			if (existing) return structuredClone(existing);
-			if (!source.messages.length) throw new HarnessError("取り込める会話メッセージがありません。");
-			const resolvedModel = model ? this.resolveModelSelection(model) : undefined;
-			const runtime = resolvedModel ? this.resolveRuntime(resolvedModel.provider) : undefined;
-			if (resolvedModel) this.assertModelSelectable(resolvedModel);
-			const isExt = resolvedModel ? this.isExternalModelProvider(resolvedModel.provider) : false;
-			const defaultExternalMode =
-				resolvedModel && runtime?.supportsExternalMode
-					? runtime.getDefaultExternalMode?.(resolvedModel.provider)
-					: undefined;
-			const defaultServiceTier =
-				resolvedModel && runtime?.supportsServiceTier ? runtime.getDefaultServiceTier?.(resolvedModel) : undefined;
-			const descriptor: SessionDescriptor = {
-				sessionId: randomUUID(),
-				workspaceId,
-				cwd,
-				title: source.title,
-				materialized: true,
-				availability: "ready",
-				model: resolvedModel ? { ...resolvedModel } : undefined,
-				thinkingLevel,
-				...(defaultExternalMode ? { externalMode: defaultExternalMode } : {}),
-				...(defaultServiceTier ? { serviceTier: defaultServiceTier } : {}),
-				...(resolvedModel && isExt
-					? {
-							approvalMode: runtime?.getDefaultApprovalMode?.(resolvedModel.provider) ?? "ask",
-						}
-					: {}),
-				importedFrom: {
-					source: source.source,
-					sourceSessionId: source.sourceSessionId,
-					revision,
-					importedAt: new Date().toISOString(),
-					fidelityVersion: 1,
-				},
-			};
-			if (resolvedModel && runtime) {
-				const levels = runtime.getSupportedThinkingLevels?.(resolvedModel);
-				const defaultLevel = runtime.getDefaultThinkingLevel?.(resolvedModel);
-				if (descriptor.thinkingLevel) {
-					if (runtime.clampThinkingLevel) {
-						descriptor.thinkingLevel = runtime.clampThinkingLevel(resolvedModel, descriptor.thinkingLevel);
-					} else if (levels?.length && !levels.includes(descriptor.thinkingLevel)) {
-						descriptor.thinkingLevel = defaultLevel ?? levels[0];
-					}
-				} else if (isExt && defaultLevel) {
-					descriptor.thinkingLevel = defaultLevel;
-				}
-			} else if (resolvedModel && thinkingLevel && this.options.modelRuntime) {
-				const selected = this.options.modelRuntime.getModel(resolvedModel.provider, resolvedModel.id);
-				if (selected) descriptor.thinkingLevel = clampThinkingLevel(selected, thinkingLevel);
-			}
-			const memory = SessionManager.inMemory(cwd, { id: descriptor.sessionId });
-			memory.appendSessionInfo(source.title);
-			memory.appendCustomEntry("harness-session-import", {
-				...descriptor.importedFrom,
-				cwd: source.cwd,
-				warnings: source.warnings,
-			});
-			const assets = join(this.storage.importAssetsDirectory, descriptor.sessionId);
-			const path = this.newManager(descriptor).getSessionFile();
-			if (!path) throw new Error("Could not prepare imported session file");
-			descriptor.path = path;
-			let written = false;
-			try {
-				await storeImport(memory, source, assets);
-				await mkdir(dirname(path), { recursive: true });
-				const importedFile = await open(path, "wx", 0o600);
-				written = true;
-				try {
-					for (const entry of [memory.getHeader(), ...memory.getEntries()])
-						await importedFile.writeFile(`${JSON.stringify(entry)}\n`);
-				} finally {
-					await importedFile.close();
-				}
-				const manager = SessionManager.open(path, dirname(path));
-				this.state.sessions.push(descriptor);
-				this.addLive(descriptor, manager);
-				await this.persist();
-			} catch (error) {
-				this.state.sessions = this.state.sessions.filter((entry) => entry !== descriptor);
-				this.live.delete(descriptor.sessionId);
-				if (written) await unlink(path);
-				await rm(assets, { recursive: true, force: true });
-				throw error;
-			}
-			this.changed(descriptor.sessionId);
-			return structuredClone(descriptor);
-		});
-	}
-	importRecord(sessionId: string, recordId: string): Record<string, unknown> {
-		const entry = this.ensureLive(sessionId)?.manager.getEntry(recordId);
-		if (entry?.type !== "custom" || entry.customType !== SESSION_IMPORT_RECORD_TYPE || !importedRecord(entry.data))
-			throw new HarnessError("元の記録が見つかりません。", 404);
-		return entry.data.raw;
-	}
-	importRecords(sessionId: string): Iterable<Record<string, unknown>> {
-		const entries = this.ensureLive(sessionId)?.manager.getEntries() ?? [];
-		return (function* () {
-			for (const entry of entries)
-				if (
-					entry.type === "custom" &&
-					entry.customType === SESSION_IMPORT_RECORD_TYPE &&
-					importedRecord(entry.data)
-				)
-					yield entry.data.raw;
-		})();
-	}
-	importAsset(sessionId: string, assetId: string): ImportAsset & { path: string } {
-		const live = this.ensureLive(sessionId);
-		const asset = /^[a-f0-9]{64}$/.test(assetId) && live?.importAssets.get(assetId);
-		if (!asset || !this.storage) throw new HarnessError("添付ファイルが見つかりません。", 404);
-		return { ...asset, path: join(this.storage.importAssetsDirectory, sessionId, assetId) };
-	}
 	/** TeamManager calls this only while holding the shared mutation gate. */
 	async createWithinMutation(options: {
 		workspaceId: string;
@@ -1405,65 +1351,6 @@ export class SessionRegistry {
 				throw error;
 			}
 			this.changed(id);
-		});
-	}
-	async listSessionArchive(): Promise<ArchivedSession[]> {
-		if (!this.storage) return [];
-		const entries = await listArchivedSessions(this.storage.sessionsDirectory, this.sessionPaths());
-		return entries.map((entry) => ({
-			...entry,
-			title: this.state.archiveMetadata?.[entry.file]?.title ?? entry.title,
-		}));
-	}
-	async changeArchivedSession(file: string, action: "restore" | "delete"): Promise<void> {
-		await this.mutate(async () => {
-			if (!this.accepting) throw new HarnessError("Host is shutting down", 503);
-			if (!this.storage) throw new HarnessError("Session storage is disabled", 404);
-			const entry = await readArchivedSession(this.storage.sessionsDirectory, file);
-			if (!entry) throw new HarnessError("アーカイブが見つかりません。", 404);
-			const path = join(this.storage.sessionsDirectory, entry.file);
-			const key = transcriptPathKey(path);
-			if (this.sessionPaths().some((active) => transcriptPathKey(active) === key))
-				throw new HarnessError("使用中の会話です。", 409);
-			if (action === "delete") {
-				await unlink(path);
-				if (this.state.archiveMetadata?.[file]) {
-					delete this.state.archiveMetadata[file];
-					await this.persist();
-				}
-				return;
-			}
-			if (this.state.sessions.some((session) => session.sessionId === entry.sessionId))
-				throw new HarnessError("同じIDの会話がすでにあります。", 409);
-			if (!isAbsolute(entry.cwd)) throw new HarnessError("元の作業フォルダーを特定できません。", 409);
-			let workspace: WorkspaceDirectory;
-			try {
-				workspace = await this.options.workspaceFiles.register(entry.cwd);
-			} catch {
-				throw new HarnessError("元の作業フォルダーを開けません。", 409);
-			}
-			const metadata = this.state.archiveMetadata?.[file];
-			const descriptor: SessionDescriptor = {
-				sessionId: entry.sessionId,
-				workspaceId: workspace.id,
-				cwd: workspace.path,
-				path,
-				materialized: true,
-				availability: "ready",
-				title: metadata?.title ?? entry.title,
-				model: metadata?.model,
-				thinkingLevel: metadata?.thinkingLevel,
-			};
-			this.state.sessions.push(descriptor);
-			if (this.state.archiveMetadata) delete this.state.archiveMetadata[file];
-			try {
-				await this.persist();
-			} catch (error) {
-				this.state.sessions.pop();
-				if (metadata && this.state.archiveMetadata) this.state.archiveMetadata[file] = metadata;
-				throw error;
-			}
-			this.emit({ type: "workspace_changed", workspaceId: workspace.id });
 		});
 	}
 	/** Remove the app's conversation tree, retaining the underlying SDK history files. */
@@ -1681,44 +1568,6 @@ export class SessionRegistry {
 				.filter((input) => input.sessionId === id)
 				.map((input) => this.projectPendingInput(input, currentRun)),
 		};
-	}
-	/** Substring search over user and assistant text, newest conversations first. */
-	searchText(query: string, limit = 50): { sessionId: string; snippet: string; role: string }[] {
-		const needle = query.trim().toLowerCase();
-		if (needle.length < 2) return [];
-		const results: { sessionId: string; snippet: string; role: string }[] = [];
-		const ordered = [...this.state.sessions].reverse();
-		for (const session of ordered) {
-			if (results.length >= limit) break;
-			let entries: ReturnType<SessionManager["getEntries"]>;
-			try {
-				entries = this.ensureLive(session.sessionId)?.manager.getEntries() ?? [];
-			} catch {
-				continue;
-			}
-			for (const entry of entries) {
-				if (results.length >= limit) break;
-				if (entry.type !== "message") continue;
-				const message = entry.message;
-				if (message.role !== "user" && message.role !== "assistant") continue;
-				const text =
-					typeof message.content === "string"
-						? message.content
-						: message.content
-								.filter((part) => part.type === "text")
-								.map((part) => part.text)
-								.join("\n");
-				const index = text.toLowerCase().indexOf(needle);
-				if (index < 0) continue;
-				const start = Math.max(0, index - 40);
-				results.push({
-					sessionId: session.sessionId,
-					role: message.role,
-					snippet: `${start > 0 ? "…" : ""}${text.slice(start, index + needle.length + 60).replace(/\s+/g, " ")}${index + needle.length + 60 < text.length ? "…" : ""}`,
-				});
-			}
-		}
-		return results;
 	}
 	/** Transcript files referenced by any conversation, for storage accounting. */
 	sessionPaths(): string[] {
@@ -2442,77 +2291,6 @@ export class SessionRegistry {
 			live.idleContextUsage = undefined;
 			live.cachedBreakdown = undefined;
 		}
-	}
-	dailyUsage(): DailyUsagePoint[] {
-		const groups: DailyUsagePoint[][] = [];
-		for (const session of this.state.sessions) {
-			const live = this.live.get(session.sessionId);
-			if (live) {
-				groups.push(live.usage.dailySnapshot());
-				continue;
-			}
-			const cached = this.dailyUsageSummaries.get(session.sessionId);
-			if (cached) {
-				groups.push(cached);
-				continue;
-			}
-			if (session.materialized && session.path && session.availability !== "missing" && existsSync(session.path)) {
-				try {
-					const manager = SessionManager.open(session.path, dirname(session.path));
-					if (manager.getSessionId() === session.sessionId) {
-						const usage = new SessionUsage(manager);
-						const daily = usage.dailySnapshot();
-						this.usageSummaries.set(session.sessionId, usage.snapshot());
-						this.dailyUsageSummaries.set(session.sessionId, daily);
-						this.window5hSummaries.set(
-							session.sessionId,
-							usage.windowTokens(Date.now() - 5 * 60 * 60 * 1000).totalTokens,
-						);
-						this.window7dSummaries.set(session.sessionId, [
-							...usage.windowTokens(Date.now() - 7 * 24 * 60 * 60 * 1000).byModel.values(),
-						]);
-						groups.push(daily);
-					}
-				} catch {
-					/* Skip unreadable transcripts; hydration logs failures. */
-				}
-			}
-		}
-		return aggregateDailyUsage(groups);
-	}
-
-	usageAttribution(sessionId: string): UsageAttribution {
-		this.descriptor(sessionId);
-		const now = Date.now();
-		const since5h = now - 5 * 60 * 60 * 1000;
-		const since7d = now - 7 * 24 * 60 * 60 * 1000;
-		let thisChatTokens = 0;
-		let otherChatsTokens = 0;
-		const weeklyByModel = new Map<string, { provider: string; model: string; tokens: number }>();
-		let weeklyTotalTokens = 0;
-		for (const session of this.state.sessions) {
-			const live = this.live.get(session.sessionId);
-			const tokens5h = live
-				? live.usage.windowTokens(since5h).totalTokens
-				: (this.window5hSummaries.get(session.sessionId) ?? 0);
-			if (session.sessionId === sessionId) thisChatTokens += tokens5h;
-			else otherChatsTokens += tokens5h;
-			const entries7d = live
-				? [...live.usage.windowTokens(since7d).byModel.values()]
-				: (this.window7dSummaries.get(session.sessionId) ?? []);
-			for (const entry of entries7d) {
-				weeklyTotalTokens += entry.tokens;
-				const key = `${entry.provider}\0${entry.model}`;
-				const existing = weeklyByModel.get(key);
-				if (existing) existing.tokens += entry.tokens;
-				else weeklyByModel.set(key, { ...entry });
-			}
-		}
-		const models = [...weeklyByModel.values()].sort((a, b) => b.tokens - a.tokens);
-		return {
-			window5h: { thisChatTokens, otherChatsTokens },
-			window7d: { models, totalTokens: weeklyTotalTokens },
-		};
 	}
 
 	async compact(id: string, customInstructions?: string): Promise<CompactionSummaryResponse> {

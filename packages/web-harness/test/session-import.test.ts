@@ -10,6 +10,7 @@ import { fauxAssistantMessage } from "@hasilan-code/pi-ai/compat";
 import type { AgentSessionEvent, SessionManager } from "@hasilan-code/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHttpHost } from "../src/server/http-host.ts";
+import { importSessionForRegistry } from "../src/server/session-import/registry-ops.ts";
 import { handleSessionImport } from "../src/server/session-import/routes.ts";
 import { readSessionDatabase, SessionImportService, sessionImportPaths } from "../src/server/session-import/service.ts";
 import { type ExecutionAdapter, SessionRegistry } from "../src/server/session-registry.ts";
@@ -301,7 +302,7 @@ describe("session import discovery and persistence", () => {
 		await registry.initialize();
 		const workspace = await registry.addWorkspace(cwd);
 		const { data, revision } = await service.read(preview.candidateId);
-		const imported = await registry.importSession(workspace.id, data, revision);
+		const imported = await importSessionForRegistry(registry, workspace.id, data, revision);
 		expect(registry.get(imported.sessionId).messages.map((message) => message.importedContext ?? false)).toEqual([
 			true,
 			true,
@@ -373,7 +374,7 @@ describe("session import discovery and persistence", () => {
 				});
 				expect(response.status, source).toBe(400);
 				const { data, revision } = await service.read(preview.candidateId);
-				await expect(registry.importSession(workspace.id, data, revision), source).rejects.toThrow(
+				await expect(importSessionForRegistry(registry, workspace.id, data, revision), source).rejects.toThrow(
 					"現在のワークスペース",
 				);
 				expect(registry.list()).toEqual([]);
@@ -564,15 +565,18 @@ describe("session import discovery and persistence", () => {
 		});
 		await registry.initialize();
 		const workspace = await registry.addWorkspace(cwd);
-		const imported = await registry.importSession(workspace.id, data, revision, { provider: "fixture", id: "model" });
+		const imported = await importSessionForRegistry(registry, workspace.id, data, revision, {
+			provider: "fixture",
+			id: "model",
+		});
 		expect(loaded).toBe(0);
 		expect(registry.get(imported.sessionId).messages.map((message) => message.role)).toEqual(["user", "assistant"]);
 		expect(registry.get(imported.sessionId).usage).toEqual([]);
 		expect(
 			(
 				await Promise.all([
-					registry.importSession(workspace.id, data, revision),
-					registry.importSession(workspace.id, data, revision),
+					importSessionForRegistry(registry, workspace.id, data, revision),
+					importSessionForRegistry(registry, workspace.id, data, revision),
 				])
 			).map((entry) => entry.sessionId),
 		).toEqual([imported.sessionId, imported.sessionId]);
@@ -678,14 +682,14 @@ describe("session import discovery and persistence", () => {
 		await rename(statePath, backup);
 		await mkdir(statePath);
 		try {
-			await expect(registry.importSession(workspace.id, data, revision)).rejects.toThrow();
+			await expect(importSessionForRegistry(registry, workspace.id, data, revision)).rejects.toThrow();
 			expect(registry.list()).toEqual([]);
 			expect(await readdir(join(agentDir, "web-harness/sessions"))).toEqual([]);
 		} finally {
 			await rm(statePath, { recursive: true });
 			await rename(backup, statePath);
 		}
-		await registry.importSession(workspace.id, data, revision);
+		await importSessionForRegistry(registry, workspace.id, data, revision);
 		expect(registry.list()).toHaveLength(1);
 		await registry.close();
 	});
