@@ -94,6 +94,10 @@ async function createRecoveryHarness(
 			try {
 				if (shuttingDown) throw new HttpError(503, "Host shutting down");
 				const parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
+				if (url.pathname === "/api/ui-preferences" && (request.method === "GET" || request.method === "PATCH")) {
+					sendJson(response, 200, { revision: "recovery:0", values: {}, attachments: {} });
+					return true;
+				}
 				if (url.pathname === "/api/plugin-profile" && request.method === "GET") {
 					sendJson(response, 200, plugins.profile);
 					return true;

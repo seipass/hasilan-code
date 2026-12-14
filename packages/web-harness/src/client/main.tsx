@@ -27,6 +27,18 @@ async function start(): Promise<void> {
 			</StrictMode>,
 		);
 	} catch (reason) {
+		const isRecovery =
+			new URLSearchParams(window.location.search).get("recovery") === "1" || window.location.pathname === "/recovery";
+		if (isRecovery) {
+			application.render(
+				<StrictMode>
+					<PluginProfileProvider>
+						<PluginApplication />
+					</PluginProfileProvider>
+				</StrictMode>,
+			);
+			return;
+		}
 		application.render(
 			<div className="global-error" role="alert">
 				<span>設定を読み込めません: {errorMessage(reason)}</span>
@@ -37,6 +49,14 @@ async function start(): Promise<void> {
 					}}
 				>
 					再試行
+				</button>
+				<button
+					type="button"
+					onClick={() => {
+						window.location.assign("/?recovery=1");
+					}}
+				>
+					リカバリーモードを開く
 				</button>
 			</div>,
 		);

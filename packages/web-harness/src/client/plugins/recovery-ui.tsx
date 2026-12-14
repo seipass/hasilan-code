@@ -120,9 +120,9 @@ export function RecoveryModeView({ autoReason, onExit }: RecoveryModeViewProps) 
 						<strong>
 							{status?.pluginsJsonCorrupt
 								? "設定ファイルが破損しています"
-								: status?.reason || autoReason
-									? "リカバリーモードが自動起動しました"
-									: "セーフモードで起動中です"}
+								: status?.reason?.startsWith("--recovery")
+									? "セーフモードで起動中です"
+									: "リカバリーモードが自動起動しました"}
 						</strong>
 						<span>{status?.reason ?? autoReason}</span>
 						{status?.pluginsJsonPath && <code className={styles.pathCode}>{status.pluginsJsonPath}</code>}

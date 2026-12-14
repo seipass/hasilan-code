@@ -54,6 +54,7 @@ it("keeps recovery-mode locked and active even if plugins.json disables it, and 
 	});
 	try {
 		const request = await authClient(harness.launch.launchUrl, harness.launch.origin);
+		expect((await request("/api/ui-preferences")).status).toBe(200);
 		const profile = (await (await request("/api/plugin-profile")).json()) as PluginProfile;
 		expect(profile.activeIds).toContain(RECOVERY_MODE_ID);
 		expect(profile.recoveryMode).toBeUndefined();
@@ -104,6 +105,7 @@ it("boots cleanly into Recovery Mode with --recovery, pausing non-locked plugins
 	});
 	try {
 		const request = await authClient(harness.launch.launchUrl, harness.launch.origin);
+		expect((await request("/api/ui-preferences")).status).toBe(200);
 		const profile = (await (await request("/api/plugin-profile")).json()) as PluginProfile;
 		expect(profile.recoveryMode).toBe(true);
 		expect(profile.activeIds).toEqual([RECOVERY_MODE_ID]);
@@ -135,6 +137,7 @@ it("auto-enters Recovery Mode on corrupt plugins.json and repairs it with backup
 	});
 	try {
 		const request = await authClient(harness.launch.launchUrl, harness.launch.origin);
+		expect((await request("/api/ui-preferences")).status).toBe(200);
 		const profile = (await (await request("/api/plugin-profile")).json()) as PluginProfile;
 		expect(profile.recoveryMode).toBe(true);
 		expect(profile.activeIds).toEqual([RECOVERY_MODE_ID]);
@@ -255,6 +258,7 @@ it("automatically falls back to Recovery Mode when normal startup throws during 
 	try {
 		expect(harness.recoveryMode).toBe(true);
 		const request = await authClient(harness.launch.launchUrl, harness.launch.origin);
+		expect((await request("/api/ui-preferences")).status).toBe(200);
 		const profile = (await (await request("/api/plugin-profile")).json()) as PluginProfile;
 		expect(profile.recoveryMode).toBe(true);
 		expect(profile.activeIds).toEqual([RECOVERY_MODE_ID]);
