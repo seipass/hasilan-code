@@ -11,10 +11,8 @@ import {
 	isExternalProvider,
 	isPlaceholderExternalModelId,
 } from "../shared/external-agents.ts";
-import type { Goal, GoalAction } from "../shared/goals.ts";
-import { DEFAULT_MINIMAL_TOOLS, type HarnessMode, type MinimalModeSettings, normalizeMinimalTools } from "../shared/harness-mode.ts";
-import { CANVAS_ID, GIT_REVIEW_ID, GOAL_ID, HYAKKI_ID, NATIVE_PI_RUNTIME_ID, PR_LIFECYCLE_ID, SESSION_SEARCH_ID, UPDATES_ID } from "../shared/plugin-profile.ts";
-import type { WorkspaceGitSummary } from "../shared/pr-lifecycle.ts";
+import type { HarnessMode } from "../shared/harness-mode.ts";
+import { CANVAS_ID } from "../shared/plugin-profile.ts";
 import { buildActionPlanPrompt, type SurfaceAction } from "../shared/surfaces.ts";
 import type { ComposerDestination, ComposerSendResult } from "../shared/workspace-routing.ts";
 import { api, command, errorMessage } from "./api.ts";
@@ -40,8 +38,11 @@ import { isExternalPlanMode, PLAN_IMPLEMENTATION_PROMPT } from "./PlanImplementa
 import { PanelResize } from "./PanelResize.tsx";
 import { preferences, usePreferenceState } from "./preferences.ts";
 import { PreferenceStatus } from "./PreferenceStatus.tsx";
+import { useAutonomousActions } from "./plugins/autonomous-actions.ts";
 import { usePluginHostState } from "./plugins/host.ts";
+import { usePrGitSummary } from "./plugins/pr-lifecycle.ts";
 import { usePluginProfile } from "./plugins/profile.tsx";
+import type { SessionBodyMatch } from "./plugins/session-search.tsx";
 import {
 	dispatchPluginKeybinding,
 	PluginSlot,
@@ -67,6 +68,7 @@ import {
 import { RUN_LABELS, TeamPane } from "./TeamPane.tsx";
 import { ToolInspector } from "./ToolInspector.tsx";
 import { Tooltip } from "./Tooltip.tsx";
+import { useMinimalTools } from "./use-minimal-tools.ts";
 import { useUpdateState } from "./updates.ts";
 import { workspaceLabel } from "./workspace-label.ts";
 import { sendWorkspacePrompt } from "./workspace-send.ts";
@@ -104,14 +106,8 @@ export function App() {
 	const registeredPlugins = useRegisteredClientPlugins();
 	const detailCaps = useMemo(() => resolveActiveDetailCapabilities(profile, registeredPlugins), [profile, registeredPlugins]);
 	const filesEnabled = detailCaps.file;
-	const searchEnabled = profile?.activeIds.includes(SESSION_SEARCH_ID) ?? false;
-	const gitReviewEnabled = profile?.activeIds.includes(GIT_REVIEW_ID) ?? true;
-	const prLifecycleEnabled = profile?.activeIds.includes(PR_LIFECYCLE_ID) ?? true;
-	const updatesEnabled = profile?.activeIds.includes(UPDATES_ID) ?? false;
 	const activePanels = useMemo(() => resolveActiveWorkspacePanels(profile, registeredPlugins), [profile, registeredPlugins]);
 	const activePanel = activePanels?.find(({ id }) => id === mode);
-	const goalEnabled = profile?.activeIds.includes(GOAL_ID) ?? false;
-	const swarmEnabled = profile?.activeIds.includes(HYAKKI_ID) ?? false;
 	const canvasEnabled = activePanels?.some(({ id }) => id === CANVAS_ID) ?? false;
 	useEffect(() => {
 		const beforeUnload = (event: BeforeUnloadEvent) => {
@@ -142,8 +138,11 @@ export function App() {
 	const draftExternalMode = draftSelection.externalMode;
 	const draftServiceTier = draftSelection.serviceTier;
 	const draftHarnessMode: HarnessMode = draftSelection.harnessMode ?? "standard";
-	const [minimalTools, setMinimalTools] = useState<string[]>(() => [...DEFAULT_MINIMAL_TOOLS]);
-	const [savingMinimalTools, setSavingMinimalTools] = useState(false);
+	const { minimalTools, savingMinimalTools, changeMinimalTools } = useMinimalTools({
+		workspaceId,
+		catalogVersion,
+		onError: setError,
+	});
 	function setDraftModel(model: Model | undefined) { setDraftSelection((previous) => ({ ...previous, model: model ? { provider: model.provider, id: model.id } : undefined })); }
 	function setDraftThinking(thinkingLevel: ThinkingLevel | undefined) { setDraftSelection((previous) => ({ ...previous, thinkingLevel })); }
 	function setDraftApprovalMode(approvalMode: ExternalApprovalMode | undefined) { setDraftSelection((previous) => ({ ...previous, approvalMode })); }
@@ -155,7 +154,7 @@ export function App() {
 		}));
 	}
 	function setDraftHarnessMode(harnessMode: HarnessMode) { setDraftSelection((previous) => ({ ...previous, harnessMode })); }
-	const updater = useUpdateState(updatesEnabled);
+	const updater = useUpdateState();
 	const [settingsOpen, setSettingsOpen] = useState(false);
 	const navRevision = useRef(0);
 	useEffect(() => {
@@ -187,7 +186,7 @@ export function App() {
 	const [desktopSidebarOpen, setDesktopSidebarOpen] = usePreferenceState("pi-web-sidebar-open", () => window.innerWidth >= 900);
 	const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 	const [historyQuery, setHistoryQuery] = useState("");
-	const [bodyMatches, setBodyMatches] = useState<{ sessionId: string; snippet: string; role: string }[]>([]);
+	const [bodyMatches, setBodyMatches] = useState<SessionBodyMatch[]>([]);
 	const [rightTab, setRightTab] = usePreferenceState<DetailView>("pi-web-right-tab", "tabs");
 	const [desktopRightOpen, setDesktopRightOpen] = usePreferenceState("pi-web-right-open", false);
 	const [mobileRightOpen, setMobileRightOpen] = useState(false);
@@ -236,7 +235,6 @@ export function App() {
 	const [browserTarget, setBrowserTarget] = useState<{ id: string; url: string }>();
 	const [teamBoardRequest, setTeamBoardRequest] = useState(0);
 	const [filesVersion, setFilesVersion] = useState(0);
-	const [gitSummary, setGitSummary] = useState<WorkspaceGitSummary>();
 	const draftSession = useRef<string | undefined>(undefined);
 	const searchInput = useRef<HTMLInputElement>(null);
 	const commandPending = useRef(false);
@@ -249,35 +247,7 @@ export function App() {
 	const workspaceChannel = useChannel<WorkspaceProjection>("workspace", workspaceId, () => setFilesVersion((value) => value + 1));
 	const sessionChannel = useChannel<SessionDetail>("session", sessionId, undefined, () => newConversation());
 	const session = sessionChannel.data;
-	const gitSessionId = session?.sessionId;
-	const gitSessionAvailability = session?.availability;
-	const gitLatestSettledAt = session?.latestRun?.settledAt;
-	const gitCurrentRunId = session?.currentRun?.runId;
-	useEffect(() => {
-		if (mode !== "chat" || !prLifecycleEnabled) {
-			if (!prLifecycleEnabled) setGitSummary(undefined);
-			return;
-		}
-		const endpoint =
-			gitSessionId && gitSessionAvailability === "ready"
-				? `/api/sessions/${encodeURIComponent(gitSessionId)}/git-status`
-				: workspaceId
-					? `/api/workspaces/${encodeURIComponent(workspaceId)}/git-status`
-					: undefined;
-		if (!endpoint) {
-			setGitSummary(undefined);
-			return;
-		}
-		const controller = new AbortController();
-		void api<WorkspaceGitSummary>(endpoint, { signal: controller.signal })
-			.then((summary) => {
-				if (!controller.signal.aborted) setGitSummary(summary);
-			})
-			.catch(() => {
-				if (!controller.signal.aborted) setGitSummary(undefined);
-			});
-		return () => controller.abort();
-	}, [mode, prLifecycleEnabled, gitSessionId, gitSessionAvailability, gitLatestSettledAt, gitCurrentRunId, workspaceId, filesVersion]);
+	const gitSummary = usePrGitSummary({ mode, session, workspaceId, filesVersion });
 	const rawModel = session?.model ?? draftModel;
 	const resolvedLegacyExternal =
 		rawModel && isExternalProvider(rawModel.provider) && isPlaceholderExternalModelId(rawModel.id)
@@ -332,22 +302,8 @@ export function App() {
 	const workspace = workspaces.find((entry) => entry.workspaceId === workspaceId);
 	const summaries = [...initialSessions.filter((entry) => !projections[entry.workspaceId]), ...Object.values(projections).flatMap((projection) => projection.sessions)];
 	const team = workspaceChannel.data?.teams;
-	const selectedAgent = team?.agents.find((agent) => agent.sessionId === sessionId);
-	const workspaceTeam = team?.teams.find((entry) => entry.scope === "workspace");
 	const runningCount = summaries.filter((entry) => entry.workspaceId === workspaceId && !!entry.currentRun).length;
 	const roots = summaries.filter((entry) => !entry.parentSessionId);
-	// Sidebar search matches titles and workspace paths without scanning message bodies on each keystroke.
-	useEffect(() => {
-		const query = historyQuery.trim();
-		if (!searchEnabled || query.length < 2) { setBodyMatches([]); return; }
-		const controller = new AbortController();
-		const timer = window.setTimeout(() => {
-			void api<{ sessionId: string; snippet: string; role: string }[]>(`/api/sessions/search?q=${encodeURIComponent(query)}`, { signal: controller.signal })
-				.then((value) => { if (!controller.signal.aborted) setBodyMatches(value); })
-				.catch(() => { if (!controller.signal.aborted) setBodyMatches([]); });
-		}, 250);
-		return () => { window.clearTimeout(timer); controller.abort(); };
-	}, [historyQuery, searchEnabled]);
 	const bodyMatchIds = new Set(bodyMatches.map((match) => match.sessionId));
 	const orderedRoots = [...roots].sort((a, b) => {
 		if (a.workspaceId !== b.workspaceId) return a.workspaceId.localeCompare(b.workspaceId);
@@ -425,14 +381,13 @@ export function App() {
 	useEffect(() => {
 		if (!workspaceId) return;
 		const controller = new AbortController();
-		Promise.all([
-			api<ModelCatalog>("/api/models", { signal: controller.signal }),
-			api<Partial<MinimalModeSettings>>(`/api/plugin-config/${NATIVE_PI_RUNTIME_ID}`, { signal: controller.signal }).catch(() => undefined),
-		]).then(([models, loadedMinimal]) => {
-			if (controller.signal.aborted) return;
-			setCatalog(models);
-			if (loadedMinimal?.tools) setMinimalTools(normalizeMinimalTools(loadedMinimal.tools));
-		}).catch((reason: unknown) => { if (!controller.signal.aborted) setError(errorMessage(reason)); });
+		api<ModelCatalog>("/api/models", { signal: controller.signal })
+			.then((models) => {
+				if (!controller.signal.aborted) setCatalog(models);
+			})
+			.catch((reason: unknown) => {
+				if (!controller.signal.aborted) setError(errorMessage(reason));
+			});
 		return () => controller.abort();
 	}, [catalogVersion, workspaceId]);
 	useEffect(() => {
@@ -631,6 +586,35 @@ export function App() {
 		}
 		return target;
 	}
+	const {
+		swarmEnabled,
+		workspaceTeam,
+		goalAction,
+		startSwarm,
+		pauseSwarm,
+		continueSwarm,
+		assertSwarmReady,
+	} = useAutonomousActions({
+		workspaceId,
+		sessionId,
+		session,
+		team,
+		model,
+		draftThinking,
+		modelSetup,
+		navRevision,
+		draftSession,
+		inputSession,
+		onOpenSettings: () => setSettingsOpen(true),
+		onOpenModelMenu: () => setModelOpen(true),
+		onSessionActivated: setSessionId,
+		onSwarmStarted: (targetSessionId) => {
+			setSessionId(targetSessionId);
+			setMode("chat");
+			setRightTab("team");
+			setRightOpen(true);
+		},
+	});
 	async function send(text: string, executionMode: "prompt" | "steer" | "followUp", attachments: AttachmentUpload[], destination?: ComposerDestination): Promise<ComposerSendResult> {
 		if (commandPending.current) throw new Error("送信処理中です。完了してから送信してください。");
 		const revision = navRevision.current;
@@ -645,8 +629,7 @@ export function App() {
 				parsed.kind === "hyakki-pause" ||
 				parsed.kind === "hyakki-status"
 			) {
-				if (!profile) throw new Error("プラグインの読み込みが完了してから操作してください。");
-				if (!swarmEnabled) throw new Error("Hyakki-Yako が無効です。");
+				assertSwarmReady();
 			}
 			if (parsed.kind === "canvas") {
 				if (!activePanels) throw new Error("プラグインの読み込みが完了してから開いてください。");
@@ -788,51 +771,6 @@ export function App() {
 		if (!text) { setError("再送する依頼が見つかりません。"); return; }
 		await command(`/api/sessions/${encodeURIComponent(session.sessionId)}/prompt`, { text, mode: "prompt" });
 	}
-	async function goalAction(action: GoalAction): Promise<Goal | null> {
-		if (!profile) throw new Error("プラグインの読み込みが完了してから操作してください。");
-		if (!goalEnabled) throw new Error("Goal が無効です。");
-		const revision = navRevision.current;
-		const target = action.op === "create" ? await inputSession(revision) : sessionId;
-		if (!target) {
-			if (action.op === "get") return null;
-			throw new Error("会話を選択してください。");
-		}
-		const result = await command<Goal | null>(`/api/sessions/${encodeURIComponent(target)}/goal`, action);
-		if (action.op === "create" && navRevision.current === revision) setSessionId(target);
-		return result;
-	}
-	async function pauseSwarm(targetSessionId: string): Promise<void> {
-		if (!profile) throw new Error("プラグインの読み込みが完了してから操作してください。");
-		if (!swarmEnabled) throw new Error("Hyakki-Yako が無効です。");
-		await command(`/api/sessions/${encodeURIComponent(targetSessionId)}/swarm/pause`, {});
-	}
-	async function continueSwarm(targetSessionId: string): Promise<void> {
-		if (!profile) throw new Error("プラグインの読み込みが完了してから操作してください。");
-		if (!swarmEnabled) throw new Error("Hyakki-Yako が無効です。");
-		await command(`/api/sessions/${encodeURIComponent(targetSessionId)}/swarm/continue`, {});
-	}
-	async function startSwarm(objective: string, revision: number): Promise<void> {
-		if (!workspaceId) throw new Error("ワークスペースを選択してください。");
-		const manager = team?.agents.find((agent) => agent.agentId === workspaceTeam?.rootAgentId);
-		if (!manager && modelSetup) {
-			if (modelSetup === "authentication") setSettingsOpen(true); else setModelOpen(true);
-			throw new Error(modelSetup === "authentication" ? "プロバイダーの認証を設定してください。" : "送信するモデルを選択してください。");
-		}
-		const result = await command<{ sessionId: string }>(`/api/workspaces/${encodeURIComponent(workspaceId)}/swarm`, {
-			objective,
-			...(!manager ? {
-				...(sessionId && !session?.parentSessionId ? { sessionId } : {}),
-				model: model && { provider: model.provider, id: model.id },
-				...(draftThinking ? { thinkingLevel: draftThinking } : {}),
-			} : {}),
-		});
-		if (navRevision.current !== revision) return;
-		draftSession.current = undefined;
-		setSessionId(result.sessionId);
-		setMode("chat");
-		setRightTab("team");
-		setRightOpen(true);
-	}
 	function openPanel(id: string): void {
 		navRevision.current++;
 		setOpenedPanels((previous) => previous.includes(id) ? previous : [...previous, id]);
@@ -947,21 +885,6 @@ export function App() {
 			} catch (reason) {
 				setError(errorMessage(reason));
 			}
-		}
-	}
-	async function changeMinimalTools(nextTools: string[]) {
-		const normalized = normalizeMinimalTools(nextTools);
-		const previous = minimalTools;
-		setMinimalTools(normalized);
-		setSavingMinimalTools(true);
-		try {
-			const saved = await command<MinimalModeSettings>(`/api/plugin-config/${NATIVE_PI_RUNTIME_ID}`, { tools: normalized }, "PATCH");
-			if (saved.tools) setMinimalTools(normalizeMinimalTools(saved.tools));
-		} catch (reason) {
-			setMinimalTools(previous);
-			setError(errorMessage(reason));
-		} finally {
-			setSavingMinimalTools(false);
 		}
 	}
 	const thinking = session?.thinkingLevel ?? draftThinking;
@@ -1104,6 +1027,7 @@ export function App() {
 				: sidebarOpen
 					? "standard"
 					: "focus";
+	const activeConversationReady = mode === "chat" && !!session && session.availability === "ready" && (session.messages.length > 0 || (session.latestRun !== undefined && session.latestRun.inputKind !== "context"));
 	const pluginSlotContext: PluginSlotContext = {
 		session,
 		sessionId,
@@ -1112,8 +1036,14 @@ export function App() {
 		sessionConnected: sessionChannel.connection === "connected",
 		persistentSessions: !!profile?.persistentSessions,
 		narrowViewport,
+		rightOpen,
+		activeConversationReady,
 		canvasMode,
 		canvasAvailable: canvasEnabled && !!workspaceId,
+		historyQuery,
+		onHistoryQueryChange: setHistoryQuery,
+		onBodyMatchesChange: setBodyMatches,
+		searchInputRef: searchInput,
 		overlays: pluginHost.overlays,
 		events: pluginHost.events,
 		traySessions,
@@ -1153,7 +1083,6 @@ export function App() {
 	const conversationHeaderSlot = usePluginSlot("conversationHeader", pluginSlotContext);
 	const goalControlSlot = usePluginSlot("goalControl", pluginSlotContext);
 	const swarmControlSlot = usePluginSlot("swarmControl", pluginSlotContext);
-	const activeConversationReady = mode === "chat" && !!session && session.availability === "ready" && (session.messages.length > 0 || (session.latestRun !== undefined && session.latestRun.inputKind !== "context"));
 	const filteredWorkspaces = workspaces.filter((entry) => !historyQuery.trim() || entry.path.toLowerCase().includes(historyQuery.toLowerCase()) || history.some((item) => item.workspaceId === entry.workspaceId));
 	return <><ApplicationFont /><ApplicationTheme /><div className={`app-shell ${sidebarOpen ? "sidebar-open" : "sidebar-closed"} ${rightOpen ? "inspector-open" : ""}`} data-home-background={homeBackgroundVisible || undefined}>
 		<div className="app-body" inert={settingsOpen}>
@@ -1180,7 +1109,6 @@ export function App() {
 					if (narrowViewport) setSidebarOpen(false);
 				}}><Icon name={icon} /><span className="sidebar-item-label">{title}</span></button>)}
 			</nav>}
-			{searchEnabled && <label className="history-search"><span className="sr-only">会話を検索</span><input ref={searchInput} value={historyQuery} onChange={(event) => setHistoryQuery(event.target.value)} placeholder="会話を検索" /><kbd>⌘ / Ctrl K</kbd></label>}
 			<PluginSlot name="sidebarSearch" context={pluginSlotContext} />
 			<div className="history-heading"><span>会話</span><span className="history-heading-actions"><Presence show={runningCount > 0}><button className="icon-button history-stop-all" aria-label="実行中の会話をすべて停止" title="実行中の会話をすべて停止" onClick={() => { void stopAll(); }}><Icon name="stop" size="inline" /></button></Presence><button className="icon-button workspace-add-button" aria-label="ワークスペースを追加" title="フォルダーを選択してワークスペースを追加" disabled={addingWorkspace} onClick={() => { void addWorkspace(); }}>{addingWorkspace ? "…" : <Icon name="plus" size="control" />}</button></span></div>
 			<nav className="history-navigation" aria-label="ワークスペースと会話">
@@ -1219,7 +1147,6 @@ export function App() {
 				</div>
 				<div className="pane-corner-actions">
 					{activeConversationReady && <Tooltip label="会話内を検索"><button type="button" className="quiet-button detail-toggle pane-corner-btn" aria-label="会話内を検索" onClick={() => window.dispatchEvent(new Event("hasilan:conversation-find"))}><Icon name="search" size="control" /></button></Tooltip>}
-					{narrowViewport && activeConversationReady && !rightOpen && gitReviewEnabled && <button type="button" className="quiet-button detail-toggle pane-corner-btn" aria-label="変更をレビュー" onClick={() => window.dispatchEvent(new Event("hasilan:git-review"))}><Icon name="pencil" size="control" /></button>}
 					<PluginSlot name="cornerActions" context={pluginSlotContext} />
 					<Tooltip label={rightOpen ? "詳細パネルを閉じる" : "詳細パネルを開く"}><button ref={rightPanelToggle} type="button" className="quiet-button detail-toggle pane-corner-btn" aria-label="詳細" aria-controls="detail-sidebar" aria-expanded={rightOpen} onClick={() => setRightOpen((value) => !value)}><Icon name="panel" size="control" /></button></Tooltip>
 				</div>

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { UPDATES_ID } from "../shared/plugin-profile.ts";
 import { parseUpdateState, type UpdateAction, type UpdateState } from "../shared/updates.ts";
 import { api, command, errorMessage } from "./api.ts";
+import { usePluginProfile } from "./plugins/profile.tsx";
 import { usePreferenceState } from "./preferences.ts";
 
 const WEB_POLL_INTERVAL_MS = 4 * 60 * 60 * 1000;
@@ -24,7 +26,9 @@ function postDesktopAction(action: UpdateAction): void {
 	window.postMessage(action, window.location.origin);
 }
 
-export function useUpdateState(enabled = true): UpdateController {
+export function useUpdateState(enabledOverride?: boolean): UpdateController {
+	const profile = usePluginProfile();
+	const enabled = enabledOverride ?? (profile ? profile.activeIds.includes(UPDATES_ID) : false);
 	const [desktop] = useState(isDesktopRuntime);
 	const [state, setState] = useState<UpdateState>();
 	const [loading, setLoading] = useState(enabled);

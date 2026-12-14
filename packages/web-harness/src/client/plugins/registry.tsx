@@ -1,4 +1,17 @@
-import { Component, createElement, type ErrorInfo, Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+	Component,
+	createElement,
+	type ErrorInfo,
+	Fragment,
+	type ReactNode,
+	type RefObject,
+	useCallback,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+	useSyncExternalStore,
+} from "react";
 import type { AcpModeOption } from "../../shared/external-agents.ts";
 import type { GoalAction } from "../../shared/goals.ts";
 import {
@@ -6,13 +19,18 @@ import {
 	ACTION_PLAN_ID,
 	AUTH_PROVIDERS_ID,
 	BROWSER_ADJUSTMENTS_ID,
+	BROWSER_TOOLS_ID,
 	CANVAS_ID,
 	COMPACTION_ID,
+	COMPUTER_TOOLS_ID,
 	EXTERNAL_AGENTS_ID,
+	GIT_REVIEW_ID,
 	GOAL_ID,
 	HYAKKI_ID,
+	JEV_COMPUTER_ID,
 	LAYOUT_SWITCHER_ID,
 	MULTI_SESSION_TRAY_ID,
+	NATIVE_PI_RUNTIME_ID,
 	PLAN_EXECUTION_ID,
 	PLUGIN_MANAGER_ID,
 	type PluginProfile,
@@ -21,12 +39,14 @@ import {
 	SESSION_IMPORT_ID,
 	SESSION_SEARCH_ID,
 	SESSION_SPLIT_ID,
+	TEAM_TOOLS_ID,
 	TERMINAL_ID,
 	TEXT_TRANSFORM_ID,
 	UPDATES_ID,
 	WEB_SEARCH_ID,
 	WORK_OVERVIEW_ID,
 	WORKSPACE_FILES_ID,
+	WORKSPACE_ROUTER_ID,
 } from "../../shared/plugin-profile.ts";
 import type { SessionSurface, SurfaceAction } from "../../shared/surfaces.ts";
 import type { ComposerSendResult } from "../../shared/workspace-routing.ts";
@@ -37,11 +57,13 @@ import {
 	matchesAppKeybinding,
 	registerAppKeybindingDefaults,
 } from "../app-keybindings.ts";
+import { ExternalAgentSettings } from "../ExternalAgentSettings.tsx";
 import { Icon, type IconName } from "../Icon.tsx";
 import { LayoutSwitcherOverlay, type WorkbenchLayoutPreset } from "../LayoutSwitcherOverlay.tsx";
 import { Presence } from "../Motion.tsx";
 import { MultiSessionTray } from "../MultiSessionTray.tsx";
 import { PlanImplementationBar } from "../PlanImplementationBar.tsx";
+import { SessionArchivePanel } from "../SessionArchivePanel.tsx";
 import { SessionImportDialog } from "../SessionImportDialog.tsx";
 import type {
 	ComposerCommandEntry,
@@ -52,7 +74,17 @@ import type {
 } from "../slash-command.ts";
 import type { ToolDetails, ToolView } from "../tools/tool-view.tsx";
 import { Tooltip } from "../Tooltip.tsx";
-import type { Model, SessionDetail, SessionSummary, TeamSnapshot, ThinkingLevel, Workspace } from "../types.ts";
+import type {
+	Model,
+	ModelCatalog,
+	SessionDetail,
+	SessionSummary,
+	Settings,
+	TeamSnapshot,
+	ThinkingLevel,
+	Workspace,
+} from "../types.ts";
+import { UpdateSettings } from "../UpdateSettings.tsx";
 import type { UpdateController } from "../updates.ts";
 import { WorkOverview } from "../WorkOverview.tsx";
 import { canvasPanel } from "./canvas.tsx";
@@ -62,6 +94,13 @@ import { type ClientEventBus, clientEventBus, type PluginOverlayStack } from "./
 import { HyakkiControl } from "./hyakki.tsx";
 import { pluginManagerPanel } from "./manager.tsx";
 import { usePluginProfile } from "./profile.tsx";
+import { type SessionBodyMatch, SessionSearchInput } from "./session-search.tsx";
+import { AgentsSettingsTab } from "./settings-tabs/AgentsSettingsTab.tsx";
+import { EnvironmentSettingsTab } from "./settings-tabs/EnvironmentSettingsTab.tsx";
+import { ProvidersSettingsTab } from "./settings-tabs/ProvidersSettingsTab.tsx";
+import { SearchSettingsTab } from "./settings-tabs/SearchSettingsTab.tsx";
+import { TranslationSettingsTab } from "./settings-tabs/TranslationSettingsTab.tsx";
+import { UsageSettingsTab } from "./settings-tabs/UsageSettingsTab.tsx";
 import type { WorkspacePanel } from "./workspace-panels.ts";
 
 export type PluginSlotName =
@@ -88,8 +127,26 @@ export interface PluginSettingsTabRule {
 export interface PluginSettingsTabContext {
 	readonly busy: boolean;
 	readonly onNotice: (message: string) => void;
+	readonly clearNotice?: () => void;
 	readonly onError: (message: string) => void;
 	readonly onSaved: () => void;
+	readonly perform?: (operation: () => Promise<void>, success: string, failure: string) => Promise<void>;
+	readonly isActive?: boolean;
+	readonly setActiveTab?: (tabId: string) => void;
+	readonly catalog?: ModelCatalog;
+	readonly setCatalog?: (
+		next: ModelCatalog | undefined | ((current: ModelCatalog | undefined) => ModelCatalog | undefined),
+	) => void;
+	readonly settings?: Settings;
+	readonly savedSettings?: Settings;
+	readonly setSettings?: (next: Settings | ((current: Settings | undefined) => Settings | undefined)) => void;
+	readonly setSavedSettings?: (next: Settings | ((current: Settings | undefined) => Settings | undefined)) => void;
+	readonly hasPlugin?: (pluginId: string) => boolean;
+	readonly hasExplicitPlugin?: (pluginId: string) => boolean;
+	readonly selectedProviderId?: string;
+	readonly selectProvider?: (providerId: string) => void;
+	readonly onSessionRestored?: () => Promise<void>;
+	readonly updater?: UpdateController;
 }
 
 export interface PluginSettingsTabContribution {
@@ -97,7 +154,10 @@ export interface PluginSettingsTabContribution {
 	readonly label: string;
 	readonly icon?: IconName;
 	readonly order?: number;
+	readonly keepMounted?: boolean;
+	readonly requiresSettings?: boolean;
 	readonly requiresPersistentSessions?: boolean;
+	readonly badgeDot?: (context: PluginSettingsTabContext) => boolean;
 	readonly render: (context: PluginSettingsTabContext) => ReactNode;
 }
 
@@ -210,8 +270,15 @@ export interface PluginSlotContext {
 	sessionConnected: boolean;
 	persistentSessions: boolean;
 	narrowViewport?: boolean;
+	rightOpen?: boolean;
+	activeConversationReady?: boolean;
 	canvasMode: boolean;
 	canvasAvailable: boolean;
+	// Sidebar session search
+	historyQuery?: string;
+	onHistoryQueryChange?: (next: string) => void;
+	onBodyMatchesChange?: (matches: SessionBodyMatch[]) => void;
+	searchInputRef?: RefObject<HTMLInputElement | null>;
 	// Generic overlay stack & event bus
 	overlays: PluginOverlayStack;
 	events: ClientEventBus;
@@ -351,6 +418,34 @@ export const BUILTIN_CLIENT_PLUGINS: readonly ClientPlugin[] = [
 				run: (ctx) => ctx.onFocusSearch?.(),
 			},
 		],
+		slots: {
+			sidebarSearch: (ctx) =>
+				ctx.onHistoryQueryChange && ctx.onBodyMatchesChange ? (
+					<SessionSearchInput
+						query={ctx.historyQuery ?? ""}
+						onQueryChange={ctx.onHistoryQueryChange}
+						onBodyMatchesChange={ctx.onBodyMatchesChange}
+						inputRef={ctx.searchInputRef}
+					/>
+				) : null,
+		},
+	},
+	{
+		id: GIT_REVIEW_ID,
+		order: 3,
+		slots: {
+			cornerActions: (ctx) =>
+				ctx.narrowViewport && ctx.activeConversationReady && !ctx.rightOpen ? (
+					<button
+						type="button"
+						className="quiet-button detail-toggle pane-corner-btn"
+						aria-label="変更をレビュー"
+						onClick={() => window.dispatchEvent(new Event("hasilan:git-review"))}
+					>
+						<Icon name="pencil" size="control" />
+					</button>
+				) : null,
+		},
 	},
 	{
 		id: TERMINAL_ID,
@@ -366,36 +461,153 @@ export const BUILTIN_CLIENT_PLUGINS: readonly ClientPlugin[] = [
 		id: AUTH_PROVIDERS_ID,
 		order: 5,
 		settingsTab: { tabId: "providers" },
+		settingsTabs: [
+			{
+				id: "providers",
+				label: "プロバイダー",
+				icon: "graph",
+				order: 10,
+				keepMounted: true,
+				requiresSettings: true,
+				render: (ctx) => <ProvidersSettingsTab context={ctx} />,
+			},
+		],
 	},
 	{
 		id: EXTERNAL_AGENTS_ID,
 		order: 10,
 		settingsTab: { tabId: "external" },
+		settingsTabs: [
+			{
+				id: "external",
+				label: "外部エージェント",
+				icon: "external",
+				order: 20,
+				render: (ctx) => (
+					<ExternalAgentSettings
+						busy={ctx.busy}
+						onCatalogUpdated={(nextCatalog) => {
+							ctx.setCatalog?.(nextCatalog);
+							ctx.onSaved();
+						}}
+						onNotice={ctx.onNotice}
+						onError={ctx.onError}
+					/>
+				),
+			},
+		],
 	},
 	{
 		id: ACCOUNT_USAGE_ID,
 		order: 20,
 		settingsTab: { tabId: "usage" },
+		settingsTabs: [
+			{
+				id: "usage",
+				label: "使用量",
+				icon: "gauge",
+				order: 30,
+				requiresSettings: true,
+				render: (ctx) => <UsageSettingsTab context={ctx} />,
+			},
+		],
 	},
 	{
 		id: SESSION_ARCHIVE_ID,
 		order: 30,
 		settingsTab: { tabId: "archive", requiresPersistentSessions: true },
+		settingsTabs: [
+			{
+				id: "archive",
+				label: "アーカイブ",
+				icon: "folder",
+				order: 40,
+				requiresPersistentSessions: true,
+				render: (ctx) => <SessionArchivePanel onRestored={ctx.onSessionRestored} />,
+			},
+		],
 	},
 	{
 		id: WEB_SEARCH_ID,
 		order: 35,
 		settingsTab: { tabId: "search" },
+		settingsTabs: [
+			{
+				id: "search",
+				label: "検索",
+				icon: "search",
+				order: 50,
+				keepMounted: true,
+				requiresSettings: true,
+				render: (ctx) => <SearchSettingsTab context={ctx} />,
+			},
+		],
 	},
+	...([NATIVE_PI_RUNTIME_ID, TEAM_TOOLS_ID, WORKSPACE_ROUTER_ID, JEV_COMPUTER_ID] as const).map(
+		(pluginId, index): ClientPlugin => ({
+			id: pluginId,
+			order: 36 + index,
+			settingsTabs: [
+				{
+					id: "agents",
+					label: "エージェント",
+					icon: "list",
+					order: 60,
+					keepMounted: true,
+					requiresSettings: true,
+					render: (ctx) => <AgentsSettingsTab context={ctx} />,
+				},
+			],
+		}),
+	),
 	{
 		id: TEXT_TRANSFORM_ID,
-		order: 38,
+		order: 42,
 		settingsTab: { tabId: "translation" },
+		settingsTabs: [
+			{
+				id: "translation",
+				label: "翻訳・要約",
+				icon: "copy",
+				order: 70,
+				keepMounted: true,
+				requiresSettings: true,
+				render: (ctx) => <TranslationSettingsTab context={ctx} />,
+			},
+		],
 	},
+	...([BROWSER_TOOLS_ID, COMPUTER_TOOLS_ID] as const).map(
+		(pluginId, index): ClientPlugin => ({
+			id: pluginId,
+			order: 44 + index,
+			settingsTabs: [
+				{
+					id: "environment",
+					label: "環境",
+					icon: "settings",
+					order: 90,
+					keepMounted: true,
+					requiresSettings: true,
+					render: (ctx) => <EnvironmentSettingsTab context={ctx} />,
+				},
+			],
+		}),
+	),
 	{
 		id: UPDATES_ID,
 		order: 5,
 		settingsTab: { tabId: "updates" },
+		settingsTabs: [
+			{
+				id: "updates",
+				label: "アップデート",
+				icon: "refresh",
+				order: 100,
+				badgeDot: (ctx) =>
+					ctx.updater?.state?.status === "available" || ctx.updater?.state?.status === "downloaded",
+				render: (ctx) => (ctx.updater ? <UpdateSettings updater={ctx.updater} /> : null),
+			},
+		],
 		slots: {
 			cornerActions: (ctx) => {
 				const state = ctx.updater?.state;
@@ -905,11 +1117,16 @@ export function resolveActiveSettingsTabContributions(
 	profile: PluginProfile | undefined,
 	plugins: readonly ClientPlugin[] = getRegisteredClientPlugins(),
 ): readonly (PluginSettingsTabContribution & { readonly pluginId: string })[] {
-	if (!profile) return [];
+	const selectedPlugins = profile
+		? resolveActiveClientPlugins(profile.activeIds, plugins)
+		: [...plugins].sort((left, right) => (left.order ?? 100) - (right.order ?? 100));
+	const seen = new Set<string>();
 	const items: (PluginSettingsTabContribution & { readonly pluginId: string })[] = [];
-	for (const plugin of resolveActiveClientPlugins(profile.activeIds, plugins)) {
+	for (const plugin of selectedPlugins) {
 		for (const tab of plugin.settingsTabs ?? []) {
-			if (tab.requiresPersistentSessions && !profile.persistentSessions) continue;
+			if (profile && tab.requiresPersistentSessions && !profile.persistentSessions) continue;
+			if (seen.has(tab.id)) continue;
+			seen.add(tab.id);
 			items.push({ ...tab, pluginId: plugin.id });
 		}
 	}
