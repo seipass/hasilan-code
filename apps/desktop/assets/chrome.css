@@ -4,22 +4,8 @@ html[data-desktop-platform] {
 	--desktop-zoom: 1;
 	--desktop-titlebar-height: 35px;
 }
-html[data-desktop-platform]:not([data-desktop-fallback]) .app-shell > .topbar {
-	height: calc(35px / var(--desktop-zoom));
-	min-height: calc(35px / var(--desktop-zoom));
-	-webkit-app-region: drag;
-}
-html[data-desktop-platform]:not([data-desktop-fallback], [data-desktop-fullscreen]) .app-shell > .topbar {
-	padding-left: calc(88px / var(--desktop-zoom));
-	padding-right: calc(144px / var(--desktop-zoom));
-}
-html[data-desktop-platform="darwin"]:not([data-desktop-fallback], [data-desktop-fullscreen]) .app-shell > .topbar {
-	padding-left: calc(152px / var(--desktop-zoom));
-	padding-right: 10px;
-}
-html[data-desktop-platform]:not([data-desktop-fallback]) .app-shell > .topbar
-	:is(.topbar-leading, .topbar-center .topbar-command-pill, .topbar-actions) {
-	-webkit-app-region: no-drag;
+html[data-desktop-platform]:not([data-desktop-fallback], [data-desktop-fullscreen]) .app-shell {
+	padding-top: var(--desktop-titlebar-height);
 }
 .desktop-titlebar {
 	position: fixed;
@@ -31,13 +17,12 @@ html[data-desktop-platform]:not([data-desktop-fallback]) .app-shell > .topbar
 	align-items: center;
 	height: var(--desktop-titlebar-height);
 	background: transparent;
-	pointer-events: none;
+	-webkit-app-region: drag;
+	pointer-events: auto;
 	user-select: none;
 }
 html[data-desktop-fallback] .desktop-titlebar {
 	background: #1c1d21;
-	-webkit-app-region: drag;
-	pointer-events: auto;
 }
 .desktop-titlebar[hidden] { display: none; }
 .desktop-titlebar-icon { width: 20px; height: 20px; margin-left: 8px; zoom: calc(1 / var(--desktop-zoom)); pointer-events: none; }

@@ -50,16 +50,12 @@ try {
 	}
 	const checkChrome = async () => {
 		const chrome = await page.evaluate(() => {
-			const header = document.querySelector(".topbar");
 			const titlebar = document.querySelector(".desktop-titlebar");
-			const history = document.querySelector(".desktop-history-controls");
 			const controls = document.querySelector(".desktop-window-controls");
-			const details = document.querySelector(".topbar .quiet-button");
+			const details = document.querySelector('.pane-corner-actions button[aria-label="詳細"]');
 			const sidebarToggle = document.querySelector(".sidebar-toggle");
-			const title = document.querySelector(".page-title");
 			return {
 				platform: document.documentElement.dataset.desktopPlatform,
-				history: history?.getBoundingClientRect().toJSON(),
 				controls: controls?.getBoundingClientRect().toJSON(),
 				buttons: controls
 					? [...controls.children].map((button) => ({
@@ -67,32 +63,25 @@ try {
 							iconWidth: button.querySelector("svg").getBoundingClientRect().width,
 						}))
 					: [],
-				header: header.getBoundingClientRect().toJSON(),
 				titlebar: titlebar.getBoundingClientRect().toJSON(),
 				details: details.getBoundingClientRect().toJSON(),
 				sidebarToggle: sidebarToggle.getBoundingClientRect().toJSON(),
-				title: title.getBoundingClientRect().toJSON(),
 				background: getComputedStyle(titlebar).backgroundColor,
 				text: titlebar.textContent.trim(),
-				headerDrag: getComputedStyle(header).getPropertyValue("-webkit-app-region"),
+				titlebarDrag: getComputedStyle(titlebar).getPropertyValue("-webkit-app-region"),
 				buttonDrag: controls && getComputedStyle(controls).getPropertyValue("-webkit-app-region"),
 			};
 		});
 		assert.equal(chrome.platform, process.platform);
 		assert.equal(chrome.titlebar.height, 35);
-		assert.equal(chrome.header.top, chrome.titlebar.top);
-		assert.equal(chrome.header.height, 35);
-		assert.ok(chrome.details.top >= chrome.header.top && chrome.details.bottom <= chrome.header.bottom);
-		assert.ok(chrome.sidebarToggle.top >= chrome.header.top && chrome.sidebarToggle.bottom <= chrome.header.bottom);
-		assert.ok(chrome.title.top >= chrome.header.top && chrome.title.bottom <= chrome.header.bottom);
-		if (chrome.history) assert.ok(chrome.sidebarToggle.left >= chrome.history.right);
+		assert.ok(chrome.details.top >= chrome.titlebar.bottom, "Detail button must sit below the title bar");
+		assert.ok(chrome.sidebarToggle.top >= chrome.titlebar.bottom, "Sidebar toggle must sit below the title bar");
 		assert.equal(chrome.background, "rgba(0, 0, 0, 0)");
 		assert.equal(chrome.text, "");
-		assert.equal(chrome.headerDrag, "drag");
+		assert.equal(chrome.titlebarDrag, "drag");
 		if (process.platform !== "darwin") {
 			assert.equal(chrome.buttonDrag, "no-drag");
 			assert.equal(chrome.controls.height, 35);
-			assert.ok(chrome.details.right <= chrome.controls.left);
 			assert.deepEqual(
 				chrome.buttons,
 				Array.from({ length: 3 }, () => ({ width: 46, iconWidth: 16 })),
@@ -101,7 +90,7 @@ try {
 		}
 	};
 	await checkChrome();
-	const { backdropTop, topbarBottom } = await page.evaluate(() => {
+	const { backdropTop, titlebarBottom } = await page.evaluate(() => {
 		const backdrop = document.createElement("div");
 		backdrop.className = "home-backdrop";
 		document.querySelector(".home-backdrop-anchor").append(backdrop);
@@ -109,19 +98,18 @@ try {
 		backdrop.remove();
 		return {
 			backdropTop: top,
-			topbarBottom: document.querySelector(".topbar").getBoundingClientRect().bottom,
+			titlebarBottom: document.querySelector(".desktop-titlebar").getBoundingClientRect().bottom,
 		};
 	});
-	assert.equal(backdropTop, topbarBottom, "Home background must start below the top bar");
+	assert.equal(backdropTop, titlebarBottom, "Home background must start below the title bar");
 	await page.locator(".sidebar-toggle").click();
 	await expect(page.locator(".app-shell")).toHaveClass(/sidebar-closed/);
 	await page.locator(".sidebar-toggle").click();
 	await expect(page.locator(".app-shell")).toHaveClass(/sidebar-open/);
 	const detailsToggle = page.getByRole("button", { name: "詳細", exact: true });
-	const detailsClosed = await detailsToggle.boundingBox();
 	await detailsToggle.click();
-	const detailsOpen = await detailsToggle.boundingBox();
-	assert.equal(detailsOpen.x, detailsClosed.x, "Detail button must stay in place when the panel opens");
+	await expect(page.locator(".app-shell")).toHaveClass(/inspector-open/);
+	await expect(detailsToggle).toHaveAttribute("aria-expanded", "true");
 	await checkChrome();
 	if (process.platform !== "darwin") {
 		const close = page.getByRole("button", { name: "ウィンドウを閉じる", exact: true });
