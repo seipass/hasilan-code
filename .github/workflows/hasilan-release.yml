@@ -92,7 +92,7 @@ jobs:
           npm run pack:desktop -- --web-package $archive
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify the packaged desktop application
-        run: npm run smoke:desktop -- --executable ".artifacts/desktop/win-unpacked/Hasilan Code.exe"
+        run: npm run smoke:desktop -- --executable ".artifacts/desktop/win-unpacked/hCode.exe"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: hasilan-code-desktop-windows
