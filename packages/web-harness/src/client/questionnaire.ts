@@ -55,7 +55,7 @@ function splitOptionBody(raw: string): { label: string; description?: string } {
 
 /**
  * Detects a concise numbered or lettered choice list in the latest completed
- * assistant message so the composer can surface a Cursor-style quick-choice bar.
+ * assistant message so the composer can surface an inline quick-choice bar.
  */
 export function extractQuestionnaire(messages: readonly ChatMessage[]): DetectedQuestionnaire | undefined {
 	const last = messages.at(-1);

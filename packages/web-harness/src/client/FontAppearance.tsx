@@ -42,7 +42,7 @@ const GENERIC_FAMILIES = new Set([
 ]);
 
 const UI_PRESETS = [
-	{ value: DEFAULT_FONT, label: "Cursor 標準" },
+	{ value: DEFAULT_FONT, label: "hCode 標準" },
 	{ value: "Gen Interface JP", label: "Gen Interface JP" },
 	{ value: "Yu Gothic UI", label: "Yu Gothic UI" },
 	{ value: "Inter", label: "Inter" },
@@ -64,7 +64,7 @@ const CONTENT_PRESETS = [
 ];
 
 const CODE_PRESETS = [
-	{ value: "", label: "Cursor 標準" },
+	{ value: "", label: "hCode 標準" },
 	{ value: "JetBrains Mono, UDEV Gothic", label: "JetBrains + UDEV" },
 	{ value: "SF Mono", label: "SF Mono" },
 	{ value: "JetBrains Mono", label: "JetBrains Mono" },

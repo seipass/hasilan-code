@@ -1,4 +1,4 @@
-/* Cursor 3.32.10 Dialog / Split-pane modal visual system. */
+/* Split-pane modal visual system for session import. */
 html body .session-import-dialog.session-import-dialog {
 	flex-direction: column;
 	width: min(100% - 40px, 940px);
@@ -512,7 +512,7 @@ html body .session-import-dialog.session-import-dialog[open] {
 	line-height: 1.45;
 }
 
-/* Cursor-native conversation preview turns */
+/* Conversation preview turns inside the import dialog */
 .session-import-messages {
 	display: flex;
 	flex-direction: column;

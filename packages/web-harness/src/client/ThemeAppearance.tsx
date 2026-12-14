@@ -262,14 +262,14 @@ export function ApplicationTheme() {
 }
 
 const DARK_PRESETS = [
-	{ name: "Cursor Dark（標準）", colors: standardTheme.dark },
-	{ name: "Cursor Midnight", colors: { background: "#14171f", foreground: "#f5f5f5", accent: "#1372da", contrast: 50 } },
+	{ name: "hCode Dark（標準）", colors: standardTheme.dark },
+	{ name: "Midnight", colors: { background: "#14171f", foreground: "#f5f5f5", accent: "#1372da", contrast: 50 } },
 	{ name: "#111 モノクロ", colors: { background: "#111111", foreground: "#f5f5f5", accent: "#f5f5f5", contrast: 50 } },
 	{ name: "漆黒 OLED", colors: { background: "#000000", foreground: "#f5f5f5", accent: "#1372da", contrast: 55 } },
 ] as const;
 
 const LIGHT_PRESETS = [
-	{ name: "Cursor Light（標準）", colors: standardTheme.light },
+	{ name: "hCode Light（標準）", colors: standardTheme.light },
 	{ name: "モノクロライト", colors: { background: "#fcfcfc", foreground: "#1c1c1c", accent: "#1c1c1c", contrast: 50 } },
 	{ name: "ウォームペーパー", colors: { background: "#f5f2eb", foreground: "#1f1d1a", accent: "#1680f3", contrast: 52 } },
 ] as const;

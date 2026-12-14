@@ -1,5 +1,5 @@
 {
-	"name": "pi-monorepo",
+	"name": "hasilan-code-monorepo",
 	"private": true,
 	"type": "module",
 	"workspaces": [

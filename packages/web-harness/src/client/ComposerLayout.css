@@ -1,4 +1,4 @@
-/* Cursor 3.32.10 environment-row directly above the home composer. */
+/* Environment row directly above the home composer. */
 html body .chat-pane .composer-heading {
 	display: flex;
 	align-items: center;

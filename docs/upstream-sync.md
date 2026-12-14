@@ -1,4 +1,28 @@
-# 上流 Pi の更新手順
+# モノレポ構成・独自差分・上流 Pi の更新手順
+
+## モノレポ構成と Pi 同梱の方針
+
+Hasilan Code（`hCode`）は、Pi SDK（`earendil-works/pi`）を土台に独自拡張を加えて配布するため、モノレポ構成を維持しています。
+
+### ワークスペースの役割とライセンス境界
+
+| 領域 | パス | ライセンス | 役割 |
+| --- | --- | --- | --- |
+| Hasilan Code 本体 | `packages/web-harness`, `apps/desktop` | GPL-3.0-only（[LICENSE](../LICENSE)） | Web ワークベンチ、プラグインマイクロカーネル、Electron デスクトップアプリ |
+| hCode が依存する Pi SDK | `packages/ai`, `packages/agent`, `packages/coding-agent`, `packages/codemode`, `packages/mcp`, `packages/schema`, `packages/telemetry`, `packages/tui` | MIT（[LICENSE-PI-MIT](../packages/web-harness/LICENSE-PI-MIT)） | モデル抽象化・エージェント実行ループ・セッション管理（`packages/web-harness` からは `@hasilan-code/pi-ai`, `@hasilan-code/pi-agent-core`, `@hasilan-code/pi-coding-agent` を直接参照し、その他は推移的依存） |
+| 上流モノレポ由来の周辺パッケージ | `packages/chord`, `packages/durable`, `packages/env`, `packages/evals` | MIT | 上流 `git merge` 互換性を保つため同梱（`packages/web-harness` のビルド・配布物には含めない） |
+
+### Pi パッケージに対する hCode 独自差分
+
+外部 npm 依存へ切り離さずフォークを保持している理由は、以下の独自変更を同梱配布しているためです。
+
+1. `packages/ai`: Mistral Vibe 専用プロバイダー、プロバイダー API からの動的モデルカタログ更新、JSON 文字列ツール引数の許容。
+2. `packages/agent`: 排他バリアを挟んだツール並列実行、ツール結果・委譲コンテキスト肥大化の上限制御。
+3. `packages/coding-agent`: `@hasilan-code/pi-*` スコープでの自己完結配布、プラグイン経由のカスタムプロバイダー接続。
+
+---
+
+## 上流 Pi の更新手順
 
 以下のコマンドは、すべてリポジトリのルートディレクトリで実行してください。
 

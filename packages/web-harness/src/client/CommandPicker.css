@@ -1,4 +1,4 @@
-/* Cursor 3.32.10 ComposerSlashMenu / EditorSuggest (size="sm") fidelity. */
+/* Compact slash-command and mention picker menu. */
 .chat-pane.has-surface:has(.command-picker), .chat-pane.is-empty:has(.command-picker) { overflow: visible; z-index: 6; }
 .command-picker-anchor { position: relative; }
 

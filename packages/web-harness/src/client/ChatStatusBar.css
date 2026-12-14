@@ -1,4 +1,4 @@
-/* Cursor-style single-line full-width bottom status bar for chat mode. */
+/* Single-line full-width bottom status bar for chat mode. */
 .chat-status-bar {
 	position: relative;
 	z-index: 6;

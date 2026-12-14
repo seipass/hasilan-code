@@ -1,4 +1,4 @@
-/* Cursor 3.32.10 corner scale: 6px controls, 8px widgets/cards, 10px dialogs/composer. */
+/* Workbench corner scale: 6px controls, 8px widgets/cards, 10px dialogs/composer. */
 button { border-radius: 6px; }
 input, textarea, select { border-radius: 6px; }
 pre { border-radius: 8px; }

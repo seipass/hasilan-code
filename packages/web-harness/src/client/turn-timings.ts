@@ -37,7 +37,7 @@ function runTone(status: Run["status"]): TimingTone {
 }
 
 /**
- * Computes normalized percentage segments for team runs so a Cursor-style 8px
+ * Computes normalized percentage segments for team runs so a compact 8px
  * segmented timing bar can visualize agent execution time distribution.
  */
 export function computeRunTimings(runs: readonly Run[], agents: readonly TeamAgent[], now: number): TurnTimingsSummary {

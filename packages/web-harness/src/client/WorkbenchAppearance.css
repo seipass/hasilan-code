@@ -1,5 +1,5 @@
 :root {
-	/* Cursor 3.32.10 design tokens: radii, alpha fills, and 1px-ring elevation shadows. */
+	/* Workbench design tokens: radii, alpha fills, and 1px-ring elevation shadows. */
 	--conversation-surface-radius: 12px;
 	--workbench-widget-radius: 8px;
 	--workbench-control-radius: 6px;
@@ -37,7 +37,7 @@
 	--cursor-box-shadow-lg: 0 0 0 1px rgba(28, 28, 28, 0.08), 0 16px 36px 0 rgba(0, 0, 0, 0.16);
 }
 
-/* Shimmer loading placeholders (Cursor 3.32.10 text-shimmer). */
+/* Shimmer loading placeholders. */
 @keyframes text-shimmer {
 	0% { background-position: 200% 0; }
 	100% { background-position: -200% 0; }
@@ -684,7 +684,7 @@ html body .chat-pane .composer .composer-input-row textarea {
 @media (pointer: coarse) {
 	html body .chat-pane .composer .composer-input-row textarea { min-height: 32px; }
 }
-/* Cursor Agent conversation: left-aligned full-width user prompt cards and compact tool rows. */
+/* Agent conversation: left-aligned full-width user prompt cards and compact tool rows. */
 .role-user {
 	align-items: stretch;
 	margin-bottom: 14px;
@@ -949,7 +949,7 @@ html body .select-options [data-highlighted="true"]:not(:disabled) {
 	background: var(--cursor-bg-secondary);
 }
 
-/* Cursor 3.32.10 flat solid primary buttons (remove glossy gradient sheen). */
+/* Flat solid primary buttons without glossy gradient sheen. */
 html body .ap-approve-button:not(:disabled),
 html body .pr-cta-btn.is-primary:not(:disabled),
 html body .pr-dock-action-btn.is-primary:not(:disabled),
@@ -972,7 +972,7 @@ html body .session-action-buttons button[type="submit"]:not(.danger):hover:not(:
 	color: var(--on-primary);
 }
 
-/* Cursor 3.32.10 inline cards, trays, and panels: hairline borders, flat surfaces, 8-10px radii. */
+/* Inline cards, trays, and panels: hairline borders, flat surfaces, 8-10px radii. */
 html body :is(
 	.composer-dock-tray,
 	.ap-card,
@@ -1067,7 +1067,7 @@ html body .badge {
 	font-variant-numeric: tabular-nums;
 }
 
-/* Canvas floating toolbars & nodes: Cursor crisp widget geometry. */
+/* Canvas floating toolbars & nodes: crisp widget geometry. */
 html body :is(.canvas-toolbar, .canvas-view-controls, .canvas-properties > div, .canvas-import-bar, .canvas-style-panel, .browser-comment) {
 	background: var(--surface-panel);
 	border-color: var(--stroke-secondary);
@@ -1094,7 +1094,7 @@ html body .git-review footer {
 	border-color: var(--stroke-tertiary);
 }
 
-/* Browser pane, file editor & markdown TOC: flush Cursor toolbars. */
+/* Browser pane, file editor & markdown TOC: flush toolbars. */
 html body :is(.browser-toolbar, .file-editor-toolbar, .files-preview-header, .markdown-toc) {
 	background: var(--surface-panel);
 	border-color: var(--stroke-tertiary);
@@ -1105,7 +1105,7 @@ html body .files-tree-filter {
 	border-radius: var(--workbench-control-radius);
 }
 
-/* Appearance settings jump nav: flat Cursor surface without heavy blur. */
+/* Appearance settings jump nav: flat surface without heavy blur. */
 html body .appearance-jump-nav {
 	background: var(--surface);
 	backdrop-filter: none;
@@ -1140,7 +1140,7 @@ html body .appearance-card .appearance-primary-btn {
 	border-radius: 5px;
 }
 
-/* Composer attachments & user bubble hover: Cursor 3.32.10 subtle border lift. */
+/* Composer attachments & user bubble hover: subtle border lift. */
 html body .composer-attachment {
 	border-radius: var(--workbench-control-radius);
 	border-color: var(--stroke-tertiary);

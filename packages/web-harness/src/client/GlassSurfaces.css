@@ -98,7 +98,7 @@ html body .mobile-sheet::backdrop {
 	backdrop-filter: none;
 }
 
-/* Flat high-contrast primary CTAs matching Cursor 3.32.10. */
+/* Flat high-contrast primary CTAs. */
 html body .ap-approve-button:not(:disabled),
 html body .pr-cta-btn.is-primary:not(:disabled),
 html body .pr-dock-action-btn.is-primary:not(:disabled),

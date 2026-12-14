@@ -1,4 +1,4 @@
-/* Hyakki-Yako right-sidebar board: scannable Cursor 3.32.10 mission board. */
+/* Hyakki-Yako right-sidebar mission board. */
 .team-board-layout {
 	position: absolute;
 	inset: var(--team-view-switch-height) 0 0;
