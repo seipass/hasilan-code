@@ -13,6 +13,7 @@ const STATUS_LABELS = {
 	blocked: "依存不足",
 } as const;
 
+type Tab = "utilities" | "plugins";
 type Filter = "all" | "issues" | "external" | "disabled";
 
 export interface RecoveryModeViewProps {
@@ -20,11 +21,63 @@ export interface RecoveryModeViewProps {
 	onExit?: () => void;
 }
 
+function IconWindow() {
+	return (
+		<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+			<rect x="3" y="4" width="18" height="16" rx="2.5" />
+			<line x1="3" y1="9" x2="21" y2="9" />
+		</svg>
+	);
+}
+
+function IconPlug() {
+	return (
+		<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+			<path d="M12 22v-5" />
+			<path d="M9 8V2" />
+			<path d="M15 8V2" />
+			<path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z" />
+		</svg>
+	);
+}
+
+function IconHistory() {
+	return (
+		<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+			<path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+			<path d="M3 3v5h5" />
+			<path d="M12 7v5l3 2" />
+		</svg>
+	);
+}
+
+function IconReset() {
+	return (
+		<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+			<path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+			<path d="M3 3v5h5" />
+			<path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+			<path d="M16 16h5v5" />
+		</svg>
+	);
+}
+
+function IconDatabase() {
+	return (
+		<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+			<ellipse cx="12" cy="5" rx="8" ry="3" />
+			<path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5" />
+			<path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3" />
+		</svg>
+	);
+}
+
 export function RecoveryModeView({ autoReason, onExit }: RecoveryModeViewProps) {
 	const [status, setStatus] = useState<RecoveryStatus>();
 	const [error, setError] = useState<string>();
 	const [notice, setNotice] = useState<{ message: string; restartRecommended: boolean }>();
 	const [busy, setBusy] = useState(false);
+	const [tab, setTab] = useState<Tab>("utilities");
 	const [filter, setFilter] = useState<Filter>("all");
 	const [confirmReset, setConfirmReset] = useState(false);
 
@@ -76,284 +129,379 @@ export function RecoveryModeView({ autoReason, onExit }: RecoveryModeViewProps) 
 	const filteredEntries = useMemo(() => {
 		if (!status) return [];
 		return status.entries.filter((entry) => {
-			if (filter === "issues") return entry.status === "failed" || entry.status === "blocked" || Boolean(entry.lastError);
+			if (filter === "issues")
+				return entry.status === "failed" || entry.status === "blocked" || Boolean(entry.lastError);
 			if (filter === "external") return entry.source === "external" || Boolean(entry.module);
 			if (filter === "disabled") return !entry.enabled;
 			return true;
 		});
 	}, [status, filter]);
 
+	const handleExit = () => {
+		if (onExit) onExit();
+		else window.location.assign("/");
+	};
+
+	const statusReason = status?.reason ?? autoReason;
+
 	return (
 		<main className={styles.root} aria-label="hCode リカバリーモード" aria-busy={busy}>
-			<div className={styles.topBar}>
-				<div className={styles.topBarTitle}>
-					<span>hCode RECOVERY UTILITY</span>
-					<span className={styles.topBarTag}>ALWAYS-ON SAFE MODE</span>
+			<header className={styles.menuBar}>
+				<div className={styles.menuLeft}>
+					<span className={styles.menuBrand}>hCode リカバリー</span>
+					<button type="button" className={styles.menuItem} disabled={busy} onClick={() => setTab("utilities")}>
+						ユーティリティ
+					</button>
+					<button type="button" className={styles.menuItem} disabled={busy} onClick={() => setTab("plugins")}>
+						プラグイン一覧
+					</button>
+					<button type="button" className={styles.menuItem} disabled={busy} onClick={() => void loadStatus()}>
+						状態を更新
+					</button>
 				</div>
-				<span>PLUGIN / STATE DIAGNOSTICS</span>
-			</div>
-			<div className={styles.container}>
-				<section className={styles.frame}>
-					<header className={styles.header}>
-						<div className={styles.titleGroup}>
-							<h1>=== プラグイン設定の復旧 ===</h1>
-							<p className={styles.subtitle}>
-								プラグイン設定ミスや破損で通常画面が使えない場合でも、このユーティリティから修復できます。
-							</p>
+				<div className={styles.menuRight}>
+					<span className={styles.menuStatus}>
+						{status ? `稼働中 ${status.activeIds.length} / ${counts.total}` : "読み込み中…"}
+					</span>
+				</div>
+			</header>
+
+			<div className={styles.stage}>
+				<section className={styles.window} aria-label="hCode ユーティリティ">
+					<div className={styles.titleBar}>
+						<div className={styles.trafficLights} aria-hidden="true">
+							<span className={styles.dot} />
+							<span className={styles.dot} />
+							<span className={styles.dot} />
 						</div>
-						<div className={styles.headerActions}>
-							<button type="button" className={styles.btn} disabled={busy} onClick={() => void loadStatus()}>
-								[ 状態を更新 ]
+						<h1 className={styles.windowTitle}>hCode ユーティリティ</h1>
+						<div className={styles.titleBarRight} />
+					</div>
+
+					<div className={styles.toolbar}>
+						<div className={styles.segmented} role="tablist" aria-label="リカバリー表示切替">
+							<button
+								type="button"
+								role="tab"
+								className={styles.segmentBtn}
+								aria-selected={tab === "utilities"}
+								onClick={() => setTab("utilities")}
+							>
+								復旧ユーティリティ
 							</button>
 							<button
 								type="button"
-								className={`${styles.btn} ${styles.btnPrimary}`}
-								disabled={busy}
-								onClick={() => {
-									if (onExit) onExit();
-									else window.location.assign("/");
-								}}
+								role="tab"
+								className={styles.segmentBtn}
+								aria-selected={tab === "plugins"}
+								onClick={() => setTab("plugins")}
 							>
-								[ 通常画面に戻る ]
+								プラグイン一覧 ({counts.total})
 							</button>
 						</div>
-					</header>
-
-					{(status?.reason ?? autoReason) && (
-						<div
-							className={`${styles.banner} ${status?.pluginsJsonCorrupt || autoReason ? styles.bannerDanger : styles.bannerWarning}`}
-							role="status"
-						>
-							<strong>
-								{status?.pluginsJsonCorrupt
-									? "[!] 設定ファイルが破損しています"
-									: status?.reason?.startsWith("--recovery")
-										? "[*] セーフモードで起動中です"
-										: "[!] リカバリーモードが自動起動しました"}
-							</strong>
-							<span>{status?.reason ?? autoReason}</span>
-							{status?.pluginsJsonPath && <code className={styles.pathCode}>FILE: {status.pluginsJsonPath}</code>}
-						</div>
-					)}
-
-					{notice && (
-						<div className={`${styles.banner} ${styles.bannerSuccess}`} role="status">
-							<strong>{notice.restartRecommended ? "[OK] 保存しました（再起動を推奨）" : "[OK] 反映しました"}</strong>
-							<span>{notice.message}</span>
-						</div>
-					)}
-
-					{error && (
-						<div className={`${styles.banner} ${styles.bannerDanger}`} role="alert">
-							<strong>[ERROR]</strong>
-							<span>{error}</span>
-						</div>
-					)}
-				</section>
-
-				<section className={styles.card} aria-label="クイック復旧操作">
-					<div className={styles.cardHeader}>
-						<h2>クイック復旧</h2>
-						<span>よく起きる設定トラブルを 1 操作で修復します</span>
+						<span className={styles.toolbarHint}>
+							{counts.issues > 0 ? `問題 ${counts.issues} 件` : "常時有効セーフモード"}
+						</span>
 					</div>
-					<div className={styles.actionsGrid}>
-						<div className={styles.actionBox}>
-							<div>
-								<h3>標準 UI を復旧</h3>
-								<p>ワークスペース UI とプラグイン管理を再度有効にし、競合する外部アプリ画面を無効化します。</p>
-							</div>
-							<div className={styles.buttonRow}>
-								<button
-									type="button"
-									className={`${styles.btn} ${styles.btnPrimary}`}
-									disabled={busy}
-									onClick={() => void runAction({ op: "enable-core-ui" })}
-								>
-									標準 UI を有効化
-								</button>
-							</div>
-						</div>
 
-						<div className={styles.actionBox}>
-							<div>
-								<h3>外部プラグインをすべて無効化</h3>
-								<p>ローカル登録した外部プラグインだけを無効化し、組み込み設定はそのまま残します。</p>
-							</div>
-							<div className={styles.buttonRow}>
-								<button
-									type="button"
-									className={styles.btn}
-									disabled={busy || status?.pluginsJsonCorrupt}
-									onClick={() => void runAction({ op: "disable-external" })}
-								>
-									外部プラグインを無効化
-								</button>
-							</div>
-						</div>
-
-						{status?.stateJsonCorrupt && (
-							<div className={styles.actionBox}>
-								<div>
-									<h3>破損した state.json をリセット</h3>
-									<p>
-										会話インデックス（state.json）の読み込みに失敗しています。バックアップを退避してから初期状態に戻します。
-									</p>
-								</div>
-								<div className={styles.buttonRow}>
-									<button
-										type="button"
-										className={`${styles.btn} ${styles.btnDanger}`}
-										disabled={busy}
-										onClick={() => void runAction({ op: "reset-state" })}
-									>
-										state.json をリセット
-									</button>
-								</div>
+					<div className={styles.body}>
+						{statusReason && (
+							<div
+								className={`${styles.notice} ${status?.pluginsJsonCorrupt || autoReason ? styles.noticeDanger : styles.noticeWarning}`}
+								role="status"
+							>
+								<span className={styles.noticeTitle}>
+									{status?.pluginsJsonCorrupt
+										? "設定ファイルが破損しています"
+										: status?.reason?.startsWith("--recovery")
+											? "セーフモードで起動中です"
+											: "リカバリーモードが自動起動しました"}
+								</span>
+								<span className={styles.noticeText}>{statusReason}</span>
+								{status?.pluginsJsonPath && <code className={styles.pathCode}>{status.pluginsJsonPath}</code>}
 							</div>
 						)}
 
-						{status?.hasCreatorBackup && (
-							<div className={styles.actionBox}>
-								<div>
-									<h3>Creator バックアップから復元</h3>
-									<p>
-										Creator Mode でプラグインを導入する直前の plugins.json に戻します
-										{status.creatorBackupCreatedAt ? `（${status.creatorBackupCreatedAt}）` : ""}。
-									</p>
-								</div>
-								<div className={styles.buttonRow}>
-									<button
-										type="button"
-										className={styles.btn}
-										disabled={busy}
-										onClick={() => void runAction({ op: "rollback-creator" })}
-									>
-										バックアップから復元
-									</button>
-								</div>
+						{notice && (
+							<div className={`${styles.notice} ${styles.noticeSuccess}`} role="status">
+								<span className={styles.noticeTitle}>
+									{notice.restartRecommended ? "保存しました（再起動を推奨）" : "反映しました"}
+								</span>
+								<span className={styles.noticeText}>{notice.message}</span>
 							</div>
 						)}
 
-						<div className={styles.actionBox}>
-							<div>
-								<h3>plugins.json を初期状態にリセット</h3>
-								<p>現在の plugins.json をバックアップ退避したうえで、すべての設定を既定状態に戻します。</p>
+						{error && (
+							<div className={`${styles.notice} ${styles.noticeDanger}`} role="alert">
+								<span className={styles.noticeTitle}>操作を実行できませんでした</span>
+								<span className={styles.noticeText}>{error}</span>
 							</div>
-							<div className={styles.buttonRow}>
-								{confirmReset ? (
-									<>
-										<button
-											type="button"
-											className={`${styles.btn} ${styles.btnDanger}`}
-											disabled={busy}
-											onClick={() => void runAction({ op: "reset-plugins" })}
-										>
-											リセットを実行
-										</button>
-										<button
-											type="button"
-											className={styles.btn}
-											disabled={busy}
-											onClick={() => setConfirmReset(false)}
-										>
-											キャンセル
-										</button>
-									</>
-								) : (
-									<button
-										type="button"
-										className={`${styles.btn} ${styles.btnDanger}`}
-										disabled={busy}
-										onClick={() => setConfirmReset(true)}
-									>
-										初期状態にリセット
-									</button>
-								)}
-							</div>
-						</div>
-					</div>
-				</section>
+						)}
 
-				<section className={styles.card} aria-label="プラグイン一覧">
-					<div className={styles.cardHeader}>
-						<h2>プラグイン一覧</h2>
-						{status && <span>全 {counts.total} 件 / 稼働中 {status.activeIds.length} 件</span>}
-					</div>
-					<div className={styles.filters} role="group" aria-label="プラグイン絞り込み">
-						<button type="button" className={styles.filterBtn} aria-pressed={filter === "all"} onClick={() => setFilter("all")}>
-							すべて ({counts.total})
-						</button>
-						<button type="button" className={styles.filterBtn} aria-pressed={filter === "issues"} onClick={() => setFilter("issues")}>
-							問題あり ({counts.issues})
-						</button>
-						<button type="button" className={styles.filterBtn} aria-pressed={filter === "external"} onClick={() => setFilter("external")}>
-							外部 ({counts.external})
-						</button>
-						<button type="button" className={styles.filterBtn} aria-pressed={filter === "disabled"} onClick={() => setFilter("disabled")}>
-							無効 ({counts.disabled})
-						</button>
-					</div>
-
-					{!status ? (
-						<p className={styles.empty} role="status">
-							リカバリー情報を読み込んでいます…
-						</p>
-					) : filteredEntries.length === 0 ? (
-						<p className={styles.empty}>該当するプラグインはありません。</p>
-					) : (
-						<ul className={styles.list}>
-							{filteredEntries.map((entry) => (
-								<li key={entry.id} className={styles.listItem}>
-									<div className={styles.itemBody}>
-										<div className={styles.itemTitleRow}>
-											<strong>{entry.label ?? entry.title}</strong>
-											<code className={styles.itemId}>{entry.id}</code>
-											{entry.locked && <span className={`${styles.badge} ${styles.badgeLocked}`}>常時有効</span>}
-											{entry.status === "failed" && <span className={`${styles.badge} ${styles.badgeFailed}`}>読み込み失敗</span>}
-											{entry.status === "blocked" && <span className={`${styles.badge} ${styles.badgeBlocked}`}>依存不足</span>}
-										</div>
-										<div className={styles.itemMeta}>
-											{entry.source === "built-in" ? "組み込み" : "外部"} · 実行状態: {STATUS_LABELS[entry.status]} · 設定:{" "}
-											{entry.enabled ? "有効" : "無効"}
-											{entry.module ? ` · ${entry.module}` : ""}
-										</div>
-										{entry.reason && <p className={styles.itemReason}>{entry.reason}</p>}
-										{entry.lastError && entry.lastError !== entry.reason && (
-											<p className={styles.itemReason}>直近エラー: {entry.lastError}</p>
-										)}
+						{tab === "utilities" ? (
+							<ul className={styles.utilityList} aria-label="クイック復旧操作">
+								<li className={styles.utilityItem}>
+									<div className={`${styles.utilityIcon} ${styles.utilityIconPrimary}`}>
+										<IconWindow />
 									</div>
-									<div className={styles.itemActions}>
-										{entry.module && !entry.locked && (
-											<button
-												type="button"
-												className={`${styles.btn} ${styles.btnDanger}`}
-												disabled={busy || status.pluginsJsonCorrupt}
-												onClick={() => void runAction({ op: "remove", id: entry.id })}
-											>
-												登録解除
-											</button>
-										)}
+									<div className={styles.utilityCopy}>
+										<h2>標準 UI を復旧</h2>
+										<p>ワークスペース UI とプラグイン管理を有効化し、競合する外部アプリ画面を無効化します。</p>
+									</div>
+									<div className={styles.utilityActions}>
 										<button
 											type="button"
-											className={styles.btn}
-											disabled={busy || entry.locked || !entry.canEnable || status.pluginsJsonCorrupt}
-											onClick={() => void runAction({ op: "toggle", id: entry.id, enabled: !entry.enabled })}
+											className={`${styles.btn} ${styles.btnPrimary}`}
+											disabled={busy}
+											onClick={() => void runAction({ op: "enable-core-ui" })}
 										>
-											{entry.locked ? "固定" : entry.enabled ? "無効化" : "有効化"}
+											有効化…
 										</button>
 									</div>
 								</li>
-							))}
-						</ul>
-					)}
+
+								<li className={styles.utilityItem}>
+									<div className={styles.utilityIcon}>
+										<IconPlug />
+									</div>
+									<div className={styles.utilityCopy}>
+										<h2>外部プラグインをすべて無効化</h2>
+										<p>ローカル登録した外部プラグインだけを無効化し、組み込み設定はそのまま保持します。</p>
+									</div>
+									<div className={styles.utilityActions}>
+										<button
+											type="button"
+											className={styles.btn}
+											disabled={busy || status?.pluginsJsonCorrupt}
+											onClick={() => void runAction({ op: "disable-external" })}
+										>
+											無効化…
+										</button>
+									</div>
+								</li>
+
+								{status?.stateJsonCorrupt && (
+									<li className={styles.utilityItem}>
+										<div className={`${styles.utilityIcon} ${styles.utilityIconDanger}`}>
+											<IconDatabase />
+										</div>
+										<div className={styles.utilityCopy}>
+											<h2>破損した state.json をリセット</h2>
+											<p>会話インデックスをバックアップ退避してから初期状態に戻します。</p>
+										</div>
+										<div className={styles.utilityActions}>
+											<button
+												type="button"
+												className={`${styles.btn} ${styles.btnDanger}`}
+												disabled={busy}
+												onClick={() => void runAction({ op: "reset-state" })}
+											>
+												リセット…
+											</button>
+										</div>
+									</li>
+								)}
+
+								{status?.hasCreatorBackup && (
+									<li className={styles.utilityItem}>
+										<div className={styles.utilityIcon}>
+											<IconHistory />
+										</div>
+										<div className={styles.utilityCopy}>
+											<h2>Creator バックアップから復元</h2>
+											<p>
+												プラグイン導入直前の plugins.json に戻します
+												{status.creatorBackupCreatedAt ? `（${status.creatorBackupCreatedAt}）` : ""}。
+											</p>
+										</div>
+										<div className={styles.utilityActions}>
+											<button
+												type="button"
+												className={styles.btn}
+												disabled={busy}
+												onClick={() => void runAction({ op: "rollback-creator" })}
+											>
+												復元…
+											</button>
+										</div>
+									</li>
+								)}
+
+								<li className={styles.utilityItem}>
+									<div className={`${styles.utilityIcon} ${styles.utilityIconDanger}`}>
+										<IconReset />
+									</div>
+									<div className={styles.utilityCopy}>
+										<h2>plugins.json を初期状態にリセット</h2>
+										<p>現在の設定をバックアップ退避したうえで、すべてのプラグイン設定を既定値に戻します。</p>
+									</div>
+									<div className={styles.utilityActions}>
+										{confirmReset ? (
+											<>
+												<button
+													type="button"
+													className={`${styles.btn} ${styles.btnDanger}`}
+													disabled={busy}
+													onClick={() => void runAction({ op: "reset-plugins" })}
+												>
+													実行
+												</button>
+												<button
+													type="button"
+													className={styles.btn}
+													disabled={busy}
+													onClick={() => setConfirmReset(false)}
+												>
+													キャンセル
+												</button>
+											</>
+										) : (
+											<button
+												type="button"
+												className={`${styles.btn} ${styles.btnDanger}`}
+												disabled={busy}
+												onClick={() => setConfirmReset(true)}
+											>
+												リセット…
+											</button>
+										)}
+									</div>
+								</li>
+							</ul>
+						) : (
+							<>
+								<div className={styles.filterRow}>
+									<div className={styles.segmented} role="group" aria-label="プラグイン絞り込み">
+										<button
+											type="button"
+											className={styles.segmentBtn}
+											aria-pressed={filter === "all"}
+											onClick={() => setFilter("all")}
+										>
+											すべて ({counts.total})
+										</button>
+										<button
+											type="button"
+											className={styles.segmentBtn}
+											aria-pressed={filter === "issues"}
+											onClick={() => setFilter("issues")}
+										>
+											問題あり ({counts.issues})
+										</button>
+										<button
+											type="button"
+											className={styles.segmentBtn}
+											aria-pressed={filter === "external"}
+											onClick={() => setFilter("external")}
+										>
+											外部 ({counts.external})
+										</button>
+										<button
+											type="button"
+											className={styles.segmentBtn}
+											aria-pressed={filter === "disabled"}
+											onClick={() => setFilter("disabled")}
+										>
+											無効 ({counts.disabled})
+										</button>
+									</div>
+								</div>
+
+								<div className={styles.pluginScroll}>
+									{!status ? (
+										<p className={styles.empty} role="status">
+											リカバリー情報を読み込んでいます…
+										</p>
+									) : filteredEntries.length === 0 ? (
+										<p className={styles.empty}>該当するプラグインはありません。</p>
+									) : (
+										<ul className={styles.pluginList} aria-label="プラグイン一覧">
+											{filteredEntries.map((entry) => (
+												<li key={entry.id} className={styles.pluginRow}>
+													<div className={styles.pluginBody}>
+														<div className={styles.pluginTitleRow}>
+															<span
+																className={`${styles.statusDot} ${
+																	entry.status === "enabled"
+																		? styles.statusDotEnabled
+																		: entry.status === "failed"
+																			? styles.statusDotFailed
+																			: entry.status === "blocked"
+																				? styles.statusDotBlocked
+																				: ""
+																}`}
+																aria-hidden="true"
+															/>
+															<span className={styles.pluginTitle}>{entry.label ?? entry.title}</span>
+															<code className={styles.pluginId}>{entry.id}</code>
+															{entry.locked && <span className={`${styles.tag} ${styles.tagLocked}`}>常時有効</span>}
+															{entry.status === "failed" && (
+																<span className={`${styles.tag} ${styles.tagFailed}`}>読み込み失敗</span>
+															)}
+															{entry.status === "blocked" && (
+																<span className={`${styles.tag} ${styles.tagBlocked}`}>依存不足</span>
+															)}
+														</div>
+														<div className={styles.pluginMeta}>
+															{entry.source === "built-in" ? "組み込み" : "外部"} · 実行状態: {STATUS_LABELS[entry.status]} ·
+															設定: {entry.enabled ? "有効" : "無効"}
+															{entry.module ? ` · ${entry.module}` : ""}
+														</div>
+														{entry.reason && (
+															<p
+																className={`${styles.pluginReason} ${entry.status === "failed" ? styles.pluginReasonError : ""}`}
+															>
+																{entry.reason}
+															</p>
+														)}
+														{entry.lastError && entry.lastError !== entry.reason && (
+															<p className={`${styles.pluginReason} ${styles.pluginReasonError}`}>
+																直近エラー: {entry.lastError}
+															</p>
+														)}
+													</div>
+													<div className={styles.pluginActions}>
+														{entry.module && !entry.locked && (
+															<button
+																type="button"
+																className={`${styles.btn} ${styles.btnDanger}`}
+																disabled={busy || status.pluginsJsonCorrupt}
+																onClick={() => void runAction({ op: "remove", id: entry.id })}
+															>
+																解除
+															</button>
+														)}
+														<button
+															type="button"
+															className={styles.btn}
+															disabled={busy || entry.locked || !entry.canEnable || status.pluginsJsonCorrupt}
+															onClick={() => void runAction({ op: "toggle", id: entry.id, enabled: !entry.enabled })}
+														>
+															{entry.locked ? "固定" : entry.enabled ? "無効化" : "有効化"}
+														</button>
+													</div>
+												</li>
+											))}
+										</ul>
+									)}
+								</div>
+							</>
+						)}
+					</div>
+
+					<footer className={styles.windowFooter}>
+						<span className={styles.footerNote}>recovery-mode（固定有効）</span>
+						<div className={styles.footerActions}>
+							<button type="button" className={styles.btn} disabled={busy} onClick={() => void loadStatus()}>
+								再読み込み
+							</button>
+							<button type="button" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy} onClick={handleExit}>
+								通常画面に戻る
+							</button>
+						</div>
+					</footer>
 				</section>
 			</div>
-			<footer className={styles.footerBar}>
-				<span>hCode Recovery Mode (recovery-mode: LOCKED)</span>
-				<span>
-					ACTIVE: {status?.activeIds.length ?? 0} / TOTAL: {counts.total}
-				</span>
-			</footer>
 		</main>
 	);
 }
