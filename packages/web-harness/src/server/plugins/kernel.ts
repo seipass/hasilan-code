@@ -282,6 +282,7 @@ export interface ServerPlugin {
 	readonly requires?: readonly string[];
 	readonly hotReloadable?: boolean;
 	readonly clientFeature?: boolean;
+	readonly locked?: true;
 	readonly bundledApplication?: true;
 	readonly bundledModelProviders?: true;
 	activate(ctx: PluginContext): void | Promise<void>;
@@ -293,6 +294,7 @@ export interface BuiltinPluginSpec {
 	readonly requires?: readonly string[];
 	readonly hotReloadable?: boolean;
 	readonly clientFeature?: boolean;
+	readonly locked?: true;
 	readonly bundledApplication?: true;
 	readonly bundledModelProviders?: true;
 	readonly load: () => ServerPlugin | Promise<ServerPlugin>;

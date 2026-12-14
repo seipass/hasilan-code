@@ -17,7 +17,9 @@ import {
 
 type FullRuntime = Awaited<ReturnType<typeof loadServerProfile>>;
 type Runtime = Pick<FullRuntime, "profile" | "choices" | "builtinIds"> &
-	Partial<Pick<FullRuntime, "getManifest" | "isHotReloadable" | "togglePlugin" | "addPlugin" | "removePlugin">>;
+	Partial<
+		Pick<FullRuntime, "getManifest" | "isHotReloadable" | "isLocked" | "togglePlugin" | "addPlugin" | "removePlugin">
+	>;
 
 export const PLUGIN_MANAGER_META = {
 	label: "プラグイン管理",
@@ -41,8 +43,9 @@ export function pluginManager(agentDir: string, getRuntime: () => Runtime): Serv
 		const current = new Map(runtime.profile.plugins.map((plugin) => [plugin.id, plugin]));
 		return [...new Set([...current.keys(), ...config.keys()])].map((id) => {
 			const builtin = runtime.builtinIds.includes(id);
-			const next = config.get(id) ?? { enabled: builtin };
-			const running = runtime.choices.get(id) ?? { enabled: builtin };
+			const locked = runtime.isLocked?.(id) ?? false;
+			const next = locked ? { enabled: true } : (config.get(id) ?? { enabled: builtin });
+			const running = locked ? { enabled: true } : (runtime.choices.get(id) ?? { enabled: builtin });
 			const base = current.get(id) ?? {
 				id,
 				title: id,
@@ -53,10 +56,11 @@ export function pluginManager(agentDir: string, getRuntime: () => Runtime): Serv
 			const manifest = base.source === "built-in" ? runtime.getManifest?.(id) : undefined;
 			return {
 				...base,
+				...(locked ? { locked: true } : {}),
 				enabled: next.enabled,
-				canEnable: !!next.module || builtin,
-				module: next.module,
-				pending: next.enabled !== running.enabled || next.module !== running.module,
+				canEnable: !locked && (!!next.module || builtin),
+				module: locked ? undefined : next.module,
+				pending: !locked && (next.enabled !== running.enabled || next.module !== running.module),
 				...(manifest
 					? { label: manifest.label, description: manifest.description, category: manifest.category }
 					: {}),
@@ -79,6 +83,9 @@ export function pluginManager(agentDir: string, getRuntime: () => Runtime): Serv
 				if (request.method !== "PATCH") throw new HttpError(405, "Method is not allowed");
 				const action = await readJson(request, pluginManagementActionSchema);
 				const task = pending.then(async () => {
+					if (runtime.isLocked?.(action.id)) {
+						throw new HttpError(400, "このプラグインは固定で有効なため変更できません。");
+					}
 					const config = read();
 					const builtin = runtime.builtinIds.includes(action.id);
 					const current = config.get(action.id);

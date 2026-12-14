@@ -33,6 +33,7 @@ const ALL_BUILTIN_IDS = [
 	"hyakki",
 	"goal",
 	"plugin-manager",
+	"recovery-mode",
 	"plugin-creator",
 	"workspace-ui",
 	"runtime-context",
@@ -140,7 +141,7 @@ it("boots with zero built-in plugins, serves sample-application without App JS/C
 			activeIds: string[];
 			application: { kind: string; panel?: { id: string } } | null;
 		};
-		expect(profile.activeIds).toEqual(["sample-application", "sample-tool"]);
+		expect(profile.activeIds).toEqual(["recovery-mode", "sample-application", "sample-tool"]);
 		expect(profile.application?.kind).toBe("external");
 
 		// Disabled built-in feature endpoints must genuinely return 404.

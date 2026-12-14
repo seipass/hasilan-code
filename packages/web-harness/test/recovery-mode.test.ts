@@ -1,0 +1,232 @@
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { parseCliArgs } from "../src/server/cli.ts";
+import { startHarness } from "../src/server/main.ts";
+import {
+	PLUGIN_MANAGER_ID,
+	type PluginManagementEntry,
+	type PluginProfile,
+	RECOVERY_MODE_ID,
+	WORKSPACE_UI_ID,
+} from "../src/shared/plugin-profile.ts";
+import type { RecoveryActionResult, RecoveryStatus } from "../src/shared/recovery.ts";
+
+let dir: string;
+beforeEach(async () => {
+	dir = await mkdtemp(join(tmpdir(), "hasilan-recovery-"));
+});
+afterEach(async () => {
+	vi.unstubAllEnvs();
+	await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
+
+async function authClient(launchUrl: string, origin: string) {
+	const login = await fetch(launchUrl, { redirect: "manual" });
+	const cookie = login.headers.getSetCookie()[0].split(";")[0];
+	return (path: string, method = "GET", body?: unknown) =>
+		fetch(origin + path, {
+			method,
+			headers: { cookie, origin, "Content-Type": "application/json" },
+			body: body === undefined ? undefined : JSON.stringify(body),
+		});
+}
+
+it("parses --recovery CLI flag", () => {
+	expect(parseCliArgs([]).recovery).toBe(false);
+	expect(parseCliArgs(["--recovery"]).recovery).toBe(true);
+});
+
+it("keeps recovery-mode locked and active even if plugins.json disables it, and rejects disabling via plugin-management", async () => {
+	vi.stubEnv("HASILAN_CODE_AGENT_DIR", dir);
+	vi.stubEnv("PI_OFFLINE", "1");
+	await writeFile(join(dir, "plugins.json"), JSON.stringify({ [RECOVERY_MODE_ID]: false }, null, 2));
+
+	const harness = await startHarness({
+		cwd: dir,
+		port: 0,
+		noOpen: true,
+		help: false,
+		lan: false,
+		development: false,
+	});
+	try {
+		const request = await authClient(harness.launch.launchUrl, harness.launch.origin);
+		const profile = (await (await request("/api/plugin-profile")).json()) as PluginProfile;
+		expect(profile.activeIds).toContain(RECOVERY_MODE_ID);
+		expect(profile.recoveryMode).toBeUndefined();
+		const recoveryStatus = profile.plugins.find((p) => p.id === RECOVERY_MODE_ID);
+		expect(recoveryStatus?.status).toBe("enabled");
+		expect(recoveryStatus?.locked).toBe(true);
+
+		const management = (await (await request("/api/plugin-management")).json()) as PluginManagementEntry[];
+		const entry = management.find((p) => p.id === RECOVERY_MODE_ID);
+		expect(entry).toMatchObject({
+			id: RECOVERY_MODE_ID,
+			enabled: true,
+			canEnable: false,
+			locked: true,
+			pending: false,
+		});
+
+		const disableRes = await request("/api/plugin-management", "PATCH", {
+			op: "enable",
+			id: RECOVERY_MODE_ID,
+			enabled: false,
+		});
+		expect(disableRes.status).toBe(400);
+
+		const toggleRecoveryRes = await request("/api/recovery/action", "POST", {
+			op: "toggle",
+			id: RECOVERY_MODE_ID,
+			enabled: false,
+		});
+		expect(toggleRecoveryRes.status).toBe(400);
+	} finally {
+		await harness.shutdown();
+	}
+});
+
+it("boots cleanly into Recovery Mode with --recovery, pausing non-locked plugins", async () => {
+	vi.stubEnv("HASILAN_CODE_AGENT_DIR", dir);
+	vi.stubEnv("PI_OFFLINE", "1");
+
+	const harness = await startHarness({
+		cwd: dir,
+		port: 0,
+		noOpen: true,
+		help: false,
+		lan: false,
+		development: false,
+		recovery: true,
+	});
+	try {
+		const request = await authClient(harness.launch.launchUrl, harness.launch.origin);
+		const profile = (await (await request("/api/plugin-profile")).json()) as PluginProfile;
+		expect(profile.recoveryMode).toBe(true);
+		expect(profile.activeIds).toEqual([RECOVERY_MODE_ID]);
+		expect(profile.application).toBeNull();
+
+		const statusRes = await request("/api/recovery/status");
+		expect(statusRes.status).toBe(200);
+		const status = (await statusRes.json()) as RecoveryStatus;
+		expect(status.recoveryMode).toBe(true);
+		expect(status.pluginsJsonCorrupt).toBe(false);
+		expect(status.activeIds).toEqual([RECOVERY_MODE_ID]);
+	} finally {
+		await harness.shutdown();
+	}
+});
+
+it("auto-enters Recovery Mode on corrupt plugins.json and repairs it with backup on reset-plugins", async () => {
+	vi.stubEnv("HASILAN_CODE_AGENT_DIR", dir);
+	vi.stubEnv("PI_OFFLINE", "1");
+	await writeFile(join(dir, "plugins.json"), "{ invalid json");
+
+	const harness = await startHarness({
+		cwd: dir,
+		port: 0,
+		noOpen: true,
+		help: false,
+		lan: false,
+		development: false,
+	});
+	try {
+		const request = await authClient(harness.launch.launchUrl, harness.launch.origin);
+		const profile = (await (await request("/api/plugin-profile")).json()) as PluginProfile;
+		expect(profile.recoveryMode).toBe(true);
+		expect(profile.activeIds).toEqual([RECOVERY_MODE_ID]);
+
+		const status = (await (await request("/api/recovery/status")).json()) as RecoveryStatus;
+		expect(status.pluginsJsonCorrupt).toBe(true);
+		expect(status.pluginsJsonError).toBeTruthy();
+
+		const resetRes = await request("/api/recovery/action", "POST", { op: "reset-plugins" });
+		expect(resetRes.status).toBe(200);
+		const result = (await resetRes.json()) as RecoveryActionResult;
+		expect(result.restartRecommended).toBe(true);
+		expect(result.status.pluginsJsonCorrupt).toBe(false);
+
+		const repaired = JSON.parse(await readFile(join(dir, "plugins.json"), "utf8")) as Record<string, unknown>;
+		expect(repaired).toEqual({});
+
+		const files = await readdir(dir);
+		expect(files.some((name) => name.startsWith("plugins.json.recovery-backup-"))).toBe(true);
+	} finally {
+		await harness.shutdown();
+	}
+});
+
+it("recovers workspace-ui, disables external plugins, and rolls back Creator backup even when plugin-manager is disabled", async () => {
+	vi.stubEnv("HASILAN_CODE_AGENT_DIR", dir);
+	vi.stubEnv("PI_OFFLINE", "1");
+	const externalPath = join(dir, "broken-ext.mjs");
+	await writeFile(
+		externalPath,
+		"export const apiVersion = 2; export function activate() { throw new Error('boom'); }\n",
+	);
+	await writeFile(
+		join(dir, "plugins.json"),
+		JSON.stringify(
+			{
+				[WORKSPACE_UI_ID]: false,
+				[PLUGIN_MANAGER_ID]: false,
+				"broken-ext": { enabled: true, module: externalPath },
+			},
+			null,
+			2,
+		),
+	);
+	await writeFile(
+		join(dir, "plugins.json.creator-backup"),
+		JSON.stringify({
+			existed: true,
+			raw: JSON.stringify({ "text-transform": false }, null, 2),
+			installedIds: ["broken-ext"],
+			createdAt: "2026-12-14T00:00:00.000Z",
+		}),
+	);
+
+	const harness = await startHarness({
+		cwd: dir,
+		port: 0,
+		noOpen: true,
+		help: false,
+		lan: false,
+		development: false,
+	});
+	try {
+		const request = await authClient(harness.launch.launchUrl, harness.launch.origin);
+		// plugin-manager API is disabled (404), but recovery API still works!
+		expect((await request("/api/plugin-management")).status).toBe(404);
+
+		const status = (await (await request("/api/recovery/status")).json()) as RecoveryStatus;
+		expect(status.hasCreatorBackup).toBe(true);
+		expect(status.application).toBeNull();
+		expect(status.entries.find((e) => e.id === "broken-ext")?.status).toBe("failed");
+
+		// 1. Disable external plugins
+		const disableExt = (await (
+			await request("/api/recovery/action", "POST", { op: "disable-external" })
+		).json()) as RecoveryActionResult;
+		expect(disableExt.status.entries.find((e) => e.id === "broken-ext")?.enabled).toBe(false);
+
+		// 2. Re-enable core UI
+		const enableCore = (await (
+			await request("/api/recovery/action", "POST", { op: "enable-core-ui" })
+		).json()) as RecoveryActionResult;
+		expect(enableCore.status.entries.find((e) => e.id === WORKSPACE_UI_ID)?.enabled).toBe(true);
+		expect(enableCore.status.entries.find((e) => e.id === PLUGIN_MANAGER_ID)?.enabled).toBe(true);
+
+		// 3. Rollback Creator backup
+		const rollback = (await (
+			await request("/api/recovery/action", "POST", { op: "rollback-creator" })
+		).json()) as RecoveryActionResult;
+		expect(rollback.status.hasCreatorBackup).toBe(false);
+		const restored = JSON.parse(await readFile(join(dir, "plugins.json"), "utf8")) as Record<string, unknown>;
+		expect(restored).toEqual({ "text-transform": false });
+	} finally {
+		await harness.shutdown();
+	}
+});

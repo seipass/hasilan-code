@@ -208,6 +208,7 @@ it("applies live plugin management changes and preserves existing Canvas data ac
 				"hyakki",
 				"goal",
 				"plugin-manager",
+				"recovery-mode",
 				"plugin-creator",
 				"workspace-ui",
 				"runtime-context",
@@ -294,6 +295,7 @@ it("applies live plugin management changes and preserves existing Canvas data ac
 				"model-providers",
 				"theme-default",
 				"plugin-manager",
+				"recovery-mode",
 				"plugin-creator",
 				"workspace-ui",
 				"runtime-context",
@@ -371,7 +373,7 @@ exports.activate = (ctx) => {
 	);
 	await withHost(async (api, connect) => {
 		expect(await (await api("/api/plugin-profile")).json()).toMatchObject({
-			activeIds: ["custom-app"],
+			activeIds: ["recovery-mode", "custom-app"],
 			persistentSessions: false,
 			application: { kind: "external", panel: { id: "custom-app", title: "Custom app", scope: "application" } },
 		});
@@ -468,7 +470,7 @@ exports.activate = async (ctx) => {
 	await writeFile(localStatePath, '{"schemaVersion":999}');
 	await withHost(async (api) => {
 		expect(await (await api("/api/plugin-profile")).json()).toMatchObject({
-			activeIds: [],
+			activeIds: ["recovery-mode"],
 			plugins: expect.arrayContaining([expect.objectContaining({ id: "local-storage", status: "failed" })]),
 		});
 		expect((await api("/api/workspaces")).status).toBe(200);
@@ -812,7 +814,7 @@ it("runs Pi with zero built-in plugins and responds using only external plugins"
 						},
 			);
 		const profile = await (await api("/api/plugin-profile")).json();
-		expect(profile.activeIds).toEqual(["sample-tool"]);
+		expect(profile.activeIds).toEqual(["recovery-mode", "sample-tool"]);
 		expect(profile.application).toBeNull();
 		expect((await api("/api/external-agents")).status).toBe(404);
 		expect((await api("/api/work")).status).toBe(404);

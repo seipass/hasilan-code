@@ -1,0 +1,37 @@
+import { type Static, Type } from "typebox";
+import type { PluginManagementEntry, PluginProfile } from "./plugin-profile.ts";
+
+const recoveryPluginIdSchema = Type.String({ pattern: "^[a-z0-9][a-z0-9._-]{0,127}$" });
+
+export const recoveryActionSchema = Type.Union([
+	Type.Object({ op: Type.Literal("reset-plugins") }, { additionalProperties: false }),
+	Type.Object({ op: Type.Literal("disable-external") }, { additionalProperties: false }),
+	Type.Object({ op: Type.Literal("enable-core-ui") }, { additionalProperties: false }),
+	Type.Object({ op: Type.Literal("rollback-creator") }, { additionalProperties: false }),
+	Type.Object(
+		{ op: Type.Literal("toggle"), id: recoveryPluginIdSchema, enabled: Type.Boolean() },
+		{ additionalProperties: false },
+	),
+	Type.Object({ op: Type.Literal("remove"), id: recoveryPluginIdSchema }, { additionalProperties: false }),
+]);
+
+export type RecoveryAction = Static<typeof recoveryActionSchema>;
+
+export interface RecoveryStatus {
+	recoveryMode: boolean;
+	reason?: string;
+	pluginsJsonPath: string;
+	pluginsJsonCorrupt: boolean;
+	pluginsJsonError?: string;
+	hasCreatorBackup: boolean;
+	creatorBackupCreatedAt?: string;
+	entries: PluginManagementEntry[];
+	activeIds: string[];
+	application: PluginProfile["application"];
+}
+
+export interface RecoveryActionResult {
+	status: RecoveryStatus;
+	message: string;
+	restartRecommended: boolean;
+}

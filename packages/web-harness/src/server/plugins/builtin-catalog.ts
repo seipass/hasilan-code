@@ -25,6 +25,7 @@ import {
 	PLUGIN_MANAGER_ID,
 	type PluginManifestMeta,
 	PR_LIFECYCLE_ID,
+	RECOVERY_MODE_ID,
 	RUNTIME_CONTEXT_ID,
 	SESSION_ARCHIVE_ID,
 	SESSION_IMPORT_ID,
@@ -315,6 +316,21 @@ export function createBuiltinPluginCatalog(
 					pluginManager: (dir: string, runtime: () => ServerProfileRuntime) => ServerPlugin;
 				}>("manager");
 				return mod.pluginManager(agentDir, getRuntime);
+			},
+		}),
+		defineBuiltinPlugin({
+			id: RECOVERY_MODE_ID,
+			meta: {
+				label: "リカバリーモード",
+				description: "プラグイン設定の破損や不具合からハーネスを復旧するための常時有効なセーフモード機能です。",
+				category: "core",
+			},
+			locked: true,
+			load: async () => {
+				const mod = await importBuiltinPluginModule<{
+					recoveryModePlugin: (dir: string, runtime: () => ServerProfileRuntime) => ServerPlugin;
+				}>("recovery-mode");
+				return mod.recoveryModePlugin(agentDir, getRuntime);
 			},
 		}),
 		defineBuiltinPlugin({

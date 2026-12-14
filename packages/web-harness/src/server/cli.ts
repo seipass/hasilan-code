@@ -32,11 +32,12 @@ export interface CliOptions {
 	lan: boolean;
 	allowInsecureLan?: boolean;
 	development: boolean;
+	recovery?: boolean;
 }
 
 export const CLI_HELP = `hCode
 
-Usage: hsc [--lan [--allow-insecure-lan]] [--dev] [--no-open] [--port <0..65535>] [--cwd <directory>]
+Usage: hsc [--lan [--allow-insecure-lan]] [--dev] [--recovery] [--no-open] [--port <0..65535>] [--cwd <directory>]
 
   --port                Loopback HTTP port (default 3080; 0 chooses an OS-assigned port)
   --cwd                 Initial workspace directory (default current working directory)
@@ -44,6 +45,7 @@ Usage: hsc [--lan [--allow-insecure-lan]] [--dev] [--no-open] [--port <0..65535>
   --lan                 Share on Tailscale IPv4 addresses (100.64.0.0/10); print authenticated links and QR codes
   --allow-insecure-lan  With --lan, also allow unencrypted HTTP on private LAN IPv4 addresses (trusted networks only)
   --dev                 Skip local launch authentication; requires NODE_ENV=development and cannot use --lan
+  --recovery            Start in Recovery Mode (skips external and optional plugins to repair plugins.json)
   --help                Show this help
   --version             Show the hCode and bundled Pi versions
   setup                 Install Chromium; --build-pty explicitly builds the terminal addon
@@ -66,11 +68,16 @@ export function parseCliArgs(argv: string[]): CliOptions {
 		lan: false,
 		allowInsecureLan: false,
 		development: false,
+		recovery: false,
 	};
 	for (let index = 0; index < argv.length; index++) {
 		const argument = argv[index];
 		if (argument === "--dev") {
 			options.development = true;
+			continue;
+		}
+		if (argument === "--recovery") {
+			options.recovery = true;
 			continue;
 		}
 		if (argument === "--lan") {

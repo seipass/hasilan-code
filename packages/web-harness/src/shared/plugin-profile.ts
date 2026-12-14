@@ -21,6 +21,7 @@ export interface PluginStatus {
 	source: "built-in" | "external";
 	status: "enabled" | "disabled" | "failed" | "blocked";
 	requires: readonly string[];
+	locked?: boolean;
 	reason?: string;
 	lastError?: string;
 	errorCount?: number;
@@ -34,6 +35,7 @@ export interface PluginProfile {
 	plugins: PluginStatus[];
 	persistentSessions: boolean;
 	application: { kind: "built-in" } | { kind: "external"; panel: ExternalPanelEntry } | null;
+	recoveryMode?: boolean;
 }
 
 const pluginIdSchema = Type.String({ pattern: "^[a-z0-9][a-z0-9._-]{0,127}$" });
@@ -68,6 +70,7 @@ export interface PluginManagementEntry extends PluginStatus {
 }
 
 export const PLUGIN_MANAGER_ID = "plugin-manager";
+export const RECOVERY_MODE_ID = "recovery-mode";
 export const PLUGIN_CREATOR_ID = "plugin-creator";
 export const WORKSPACE_UI_ID = "workspace-ui";
 export const NATIVE_PI_RUNTIME_ID = "native-pi-runtime";

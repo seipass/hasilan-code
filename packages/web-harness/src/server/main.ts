@@ -96,6 +96,7 @@ async function createHarness(
 		agentDir,
 		createBuiltinPluginCatalog(agentDir, () => plugins),
 		{
+			recoveryMode: Boolean(options.recovery),
 			initialServices(services) {
 				services.provide(CORE_SERVICES.cwd, cwd);
 				services.provide(CORE_SERVICES.agentDir, agentDir);
@@ -400,6 +401,11 @@ async function main() {
 		});
 	});
 	console.log(`hCode: ${launch.url}`);
+	if (options.recovery) {
+		console.log(
+			"Recovery Mode active: external and optional plugins are paused. Open the URL below to repair plugins.json.",
+		);
+	}
 	if (!(await openBrowser(launch.launchUrl, { noOpen: options.noOpen })))
 		console.log(
 			`${options.development ? "Open development URL" : "Open authenticated launch URL"}: ${launch.launchUrl}`,

@@ -131,6 +131,15 @@ function PluginManager({ opened, onDraft }: WorkspacePanelProps) {
 							<span>プラグインを作成</span>
 						</button>
 					)}
+					<button
+						type="button"
+						className="pm-remove-btn"
+						onClick={() => {
+							window.location.assign("/?recovery=1");
+						}}
+					>
+						リカバリーモード
+					</button>
 				</div>}
 			</header>
 			{summary.pending > 0 && <p className="pm-pending-banner" role="status"><Icon name="warning" size="inline" /><span>再起動すると保存した変更が反映されます。</span></p>}
@@ -163,6 +172,7 @@ function PluginManager({ opened, onDraft }: WorkspacePanelProps) {
 										<span className={`pm-status-dot is-${entry.status}`} aria-hidden="true" />
 										<strong>{label}</strong>
 										{label !== entry.id && <code className="pm-item-id">{entry.id}</code>}
+										{entry.locked && <span className="pm-hot-tag">常時有効</span>}
 										{entry.hotReloadable && <span className="pm-hot-tag">即時反映</span>}
 										{entry.pending && <span className="pm-pending-tag">要再起動</span>}
 									</div>
@@ -180,11 +190,11 @@ function PluginManager({ opened, onDraft }: WorkspacePanelProps) {
 									{entry.module && <button type="button" className="pm-remove-btn" aria-label={`${entry.title}の登録を解除`} disabled={busy} onClick={() => {
 										void change({ op: "remove", id: entry.id });
 									}}>登録解除</button>}
-									<button type="button" className="pm-switch" data-checked={entry.enabled} aria-label={`${entry.title}を${entry.enabled ? "無効化" : "有効化"}`} title={entry.canEnable ? entry.enabled ? "クリックして無効化" : "クリックして有効化" : "依存関係またはモジュール不足のため変更できません"} disabled={busy || !entry.canEnable} onClick={() => {
+									<button type="button" className="pm-switch" data-checked={entry.enabled} aria-label={entry.locked ? `${entry.title}は常時有効` : `${entry.title}を${entry.enabled ? "無効化" : "有効化"}`} title={entry.locked ? "このプラグインは固定で有効なため無効化できません" : entry.canEnable ? entry.enabled ? "クリックして無効化" : "クリックして有効化" : "依存関係またはモジュール不足のため変更できません"} disabled={busy || entry.locked || !entry.canEnable} onClick={() => {
 										void change({ op: "enable", id: entry.id, enabled: !entry.enabled });
 									}}>
 										<span className="pm-switch-track" aria-hidden="true"><span className="pm-switch-thumb" /></span>
-										<span className="pm-switch-label">{entry.enabled ? "有効" : "無効"}</span>
+										<span className="pm-switch-label">{entry.locked ? "固定" : entry.enabled ? "有効" : "無効"}</span>
 									</button>
 								</div>
 							</li>)}

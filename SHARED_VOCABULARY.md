@@ -138,6 +138,7 @@
 | --- | --- | --- | --- |
 | **設計キャンバス** | `/canvas`、左サイドバーの「設計キャンバス」 | Excalidraw 風の自由描画＋ノード接続ボード、Excalidraw/tldraw インポート、AI 下書き送信 | `CanvasPane.tsx`, `plugins/canvas.tsx` |
 | **プラグイン管理** | 左サイドバーの「プラグイン」 | 組み込み機能・ローカル拡張モジュールの有効/無効切替、依存・エラー監視、ローカル登録 | `plugins/manager.tsx` |
+| **リカバリーモード** | `?recovery=1`、`--recovery`、設定破損時の自動フォールバック | プラグイン設定ミスや破損から復旧するための常時有効（固定）セーフモード画面 | `server/plugins/recovery-mode.ts`, `plugins/recovery-ui.tsx` |
 | **プラグイン作成（Creator Mode）** | `plugin_creator` ツール、プラグイン管理の「プラグインを作成」 | エージェントによる `apiVersion: 2` プラグインの雛形生成・検証・承認付きライブ導入・ロールバック | `server/plugins/plugin-creator.ts`, `plugins/manager.tsx` |
 
 ---

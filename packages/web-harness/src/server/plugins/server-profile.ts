@@ -181,7 +181,10 @@ function validateServerPlugin(plugin: unknown, isExternal: boolean): ServerPlugi
 	}
 	if (
 		isExternal &&
-		("bundledApplication" in candidate || "bundledModelProviders" in candidate || "clientFeature" in candidate)
+		("bundledApplication" in candidate ||
+			"bundledModelProviders" in candidate ||
+			"clientFeature" in candidate ||
+			"locked" in candidate)
 	) {
 		throw new Error("external plugins cannot declare bundled host flags");
 	}
@@ -221,6 +224,7 @@ export interface LoadServerProfileOptions {
 	readonly onProfileChanged?: () => void;
 	readonly report?: (message: string) => void;
 	readonly initialServices?: (services: PluginServiceRegistry) => void;
+	readonly recoveryMode?: boolean;
 }
 
 export async function loadServerProfile(
@@ -233,14 +237,18 @@ export async function loadServerProfile(
 			? reportOrOptions
 			: (reportOrOptions?.report ?? ((message: string) => console.error(message)));
 	let profileChangedListener = typeof reportOrOptions === "object" ? reportOrOptions.onProfileChanged : undefined;
+	const explicitRecoveryMode = typeof reportOrOptions === "object" ? Boolean(reportOrOptions.recoveryMode) : false;
 
 	const profilePath = join(agentDir, "plugins.json");
 	let choices = new Map<string, PluginChoice>();
+	let pluginsJsonError: string | undefined;
 	try {
 		choices = readPluginChoices(profilePath, report);
 	} catch (error) {
-		report(`Cannot read plugins.json: ${error instanceof Error ? error.message : String(error)}`);
+		pluginsJsonError = error instanceof Error ? error.message : String(error);
+		report(`Cannot read plugins.json: ${pluginsJsonError}`);
 	}
+	const recoveryMode = explicitRecoveryMode || pluginsJsonError !== undefined;
 
 	const services: PluginServiceRegistry = createPluginServiceRegistry(report);
 	if (typeof reportOrOptions === "object") {
@@ -322,17 +330,23 @@ export async function loadServerProfile(
 		return entry;
 	}
 
+	function isLocked(id: string): boolean {
+		return builtins.get(id)?.locked === true;
+	}
+
 	function ensureStatus(id: string): PluginStatus {
 		let status = inventory.get(id);
 		if (!status) {
 			const choice = choices.get(id);
 			const spec = builtins.get(id);
+			const locked = spec?.locked === true;
 			status = {
 				id,
 				title: spec?.meta?.label ?? id,
-				source: choice?.module || !spec ? "external" : "built-in",
+				source: !locked && (choice?.module || !spec) ? "external" : "built-in",
 				status: "disabled",
 				requires: spec?.requires ? [...new Set(spec.requires)] : [],
+				...(locked ? { locked: true } : {}),
 			};
 			inventory.set(id, status);
 		}
@@ -347,15 +361,21 @@ export async function loadServerProfile(
 
 	async function activatePlugin(id: string, options?: { allowRetry?: boolean }): Promise<boolean> {
 		if (active.has(id)) return true;
-		const choice = choices.get(id);
+		const locked = isLocked(id);
+		const choice = locked ? undefined : choices.get(id);
 		if (!choice?.module && !builtins.has(id)) {
 			return false;
 		}
 		const status = ensureStatus(id);
+		if (recoveryMode && !locked) {
+			status.status = "disabled";
+			status.reason = "リカバリーモードで起動中のため一時停止しています";
+			return false;
+		}
 		if (!options?.allowRetry && (status.status === "blocked" || status.status === "failed")) {
 			return false;
 		}
-		if (choice?.enabled === false) {
+		if (!locked && choice?.enabled === false) {
 			status.status = "disabled";
 			status.reason = undefined;
 			return false;
@@ -660,12 +680,15 @@ export async function loadServerProfile(
 			plugins: [...inventory.values()],
 			persistentSessions: persistence.ownerId !== null,
 			application,
+			...(recoveryMode ? { recoveryMode: true } : {}),
 		};
 	}
 
 	function canHotReloadRecord(record: ActivePluginRecord | undefined): boolean {
 		if (!record) return false;
 		if (
+			isLocked(record.id) ||
+			record.plugin.locked ||
 			record.hasSessionStorage ||
 			record.providerIds.length > 0 ||
 			record.panel?.scope === "application" ||
@@ -679,6 +702,7 @@ export async function loadServerProfile(
 	}
 
 	function isHotReloadable(id: string): boolean {
+		if (isLocked(id)) return false;
 		const running = active.get(id);
 		if (running) return canHotReloadRecord(running);
 		const spec = builtins.get(id);
@@ -713,6 +737,7 @@ export async function loadServerProfile(
 	}
 
 	async function togglePlugin(id: string, enabled: boolean): Promise<{ appliedLive: boolean }> {
+		if (isLocked(id)) return { appliedLive: false };
 		const status = ensureStatus(id);
 		if (!enabled) {
 			const running = active.get(id);
@@ -775,6 +800,7 @@ export async function loadServerProfile(
 	}
 
 	async function addPlugin(id: string, moduleSpec: string): Promise<{ appliedLive: boolean }> {
+		if (isLocked(id)) return { appliedLive: false };
 		const previousChoice = choices.get(id);
 		const previousActive = active.get(id);
 		if (previousActive && !canHotReloadRecord(previousActive)) {
@@ -812,6 +838,7 @@ export async function loadServerProfile(
 	}
 
 	async function removePlugin(id: string): Promise<{ appliedLive: boolean }> {
+		if (isLocked(id)) return { appliedLive: false };
 		const running = active.get(id);
 		if (running && !canHotReloadRecord(running)) {
 			return { appliedLive: false };
@@ -1181,6 +1208,9 @@ export async function loadServerProfile(
 		secretStore,
 		getManifest,
 		isHotReloadable,
+		isLocked,
+		recoveryMode,
+		pluginsJsonError,
 		togglePlugin,
 		addPlugin,
 		removePlugin,
