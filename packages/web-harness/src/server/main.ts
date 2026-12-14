@@ -216,6 +216,7 @@ async function createHarness(
 	const host = createHttpHost({
 		port: options.port,
 		lan: options.lan,
+		allowInsecureLan: options.allowInsecureLan,
 		development: options.development,
 		staticDir: hooks.staticDir ?? fileURLToPath(new URL("../client/", import.meta.url)),
 		artifacts,
@@ -408,10 +409,17 @@ async function main() {
 		if (process.stdout.isTTY)
 			console.log(await qrCodeText(url, { type: "utf8", margin: 4, color: { dark: "#ffffff", light: "#000000" } }));
 	}
-	if (options.lan)
-		console.log(
-			"LAN access grants control of this account's files and terminal. Use only a trusted network; HTTP is not encrypted.",
-		);
+	if (options.lan) {
+		if (options.allowInsecureLan) {
+			console.warn(
+				"WARNING: --allow-insecure-lan enables UNENCRYPTED HTTP over private LAN. Launch tokens, session cookies, and full local account/terminal control can be intercepted on shared Wi-Fi/LAN. Use only on a strictly trusted network or switch to Tailscale.",
+			);
+		} else {
+			console.log(
+				"Tailscale LAN mode enabled (100.64.0.0/10). Access grants control of this account's files and terminal.",
+			);
+		}
+	}
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

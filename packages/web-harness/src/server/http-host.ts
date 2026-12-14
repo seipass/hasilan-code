@@ -6,7 +6,7 @@ import type { Static, TSchema } from "typebox";
 import { Check } from "typebox/value";
 import { WebSocket, WebSocketServer } from "ws";
 import type { ArtifactStore } from "./artifacts.ts";
-import { getLanAddresses } from "./network.ts";
+import { getLanAddresses, getTailscaleAddresses } from "./network.ts";
 import { HttpError, LOOPBACK_HOST, LoopbackSecurity, setSecurityHeaders } from "./security.ts";
 
 export { HttpError } from "./security.ts";
@@ -14,6 +14,7 @@ export { HttpError } from "./security.ts";
 export interface HttpHostOptions {
 	port?: number;
 	lan?: boolean;
+	allowInsecureLan?: boolean;
 	development?: boolean;
 	staticDir?: string;
 	artifacts?: ArtifactStore;
@@ -144,10 +145,22 @@ export class HttpHost {
 
 	constructor(options: HttpHostOptions = {}) {
 		this.options = options;
+		if (options.allowInsecureLan && !options.lan) throw new Error("--allow-insecure-lan requires --lan");
 		if (options.development && options.lan) throw new Error("--dev cannot be combined with --lan");
-		const lanAddresses = options.lan ? getLanAddresses() : [];
-		if (options.lan && lanAddresses.length === 0)
-			throw new Error("No private or Tailscale IPv4 address found; connect to a network before using --lan");
+		let lanAddresses: string[] = [];
+		if (options.lan) {
+			if (options.allowInsecureLan) {
+				lanAddresses = getLanAddresses();
+				if (lanAddresses.length === 0)
+					throw new Error("No private or Tailscale IPv4 address found; connect to a network before using --lan");
+			} else {
+				lanAddresses = getTailscaleAddresses();
+				if (lanAddresses.length === 0)
+					throw new Error(
+						"No Tailscale IPv4 address (100.64.0.0/10) found. Plaintext HTTP over private LAN is disabled by default; connect to Tailscale or pass --lan --allow-insecure-lan on a trusted network.",
+					);
+			}
+		}
 		this.security = new LoopbackSecurity(lanAddresses, options.development);
 		const port = options.port ?? 3080;
 		if (!Number.isInteger(port) || port < 0 || port > 65535)

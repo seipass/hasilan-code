@@ -102,6 +102,15 @@ describe("loopback HTTP boundary", () => {
 		req.headers.host = "192.168.1.2:3080";
 		req.rawHeaders[1] = "192.168.1.2:3080";
 		expect(() => noTailscale.checkHost(req)).toThrow("Tailscale access");
+
+		// Tailscale-only allowlist must reject RFC1918 private LAN peers even if Host matches Tailscale IP.
+		const lanPeerReq = {
+			headers: { host: "100.101.102.103:3080", origin: "http://100.101.102.103:3080" },
+			rawHeaders: ["Host", "100.101.102.103:3080", "Origin", "http://100.101.102.103:3080"],
+			socket: { remoteAddress: "192.168.1.50" },
+		} as unknown as IncomingMessage;
+		expect(() => security.checkHost(lanPeerReq)).toThrow("Private LAN access requires --allow-insecure-lan");
+		expect(() => createHttpHost({ allowInsecureLan: true })).toThrow("--allow-insecure-lan requires --lan");
 	});
 	it("opens development UI, API and WebSockets without cookies while enforcing Host and Origin", async () => {
 		vi.stubEnv("NODE_ENV", "development");

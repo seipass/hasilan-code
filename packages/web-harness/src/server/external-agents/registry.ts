@@ -347,10 +347,28 @@ async function assertExtractedTreeConfined(rootDir: string): Promise<void> {
 	await walk(rootReal);
 }
 
-async function validateTarArchiveEntries(tarFlag: string, archivePath: string): Promise<void> {
-	const { stdout } = await execFileAsync("tar", [tarFlag, archivePath], { maxBuffer: EXTRACT_MAX_BUFFER });
-	for (const line of stdout.split("\n")) {
+async function validateTarArchiveEntries(compressionFlag: "z" | "j" | "J", archivePath: string): Promise<void> {
+	const { stdout: names } = await execFileAsync("tar", [`-t${compressionFlag}f`, archivePath], {
+		maxBuffer: EXTRACT_MAX_BUFFER,
+	});
+	for (const line of names.split("\n")) {
 		assertSafeArchiveEntryPath(line);
+	}
+	const { stdout: verbose } = await execFileAsync("tar", [`-tv${compressionFlag}f`, archivePath], {
+		maxBuffer: EXTRACT_MAX_BUFFER,
+	});
+	for (const rawLine of verbose.split("\n")) {
+		const line = rawLine.trim();
+		if (!line) continue;
+		const typeChar = line[0];
+		if (typeChar === "l" || typeChar === "h") {
+			throw new ExternalAgentsValidationError("アーカイブ内にリンクエントリが含まれているため展開を中止しました。");
+		}
+		if (typeChar !== "-" && typeChar !== "d") {
+			throw new ExternalAgentsValidationError(
+				`アーカイブ内に許可されていないファイル種別 (${typeChar}) が含まれています。`,
+			);
+		}
 	}
 }
 
@@ -361,18 +379,61 @@ async function validateZipArchiveEntries(archivePath: string): Promise<void> {
 			for (const line of stdout.split("\n")) assertSafeArchiveEntryPath(line);
 			return;
 		} catch {
-			return;
+			try {
+				const { stdout } = await execFileAsync(
+					"powershell.exe",
+					[
+						"-NoProfile",
+						"-NonInteractive",
+						"-Command",
+						"Add-Type -AssemblyName System.IO.Compression.FileSystem; $z = [System.IO.Compression.ZipFile]::OpenRead($env:HSC_ZIP_SRC); try { $z.Entries | ForEach-Object { $_.FullName } } finally { $z.Dispose() }",
+					],
+					{
+						maxBuffer: EXTRACT_MAX_BUFFER,
+						env: { ...process.env, HSC_ZIP_SRC: archivePath },
+					},
+				);
+				for (const line of stdout.split("\n")) assertSafeArchiveEntryPath(line);
+				return;
+			} catch (error) {
+				throw new ExternalAgentsValidationError(
+					`ZIP アーカイブの内容を事前検証できませんでした: ${error instanceof Error ? error.message : String(error)}`,
+				);
+			}
 		}
 	}
 	try {
 		const { stdout } = await execFileAsync("unzip", ["-Z1", archivePath], { maxBuffer: EXTRACT_MAX_BUFFER });
 		for (const line of stdout.split("\n")) assertSafeArchiveEntryPath(line);
-	} catch {
+		const { stdout: details } = await execFileAsync("unzip", ["-Z", archivePath], { maxBuffer: EXTRACT_MAX_BUFFER });
+		for (const rawLine of details.split("\n")) {
+			const line = rawLine.trim();
+			if (/^l[rwxst-]{9}\s/i.test(line)) {
+				throw new ExternalAgentsValidationError(
+					"ZIP アーカイブ内にシンボリックリンクが含まれているため展開を中止しました。",
+				);
+			}
+		}
+	} catch (error) {
+		if (error instanceof ExternalAgentsValidationError) throw error;
 		const { stdout } = await execFileAsync(
 			"python3",
-			["-c", "import sys, zipfile; z=zipfile.ZipFile(sys.argv[1]); print('\n'.join(z.namelist()))", archivePath],
+			[
+				"-c",
+				"import sys, zipfile; z=zipfile.ZipFile(sys.argv[1]); [sys.exit(2) if ((i.external_attr >> 16) & 0o170000) == 0o120000 else print(i.filename) for i in z.infolist()]",
+				archivePath,
+			],
 			{ maxBuffer: EXTRACT_MAX_BUFFER },
-		);
+		).catch((pyError: unknown) => {
+			if (pyError && typeof pyError === "object" && "code" in pyError && pyError.code === 2) {
+				throw new ExternalAgentsValidationError(
+					"ZIP アーカイブ内にシンボリックリンクが含まれているため展開を中止しました。",
+				);
+			}
+			throw new ExternalAgentsValidationError(
+				`ZIP アーカイブの内容を事前検証できませんでした: ${pyError instanceof Error ? pyError.message : String(pyError)}`,
+			);
+		});
 		for (const line of stdout.split("\n")) assertSafeArchiveEntryPath(line);
 	}
 }
@@ -629,6 +690,7 @@ export class AcpRegistryService {
 		agentId: string;
 		method?: AcpInstallMethod;
 		defaultApprovalMode?: ExternalApprovalMode;
+		allowUnverified?: boolean;
 	}): Promise<ExternalAgentsConfig> {
 		const { cache } = await this.loadRegistry();
 		let entry = cache.agents.find((item) => item.id === input.agentId);
@@ -661,7 +723,9 @@ export class AcpRegistryService {
 			if (!target) {
 				throw new ExternalAgentsValidationError(`${entry.name} のバイナリ配布情報が見つかりません。`);
 			}
-			const installed = await this.downloadAndExtractBinary(entry.id, entry.version, target);
+			const installed = await this.downloadAndExtractBinary(entry.id, entry.version, target, {
+				allowUnverified: input.allowUnverified,
+			});
 			command = installed.commandPath;
 			args = target.args ?? [];
 			env = target.env;
@@ -716,8 +780,18 @@ export class AcpRegistryService {
 		agentId: string,
 		version: string,
 		target: AcpBinaryDistributionTarget,
+		options: { allowUnverified?: boolean } = {},
 	): Promise<{ installDir: string; commandPath: string }> {
 		const url = assertSafeHttpUrl(target.archive);
+		if (!target.sha256) {
+			if (!options.allowUnverified) {
+				throw new ExternalAgentsValidationError(
+					"バイナリアーカイブに SHA-256 チェックサムが指定されていないため、インストールを中止しました。",
+				);
+			}
+		} else if (!/^[a-f0-9]{64}$/.test(target.sha256)) {
+			throw new ExternalAgentsValidationError(`SHA-256 チェックサムの形式が不正です: ${target.sha256}`);
+		}
 		const safeVersion = version.replace(/[^a-zA-Z0-9._-]/g, "_") || "latest";
 		const installDir = join(this.agentsRootDir, agentId, safeVersion);
 		const stagingDir = join(this.agentsRootDir, `.staging-${agentId}-${randomUUID()}`);
@@ -762,13 +836,13 @@ export class AcpRegistryService {
 			const isZip = (magic.length >= 4 && magic[0] === 0x50 && magic[1] === 0x4b) || lowerPath.endsWith(".zip");
 
 			if (isGzip) {
-				await validateTarArchiveEntries("-tzf", tempFile);
+				await validateTarArchiveEntries("z", tempFile);
 				await execFileAsync("tar", ["-xzf", tempFile, "-C", stagingDir], { maxBuffer: EXTRACT_MAX_BUFFER });
 			} else if (isBzip2) {
-				await validateTarArchiveEntries("-tjf", tempFile);
+				await validateTarArchiveEntries("j", tempFile);
 				await execFileAsync("tar", ["-xjf", tempFile, "-C", stagingDir], { maxBuffer: EXTRACT_MAX_BUFFER });
 			} else if (isXz) {
-				await validateTarArchiveEntries("-tJf", tempFile);
+				await validateTarArchiveEntries("J", tempFile);
 				await execFileAsync("tar", ["-xJf", tempFile, "-C", stagingDir], { maxBuffer: EXTRACT_MAX_BUFFER });
 			} else if (isZip) {
 				await validateZipArchiveEntries(tempFile);

@@ -10,9 +10,24 @@ export function isTailscaleAddress(address: string): boolean {
 	return first === 100 && second >= 64 && second <= 127;
 }
 
+export function isPrivateLanAddress(address: string): boolean {
+	return isIPv4(address) && PRIVATE_IPV4.test(address);
+}
+
 /** LAN sharing excludes public and link-local addresses. */
 export function isLanAddress(address: string): boolean {
-	return isIPv4(address) && (PRIVATE_IPV4.test(address) || isTailscaleAddress(address));
+	return isPrivateLanAddress(address) || isTailscaleAddress(address);
+}
+
+export function getTailscaleAddresses(): string[] {
+	const addresses = new Set<string>();
+	for (const entries of Object.values(networkInterfaces())) {
+		for (const entry of entries ?? []) {
+			if (!entry.internal && entry.family === "IPv4" && isTailscaleAddress(entry.address))
+				addresses.add(entry.address);
+		}
+	}
+	return [...addresses];
 }
 
 export function getLanAddresses(): string[] {

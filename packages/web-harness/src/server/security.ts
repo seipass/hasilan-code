@@ -1,6 +1,6 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { isLanAddress, isTailscaleAddress } from "./network.ts";
+import { isLanAddress, isPrivateLanAddress, isTailscaleAddress } from "./network.ts";
 
 export const LOOPBACK_HOST = "127.0.0.1";
 
@@ -86,6 +86,8 @@ export class LoopbackSecurity {
 			throw new HttpError(403, "Only local network clients are allowed");
 		if (peer && isTailscaleAddress(peer) && !this.lanAddresses.some(isTailscaleAddress))
 			throw new HttpError(403, "Tailscale access requires a local Tailscale address");
+		if (peer && isPrivateLanAddress(peer) && !this.lanAddresses.some(isPrivateLanAddress))
+			throw new HttpError(403, "Private LAN access requires --allow-insecure-lan");
 		return `http://${host}`;
 	}
 

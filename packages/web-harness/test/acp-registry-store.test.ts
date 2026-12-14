@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -79,6 +79,7 @@ describe("ACP Registry Store & Installer", () => {
 		let registryVersion = "1.0.0";
 		let binVersion = "2.0.0";
 		let badSha = false;
+		let omitSha = false;
 		let traversalCmd = false;
 
 		const server = createServer((req, res) => {
@@ -103,7 +104,7 @@ describe("ACP Registry Store & Installer", () => {
 											archive: `${baseUrl}/downloads/bin-acp.tar.gz`,
 											cmd: traversalCmd ? "../../escape-bin" : binaryCmd,
 											args: ["--flag"],
-											sha256: badSha ? "0".repeat(64) : archiveSha,
+											...(omitSha ? {} : { sha256: badSha ? "0".repeat(64) : archiveSha }),
 										},
 									},
 									npx: {
@@ -187,6 +188,9 @@ describe("ACP Registry Store & Installer", () => {
 			},
 			setBadSha: (v: boolean) => {
 				badSha = v;
+			},
+			setOmitSha: (v: boolean) => {
+				omitSha = v;
 			},
 			setTraversalCmd: (v: boolean) => {
 				traversalCmd = v;
@@ -356,5 +360,129 @@ describe("ACP Registry Store & Installer", () => {
 		const installed = store.getAcpAgent("zip-agent");
 		expect(installed?.command).toBeTruthy();
 		expect(existsSync(installed!.command)).toBe(true);
+	});
+
+	it("requires SHA-256 verification by default unless allowUnverified is explicitly enabled", async () => {
+		const fx = await createRegistryFixture();
+		fx.setOmitSha(true);
+		await fx.registry.getStoreCatalog({ refresh: true });
+
+		await expect(fx.registry.installAgent({ agentId: "bin-agent", method: "binary" })).rejects.toThrow(/SHA-256/);
+		expect(fx.store.getAcpAgent("bin-agent")).toBeUndefined();
+
+		await fx.registry.installAgent({ agentId: "bin-agent", method: "binary", allowUnverified: true });
+		expect(fx.store.getAcpAgent("bin-agent")?.installDir).toBeTruthy();
+	});
+
+	it("rejects tar.gz and zip archives containing symlink entries before extraction", async () => {
+		const root = await mkdtemp(join(tmpdir(), "acp-symlink-test-"));
+		cleanups.push(() => rm(root, { recursive: true, force: true }));
+		const agentDir = join(root, "agent");
+		const tarSrc = join(root, "tar-src");
+		await mkdir(agentDir, { recursive: true });
+		await mkdir(tarSrc, { recursive: true });
+		await writeFile(join(tarSrc, "bin.mjs"), TINY_ACP_BIN, { mode: 0o755 });
+		await symlink("/etc/passwd", join(tarSrc, "escape-link"));
+
+		const tarPath = join(root, "symlink.tar.gz");
+		await execFileAsync("tar", ["-czf", tarPath, "-C", tarSrc, "bin.mjs", "escape-link"]);
+		const tarBytes = await readFile(tarPath);
+		const tarSha = createHash("sha256").update(tarBytes).digest("hex");
+
+		const zipPath = join(root, "symlink.zip");
+		await execFileAsync("python3", [
+			"-c",
+			[
+				"import sys, zipfile",
+				"z = zipfile.ZipFile(sys.argv[1], 'w')",
+				"z.writestr('bin.mjs', '#!/usr/bin/env node\\n')",
+				"info = zipfile.ZipInfo('escape-link')",
+				"info.create_system = 3",
+				"info.external_attr = (0o120777 << 16)",
+				"z.writestr(info, '/etc/passwd')",
+				"z.close()",
+			].join("\n"),
+			zipPath,
+		]);
+		const zipBytes = await readFile(zipPath);
+		const zipSha = createHash("sha256").update(zipBytes).digest("hex");
+		const currentPlatform = currentAcpPlatformCandidates()[0];
+
+		const server = createServer((req, res) => {
+			if (req.url === "/registry.json") {
+				res.writeHead(200, { "Content-Type": "application/json" });
+				res.end(
+					JSON.stringify({
+						version: "1.0.0",
+						agents: [
+							{
+								id: "tar-symlink",
+								name: "Tar Symlink Agent",
+								version: "1.0.0",
+								description: "Malformed tar with symlink",
+								distribution: {
+									binary: {
+										[currentPlatform]: {
+											archive: `${baseUrl}/downloads/symlink.tar.gz`,
+											cmd: "./bin.mjs",
+											sha256: tarSha,
+										},
+									},
+								},
+							},
+							{
+								id: "zip-symlink",
+								name: "Zip Symlink Agent",
+								version: "1.0.0",
+								description: "Malformed zip with symlink",
+								distribution: {
+									binary: {
+										[currentPlatform]: {
+											archive: `${baseUrl}/downloads/symlink.zip`,
+											cmd: "./bin.mjs",
+											sha256: zipSha,
+										},
+									},
+								},
+							},
+						],
+					}),
+				);
+				return;
+			}
+			if (req.url === "/downloads/symlink.tar.gz") {
+				res.writeHead(200, { "Content-Type": "application/gzip" });
+				res.end(tarBytes);
+				return;
+			}
+			if (req.url === "/downloads/symlink.zip") {
+				res.writeHead(200, { "Content-Type": "application/zip" });
+				res.end(zipBytes);
+				return;
+			}
+			res.writeHead(404).end();
+		});
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		cleanups.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+		const { port } = server.address() as AddressInfo;
+		const baseUrl = `http://127.0.0.1:${port}`;
+
+		const store = await ExternalAgentsService.open(agentDir);
+		const registry = new AcpRegistryService({
+			agentDir,
+			store,
+			registryUrl: `${baseUrl}/registry.json`,
+		});
+
+		await expect(registry.installAgent({ agentId: "tar-symlink", method: "binary" })).rejects.toThrow(
+			/リンクエントリ/,
+		);
+		await expect(registry.installAgent({ agentId: "zip-symlink", method: "binary" })).rejects.toThrow(
+			/シンボリックリンク/,
+		);
+		expect(store.getAcpAgent("tar-symlink")).toBeUndefined();
+		expect(store.getAcpAgent("zip-symlink")).toBeUndefined();
+		const leftover = await readdir(join(agentDir, "web-harness", "acp-agents")).catch(() => []);
+		expect(leftover).toEqual([]);
 	});
 });

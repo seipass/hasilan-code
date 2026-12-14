@@ -34,6 +34,17 @@ describe("CLI startup boundaries", () => {
 		}
 	});
 
+	it("requires --lan when --allow-insecure-lan is passed", () => {
+		expect(parseCliArgs([]).allowInsecureLan).toBe(false);
+		expect(() => parseCliArgs(["--allow-insecure-lan"])).toThrow("--allow-insecure-lan requires --lan");
+		const lanOnly = parseCliArgs(["--lan"]);
+		expect(lanOnly.lan).toBe(true);
+		expect(lanOnly.allowInsecureLan).toBe(false);
+		const insecureLan = parseCliArgs(["--lan", "--allow-insecure-lan"]);
+		expect(insecureLan.lan).toBe(true);
+		expect(insecureLan.allowInsecureLan).toBe(true);
+	});
+
 	it("accepts explicit workspace and port options without exposing a bind option", () => {
 		const options = parseCliArgs(["--port", "0", "--cwd", "C:/a folder", "--no-open"]);
 		expect(options.port).toBe(0);
