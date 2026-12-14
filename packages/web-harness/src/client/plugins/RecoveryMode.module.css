@@ -3,379 +3,266 @@
 @layer components {
 	:global(body) {
 		margin: 0;
-		background: #1e1e20;
+		background: #161618;
 	}
 
 	.root {
 		min-height: 100dvh;
 		display: flex;
 		flex-direction: column;
-		background: radial-gradient(circle at 50% 24%, #2b2b2f 0%, #1d1d1f 72%);
-		color: #f5f5f7;
-		font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Segoe UI", sans-serif;
-		font-size: 13px;
-		line-height: 1.45;
+		align-items: center;
+		padding: 56px 20px 64px;
+		background: #161618;
+		color: #f2f2f4;
+		font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Segoe UI", sans-serif;
+		font-size: 13.5px;
+		line-height: 1.5;
 		-webkit-font-smoothing: antialiased;
 		box-sizing: border-box;
 	}
 
-	/* macOS-style top menu bar */
-	.menuBar {
-		height: 28px;
-		padding: 0 14px;
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 12px;
-		background: rgba(34, 34, 37, 0.88);
-		border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-		font-size: 12px;
-		color: rgba(245, 245, 247, 0.88);
-		user-select: none;
-	}
-
-	.menuLeft,
-	.menuRight {
-		display: flex;
-		align-items: center;
-		gap: 14px;
-	}
-
-	.menuBrand {
-		font-weight: 600;
-		color: #ffffff;
-		letter-spacing: -0.01em;
-	}
-
-	.menuItem {
-		padding: 2px 6px;
-		border: 0;
-		border-radius: 4px;
-		background: transparent;
-		color: rgba(245, 245, 247, 0.82);
-		font: inherit;
-		cursor: pointer;
-	}
-
-	.menuItem:hover:not(:disabled) {
-		background: rgba(255, 255, 255, 0.12);
-		color: #ffffff;
-	}
-
-	.menuItem:disabled {
-		opacity: 0.4;
-		cursor: default;
-	}
-
-	.menuStatus {
-		color: rgba(245, 245, 247, 0.62);
-		font-variant-numeric: tabular-nums;
-	}
-
-	/* Centered macOS Utilities window stage */
-	.stage {
-		flex: 1;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		padding: 28px 18px 40px;
-		box-sizing: border-box;
-	}
-
-	.window {
+	.container {
 		width: 100%;
-		max-width: 720px;
-		border-radius: 12px;
-		background: #2c2c2e;
-		border: 1px solid rgba(255, 255, 255, 0.14);
-		box-shadow:
-			0 26px 70px rgba(0, 0, 0, 0.62),
-			0 2px 8px rgba(0, 0, 0, 0.35),
-			inset 0 1px 0 rgba(255, 255, 255, 0.08);
-		overflow: hidden;
-		display: flex;
-		flex-direction: column;
-	}
-
-	.titleBar {
-		height: 40px;
-		padding: 0 14px;
+		max-width: 640px;
 		display: grid;
-		grid-template-columns: 1fr auto 1fr;
-		align-items: center;
-		background: linear-gradient(180deg, #3a3a3d 0%, #313134 100%);
-		border-bottom: 1px solid rgba(0, 0, 0, 0.45);
-		user-select: none;
+		gap: 24px;
 	}
 
-	.trafficLights {
+	/* Quiet, minimal header */
+	.header {
 		display: flex;
-		align-items: center;
-		gap: 7px;
+		align-items: flex-end;
+		justify-content: space-between;
+		gap: 16px;
+		flex-wrap: wrap;
 	}
 
-	.dot {
-		width: 11px;
-		height: 11px;
-		border-radius: 50%;
-		background: rgba(255, 255, 255, 0.14);
-		border: 0.5px solid rgba(0, 0, 0, 0.3);
+	.headerCopy {
+		display: grid;
+		gap: 4px;
 	}
 
-	.windowTitle {
+	.eyebrow {
+		font-size: 11.5px;
+		font-weight: 500;
+		color: #8e8e93;
+		letter-spacing: 0.02em;
+	}
+
+	.headerCopy h1 {
 		margin: 0;
-		font-size: 13px;
+		font-size: 20px;
 		font-weight: 600;
-		color: rgba(245, 245, 247, 0.92);
-		text-align: center;
-		letter-spacing: -0.01em;
+		color: #f5f5f7;
+		letter-spacing: -0.02em;
+		line-height: 1.3;
 	}
 
-	.titleBarRight {
+	.headerActions {
 		display: flex;
-		justify-content: flex-end;
+		align-items: center;
+		gap: 8px;
 	}
 
-	/* Segmented control bar */
-	.toolbar {
-		padding: 12px 20px;
+	/* Restrained underline/pill navigation bar */
+	.navRow {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
 		gap: 12px;
 		flex-wrap: wrap;
-		background: #28282a;
-		border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+		border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+		padding-bottom: 12px;
 	}
 
 	.segmented {
 		display: inline-flex;
 		padding: 2px;
 		border-radius: 7px;
-		background: rgba(0, 0, 0, 0.32);
-		border: 1px solid rgba(255, 255, 255, 0.06);
+		background: rgba(255, 255, 255, 0.05);
 	}
 
 	.segmentBtn {
-		height: 24px;
+		height: 26px;
 		padding: 0 12px;
 		border: 0;
 		border-radius: 5px;
 		background: transparent;
-		color: rgba(245, 245, 247, 0.72);
+		color: #9a9aa0;
 		font: inherit;
 		font-size: 12px;
 		font-weight: 500;
 		cursor: pointer;
 	}
 
-	.segmentBtn[aria-selected="true"],
-	.segmentBtn[aria-pressed="true"] {
-		background: #525257;
-		color: #ffffff;
-		box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+	.segmentBtn:hover {
+		color: #f2f2f4;
 	}
 
-	.toolbarHint {
+	.segmentBtn[aria-selected="true"],
+	.segmentBtn[aria-pressed="true"] {
+		background: rgba(255, 255, 255, 0.11);
+		color: #ffffff;
+	}
+
+	.metaCount {
 		font-size: 12px;
-		color: rgba(245, 245, 247, 0.55);
+		color: #8e8e93;
 		font-variant-numeric: tabular-nums;
 	}
 
-	.body {
-		padding: 18px 20px 20px;
-		display: grid;
-		gap: 14px;
-	}
-
-	/* Calm macOS notice banner */
+	/* Understated status callout */
 	.notice {
-		padding: 10px 13px;
+		padding: 12px 14px;
 		border-radius: 8px;
-		background: rgba(255, 255, 255, 0.05);
-		border: 1px solid rgba(255, 255, 255, 0.1);
+		background: #1e1e21;
+		border: 1px solid rgba(255, 255, 255, 0.08);
 		display: grid;
 		gap: 3px;
-		font-size: 12px;
+		font-size: 12.5px;
 	}
 
 	.noticeTitle {
 		font-weight: 600;
-		color: #f5f5f7;
+		color: #f2f2f4;
 	}
 
 	.noticeText {
-		color: rgba(245, 245, 247, 0.76);
+		color: #a1a1a6;
 		word-break: break-word;
 	}
 
 	.noticeWarning {
-		background: rgba(255, 214, 10, 0.09);
-		border-color: rgba(255, 214, 10, 0.24);
+		border-color: rgba(245, 194, 66, 0.24);
 	}
 
 	.noticeWarning .noticeTitle {
-		color: #ffd60a;
+		color: #f5c242;
 	}
 
 	.noticeDanger {
-		background: rgba(255, 69, 58, 0.12);
-		border-color: rgba(255, 69, 58, 0.28);
+		border-color: rgba(235, 87, 87, 0.3);
 	}
 
 	.noticeDanger .noticeTitle {
-		color: #ff6961;
+		color: #f26d6d;
 	}
 
 	.noticeSuccess {
-		background: rgba(48, 209, 88, 0.1);
-		border-color: rgba(48, 209, 88, 0.26);
+		border-color: rgba(63, 185, 80, 0.28);
 	}
 
 	.noticeSuccess .noticeTitle {
-		color: #30d158;
+		color: #52c968;
 	}
 
 	.pathCode {
 		font-family: ui-monospace, "SF Mono", Menlo, Monaco, monospace;
 		font-size: 11px;
-		color: rgba(245, 245, 247, 0.52);
+		color: #6e6e73;
 		word-break: break-all;
+		margin-top: 2px;
 	}
 
-	/* Classic macOS Utilities vertical list */
-	.utilityList {
+	/* Clean hairline-separated list */
+	.list {
 		list-style: none;
 		margin: 0;
 		padding: 0;
-		border-radius: 9px;
-		border: 1px solid rgba(255, 255, 255, 0.1);
-		background: rgba(28, 28, 30, 0.7);
+		border-radius: 10px;
+		border: 1px solid rgba(255, 255, 255, 0.08);
+		background: #1c1c1f;
 		overflow: hidden;
 	}
 
-	.utilityItem {
+	.row {
 		display: flex;
 		align-items: center;
-		gap: 14px;
-		padding: 13px 16px;
-		border-bottom: 1px solid rgba(255, 255, 255, 0.07);
-		transition: background 120ms ease;
+		justify-content: space-between;
+		gap: 16px;
+		padding: 15px 16px;
+		border-bottom: 1px solid rgba(255, 255, 255, 0.06);
 	}
 
-	.utilityItem:last-child {
+	.row:last-child {
 		border-bottom: 0;
 	}
 
-	.utilityItem:hover {
-		background: rgba(255, 255, 255, 0.04);
-	}
-
-	.utilityIcon {
-		width: 38px;
-		height: 38px;
-		border-radius: 9px;
-		flex: none;
-		display: grid;
-		place-items: center;
-		background: linear-gradient(180deg, #434347 0%, #343438 100%);
-		border: 1px solid rgba(255, 255, 255, 0.12);
-		color: #e5e5ea;
-		box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
-	}
-
-	.utilityIconPrimary {
-		background: linear-gradient(180deg, #2d8cff 0%, #0a6fe0 100%);
-		border-color: rgba(255, 255, 255, 0.22);
-		color: #ffffff;
-	}
-
-	.utilityIconDanger {
-		background: linear-gradient(180deg, #d8433b 0%, #a82a24 100%);
-		border-color: rgba(255, 255, 255, 0.18);
-		color: #ffffff;
-	}
-
-	.utilityCopy {
+	.rowCopy {
 		flex: 1;
 		min-width: 0;
 		display: grid;
 		gap: 2px;
 	}
 
-	.utilityCopy h2 {
+	.rowCopy h2 {
 		margin: 0;
 		font-size: 13.5px;
-		font-weight: 600;
-		color: #f5f5f7;
-		letter-spacing: -0.01em;
+		font-weight: 500;
+		color: #f2f2f4;
 	}
 
-	.utilityCopy p {
+	.rowCopy p {
 		margin: 0;
 		font-size: 12px;
-		color: rgba(245, 245, 247, 0.62);
+		color: #8e8e93;
 	}
 
-	.utilityActions {
+	.rowActions {
 		display: flex;
 		align-items: center;
 		gap: 6px;
 		flex: none;
 	}
 
-	/* macOS push buttons */
+	/* Flat, clean buttons */
 	.btn {
-		height: 28px;
+		height: 30px;
 		padding: 0 12px;
 		border-radius: 6px;
-		border: 1px solid rgba(255, 255, 255, 0.14);
-		background: linear-gradient(180deg, #48484c 0%, #3d3d41 100%);
-		color: #f5f5f7;
+		border: 1px solid rgba(255, 255, 255, 0.12);
+		background: transparent;
+		color: #e5e5ea;
 		font: inherit;
 		font-size: 12px;
 		font-weight: 500;
 		cursor: pointer;
-		box-shadow: 0 1px 1px rgba(0, 0, 0, 0.25);
 		white-space: nowrap;
 	}
 
 	.btn:hover:not(:disabled) {
-		background: linear-gradient(180deg, #545459 0%, #48484c 100%);
-	}
-
-	.btn:active:not(:disabled) {
-		background: #353538;
+		background: rgba(255, 255, 255, 0.07);
+		border-color: rgba(255, 255, 255, 0.18);
 	}
 
 	.btn:disabled {
-		opacity: 0.42;
+		opacity: 0.36;
 		cursor: default;
 	}
 
 	.btnPrimary {
-		border-color: rgba(255, 255, 255, 0.18);
-		background: linear-gradient(180deg, #1b8bff 0%, #0a74e6 100%);
+		border-color: transparent;
+		background: #2f81f7;
 		color: #ffffff;
 	}
 
 	.btnPrimary:hover:not(:disabled) {
-		background: linear-gradient(180deg, #2d96ff 0%, #1480f2 100%);
+		background: #3f8eff;
+		border-color: transparent;
 	}
 
 	.btnDanger {
-		border-color: rgba(255, 105, 97, 0.32);
-		background: linear-gradient(180deg, rgba(255, 69, 58, 0.24) 0%, rgba(255, 69, 58, 0.16) 100%);
-		color: #ff8a80;
+		border-color: rgba(235, 87, 87, 0.28);
+		color: #f26d6d;
 	}
 
 	.btnDanger:hover:not(:disabled) {
-		background: linear-gradient(180deg, rgba(255, 69, 58, 0.34) 0%, rgba(255, 69, 58, 0.24) 100%);
-		color: #ffffff;
+		background: rgba(235, 87, 87, 0.12);
+		border-color: rgba(235, 87, 87, 0.42);
 	}
 
-	/* Plugin list inside window */
-	.filterRow {
+	/* Plugin list */
+	.filterBar {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
@@ -383,35 +270,17 @@
 		flex-wrap: wrap;
 	}
 
-	.pluginScroll {
-		max-height: 400px;
-		overflow: auto;
-		border-radius: 9px;
-		border: 1px solid rgba(255, 255, 255, 0.1);
-		background: rgba(28, 28, 30, 0.7);
-	}
-
-	.pluginList {
-		list-style: none;
-		margin: 0;
-		padding: 0;
-	}
-
 	.pluginRow {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: 12px;
-		padding: 10px 14px;
+		gap: 14px;
+		padding: 12px 16px;
 		border-bottom: 1px solid rgba(255, 255, 255, 0.06);
 	}
 
 	.pluginRow:last-child {
 		border-bottom: 0;
-	}
-
-	.pluginRow:hover {
-		background: rgba(255, 255, 255, 0.035);
 	}
 
 	.pluginBody {
@@ -424,134 +293,105 @@
 	.pluginTitleRow {
 		display: flex;
 		align-items: center;
-		gap: 7px;
+		gap: 8px;
 		flex-wrap: wrap;
 	}
 
 	.statusDot {
-		width: 7px;
-		height: 7px;
+		width: 6px;
+		height: 6px;
 		border-radius: 50%;
 		flex: none;
-		background: rgba(245, 245, 247, 0.28);
+		background: rgba(255, 255, 255, 0.22);
 	}
 
 	.statusDotEnabled {
-		background: #30d158;
+		background: #52c968;
 	}
 
 	.statusDotFailed {
-		background: #ff453a;
+		background: #f26d6d;
 	}
 
 	.statusDotBlocked {
-		background: #ffd60a;
+		background: #f5c242;
 	}
 
 	.pluginTitle {
-		font-weight: 600;
-		color: #f5f5f7;
+		font-weight: 500;
+		color: #f2f2f4;
 		font-size: 13px;
 	}
 
 	.pluginId {
 		font-family: ui-monospace, "SF Mono", Menlo, monospace;
 		font-size: 11px;
-		color: rgba(245, 245, 247, 0.45);
+		color: #6e6e73;
 	}
 
 	.tag {
-		padding: 1px 6px;
-		border-radius: 4px;
-		font-size: 10.5px;
-		font-weight: 600;
-		background: rgba(255, 255, 255, 0.1);
-		color: rgba(245, 245, 247, 0.78);
+		font-size: 11px;
+		font-weight: 500;
+		color: #8e8e93;
 	}
 
 	.tagLocked {
-		background: rgba(10, 132, 255, 0.2);
-		color: #64b5ff;
+		color: #6cb0ff;
 	}
 
 	.tagFailed {
-		background: rgba(255, 69, 58, 0.2);
-		color: #ff8a80;
+		color: #f26d6d;
 	}
 
 	.tagBlocked {
-		background: rgba(255, 214, 10, 0.18);
-		color: #ffd60a;
+		color: #f5c242;
 	}
 
 	.pluginMeta {
 		padding-left: 14px;
 		font-size: 11.5px;
-		color: rgba(245, 245, 247, 0.52);
+		color: #7c7c82;
 	}
 
 	.pluginReason {
-		margin: 1px 0 0;
+		margin: 2px 0 0;
 		padding-left: 14px;
 		font-size: 11.5px;
-		color: rgba(255, 214, 10, 0.88);
+		color: #a1a1a6;
 		word-break: break-word;
 	}
 
 	.pluginReasonError {
-		color: #ff8a80;
-	}
-
-	.pluginActions {
-		display: flex;
-		align-items: center;
-		gap: 6px;
-		flex: none;
+		color: #f26d6d;
 	}
 
 	.empty {
 		margin: 0;
-		padding: 20px 14px;
+		padding: 24px 16px;
 		text-align: center;
-		font-size: 12px;
-		color: rgba(245, 245, 247, 0.55);
+		font-size: 12.5px;
+		color: #8e8e93;
 	}
 
-	/* Window footer bar */
-	.windowFooter {
-		padding: 12px 20px;
+	.footer {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
 		gap: 12px;
-		flex-wrap: wrap;
-		background: #262628;
-		border-top: 1px solid rgba(255, 255, 255, 0.07);
-	}
-
-	.footerNote {
 		font-size: 11.5px;
-		color: rgba(245, 245, 247, 0.5);
+		color: #6e6e73;
 	}
 
-	.footerActions {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-	}
-
-	@media (max-width: 640px) {
-		.stage {
-			padding: 16px 12px 24px;
-			align-items: flex-start;
+	@media (max-width: 600px) {
+		.root {
+			padding: 28px 14px 40px;
 		}
-		.utilityItem,
+		.row,
 		.pluginRow {
 			flex-direction: column;
 			align-items: stretch;
 		}
-		.utilityActions,
-		.pluginActions {
+		.rowActions {
 			justify-content: flex-end;
 		}
 	}
