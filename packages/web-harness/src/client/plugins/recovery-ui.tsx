@@ -16,10 +16,11 @@ const STATUS_LABELS = {
 type Filter = "all" | "issues" | "external" | "disabled";
 
 export interface RecoveryModeViewProps {
+	autoReason?: string;
 	onExit?: () => void;
 }
 
-export function RecoveryModeView({ onExit }: RecoveryModeViewProps) {
+export function RecoveryModeView({ autoReason, onExit }: RecoveryModeViewProps) {
 	const [status, setStatus] = useState<RecoveryStatus>();
 	const [error, setError] = useState<string>();
 	const [notice, setNotice] = useState<{ message: string; restartRecommended: boolean }>();
@@ -111,14 +112,20 @@ export function RecoveryModeView({ onExit }: RecoveryModeViewProps) {
 					</div>
 				</header>
 
-				{status?.reason && (
+				{(status?.reason ?? autoReason) && (
 					<div
-						className={`${styles.banner} ${status.pluginsJsonCorrupt ? styles.bannerDanger : styles.bannerWarning}`}
+						className={`${styles.banner} ${status?.pluginsJsonCorrupt || autoReason ? styles.bannerDanger : styles.bannerWarning}`}
 						role="status"
 					>
-						<strong>{status.pluginsJsonCorrupt ? "設定ファイルが破損しています" : "セーフモードで起動中です"}</strong>
-						<span>{status.reason}</span>
-						<code className={styles.pathCode}>{status.pluginsJsonPath}</code>
+						<strong>
+							{status?.pluginsJsonCorrupt
+								? "設定ファイルが破損しています"
+								: status?.reason || autoReason
+									? "リカバリーモードが自動起動しました"
+									: "セーフモードで起動中です"}
+						</strong>
+						<span>{status?.reason ?? autoReason}</span>
+						{status?.pluginsJsonPath && <code className={styles.pathCode}>{status.pluginsJsonPath}</code>}
 					</div>
 				)}
 
@@ -175,6 +182,27 @@ export function RecoveryModeView({ onExit }: RecoveryModeViewProps) {
 								</button>
 							</div>
 						</div>
+
+						{status?.stateJsonCorrupt && (
+							<div className={styles.actionBox}>
+								<div>
+									<h3>破損した state.json をリセット</h3>
+									<p>
+										会話インデックス（state.json）の読み込みに失敗しています。バックアップを退避してから初期状態に戻します。
+									</p>
+								</div>
+								<div className={styles.buttonRow}>
+									<button
+										type="button"
+										className={`${styles.btn} ${styles.btnDanger}`}
+										disabled={busy}
+										onClick={() => void runAction({ op: "reset-state" })}
+									>
+										state.json をリセット
+									</button>
+								</div>
+							</div>
+						)}
 
 						{status?.hasCreatorBackup && (
 							<div className={styles.actionBox}>

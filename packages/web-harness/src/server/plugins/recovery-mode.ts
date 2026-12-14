@@ -6,6 +6,7 @@ import {
 	PLUGIN_MANAGER_ID,
 	type PluginChoice,
 	type PluginManagementEntry,
+	SESSION_STORAGE_ID,
 	WORKSPACE_UI_ID,
 } from "../../shared/plugin-profile.ts";
 import { type RecoveryActionResult, type RecoveryStatus, recoveryActionSchema } from "../../shared/recovery.ts";
@@ -16,7 +17,7 @@ import { defineServerPlugin, type loadServerProfile, type ServerPlugin } from ".
 type FullRuntime = Awaited<ReturnType<typeof loadServerProfile>>;
 type RecoveryRuntime = Pick<
 	FullRuntime,
-	"profile" | "choices" | "builtinIds" | "recoveryMode" | "pluginsJsonError" | "isLocked"
+	"profile" | "choices" | "builtinIds" | "recoveryMode" | "recoveryReason" | "pluginsJsonError" | "isLocked"
 > &
 	Partial<Pick<FullRuntime, "getManifest" | "isHotReloadable" | "togglePlugin" | "removePlugin">>;
 
@@ -105,6 +106,7 @@ function buildEntries(config: ReadonlyMap<string, PluginChoice>, runtime: Recove
 
 export function recoveryModePlugin(agentDir: string, getRuntime: () => RecoveryRuntime): ServerPlugin {
 	const pluginsJsonPath = join(agentDir, "plugins.json");
+	const stateJsonPath = join(agentDir, "web-harness", "state.json");
 	let pending = Promise.resolve();
 
 	function tryReadConfig(): { config: Map<string, PluginChoice>; error?: string } {
@@ -123,17 +125,22 @@ export function recoveryModePlugin(agentDir: string, getRuntime: () => RecoveryR
 		const creatorBackup = await readCreatorBackup(agentDir);
 		const profile = runtime.profile;
 		const pluginsJsonError = error ?? runtime.pluginsJsonError;
-		const reason = pluginsJsonError
-			? `plugins.json の読み込みに失敗したためリカバリーモードで起動しています: ${pluginsJsonError}`
-			: runtime.recoveryMode
-				? "--recovery オプションによりリカバリーモードで起動しています。"
-				: undefined;
+		const sessionStorageStatus = profile.plugins.find((plugin) => plugin.id === SESSION_STORAGE_ID);
+		const stateJsonCorrupt = sessionStorageStatus?.status === "failed" && existsSync(stateJsonPath);
+		const reason = runtime.recoveryReason
+			? `通常起動に失敗したためリカバリーモードを自動起動しました: ${runtime.recoveryReason}`
+			: pluginsJsonError
+				? `plugins.json の読み込みに失敗したためリカバリーモードを自動起動しました: ${pluginsJsonError}`
+				: runtime.recoveryMode
+					? "--recovery オプションによりリカバリーモードで起動しています。"
+					: undefined;
 		return {
 			recoveryMode: runtime.recoveryMode,
 			...(reason ? { reason } : {}),
 			pluginsJsonPath,
 			pluginsJsonCorrupt: error !== undefined,
 			...(pluginsJsonError ? { pluginsJsonError } : {}),
+			...(stateJsonCorrupt ? { stateJsonCorrupt: true } : {}),
 			hasCreatorBackup: creatorBackup !== undefined,
 			...(creatorBackup?.createdAt ? { creatorBackupCreatedAt: creatorBackup.createdAt } : {}),
 			entries: buildEntries(config, runtime),
@@ -169,6 +176,15 @@ export function recoveryModePlugin(agentDir: string, getRuntime: () => RecoveryR
 							message = backupPath
 								? `plugins.json を初期状態にリセットしました（バックアップ: ${backupPath}）。再起動すると反映されます。`
 								: "plugins.json を初期状態にリセットしました。再起動すると反映されます。";
+							break;
+						}
+						case "reset-state": {
+							const backupPath = await backupPluginsJson(stateJsonPath);
+							await rm(stateJsonPath, { force: true });
+							restartRecommended = true;
+							message = backupPath
+								? `破損した state.json を退避してリセットしました（バックアップ: ${backupPath}）。再起動すると反映されます。`
+								: "state.json をリセットしました。再起動すると反映されます。";
 							break;
 						}
 						case "disable-external": {

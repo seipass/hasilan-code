@@ -5,6 +5,7 @@ const recoveryPluginIdSchema = Type.String({ pattern: "^[a-z0-9][a-z0-9._-]{0,12
 
 export const recoveryActionSchema = Type.Union([
 	Type.Object({ op: Type.Literal("reset-plugins") }, { additionalProperties: false }),
+	Type.Object({ op: Type.Literal("reset-state") }, { additionalProperties: false }),
 	Type.Object({ op: Type.Literal("disable-external") }, { additionalProperties: false }),
 	Type.Object({ op: Type.Literal("enable-core-ui") }, { additionalProperties: false }),
 	Type.Object({ op: Type.Literal("rollback-creator") }, { additionalProperties: false }),
@@ -23,6 +24,7 @@ export interface RecoveryStatus {
 	pluginsJsonPath: string;
 	pluginsJsonCorrupt: boolean;
 	pluginsJsonError?: string;
+	stateJsonCorrupt?: boolean;
 	hasCreatorBackup: boolean;
 	creatorBackupCreatedAt?: string;
 	entries: PluginManagementEntry[];

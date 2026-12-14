@@ -1,9 +1,10 @@
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { parseCliArgs } from "../src/server/cli.ts";
 import { startHarness } from "../src/server/main.ts";
+import { SessionRegistry } from "../src/server/session-registry.ts";
 import {
 	PLUGIN_MANAGER_ID,
 	type PluginManagementEntry,
@@ -226,6 +227,75 @@ it("recovers workspace-ui, disables external plugins, and rolls back Creator bac
 		expect(rollback.status.hasCreatorBackup).toBe(false);
 		const restored = JSON.parse(await readFile(join(dir, "plugins.json"), "utf8")) as Record<string, unknown>;
 		expect(restored).toEqual({ "text-transform": false });
+	} finally {
+		await harness.shutdown();
+	}
+});
+
+it("automatically falls back to Recovery Mode when normal startup throws during initialization", async () => {
+	vi.stubEnv("HASILAN_CODE_AGENT_DIR", dir);
+	vi.stubEnv("PI_OFFLINE", "1");
+	const initSpy = vi
+		.spyOn(SessionRegistry.prototype, "initialize")
+		.mockRejectedValueOnce(new Error("simulated startup crash"));
+	const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+	const harness = await startHarness({
+		cwd: dir,
+		port: 0,
+		noOpen: true,
+		help: false,
+		lan: false,
+		development: false,
+	}).finally(() => {
+		initSpy.mockRestore();
+		warnSpy.mockRestore();
+	});
+
+	try {
+		expect(harness.recoveryMode).toBe(true);
+		const request = await authClient(harness.launch.launchUrl, harness.launch.origin);
+		const profile = (await (await request("/api/plugin-profile")).json()) as PluginProfile;
+		expect(profile.recoveryMode).toBe(true);
+		expect(profile.activeIds).toEqual([RECOVERY_MODE_ID]);
+
+		const status = (await (await request("/api/recovery/status")).json()) as RecoveryStatus;
+		expect(status.recoveryMode).toBe(true);
+		expect(status.reason).toContain("simulated startup crash");
+	} finally {
+		await harness.shutdown();
+	}
+});
+
+it("detects corrupt state.json and backs it up on reset-state", async () => {
+	vi.stubEnv("HASILAN_CODE_AGENT_DIR", dir);
+	vi.stubEnv("PI_OFFLINE", "1");
+	const stateDir = join(dir, "web-harness");
+	await mkdir(stateDir, { recursive: true });
+	await writeFile(join(stateDir, "state.json"), "{ broken state");
+
+	const harness = await startHarness({
+		cwd: dir,
+		port: 0,
+		noOpen: true,
+		help: false,
+		lan: false,
+		development: false,
+	});
+	try {
+		const request = await authClient(harness.launch.launchUrl, harness.launch.origin);
+		const status = (await (await request("/api/recovery/status")).json()) as RecoveryStatus;
+		expect(status.stateJsonCorrupt).toBe(true);
+
+		const res = await request("/api/recovery/action", "POST", { op: "reset-state" });
+		expect(res.status).toBe(200);
+		const result = (await res.json()) as RecoveryActionResult;
+		expect(result.restartRecommended).toBe(true);
+		expect(result.status.stateJsonCorrupt).toBeUndefined();
+
+		const files = await readdir(stateDir);
+		expect(files.includes("state.json")).toBe(false);
+		expect(files.some((name) => name.startsWith("state.json.recovery-backup-"))).toBe(true);
 	} finally {
 		await harness.shutdown();
 	}

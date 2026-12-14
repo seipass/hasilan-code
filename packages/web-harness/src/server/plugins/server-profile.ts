@@ -225,6 +225,7 @@ export interface LoadServerProfileOptions {
 	readonly report?: (message: string) => void;
 	readonly initialServices?: (services: PluginServiceRegistry) => void;
 	readonly recoveryMode?: boolean;
+	readonly recoveryReason?: string;
 }
 
 export async function loadServerProfile(
@@ -238,6 +239,7 @@ export async function loadServerProfile(
 			: (reportOrOptions?.report ?? ((message: string) => console.error(message)));
 	let profileChangedListener = typeof reportOrOptions === "object" ? reportOrOptions.onProfileChanged : undefined;
 	const explicitRecoveryMode = typeof reportOrOptions === "object" ? Boolean(reportOrOptions.recoveryMode) : false;
+	const explicitRecoveryReason = typeof reportOrOptions === "object" ? reportOrOptions.recoveryReason : undefined;
 
 	const profilePath = join(agentDir, "plugins.json");
 	let choices = new Map<string, PluginChoice>();
@@ -249,6 +251,7 @@ export async function loadServerProfile(
 		report(`Cannot read plugins.json: ${pluginsJsonError}`);
 	}
 	const recoveryMode = explicitRecoveryMode || pluginsJsonError !== undefined;
+	const recoveryReason = explicitRecoveryReason;
 
 	const services: PluginServiceRegistry = createPluginServiceRegistry(report);
 	if (typeof reportOrOptions === "object") {
@@ -1210,6 +1213,7 @@ export async function loadServerProfile(
 		isHotReloadable,
 		isLocked,
 		recoveryMode,
+		recoveryReason,
 		pluginsJsonError,
 		togglePlugin,
 		addPlugin,

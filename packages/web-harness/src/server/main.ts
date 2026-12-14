@@ -48,15 +48,117 @@ export interface HarnessHooks {
 	staticDir?: string;
 }
 
+function isPortBindError(error: unknown): boolean {
+	if (!error || typeof error !== "object" || !("code" in error)) return false;
+	const code = (error as { code?: unknown }).code;
+	return code === "EADDRINUSE" || code === "EACCES" || code === "EADDRNOTAVAIL";
+}
+
+/** Minimal recovery-only harness that depends solely on the locked recovery-mode plugin and HTTP host. */
+async function createRecoveryHarness(
+	options: CliOptions,
+	hooks: HarnessHooks,
+	onPluginsLoaded: (close: () => Promise<void>) => void,
+	recoveryReason?: string,
+) {
+	const agentDir = getHarnessAgentDir();
+	const artifacts = new ArtifactStore();
+	const plugins: Awaited<ReturnType<typeof loadServerProfile>> = await loadServerProfile(
+		agentDir,
+		createBuiltinPluginCatalog(agentDir, () => plugins),
+		{ recoveryMode: true, recoveryReason },
+	);
+	onPluginsLoaded(plugins.close);
+
+	const hub = new EventHub(
+		() => undefined,
+		() => () => {},
+	);
+	hub.registerChannel("plugin-profile", { snapshot: () => plugins.profile });
+	plugins.setProfileChangedListener(() => hub.publish("plugin-profile", "global"));
+
+	let shuttingDown = false;
+	const host = createHttpHost({
+		port: options.port,
+		lan: options.lan,
+		allowInsecureLan: options.allowInsecureLan,
+		development: options.development,
+		staticDir: hooks.staticDir ?? fileURLToPath(new URL("../client/", import.meta.url)),
+		artifacts,
+		acceptWebSocket: (url) => !shuttingDown && url.pathname === "/api/events",
+		handleWebSocket: (socket, _request, url) => {
+			if (url.pathname === "/api/events") hub.attach(socket);
+			else socket.close(1008, "WebSocket endpoint unavailable");
+		},
+		handleApi: async (request, response, url) => {
+			try {
+				if (shuttingDown) throw new HttpError(503, "Host shutting down");
+				const parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
+				if (url.pathname === "/api/plugin-profile" && request.method === "GET") {
+					sendJson(response, 200, plugins.profile);
+					return true;
+				}
+				return await plugins.handleApi(request, response, url, parts);
+			} catch (error) {
+				if (error instanceof HttpError) throw error;
+				if (
+					error instanceof Error &&
+					"statusCode" in error &&
+					typeof (error as { statusCode?: unknown }).statusCode === "number"
+				) {
+					throw new HttpError((error as { statusCode: number }).statusCode, error.message);
+				}
+				throw error;
+			}
+		},
+	});
+	const launch = await host.listen();
+	const shutdown = async () => {
+		if (shuttingDown) return;
+		shuttingDown = true;
+		const results = await Promise.allSettled([
+			closeWithinDeadline(() => host.close(), "HTTP host"),
+			closeWithinDeadline(() => hub.close(), "Event hub"),
+			closeWithinDeadline(() => plugins.close(), "Plugins"),
+			closeWithinDeadline(() => artifacts.close(), "Artifacts"),
+		]);
+		const failed = results.find((result) => result.status === "rejected");
+		if (failed?.status === "rejected") throw failed.reason;
+	};
+	return {
+		launch,
+		shutdown,
+		recoveryMode: true,
+		activePluginIds: () => [...plugins.profile.activeIds],
+		activity: () => ({ runs: 0, queued: 0, terminals: 0, activities: {} }),
+	};
+}
+
 /** The CLI and desktop own the same services, API and persistence format. */
 export async function startHarness(options: CliOptions, hooks: HarnessHooks = {}) {
 	hydrateProcessEnvironment();
+	const cwd = await resolveCliWorkspace(options);
 	const release = await acquireProfile(getHarnessAgentDir());
 	let closePlugins: (() => Promise<void>) | undefined;
 	try {
-		const harness = await createHarness(options, hooks, (close) => {
+		const setClose = (close: () => Promise<void>) => {
 			closePlugins = close;
-		});
+		};
+		let harness: Awaited<ReturnType<typeof createHarness>>;
+		if (options.recovery) {
+			harness = await createRecoveryHarness(options, hooks, setClose);
+		} else {
+			try {
+				harness = await createHarness(options, cwd, hooks, setClose);
+			} catch (error) {
+				if (isPortBindError(error)) throw error;
+				const reason = error instanceof Error ? error.message : String(error);
+				console.warn(`Normal startup failed (${reason}). Automatically starting in Recovery Mode...`);
+				await closePlugins?.().catch(() => {});
+				closePlugins = undefined;
+				harness = await createRecoveryHarness(options, hooks, setClose, reason);
+			}
+		}
 		let stopping: Promise<void> | undefined;
 		return {
 			...harness,
@@ -74,10 +176,10 @@ export async function startHarness(options: CliOptions, hooks: HarnessHooks = {}
 
 async function createHarness(
 	options: CliOptions,
+	cwd: string,
 	hooks: HarnessHooks,
 	onPluginsLoaded: (close: () => Promise<void>) => void,
 ) {
-	const cwd = await resolveCliWorkspace(options);
 	const agentDir = getHarnessAgentDir();
 	const agentSettings = createHarnessSettings(cwd, agentDir);
 	applyHttpProxySettings(agentSettings.getGlobalSettings().httpProxy);
@@ -373,6 +475,7 @@ async function createHarness(
 	return {
 		launch,
 		shutdown,
+		recoveryMode: plugins.recoveryMode,
 		activePluginIds: () => [...plugins.profile.activeIds],
 		activity: () => ({
 			runs: registry.list().filter((session) => session.currentRun).length,
@@ -389,7 +492,7 @@ async function main() {
 		console.log(CLI_HELP);
 		return;
 	}
-	const { launch, shutdown } = await startHarness(options);
+	const { launch, shutdown, recoveryMode } = await startHarness(options);
 	process.once("SIGINT", () => {
 		void shutdown().catch(() => {
 			process.exitCode = 1;
@@ -401,9 +504,9 @@ async function main() {
 		});
 	});
 	console.log(`hCode: ${launch.url}`);
-	if (options.recovery) {
+	if (recoveryMode) {
 		console.log(
-			"Recovery Mode active: external and optional plugins are paused. Open the URL below to repair plugins.json.",
+			"Recovery Mode active: external and optional plugins are paused. Open the URL below to repair hCode.",
 		);
 	}
 	if (!(await openBrowser(launch.launchUrl, { noOpen: options.noOpen })))

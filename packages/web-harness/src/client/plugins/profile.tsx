@@ -92,6 +92,14 @@ export function PluginProfileProvider({ children }: { children: ReactNode }) {
 				>
 					再試行
 				</button>
+				<button
+					type="button"
+					onClick={() => {
+						window.location.assign("/?recovery=1");
+					}}
+				>
+					リカバリーモードを開く
+				</button>
 			</div>
 		);
 	return (

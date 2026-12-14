@@ -1,13 +1,15 @@
 import { Component, type ComponentType, lazy, type ReactNode, Suspense, useMemo, useState } from "react";
 import { externalPanel } from "./external-panel.tsx";
-import styles from "./ExternalPanel.module.css";
 import { usePluginProfile, useRefreshPluginProfile } from "./profile.tsx";
 
 const applicationModules = import.meta.glob<ComponentType>("../App.tsx", { import: "App" });
 const BundledApplication = lazy(() => applicationModules["../App.tsx"]().then((App) => ({ default: App })));
-const recoveryModules = import.meta.glob<ComponentType<{ onExit?: () => void }>>("./recovery-ui.tsx", {
-	import: "RecoveryModeView",
-});
+const recoveryModules = import.meta.glob<ComponentType<{ autoReason?: string; onExit?: () => void }>>(
+	"./recovery-ui.tsx",
+	{
+		import: "RecoveryModeView",
+	},
+);
 const RecoveryApplication = lazy(() =>
 	recoveryModules["./recovery-ui.tsx"]().then((RecoveryModeView) => ({ default: RecoveryModeView })),
 );
@@ -20,7 +22,7 @@ function isRecoveryUrl(): boolean {
 }
 
 class ApplicationBoundary extends Component<
-	{ children: ReactNode; onOpenRecovery: () => void },
+	{ children: ReactNode; onCrash: (message: string) => void },
 	{ failed: boolean }
 > {
 	state = { failed: false };
@@ -29,25 +31,13 @@ class ApplicationBoundary extends Component<
 		return { failed: true };
 	}
 
+	componentDidCatch(error: unknown) {
+		const message = error instanceof Error ? error.message : String(error);
+		this.props.onCrash(`画面の描画中に致命的なエラーが発生したため、リカバリーモードを自動起動しました: ${message}`);
+	}
+
 	render() {
-		if (this.state.failed)
-			return (
-				<div className="global-error" role="alert">
-					<span>標準画面を読み込めませんでした。</span>
-					<button type="button" onClick={() => window.location.reload()}>
-						再読み込み
-					</button>
-					<button
-						type="button"
-						onClick={() => {
-							this.setState({ failed: false });
-							this.props.onOpenRecovery();
-						}}
-					>
-						リカバリーモードを開く
-					</button>
-				</div>
-			);
+		if (this.state.failed) return loading;
 		return this.props.children;
 	}
 }
@@ -56,10 +46,14 @@ export function PluginApplication() {
 	const profile = usePluginProfile();
 	const refreshProfile = useRefreshPluginProfile();
 	const [manualRecovery, setManualRecovery] = useState(isRecoveryUrl);
+	const [crashReason, setCrashReason] = useState<string>();
 	const selected = profile?.application?.kind === "external" ? profile.application.panel : undefined;
 	const View = useMemo(() => (selected ? externalPanel(selected).View : undefined), [selected]);
 
-	const openRecovery = () => setManualRecovery(true);
+	const handleCrash = (reason: string) => {
+		setCrashReason(reason);
+		setManualRecovery(true);
+	};
 	const exitRecovery = () => {
 		if (typeof window !== "undefined") {
 			const url = new URL(window.location.href);
@@ -67,38 +61,37 @@ export function PluginApplication() {
 			if (url.pathname === "/recovery") url.pathname = "/";
 			window.history.replaceState(null, "", url.toString());
 		}
+		setCrashReason(undefined);
 		setManualRecovery(false);
 		refreshProfile();
 	};
 
-	if (manualRecovery || profile?.recoveryMode) {
+	const missingApplication = profile !== undefined && profile.application === null;
+	const autoReason =
+		crashReason ??
+		(missingApplication && !profile.recoveryMode
+			? "表示可能なアプリ画面（workspace-ui 等）が無効または読み込み失敗のため、リカバリーモードを自動起動しました。"
+			: undefined);
+
+	if (manualRecovery || profile?.recoveryMode || missingApplication) {
 		return (
 			<Suspense fallback={loading}>
-				<RecoveryApplication onExit={exitRecovery} />
+				<RecoveryApplication autoReason={autoReason} onExit={exitRecovery} />
 			</Suspense>
 		);
 	}
 	if (!profile) return loading;
 	if (View)
 		return (
-			<ApplicationBoundary onOpenRecovery={openRecovery}>
+			<ApplicationBoundary onCrash={handleCrash}>
 				<View opened onDraft={() => {}} onDirtyChange={() => {}} />
 			</ApplicationBoundary>
 		);
-	if (profile.application?.kind === "built-in")
-		return (
-			<ApplicationBoundary onOpenRecovery={openRecovery}>
-				<Suspense fallback={loading}>
-					<BundledApplication />
-				</Suspense>
-			</ApplicationBoundary>
-		);
 	return (
-		<main className={styles.panel}>
-			<p>表示する画面がありません。プラグイン設定を確認してください。</p>
-			<button type="button" onClick={openRecovery}>
-				リカバリーモードを開く
-			</button>
-		</main>
+		<ApplicationBoundary onCrash={handleCrash}>
+			<Suspense fallback={loading}>
+				<BundledApplication />
+			</Suspense>
+		</ApplicationBoundary>
 	);
 }
