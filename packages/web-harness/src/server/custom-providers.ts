@@ -34,7 +34,9 @@ export const customProviderCreateSchema = Type.Object(
 );
 type ProviderDefinition = Static<typeof providerDefinitionSchema>;
 
-export class CustomProviderError extends Error {}
+export class CustomProviderError extends Error {
+	readonly statusCode = 400;
+}
 
 function validateDefinition(value: unknown): ProviderDefinition {
 	if (!Check(providerDefinitionSchema, value)) throw new CustomProviderError("プロバイダーの設定を確認してください。");

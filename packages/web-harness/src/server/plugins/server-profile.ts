@@ -2,7 +2,7 @@ import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Provider } from "@hasilan-code/pi-ai";
 import type { AgentSessionEvent, ToolDefinition } from "@hasilan-code/pi-coding-agent";
 import { Check } from "typebox/value";
@@ -126,6 +126,18 @@ export function resolveExternalPluginEntry(agentDir: string, moduleSpec: string)
 }
 
 let externalLoadEpoch = 0;
+
+const BUILTIN_PLUGINS_DIR_URL = new URL("./", import.meta.url);
+const BUILTIN_RUNTIME_EXT = extname(fileURLToPath(import.meta.url));
+
+/**
+ * Dynamically loads a built-in plugin module by stem (e.g. "canvas") using the same
+ * runtime loader as external plugins, so disabled built-ins are never evaluated at startup.
+ */
+export async function importBuiltinPluginModule<T extends Record<string, unknown>>(stem: string): Promise<T> {
+	const url = new URL(`${stem}${BUILTIN_RUNTIME_EXT}`, BUILTIN_PLUGINS_DIR_URL).href;
+	return (await import(url)) as T;
+}
 
 async function importExternalModule(agentDir: string, modulePath: string): Promise<unknown> {
 	const realPath = realpathSync(modulePath);

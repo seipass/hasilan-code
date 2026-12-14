@@ -5,130 +5,27 @@ import { toString as qrCodeText } from "qrcode";
 import { Type } from "typebox";
 import { workspaceCreateSchema, workspacePickerSchema } from "../shared/contracts.ts";
 import { normalizeMinimalTools } from "../shared/harness-mode.ts";
-import {
-	ACCOUNT_USAGE_ID,
-	ACTION_PLAN_ID,
-	ATTACHMENTS_ID,
-	AUTH_PROVIDERS_ID,
-	BROWSER_ADJUSTMENTS_ID,
-	BROWSER_TOOLS_ID,
-	CANVAS_ID,
-	COMPACTION_ID,
-	COMPUTER_TOOLS_ID,
-	DEFAULT_THEME_ID,
-	EXTERNAL_AGENTS_ID,
-	GIT_REVIEW_ID,
-	GITHUB_DASHBOARD_ID,
-	GOAL_ID,
-	HASHLINE_ID,
-	HYAKKI_ID,
-	JEV_COMPUTER_ID,
-	LAYOUT_SWITCHER_ID,
-	MODEL_PROVIDERS_ID,
-	MULTI_SESSION_TRAY_ID,
-	NATIVE_PI_RUNTIME_ID,
-	PLAN_EXECUTION_ID,
-	PLUGIN_CREATOR_ID,
-	PLUGIN_MANAGER_ID,
-	PR_LIFECYCLE_ID,
-	RUNTIME_CONTEXT_ID,
-	SESSION_ARCHIVE_ID,
-	SESSION_IMPORT_ID,
-	SESSION_SEARCH_ID,
-	SESSION_SPLIT_ID,
-	SESSION_STORAGE_ID,
-	SHELL_PROCESS_ID,
-	STORAGE_USAGE_ID,
-	standardTheme,
-	TEAM_TOOLS_ID,
-	TERMINAL_ID,
-	TEXT_TRANSFORM_ID,
-	UPDATES_ID,
-	USAGE_ANALYTICS_ID,
-	WEB_SEARCH_ID,
-	WORK_OVERVIEW_ID,
-	WORKSPACE_FILES_ID,
-	WORKSPACE_ROUTER_ID,
-	WORKSPACE_UI_ID,
-} from "../shared/plugin-profile.ts";
+import { GOAL_ID, HYAKKI_ID, NATIVE_PI_RUNTIME_ID, TEAM_TOOLS_ID } from "../shared/plugin-profile.ts";
 import { AgentWorktrees } from "./agent-worktrees.ts";
 import { ArtifactStore } from "./artifacts.ts";
 import { CLI_HELP, type CliOptions, openBrowser, parseCliArgs, resolveCliWorkspace } from "./cli.ts";
 import { createHarnessSettings, getHarnessAgentDir } from "./config.ts";
-import { CustomProviderError } from "./custom-providers.ts";
 import { EventHub } from "./events.ts";
-import { ExternalAgentsValidationError } from "./external-agents/store.ts";
 import { pickWorkspaceFolder } from "./folder-picker.ts";
 import { createHttpHost, HttpError, readJson, sendJson } from "./http-host.ts";
 import { hydrateProcessEnvironment } from "./login-env.ts";
-import { ModelCatalogService, ModelCatalogValidationError } from "./model-catalog.ts";
-import { ACTION_PLAN_META, actionPlanPlugin } from "./plugins/action-plan.ts";
-import { ATTACHMENTS_META, attachmentsPlugin } from "./plugins/attachments.ts";
-import { AUTH_PROVIDERS_META, authProvidersPlugin } from "./plugins/auth-providers.ts";
-import { BROWSER_TOOLS_META, browserToolsPlugin } from "./plugins/browser-tools.ts";
-import { CANVAS_META, canvasPlugin } from "./plugins/canvas.ts";
-import { COMPACTION_META, compactionPlugin } from "./plugins/compaction.ts";
-import { COMPUTER_TOOLS_META, computerToolsPlugin } from "./plugins/computer-tools.ts";
-import { PluginConfigValidationError } from "./plugins/config-store.ts";
+import { ModelCatalogService } from "./model-catalog.ts";
+import { createBuiltinPluginCatalog } from "./plugins/builtin-catalog.ts";
 import { CORE_SERVICES, createEnvironmentStatusRegistry } from "./plugins/core-services.ts";
 import { createExecutionRuntimeRegistry } from "./plugins/execution-runtime.ts";
-import { EXTERNAL_AGENTS_META, externalAgentsPlugin } from "./plugins/external-agents.ts";
-import { GOAL_META, goalPlugin } from "./plugins/goal.ts";
-import { HYAKKI_META, hyakkiPlugin } from "./plugins/hyakki.ts";
-import {
-	ACCOUNT_USAGE_META,
-	accountUsagePlugin,
-	GITHUB_DASHBOARD_META,
-	githubDashboardPlugin,
-} from "./plugins/integrations.ts";
-import { JEV_COMPUTER_META, jevComputerPlugin } from "./plugins/jev-computer.ts";
-import { PLUGIN_MANAGER_META, pluginManager } from "./plugins/manager.ts";
-import { NATIVE_PI_RUNTIME_META, nativePiRuntimePlugin } from "./plugins/native-pi-runtime.ts";
-import { PLUGIN_CREATOR_META, pluginCreatorPlugin } from "./plugins/plugin-creator.ts";
-import { PR_LIFECYCLE_META, prLifecyclePlugin } from "./plugins/pr-lifecycle.ts";
-import {
-	BROWSER_ADJUSTMENTS_META,
-	browserAdjustmentsPlugin,
-	GIT_REVIEW_META,
-	gitReviewPlugin,
-	TEXT_TRANSFORM_META,
-	textTransformPlugin,
-	WORKSPACE_ROUTER_META,
-	workspaceRouterPlugin,
-} from "./plugins/product-features.ts";
-import { RUNTIME_CONTEXT_META, runtimeContextPlugin } from "./plugins/runtime-context.ts";
-import {
-	type BuiltinPluginSpec,
-	defineBuiltinPlugin,
-	defineServerPlugin,
-	loadServerProfile,
-} from "./plugins/server-profile.ts";
+import { loadServerProfile } from "./plugins/server-profile.ts";
 import { pluginSession } from "./plugins/session.ts";
-import {
-	SESSION_ARCHIVE_META,
-	SESSION_IMPORT_META,
-	SESSION_SEARCH_META,
-	STORAGE_USAGE_META,
-	sessionArchivePlugin,
-	sessionImportPlugin,
-	sessionSearchPlugin,
-	storageUsagePlugin,
-} from "./plugins/session-history.ts";
-import { SESSION_SPLIT_META, sessionSplitPlugin } from "./plugins/session-split.ts";
-import { fileSessionStorage } from "./plugins/session-storage.ts";
-import { TEAM_TOOLS_META, type TeamToolsConfig, teamToolsPlugin } from "./plugins/team-tools.ts";
-import { TERMINAL_META, terminalPlugin } from "./plugins/terminal.ts";
-import { UPDATES_META, updatesPlugin } from "./plugins/updates.ts";
-import { USAGE_ANALYTICS_META, usageAnalyticsPlugin } from "./plugins/usage-analytics.ts";
-import { WEB_SEARCH_META, webSearchPlugin } from "./plugins/web-search.ts";
-import { WORK_OVERVIEW_META, workOverviewPlugin } from "./plugins/work-overview.ts";
-import { WORKSPACE_FILES_META, workspaceFilesPlugin } from "./plugins/workspace-files.ts";
-import { HASHLINE_META, hashlinePlugin, SHELL_PROCESS_META, shellProcessPlugin } from "./plugins/workspace-tools.ts";
+import type { TeamToolsConfig } from "./plugins/team-tools.ts";
 import { acquireProfile } from "./profile-lock.ts";
 import { readAttachmentImages } from "./prompt-attachments.ts";
 import { handleSessionsRoute } from "./routes/sessions.ts";
 import { reconcileOrphanedRuntimeState } from "./runtime-recovery.ts";
-import { HarnessError, SessionRegistry } from "./session-registry.ts";
+import { SessionRegistry } from "./session-registry.ts";
 import { TeamManager } from "./team-manager.ts";
 import { UiPreferencesStore } from "./ui-preferences.ts";
 import { WorkspaceFiles } from "./workspace-files.ts";
@@ -175,26 +72,6 @@ export async function startHarness(options: CliOptions, hooks: HarnessHooks = {}
 	}
 }
 
-function clientFeatureSpec(
-	id: string,
-	meta: { readonly label: string; readonly description: string; readonly category: "workspace" | "sessions" },
-): BuiltinPluginSpec {
-	return defineBuiltinPlugin({
-		id,
-		meta,
-		requires: [WORKSPACE_UI_ID],
-		clientFeature: true,
-		load: () =>
-			defineServerPlugin({
-				apiVersion: 2,
-				meta,
-				requires: [WORKSPACE_UI_ID],
-				clientFeature: true,
-				activate() {},
-			}),
-	});
-}
-
 async function createHarness(
 	options: CliOptions,
 	hooks: HarnessHooks,
@@ -215,300 +92,9 @@ async function createHarness(
 	const executionRuntimes = createExecutionRuntimeRegistry();
 	const uiPreferences = await UiPreferencesStore.open(agentDir);
 
-	const builtinSpecs: BuiltinPluginSpec[] = [
-		defineBuiltinPlugin({
-			id: NATIVE_PI_RUNTIME_ID,
-			meta: NATIVE_PI_RUNTIME_META,
-			load: () => nativePiRuntimePlugin(),
-		}),
-		defineBuiltinPlugin({ id: HASHLINE_ID, meta: HASHLINE_META, hotReloadable: true, load: () => hashlinePlugin() }),
-		defineBuiltinPlugin({
-			id: SHELL_PROCESS_ID,
-			meta: SHELL_PROCESS_META,
-			hotReloadable: true,
-			load: () => shellProcessPlugin(),
-		}),
-		defineBuiltinPlugin({
-			id: BROWSER_TOOLS_ID,
-			meta: BROWSER_TOOLS_META,
-			hotReloadable: true,
-			load: () => browserToolsPlugin(),
-		}),
-		defineBuiltinPlugin({
-			id: COMPUTER_TOOLS_ID,
-			meta: COMPUTER_TOOLS_META,
-			hotReloadable: true,
-			load: () => computerToolsPlugin(),
-		}),
-		defineBuiltinPlugin({
-			id: JEV_COMPUTER_ID,
-			meta: JEV_COMPUTER_META,
-			requires: [COMPUTER_TOOLS_ID],
-			hotReloadable: true,
-			load: () => jevComputerPlugin(),
-		}),
-		defineBuiltinPlugin({
-			id: WEB_SEARCH_ID,
-			meta: WEB_SEARCH_META,
-			hotReloadable: true,
-			load: () => webSearchPlugin(),
-		}),
-		defineBuiltinPlugin({
-			id: TEAM_TOOLS_ID,
-			meta: TEAM_TOOLS_META,
-			hotReloadable: true,
-			load: () => teamToolsPlugin(),
-		}),
-		defineBuiltinPlugin({
-			id: ACTION_PLAN_ID,
-			meta: ACTION_PLAN_META,
-			hotReloadable: true,
-			load: () => actionPlanPlugin(),
-		}),
-		defineBuiltinPlugin({
-			id: PR_LIFECYCLE_ID,
-			meta: PR_LIFECYCLE_META,
-			hotReloadable: true,
-			load: () => prLifecyclePlugin(),
-		}),
-		defineBuiltinPlugin({
-			id: SESSION_SPLIT_ID,
-			meta: SESSION_SPLIT_META,
-			hotReloadable: true,
-			load: () => sessionSplitPlugin(),
-		}),
-		defineBuiltinPlugin({
-			id: USAGE_ANALYTICS_ID,
-			meta: USAGE_ANALYTICS_META,
-			hotReloadable: true,
-			load: () => usageAnalyticsPlugin(),
-		}),
-		defineBuiltinPlugin({
-			id: COMPACTION_ID,
-			meta: COMPACTION_META,
-			hotReloadable: true,
-			load: () => compactionPlugin(),
-		}),
-		defineBuiltinPlugin({
-			id: AUTH_PROVIDERS_ID,
-			meta: AUTH_PROVIDERS_META,
-			hotReloadable: true,
-			load: () => authProvidersPlugin(),
-		}),
-		defineBuiltinPlugin({
-			id: ATTACHMENTS_ID,
-			meta: ATTACHMENTS_META,
-			hotReloadable: true,
-			load: () => attachmentsPlugin(),
-		}),
-		defineBuiltinPlugin({
-			id: MODEL_PROVIDERS_ID,
-			meta: {
-				label: "標準モデルプロバイダー",
-				description: "組み込みAIプロバイダーと標準モデル定義を読み込みます。",
-				category: "core",
-			},
-			bundledModelProviders: true,
-			load: () =>
-				defineServerPlugin({
-					apiVersion: 2,
-					meta: {
-						label: "標準モデルプロバイダー",
-						description: "組み込みAIプロバイダーと標準モデル定義を読み込みます。",
-						category: "core",
-					},
-					bundledModelProviders: true,
-					activate() {},
-				}),
-		}),
-		defineBuiltinPlugin({
-			id: DEFAULT_THEME_ID,
-			meta: {
-				label: "標準テーマ",
-				description: "カスタマイズ可能な標準ダーク・ライト配色を提供します。",
-				category: "core",
-			},
-			hotReloadable: true,
-			load: () =>
-				defineServerPlugin({
-					apiVersion: 2,
-					meta: {
-						label: "標準テーマ",
-						description: "カスタマイズ可能な標準ダーク・ライト配色を提供します。",
-						category: "core",
-					},
-					hotReloadable: true,
-					activate(ctx) {
-						ctx.registerTheme(standardTheme);
-					},
-				}),
-		}),
-		defineBuiltinPlugin({
-			id: HYAKKI_ID,
-			meta: HYAKKI_META,
-			requires: [TEAM_TOOLS_ID],
-			hotReloadable: true,
-			load: () => hyakkiPlugin(),
-		}),
-		defineBuiltinPlugin({ id: GOAL_ID, meta: GOAL_META, hotReloadable: true, load: () => goalPlugin() }),
-		defineBuiltinPlugin({
-			id: PLUGIN_MANAGER_ID,
-			meta: PLUGIN_MANAGER_META,
-			load: () => pluginManager(agentDir, () => plugins),
-		}),
-		defineBuiltinPlugin({
-			id: PLUGIN_CREATOR_ID,
-			meta: PLUGIN_CREATOR_META,
-			hotReloadable: true,
-			load: () => pluginCreatorPlugin(agentDir, () => plugins),
-		}),
-		defineBuiltinPlugin({
-			id: WORKSPACE_UI_ID,
-			meta: {
-				label: "ワークスペースUI",
-				description: "hCode の標準Webインターフェースを提供します。",
-				category: "core",
-			},
-			bundledApplication: true,
-			load: () =>
-				defineServerPlugin({
-					apiVersion: 2,
-					meta: {
-						label: "ワークスペースUI",
-						description: "hCode の標準Webインターフェースを提供します。",
-						category: "core",
-					},
-					bundledApplication: true,
-					activate() {},
-				}),
-		}),
-		defineBuiltinPlugin({
-			id: RUNTIME_CONTEXT_ID,
-			meta: RUNTIME_CONTEXT_META,
-			hotReloadable: true,
-			load: () => runtimeContextPlugin(),
-		}),
-		defineBuiltinPlugin({
-			id: SESSION_STORAGE_ID,
-			meta: {
-				label: "会話データの永続化",
-				description: "会話履歴とワークスペース状態をディスクに保存・復元します。",
-				category: "sessions",
-			},
-			load: () =>
-				defineServerPlugin({
-					apiVersion: 2,
-					meta: {
-						label: "会話データの永続化",
-						description: "会話履歴とワークスペース状態をディスクに保存・復元します。",
-						category: "sessions",
-					},
-					async activate(ctx) {
-						await ctx.registerSessionStorage(fileSessionStorage(ctx.agentDir));
-					},
-				}),
-		}),
-		defineBuiltinPlugin({
-			id: SESSION_SEARCH_ID,
-			meta: SESSION_SEARCH_META,
-			hotReloadable: true,
-			load: () => sessionSearchPlugin(),
-		}),
-		defineBuiltinPlugin({
-			id: SESSION_IMPORT_ID,
-			meta: SESSION_IMPORT_META,
-			hotReloadable: true,
-			load: () => sessionImportPlugin(),
-		}),
-		defineBuiltinPlugin({
-			id: SESSION_ARCHIVE_ID,
-			meta: SESSION_ARCHIVE_META,
-			hotReloadable: true,
-			load: () => sessionArchivePlugin(),
-		}),
-		defineBuiltinPlugin({
-			id: STORAGE_USAGE_ID,
-			meta: STORAGE_USAGE_META,
-			hotReloadable: true,
-			load: () => storageUsagePlugin(),
-		}),
-		defineBuiltinPlugin({
-			id: WORKSPACE_FILES_ID,
-			meta: WORKSPACE_FILES_META,
-			hotReloadable: true,
-			load: () => workspaceFilesPlugin(),
-		}),
-		defineBuiltinPlugin({ id: TERMINAL_ID, meta: TERMINAL_META, hotReloadable: true, load: () => terminalPlugin() }),
-		defineBuiltinPlugin({
-			id: GIT_REVIEW_ID,
-			meta: GIT_REVIEW_META,
-			hotReloadable: true,
-			load: () => gitReviewPlugin(),
-		}),
-		defineBuiltinPlugin({
-			id: TEXT_TRANSFORM_ID,
-			meta: TEXT_TRANSFORM_META,
-			hotReloadable: true,
-			load: () => textTransformPlugin(),
-		}),
-		defineBuiltinPlugin({
-			id: BROWSER_ADJUSTMENTS_ID,
-			meta: BROWSER_ADJUSTMENTS_META,
-			hotReloadable: true,
-			load: () => browserAdjustmentsPlugin(),
-		}),
-		defineBuiltinPlugin({
-			id: WORKSPACE_ROUTER_ID,
-			meta: WORKSPACE_ROUTER_META,
-			hotReloadable: true,
-			load: () => workspaceRouterPlugin(),
-		}),
-		defineBuiltinPlugin({
-			id: GITHUB_DASHBOARD_ID,
-			meta: GITHUB_DASHBOARD_META,
-			hotReloadable: true,
-			load: () => githubDashboardPlugin(),
-		}),
-		defineBuiltinPlugin({
-			id: ACCOUNT_USAGE_ID,
-			meta: ACCOUNT_USAGE_META,
-			hotReloadable: true,
-			load: () => accountUsagePlugin(),
-		}),
-		defineBuiltinPlugin({ id: CANVAS_ID, meta: CANVAS_META, hotReloadable: true, load: () => canvasPlugin() }),
-		defineBuiltinPlugin({
-			id: EXTERNAL_AGENTS_ID,
-			meta: EXTERNAL_AGENTS_META,
-			hotReloadable: true,
-			load: () => externalAgentsPlugin(),
-		}),
-		defineBuiltinPlugin({
-			id: WORK_OVERVIEW_ID,
-			meta: WORK_OVERVIEW_META,
-			hotReloadable: true,
-			load: () => workOverviewPlugin(),
-		}),
-		clientFeatureSpec(PLAN_EXECUTION_ID, {
-			label: "プラン実装バー",
-			description: "Planモード完了後に入力欄の上からワンクリックで実装モードへ切り替えます。",
-			category: "workspace",
-		}),
-		clientFeatureSpec(LAYOUT_SWITCHER_ID, {
-			label: "レイアウト切替",
-			description: "フォーカス・標準・エディタ・チーム・キャンバスなどの画面配置を切り替えます。",
-			category: "workspace",
-		}),
-		clientFeatureSpec(MULTI_SESSION_TRAY_ID, {
-			label: "並列会話トレイ",
-			description: "同じワークスペース内の関連・実行中スレッドを入力欄の上から切り替えます。",
-			category: "sessions",
-		}),
-		defineBuiltinPlugin({ id: UPDATES_ID, meta: UPDATES_META, hotReloadable: true, load: () => updatesPlugin() }),
-	];
-
 	const plugins: Awaited<ReturnType<typeof loadServerProfile>> = await loadServerProfile(
 		agentDir,
-		new Map(builtinSpecs.map((spec) => [spec.id, spec])),
+		createBuiltinPluginCatalog(agentDir, () => plugins),
 		{
 			initialServices(services) {
 				services.provide(CORE_SERVICES.cwd, cwd);
@@ -740,14 +326,14 @@ async function createHarness(
 				}
 				return await plugins.handleApi(request, response, url, parts);
 			} catch (error) {
-				if (error instanceof HarnessError) throw new HttpError(error.statusCode, error.message);
+				if (error instanceof HttpError) throw error;
 				if (
-					error instanceof CustomProviderError ||
-					error instanceof ModelCatalogValidationError ||
-					error instanceof PluginConfigValidationError ||
-					error instanceof ExternalAgentsValidationError
-				)
-					throw new HttpError(400, error.message);
+					error instanceof Error &&
+					"statusCode" in error &&
+					typeof (error as { statusCode?: unknown }).statusCode === "number"
+				) {
+					throw new HttpError((error as { statusCode: number }).statusCode, error.message);
+				}
 				throw error;
 			}
 		},
