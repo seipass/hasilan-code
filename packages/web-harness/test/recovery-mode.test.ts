@@ -304,3 +304,61 @@ it("detects corrupt state.json and backs it up on reset-state", async () => {
 		await harness.shutdown();
 	}
 });
+
+it("diagnoses corrupt settings/models/plugin-config files, resets targets with backups, and reconciles orphaned surfaces", async () => {
+	vi.stubEnv("HASILAN_CODE_AGENT_DIR", dir);
+	vi.stubEnv("PI_OFFLINE", "1");
+	await writeFile(join(dir, "settings.json"), "{ bad settings");
+	await writeFile(join(dir, "models.json"), "[]");
+	const pluginCfgDir = join(dir, "plugin-config");
+	await mkdir(pluginCfgDir, { recursive: true });
+	await writeFile(join(pluginCfgDir, "web-search.json"), "{ broken");
+	const surfaceDir = join(dir, "web-harness", "surfaces");
+	await mkdir(surfaceDir, { recursive: true });
+	await writeFile(join(surfaceDir, "pending.json"), JSON.stringify({ id: "s1", status: "pending", ephemeral: true }));
+
+	const harness = await startHarness({
+		cwd: dir,
+		port: 0,
+		noOpen: true,
+		help: false,
+		lan: false,
+		development: false,
+		recovery: true,
+	});
+	try {
+		const request = await authClient(harness.launch.launchUrl, harness.launch.origin);
+		const status = (await (await request("/api/recovery/status")).json()) as RecoveryStatus;
+		expect(status.diagnostics.find((d) => d.target === "settings-json")?.status).toBe("corrupt");
+		expect(status.diagnostics.find((d) => d.target === "models-json")?.status).toBe("corrupt");
+		expect(status.diagnostics.find((d) => d.target === "plugin-configs")?.status).toBe("corrupt");
+
+		// Reset corrupt settings.json and plugin-config/
+		const resetSettings = (await (
+			await request("/api/recovery/action", "POST", { op: "reset-file", target: "settings-json" })
+		).json()) as RecoveryActionResult;
+		expect(resetSettings.status.diagnostics.find((d) => d.target === "settings-json")?.status).toBe("missing");
+
+		const resetPluginCfg = (await (
+			await request("/api/recovery/action", "POST", { op: "reset-file", target: "plugin-configs" })
+		).json()) as RecoveryActionResult;
+		expect(resetPluginCfg.status.diagnostics.find((d) => d.target === "plugin-configs")?.status).toBe("missing");
+
+		// Reconcile orphaned pending surfaces
+		const reconcile = (await (
+			await request("/api/recovery/action", "POST", { op: "reconcile-surfaces" })
+		).json()) as RecoveryActionResult;
+		expect(reconcile.message).toContain("保留 1 件を解消");
+		const updatedSurface = JSON.parse(await readFile(join(surfaceDir, "pending.json"), "utf8")) as {
+			status: string;
+		};
+		expect(updatedSurface.status).toBe("cancelled");
+
+		// Backups were created
+		const rootFiles = await readdir(dir);
+		expect(rootFiles.some((name) => name.startsWith("settings.json.recovery-backup-"))).toBe(true);
+		expect(rootFiles.some((name) => name.startsWith("plugin-config.recovery-backup-"))).toBe(true);
+	} finally {
+		await harness.shutdown();
+	}
+});
