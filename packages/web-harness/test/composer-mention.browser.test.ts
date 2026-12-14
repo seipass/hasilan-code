@@ -24,7 +24,7 @@ createRoot(document.getElementById("root")).render(
 		bundle: true,
 		write: false,
 		jsx: "automatic",
-		loader: { ".css": "empty" },
+		loader: { ".css": "empty", ".module.css": "empty" },
 		format: "iife",
 		conditions: ["source"],
 		define: { "process.env.NODE_ENV": '"production"' },

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ExternalPanelEntry } from "../../shared/plugin-profile.ts";
 import { errorMessage } from "../api.ts";
 import type { WorkspacePanel, WorkspacePanelProps } from "./workspace-panels.ts";
-import "./ExternalPanel.css";
+import styles from "./ExternalPanel.module.css";
 
 type MountContext = { signal: AbortSignal } & ({
 	scope: "application";
@@ -83,7 +83,7 @@ export function externalPanel({ id, title, scope }: ExternalPanelEntry): Workspa
 			};
 		}, [opened, workspaceId, retry]);
 		if (!ready) return null;
-		return <section className={scope === "application" ? "external-plugin-panel external-application" : "external-plugin-panel"} aria-label={title}>
+		return <section className={scope === "application" ? `${styles.panel} ${styles.application}` : styles.panel} aria-label={title}>
 			{error && <div role="alert"><p className="error">{error}</p><button type="button" onClick={() => setRetry((value) => value + 1)}>再試行</button></div>}
 			<div ref={root} />
 		</section>;

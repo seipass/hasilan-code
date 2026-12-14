@@ -2,6 +2,9 @@
 @import "gen-interface-jp/600.css";
 @import "gen-interface-jp/700.css";
 
+@layer base, components, theme, motion-reset, motion-allow, overrides;
+
+@layer base {
 @font-face {
 	font-family: "JetBrains Mono";
 	src: url("/fonts/JetBrainsMono-Regular.woff2") format("woff2");
@@ -719,7 +722,7 @@ legend { font-weight: 600; padding: 0 .4rem; }
 .tool-team-status { margin-left: auto; flex: none; color: var(--on-surface-muted); font-size: var(--text-xs); }
 .tool-team-depends { display: block; margin-top: 2px; color: var(--on-surface-muted); font-size: var(--text-xs); }
 .tool-team-list p { margin: 4px 0 0; color: var(--on-surface-secondary); font-size: var(--text-xs); line-height: var(--leading-normal); white-space: pre-wrap; overflow-wrap: anywhere; }
-.tool-team-list .tool-section { margin-top: 6px !important; border-top: 0; padding-top: 0; }
+.tool-team-list .tool-section { margin-top: 6px; border-top: 0; padding-top: 0; }
 .tool-team-list .tool-section > summary { font-size: var(--text-xs); color: var(--on-surface-secondary); }
 .tool-body:empty { display: none; }
 .tool-body > h4 { color: var(--tool-accent); }
@@ -963,16 +966,6 @@ button, .workspace-accordion > summary, .panel-resize::after {
 ::view-transition { pointer-events: none; }
 ::view-transition-group(*) { animation-duration: 220ms; animation-timing-function: var(--motion-ease); }
 ::view-transition-old(*), ::view-transition-new(*) { animation-duration: 180ms; animation-timing-function: ease; }
-@media (prefers-reduced-motion: reduce) {
-	*, *::before, *::after {
-		animation-duration: .01ms !important;
-		animation-iteration-count: 1 !important;
-		transition-duration: .01ms !important;
-		transition-delay: 0s !important;
-		scroll-behavior: auto !important;
-	}
-	:where(.workspace-accordion, .conversation details, .settings-dialog details, .session-import-dialog details, .right-panel details, .goal-panel, .usage-panel, .mobile-sheet details)::details-content { transition: none !important; }
-}
 
 .history-navigation { position: relative; }
 a { transition: color var(--motion-quick) ease, background-color var(--motion-quick) ease; }
@@ -1118,4 +1111,20 @@ a { transition: color var(--motion-quick) ease, background-color var(--motion-qu
 	.usage-popover-trigger .context-usage-detail { display: none; }
 	.usage-popover-trigger .context-usage-percent { display: inline; }
 	.usage-popover-trigger { max-width: none; }
+}
+}
+
+@layer motion-reset {
+	@media (prefers-reduced-motion: reduce) {
+		*, *::before, *::after {
+			animation-duration: .01ms;
+			animation-iteration-count: 1;
+			transition-duration: .01ms;
+			transition-delay: 0s;
+			scroll-behavior: auto;
+		}
+		:where(.workspace-accordion, .conversation details, .settings-dialog details, .session-import-dialog details, .right-panel details, .goal-panel, .usage-panel, .mobile-sheet details)::details-content {
+			transition: none;
+		}
+	}
 }

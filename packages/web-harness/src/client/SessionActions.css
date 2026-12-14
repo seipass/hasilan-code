@@ -1,116 +1,120 @@
-:is(.session-context-menu, .detail-context-menu) {
-	position: fixed;
-	display: grid;
-	gap: 2px;
-	min-width: 164px;
-	max-width: calc(100vw - 16px);
-	padding: 5px;
-	border: 1px solid var(--stroke-tertiary);
-	border-radius: 8px;
-	background: var(--surface-panel);
-	box-shadow: var(--cursor-box-shadow-base);
-	user-select: none;
-}
-:is(.session-context-menu, .detail-context-menu) button {
-	border: 0;
-	border-radius: 6px;
-	padding: 7px 11px;
-	background: transparent;
-	color: var(--on-surface-secondary);
-	font-size: var(--text-sm);
-	text-align: left;
-}
-:is(.session-context-menu, .detail-context-menu) button:hover {
-	background: var(--cursor-bg-secondary, var(--surface-hover));
-	color: var(--on-surface);
-}
-:is(.session-context-menu, .detail-context-menu) button.danger { color: var(--danger); }
-:is(.session-context-menu, .detail-context-menu) button.danger:hover {
-	background: var(--danger-container);
-	color: var(--danger);
-}
-.session-context-menu { z-index: 18; min-width: 176px; }
-.session-context-menu button:focus-visible { outline-offset: -2px; }
+@layer base, components, theme, motion-reset, motion-allow, overrides;
 
-html body .session-action-dialog[open] {
-	width: min(440px, calc(100% - 32px));
-	max-height: calc(100dvh - 32px);
-	overflow: auto;
-	padding: 0;
-	border: 1px solid var(--stroke-secondary);
-	border-radius: 10px;
-	color: var(--on-surface);
-	background: var(--surface);
-	box-shadow: var(--cursor-box-shadow-lg);
-}
-.session-action-dialog::backdrop { background: var(--dialog-scrim); }
-.session-action-dialog form { display: grid; gap: 12px; }
-.session-action-dialog h2 { margin: 0; font-size: var(--text-lg); font-weight: 600; padding: 14px 20px; background: var(--surface-panel); border-bottom: 1px solid var(--stroke-tertiary); }
-.session-action-dialog p { margin: 0; color: var(--on-surface-secondary); line-height: var(--leading-normal); padding-inline: 20px; }
-.session-action-dialog label {
-	display: grid;
-	gap: 6px;
-	font-size: var(--text-xs);
-	color: var(--on-surface-secondary);
-	overflow-wrap: anywhere;
-	padding-inline: 20px;
-}
-.session-action-dialog input {
-	width: 100%;
-	height: 36px;
-	padding: 6px 11px;
-	border: 1px solid var(--stroke-secondary);
-	border-radius: 6px;
-	background: var(--surface);
-	color: var(--on-surface);
-	font-size: var(--text-sm);
-}
-.session-action-buttons {
-	display: flex;
-	justify-content: flex-end;
-	gap: 8px;
-	padding: 12px 20px;
-	background: var(--surface-panel);
-	border-top: 1px solid var(--stroke-tertiary);
-}
-.session-action-buttons button {
-	min-height: 32px;
-	padding: 6px 14px;
-	border-radius: 6px;
-	font-size: var(--text-xs);
-	font-weight: 600;
-}
-.session-action-buttons button[type="button"] {
-	border: 1px solid var(--stroke-tertiary);
-	background: transparent;
-	color: var(--on-surface-secondary);
-	font-weight: 400;
-}
-.session-action-buttons button[type="button"]:hover:not(:disabled) {
-	background: var(--cursor-bg-secondary, var(--surface-hover));
-	color: var(--on-surface);
-}
-.session-action-buttons button.danger {
-	border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--stroke-tertiary));
-	background: var(--danger-container);
-	color: var(--danger);
-}
-.session-action-buttons button.danger:hover:not(:disabled) {
-	background: var(--danger);
-	border-color: var(--danger);
-	color: #ffffff;
-}
-@media (pointer: coarse) {
-	:is(.session-context-menu, .detail-context-menu) button { min-height: 42px; padding: 9px 12px; }
-	.session-action-dialog input { height: 44px; font-size: 16px; }
-	.session-action-buttons button { min-height: 42px; padding: 8px 16px; }
-}
+@layer components {
+	:is(.session-context-menu, .detail-context-menu) {
+		position: fixed;
+		display: grid;
+		gap: 2px;
+		min-width: 164px;
+		max-width: calc(100vw - 16px);
+		padding: 5px;
+		border: 1px solid var(--stroke-tertiary);
+		border-radius: 8px;
+		background: var(--surface-panel);
+		box-shadow: var(--cursor-box-shadow-base);
+		user-select: none;
+	}
+	:is(.session-context-menu, .detail-context-menu) button {
+		border: 0;
+		border-radius: 6px;
+		padding: 7px 11px;
+		background: transparent;
+		color: var(--on-surface-secondary);
+		font-size: var(--text-sm);
+		text-align: left;
+	}
+	:is(.session-context-menu, .detail-context-menu) button:hover {
+		background: var(--cursor-bg-secondary, var(--surface-hover));
+		color: var(--on-surface);
+	}
+	:is(.session-context-menu, .detail-context-menu) button.danger { color: var(--danger); }
+	:is(.session-context-menu, .detail-context-menu) button.danger:hover {
+		background: var(--danger-container);
+		color: var(--danger);
+	}
+	.session-context-menu { z-index: 18; min-width: 176px; }
+	.session-context-menu button:focus-visible { outline-offset: -2px; }
 
-.session-action-buttons button[type="submit"]:not(.danger) {
-	border: 0;
-	background: var(--primary);
-	color: var(--on-primary);
-}
-.session-action-buttons button[type="submit"]:hover:not(.danger):not(:disabled) {
-	background: var(--primary-hover);
+	html body .session-action-dialog[open] {
+		width: min(440px, calc(100% - 32px));
+		max-height: calc(100dvh - 32px);
+		overflow: auto;
+		padding: 0;
+		border: 1px solid var(--stroke-secondary);
+		border-radius: 10px;
+		color: var(--on-surface);
+		background: var(--surface);
+		box-shadow: var(--cursor-box-shadow-lg);
+	}
+	.session-action-dialog::backdrop { background: var(--dialog-scrim); }
+	.session-action-dialog form { display: grid; gap: 12px; }
+	.session-action-dialog h2 { margin: 0; font-size: var(--text-lg); font-weight: 600; padding: 14px 20px; background: var(--surface-panel); border-bottom: 1px solid var(--stroke-tertiary); }
+	.session-action-dialog p { margin: 0; color: var(--on-surface-secondary); line-height: var(--leading-normal); padding-inline: 20px; }
+	.session-action-dialog label {
+		display: grid;
+		gap: 6px;
+		font-size: var(--text-xs);
+		color: var(--on-surface-secondary);
+		overflow-wrap: anywhere;
+		padding-inline: 20px;
+	}
+	.session-action-dialog input {
+		width: 100%;
+		height: 36px;
+		padding: 6px 11px;
+		border: 1px solid var(--stroke-secondary);
+		border-radius: 6px;
+		background: var(--surface);
+		color: var(--on-surface);
+		font-size: var(--text-sm);
+	}
+	.session-action-buttons {
+		display: flex;
+		justify-content: flex-end;
+		gap: 8px;
+		padding: 12px 20px;
+		background: var(--surface-panel);
+		border-top: 1px solid var(--stroke-tertiary);
+	}
+	.session-action-buttons button {
+		min-height: 32px;
+		padding: 6px 14px;
+		border-radius: 6px;
+		font-size: var(--text-xs);
+		font-weight: 600;
+	}
+	.session-action-buttons button[type="button"] {
+		border: 1px solid var(--stroke-tertiary);
+		background: transparent;
+		color: var(--on-surface-secondary);
+		font-weight: 400;
+	}
+	.session-action-buttons button[type="button"]:hover:not(:disabled) {
+		background: var(--cursor-bg-secondary, var(--surface-hover));
+		color: var(--on-surface);
+	}
+	.session-action-buttons button.danger {
+		border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--stroke-tertiary));
+		background: var(--danger-container);
+		color: var(--danger);
+	}
+	.session-action-buttons button.danger:hover:not(:disabled) {
+		background: var(--danger);
+		border-color: var(--danger);
+		color: #ffffff;
+	}
+	@media (pointer: coarse) {
+		:is(.session-context-menu, .detail-context-menu) button { min-height: 42px; padding: 9px 12px; }
+		.session-action-dialog input { height: 44px; font-size: 16px; }
+		.session-action-buttons button { min-height: 42px; padding: 8px 16px; }
+	}
+
+	.session-action-buttons button[type="submit"]:not(.danger) {
+		border: 0;
+		background: var(--primary);
+		color: var(--on-primary);
+	}
+	.session-action-buttons button[type="submit"]:hover:not(.danger):not(:disabled) {
+		background: var(--primary-hover);
+	}
 }

@@ -1,1 +1,5 @@
-/* All right-sidebar Team / Hyakki-Yako styles are consolidated in TeamPane.css and SwarmBoard.css. */
+@layer base, components, theme, motion-reset, motion-allow, overrides;
+
+@layer components {
+	/* All right-sidebar Team / Hyakki-Yako styles are consolidated in TeamPane.css and SwarmBoard.css. */
+}

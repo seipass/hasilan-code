@@ -1,5 +1,6 @@
 import { Component, type ComponentType, lazy, type ReactNode, Suspense, useMemo } from "react";
 import { externalPanel } from "./external-panel.tsx";
+import styles from "./ExternalPanel.module.css";
 import { usePluginProfile } from "./profile.tsx";
 
 const applicationModules = import.meta.glob<ComponentType>("../App.tsx", { import: "App" });
@@ -31,5 +32,5 @@ export function PluginApplication() {
 	if (profile.application?.kind === "built-in") return <ApplicationBoundary>
 		<Suspense fallback={loading}><BundledApplication /></Suspense>
 	</ApplicationBoundary>;
-	return <main className="external-plugin-panel"><p>表示する画面がありません。プラグイン設定を確認してください。</p></main>;
+	return <main className={styles.panel}><p>表示する画面がありません。プラグイン設定を確認してください。</p></main>;
 }

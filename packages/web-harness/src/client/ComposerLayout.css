@@ -1,389 +1,393 @@
-/* Environment row directly above the home composer. */
-html body .chat-pane .composer-heading {
-	display: flex;
-	align-items: center;
-	justify-content: flex-start;
-	flex-wrap: wrap;
-	gap: 2px;
-	min-height: 24px;
-	padding: 0 0 6px 4px;
-	font-size: 12px;
-	line-height: 16px;
-}
-html body .chat-pane .composer-heading .composer-workspace {
-	display: inline-flex;
-	align-items: center;
-	flex: 0 1 auto;
-	min-width: 0;
-	max-width: min(260px, 55%);
-	opacity: 1;
-}
-html body .chat-pane .composer-heading .composer-workspace .select-trigger {
-	display: inline-flex;
-	align-items: center;
-	gap: 5px;
-	width: auto;
-	max-width: 100%;
-	height: 24px;
-	min-height: 24px;
-	padding: 0 7px;
-	border: 0;
-	border-radius: 6px;
-	background: transparent;
-	color: var(--on-surface-secondary);
-	font-size: 13px;
-	font-weight: 500;
-	line-height: 18px;
-	transition: background-color 120ms ease, color 120ms ease;
-}
-html body .chat-pane .composer-heading .composer-workspace .select-trigger:hover,
-html body .chat-pane .composer-heading .composer-workspace .select-trigger[aria-expanded="true"] {
-	background: var(--cursor-bg-secondary, var(--surface-hover));
-	color: var(--on-surface);
-}
-html body .chat-pane .composer-heading .composer-workspace .select-trigger > svg:last-child {
-	width: 12px;
-	height: 12px;
-	color: var(--icon-tertiary, var(--on-surface-muted));
-}
-html body .chat-pane .composer-heading .composer-env-icon {
-	width: 13px;
-	height: 13px;
-	flex: none;
-	color: var(--icon-secondary, var(--on-surface-muted));
-}
-html body .chat-pane .composer-heading .composer-workspace .select-trigger:hover .composer-env-icon,
-html body .chat-pane .composer-heading .composer-workspace .select-trigger[aria-expanded="true"] .composer-env-icon {
-	color: var(--icon-primary, var(--on-surface));
-}
-html body .chat-pane .composer-env-pill {
-	display: inline-flex;
-	align-items: center;
-	gap: 5px;
-	height: 24px;
-	min-width: 0;
-	max-width: 200px;
-	padding: 0 7px;
-	border-radius: 6px;
-	color: var(--text-tertiary, var(--on-surface-muted));
-	font-size: 12px;
-	line-height: 16px;
-	user-select: none;
-	transition: background-color 120ms ease, color 120ms ease;
-}
-html body .chat-pane .composer-env-pill:hover {
-	background: var(--cursor-bg-quaternary, var(--surface-hover));
-	color: var(--on-surface-secondary);
-}
-html body .chat-pane .composer-env-pill > span,
-html body .chat-pane .composer-env-pill > code {
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	font-family: inherit;
-	font-size: inherit;
-	background: transparent;
-	padding: 0;
-}
-html body .chat-pane .composer-env-pill.is-branch > span {
-	font-family: var(--font-code);
-	font-size: 11.5px;
-}
+@layer base, components, theme, motion-reset, motion-allow, overrides;
 
-/* Quiet low-contrast composer: near-canvas surface, subtle hairline frame, borderless model selector. */
-html body .chat-pane form.composer {
-	padding: 8px 10px 6px;
-	border: 1px solid var(--stroke-secondary);
-	border-radius: 10px;
-	box-shadow: var(--composer-shadow, none);
-	transition: none;
-	animation: none;
-}
-html body .chat-pane form.composer:focus-within { border-color: var(--stroke-primary); }
-html body .chat-pane form.composer.composer-home {
-	padding: 9px 11px 7px;
-	border-radius: 12px;
-}
-
-html body .composer-input-row {
-	display: block;
-	min-height: 24px;
-}
-html body .composer-input-row.is-home {
-	min-height: 24px;
-}
-html body .chat-pane form.composer .composer-input-row textarea {
-	display: block;
-	width: 100%;
-	min-width: 0;
-	min-height: 24px;
-	padding: 1px 2px;
-	font-size: 13px;
-	line-height: 20px;
-	transition: none;
-	animation: none;
-}
-html body .composer-input-row textarea::placeholder {
-	color: var(--text-quaternary, var(--input-placeholder));
-	opacity: 1;
-}
-html body .composer-input-row.is-home textarea {
-	min-height: 24px;
-}
-
-html body .chat-pane .composer .composer-footer {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	flex-wrap: wrap;
-	row-gap: 4px;
-	column-gap: 6px;
-	padding-top: 6px;
-	min-height: 24px;
-	min-width: 0;
-}
-html body .composer-footer-left {
-	display: flex;
-	align-items: center;
-	flex-wrap: wrap;
-	gap: 4px;
-	min-width: 0;
-	flex: 1 1 auto;
-}
-html body .chat-pane .composer .composer-footer-right {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	min-width: 0;
-	margin-inline-start: auto;
-	flex: 0 0 auto;
-}
-
-html body .composer-footer .model-control {
-	min-width: 0;
-	flex: 0 1 auto;
-}
-html body .composer-footer .model-trigger {
-	display: inline-flex;
-	align-items: center;
-	height: 24px;
-	min-height: 24px;
-	padding: 0 7px;
-	gap: 5px;
-	border: 0;
-	border-radius: 9999px;
-	background: transparent;
-	color: var(--on-surface-secondary);
-	font-size: 12px;
-	font-weight: 500;
-	line-height: 16px;
-	max-width: 100%;
-	transition: background-color 120ms ease, color 120ms ease;
-}
-html body .composer-footer .model-trigger[data-unselected="true"] {
-	background: var(--cursor-bg-quaternary, transparent);
-	color: var(--on-surface-secondary);
-}
-html body .composer-footer .model-trigger:hover:not(:disabled),
-html body .composer-footer .model-trigger[aria-expanded="true"] {
-	background: var(--cursor-bg-secondary, var(--surface-hover));
-	color: var(--on-surface);
-}
-html body .composer-footer .model-trigger:disabled {
-	opacity: 0.48;
-	cursor: default;
-}
-html body .composer-footer .model-trigger-leading {
-	width: 13px;
-	height: 13px;
-	flex: none;
-	color: var(--icon-secondary, var(--on-surface-muted));
-	transition: color 120ms ease;
-}
-html body .composer-footer .model-trigger:hover:not(:disabled) .model-trigger-leading,
-html body .composer-footer .model-trigger[aria-expanded="true"] .model-trigger-leading {
-	color: var(--icon-primary, var(--on-surface));
-}
-html body .composer-footer .model-trigger-name {
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	max-width: 192px;
-	color: inherit;
-	font-weight: 500;
-}
-html body .composer-footer .model-trigger-thinking {
-	display: inline-flex;
-	align-items: center;
-	height: 17px;
-	padding: 0 5px;
-	border-radius: 9999px;
-	background: var(--cursor-bg-quaternary, transparent);
-	color: var(--text-tertiary, var(--on-surface-muted));
-	font-size: 10.5px;
-	font-weight: 500;
-	line-height: 1;
-	flex: none;
-	transition: background-color 120ms ease, color 120ms ease;
-}
-html body .composer-footer .model-trigger-thinking[data-custom="true"] {
-	background: var(--cursor-bg-secondary, var(--surface-hover));
-	color: var(--on-surface-secondary);
-}
-html body .composer-footer .model-trigger:hover:not(:disabled) .model-trigger-thinking,
-html body .composer-footer .model-trigger[aria-expanded="true"] .model-trigger-thinking {
-	background: var(--cursor-bg-tertiary, var(--surface-hover));
-	color: var(--on-surface-secondary);
-}
-html body .composer-footer .model-trigger-chevron {
-	width: 12px;
-	height: 12px;
-	color: var(--icon-tertiary, var(--on-surface-muted));
-	flex: none;
-	transition: transform 140ms ease, color 120ms ease;
-}
-html body .composer-footer .model-trigger:hover:not(:disabled) .model-trigger-chevron,
-html body .composer-footer .model-trigger[aria-expanded="true"] .model-trigger-chevron {
-	color: var(--icon-primary, var(--on-surface));
-}
-html body .composer-footer .model-trigger[aria-expanded="true"] .model-trigger-chevron {
-	transform: rotate(180deg);
-}
-
-html body .composer-footer .composer-attach-button {
-	display: grid;
-	place-items: center;
-	padding: 0;
-	border: 0;
-	box-shadow: none;
-	flex: none;
-	transition: background-color 120ms ease, color 120ms ease;
-}
-html body .composer-footer .composer-attach-button,
-html body .composer-footer .cw-trigger {
-	width: 22px;
-	height: 22px;
-	min-height: 22px;
-	border-radius: 5px;
-	background: transparent;
-	color: var(--icon-secondary, var(--on-surface-muted));
-}
-html body .composer-footer .composer-attach-button svg {
-	width: 14px;
-	height: 14px;
-}
-html body .composer-footer .composer-attach-button:hover:not(:disabled),
-html body .composer-footer .cw-trigger:hover,
-html body .composer-footer .cw-trigger.is-open {
-	background: var(--cursor-bg-secondary, var(--surface-hover));
-	color: var(--icon-primary, var(--on-surface));
-}
-
-html body .composer-footer .composer-usage-slot {
-	display: flex;
-	align-items: center;
-	flex: none;
-}
-html body .composer-footer .composer-delivery {
-	display: flex;
-	align-items: center;
-	gap: 4px;
-	margin: 0;
-	flex: none;
-}
-html body .composer-footer button:is(.send-button, .stop-button) {
-	width: 22px;
-	height: 22px;
-	min-width: 22px;
-	min-height: 22px;
-	padding: 0;
-	border-radius: 9999px;
-	border: 0;
-	box-shadow: none;
-}
-html body .composer-footer .send-button:not(:disabled) {
-	background: color-mix(in srgb, var(--on-surface) 84%, transparent);
-	color: var(--surface-panel);
-	opacity: 1;
-}
-html body .composer-footer .send-button:hover:not(:disabled) {
-	background: var(--on-surface);
-	color: var(--surface-panel);
-	opacity: 1;
-}
-html body .composer-footer .send-button:disabled {
-	background: color-mix(in srgb, var(--on-surface) 80%, transparent);
-	color: var(--surface-panel);
-	opacity: 0.28;
-}
-html body .composer-footer button.stop-button {
-	background: var(--cursor-bg-secondary-hover, var(--surface-hover));
-	color: var(--on-surface);
-	border: 1px solid var(--stroke-secondary);
-}
-html body .composer-footer .stop-button:hover:not(:disabled) {
-	background: var(--cursor-bg-secondary-active, var(--surface-hover));
-}
-
-/* Compact widths keep the model name and chevron visible with tighter truncation. */
-html body .composer.is-compact .model-trigger-name {
-	max-width: 112px;
-}
-
-@media (max-width: 900px), (pointer: coarse) {
-	html body .chat-pane form.composer .composer-input-row textarea {
-		font-size: 16px;
-		line-height: 22px;
+@layer components {
+	/* Environment row directly above the home composer. */
+	html body .chat-pane .composer-heading {
+		display: flex;
+		align-items: center;
+		justify-content: flex-start;
+		flex-wrap: wrap;
+		gap: 2px;
+		min-height: 24px;
+		padding: 0 0 6px 4px;
+		font-size: 12px;
+		line-height: 16px;
 	}
-}
-@media (max-width: 640px) {
-	html body .composer-footer .model-trigger {
-		height: auto;
-		min-height: 36px;
-		padding: 4px 8px;
+	html body .chat-pane .composer-heading .composer-workspace {
+		display: inline-flex;
+		align-items: center;
+		flex: 0 1 auto;
+		min-width: 0;
+		max-width: min(260px, 55%);
+		opacity: 1;
 	}
-	html body .composer-footer .composer-attach-button,
-	html body .composer-footer .cw-trigger,
-	html body .composer-footer button:is(.send-button, .stop-button) {
-		width: 36px;
-		height: 36px;
-		min-width: 36px;
-		min-height: 36px;
+	html body .chat-pane .composer-heading .composer-workspace .select-trigger {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		width: auto;
+		max-width: 100%;
+		height: 24px;
+		min-height: 24px;
+		padding: 0 7px;
+		border: 0;
+		border-radius: 6px;
+		background: transparent;
+		color: var(--on-surface-secondary);
+		font-size: 13px;
+		font-weight: 500;
+		line-height: 18px;
+		transition: background-color 120ms ease, color 120ms ease;
 	}
-}
-@media (pointer: coarse) {
-	html body .composer-input-row,
-	html body .chat-pane form.composer .composer-input-row textarea {
-		min-height: 30px;
+	html body .chat-pane .composer-heading .composer-workspace .select-trigger:hover,
+	html body .chat-pane .composer-heading .composer-workspace .select-trigger[aria-expanded="true"] {
+		background: var(--cursor-bg-secondary, var(--surface-hover));
+		color: var(--on-surface);
 	}
-	html body .composer-footer .model-trigger {
-		height: auto;
-		min-height: 38px;
-		padding: 4px 8px;
+	html body .chat-pane .composer-heading .composer-workspace .select-trigger > svg:last-child {
+		width: 12px;
+		height: 12px;
+		color: var(--icon-tertiary, var(--on-surface-muted));
 	}
-	html body .composer-footer .composer-attach-button,
-	html body .composer-footer .cw-trigger,
-	html body .composer-footer button:is(.send-button, .stop-button) {
-		width: 38px;
-		height: 38px;
-		min-width: 38px;
-		min-height: 38px;
+	html body .chat-pane .composer-heading .composer-env-icon {
+		width: 13px;
+		height: 13px;
+		flex: none;
+		color: var(--icon-secondary, var(--on-surface-muted));
 	}
-}
-@media (max-width: 520px) {
-	html body .chat-pane form.composer,
+	html body .chat-pane .composer-heading .composer-workspace .select-trigger:hover .composer-env-icon,
+	html body .chat-pane .composer-heading .composer-workspace .select-trigger[aria-expanded="true"] .composer-env-icon {
+		color: var(--icon-primary, var(--on-surface));
+	}
+	html body .chat-pane .composer-env-pill {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		height: 24px;
+		min-width: 0;
+		max-width: 200px;
+		padding: 0 7px;
+		border-radius: 6px;
+		color: var(--text-tertiary, var(--on-surface-muted));
+		font-size: 12px;
+		line-height: 16px;
+		user-select: none;
+		transition: background-color 120ms ease, color 120ms ease;
+	}
+	html body .chat-pane .composer-env-pill:hover {
+		background: var(--cursor-bg-quaternary, var(--surface-hover));
+		color: var(--on-surface-secondary);
+	}
+	html body .chat-pane .composer-env-pill > span,
+	html body .chat-pane .composer-env-pill > code {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-family: inherit;
+		font-size: inherit;
+		background: transparent;
+		padding: 0;
+	}
+	html body .chat-pane .composer-env-pill.is-branch > span {
+		font-family: var(--font-code);
+		font-size: 11.5px;
+	}
+
+	/* Quiet low-contrast composer: near-canvas surface, subtle hairline frame, borderless model selector. */
+	html body .chat-pane form.composer {
+		padding: 8px 10px 6px;
+		border: 1px solid var(--stroke-secondary);
+		border-radius: 10px;
+		box-shadow: var(--composer-shadow, none);
+		transition: none;
+		animation: none;
+	}
+	html body .chat-pane form.composer:focus-within { border-color: var(--stroke-primary); }
 	html body .chat-pane form.composer.composer-home {
-		padding: 10px 10px 8px;
+		padding: 9px 11px 7px;
+		border-radius: 12px;
+	}
+
+	html body .composer-input-row {
+		display: block;
+		min-height: 24px;
+	}
+	html body .composer-input-row.is-home {
+		min-height: 24px;
+	}
+	html body .chat-pane form.composer .composer-input-row textarea {
+		display: block;
+		width: 100%;
+		min-width: 0;
+		min-height: 24px;
+		padding: 1px 2px;
+		font-size: 13px;
+		line-height: 20px;
+		transition: none;
+		animation: none;
+	}
+	html body .composer-input-row textarea::placeholder {
+		color: var(--text-quaternary, var(--input-placeholder));
+		opacity: 1;
+	}
+	html body .composer-input-row.is-home textarea {
+		min-height: 24px;
+	}
+
+	html body .chat-pane .composer .composer-footer {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		flex-wrap: wrap;
+		row-gap: 4px;
+		column-gap: 6px;
+		padding-top: 6px;
+		min-height: 24px;
+		min-width: 0;
+	}
+	html body .composer-footer-left {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 4px;
+		min-width: 0;
+		flex: 1 1 auto;
+	}
+	html body .chat-pane .composer .composer-footer-right {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		min-width: 0;
+		margin-inline-start: auto;
+		flex: 0 0 auto;
+	}
+
+	html body .composer-footer .model-control {
+		min-width: 0;
+		flex: 0 1 auto;
+	}
+	html body .composer-footer .model-trigger {
+		display: inline-flex;
+		align-items: center;
+		height: 24px;
+		min-height: 24px;
+		padding: 0 7px;
+		gap: 5px;
+		border: 0;
+		border-radius: 9999px;
+		background: transparent;
+		color: var(--on-surface-secondary);
+		font-size: 12px;
+		font-weight: 500;
+		line-height: 16px;
+		max-width: 100%;
+		transition: background-color 120ms ease, color 120ms ease;
+	}
+	html body .composer-footer .model-trigger[data-unselected="true"] {
+		background: var(--cursor-bg-quaternary, transparent);
+		color: var(--on-surface-secondary);
+	}
+	html body .composer-footer .model-trigger:hover:not(:disabled),
+	html body .composer-footer .model-trigger[aria-expanded="true"] {
+		background: var(--cursor-bg-secondary, var(--surface-hover));
+		color: var(--on-surface);
+	}
+	html body .composer-footer .model-trigger:disabled {
+		opacity: 0.48;
+		cursor: default;
+	}
+	html body .composer-footer .model-trigger-leading {
+		width: 13px;
+		height: 13px;
+		flex: none;
+		color: var(--icon-secondary, var(--on-surface-muted));
+		transition: color 120ms ease;
+	}
+	html body .composer-footer .model-trigger:hover:not(:disabled) .model-trigger-leading,
+	html body .composer-footer .model-trigger[aria-expanded="true"] .model-trigger-leading {
+		color: var(--icon-primary, var(--on-surface));
 	}
 	html body .composer-footer .model-trigger-name {
-		max-width: 132px;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		max-width: 192px;
+		color: inherit;
+		font-weight: 500;
 	}
-}
+	html body .composer-footer .model-trigger-thinking {
+		display: inline-flex;
+		align-items: center;
+		height: 17px;
+		padding: 0 5px;
+		border-radius: 9999px;
+		background: var(--cursor-bg-quaternary, transparent);
+		color: var(--text-tertiary, var(--on-surface-muted));
+		font-size: 10.5px;
+		font-weight: 500;
+		line-height: 1;
+		flex: none;
+		transition: background-color 120ms ease, color 120ms ease;
+	}
+	html body .composer-footer .model-trigger-thinking[data-custom="true"] {
+		background: var(--cursor-bg-secondary, var(--surface-hover));
+		color: var(--on-surface-secondary);
+	}
+	html body .composer-footer .model-trigger:hover:not(:disabled) .model-trigger-thinking,
+	html body .composer-footer .model-trigger[aria-expanded="true"] .model-trigger-thinking {
+		background: var(--cursor-bg-tertiary, var(--surface-hover));
+		color: var(--on-surface-secondary);
+	}
+	html body .composer-footer .model-trigger-chevron {
+		width: 12px;
+		height: 12px;
+		color: var(--icon-tertiary, var(--on-surface-muted));
+		flex: none;
+		transition: transform 140ms ease, color 120ms ease;
+	}
+	html body .composer-footer .model-trigger:hover:not(:disabled) .model-trigger-chevron,
+	html body .composer-footer .model-trigger[aria-expanded="true"] .model-trigger-chevron {
+		color: var(--icon-primary, var(--on-surface));
+	}
+	html body .composer-footer .model-trigger[aria-expanded="true"] .model-trigger-chevron {
+		transform: rotate(180deg);
+	}
 
-/* Tactile press feedback for composer footer controls */
-html body .composer-footer .model-trigger:active:not(:disabled),
-html body .composer-footer .ext-approval-mode-chip:active:not(:disabled) {
-	transform: translateY(0.5px);
+	html body .composer-footer .composer-attach-button {
+		display: grid;
+		place-items: center;
+		padding: 0;
+		border: 0;
+		box-shadow: none;
+		flex: none;
+		transition: background-color 120ms ease, color 120ms ease;
+	}
+	html body .composer-footer .composer-attach-button,
+	html body .composer-footer .cw-trigger {
+		width: 22px;
+		height: 22px;
+		min-height: 22px;
+		border-radius: 5px;
+		background: transparent;
+		color: var(--icon-secondary, var(--on-surface-muted));
+	}
+	html body .composer-footer .composer-attach-button svg {
+		width: 14px;
+		height: 14px;
+	}
+	html body .composer-footer .composer-attach-button:hover:not(:disabled),
+	html body .composer-footer .cw-trigger:hover,
+	html body .composer-footer .cw-trigger.is-open {
+		background: var(--cursor-bg-secondary, var(--surface-hover));
+		color: var(--icon-primary, var(--on-surface));
+	}
+
+	html body .composer-footer .composer-usage-slot {
+		display: flex;
+		align-items: center;
+		flex: none;
+	}
+	html body .composer-footer .composer-delivery {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		margin: 0;
+		flex: none;
+	}
+	html body .composer-footer button:is(.send-button, .stop-button) {
+		width: 22px;
+		height: 22px;
+		min-width: 22px;
+		min-height: 22px;
+		padding: 0;
+		border-radius: 9999px;
+		border: 0;
+		box-shadow: none;
+	}
+	html body .composer-footer .send-button:not(:disabled) {
+		background: color-mix(in srgb, var(--on-surface) 84%, transparent);
+		color: var(--surface-panel);
+		opacity: 1;
+	}
+	html body .composer-footer .send-button:hover:not(:disabled) {
+		background: var(--on-surface);
+		color: var(--surface-panel);
+		opacity: 1;
+	}
+	html body .composer-footer .send-button:disabled {
+		background: color-mix(in srgb, var(--on-surface) 80%, transparent);
+		color: var(--surface-panel);
+		opacity: 0.28;
+	}
+	html body .composer-footer button.stop-button {
+		background: var(--cursor-bg-secondary-hover, var(--surface-hover));
+		color: var(--on-surface);
+		border: 1px solid var(--stroke-secondary);
+	}
+	html body .composer-footer .stop-button:hover:not(:disabled) {
+		background: var(--cursor-bg-secondary-active, var(--surface-hover));
+	}
+
+	/* Compact widths keep the model name and chevron visible with tighter truncation. */
+	html body .composer.is-compact .model-trigger-name {
+		max-width: 112px;
+	}
+
+	@media (max-width: 900px), (pointer: coarse) {
+		html body .chat-pane form.composer .composer-input-row textarea {
+			font-size: 16px;
+			line-height: 22px;
+		}
+	}
+	@media (max-width: 640px) {
+		html body .composer-footer .model-trigger {
+			height: auto;
+			min-height: 36px;
+			padding: 4px 8px;
+		}
+		html body .composer-footer .composer-attach-button,
+		html body .composer-footer .cw-trigger,
+		html body .composer-footer button:is(.send-button, .stop-button) {
+			width: 36px;
+			height: 36px;
+			min-width: 36px;
+			min-height: 36px;
+		}
+	}
+	@media (pointer: coarse) {
+		html body .composer-input-row,
+		html body .chat-pane form.composer .composer-input-row textarea {
+			min-height: 30px;
+		}
+		html body .composer-footer .model-trigger {
+			height: auto;
+			min-height: 38px;
+			padding: 4px 8px;
+		}
+		html body .composer-footer .composer-attach-button,
+		html body .composer-footer .cw-trigger,
+		html body .composer-footer button:is(.send-button, .stop-button) {
+			width: 38px;
+			height: 38px;
+			min-width: 38px;
+			min-height: 38px;
+		}
+	}
+	@media (max-width: 520px) {
+		html body .chat-pane form.composer,
+		html body .chat-pane form.composer.composer-home {
+			padding: 10px 10px 8px;
+		}
+		html body .composer-footer .model-trigger-name {
+			max-width: 132px;
+		}
+	}
+
+	/* Tactile press feedback for composer footer controls */
+	html body .composer-footer .model-trigger:active:not(:disabled),
+	html body .composer-footer .ext-approval-mode-chip:active:not(:disabled) {
+		transform: translateY(0.5px);
+	}
 }

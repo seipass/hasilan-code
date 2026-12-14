@@ -1,63 +1,67 @@
-.dialog-backdrop:has(> .settings-dialog) {
-	background-color: var(--dialog-scrim);
-	opacity: 1;
-	animation: none;
-	transition: opacity 180ms cubic-bezier(0.23, 1, 0.32, 1);
-}
-.dialog-backdrop[data-closing="true"]:has(> .settings-dialog) {
-	background-color: var(--dialog-scrim);
-	opacity: 0;
-	animation: none;
-	transition: opacity 140ms cubic-bezier(0.23, 1, 0.32, 1);
-}
-.settings-dialog.settings-dialog {
-	display: flex;
-	flex-direction: column;
-	height: min(720px, calc(100dvh - 48px));
-	overflow: hidden;
-	opacity: 1;
-	transform: translateY(0) scale(1);
-	animation: none;
-	transition: opacity 200ms cubic-bezier(0.23, 1, 0.32, 1), transform 200ms cubic-bezier(0.23, 1, 0.32, 1);
-}
-.dialog-backdrop[data-closing="true"] .settings-dialog.settings-dialog {
-	opacity: 0;
-	transform: translateY(5px) scale(0.985);
-	animation: none;
-	transition: opacity 150ms cubic-bezier(0.23, 1, 0.32, 1), transform 150ms cubic-bezier(0.23, 1, 0.32, 1);
-}
-.settings-dialog > .panel-heading { flex: none; }
-.settings-layout { display: flex; flex: 1; min-height: 0; gap: clamp(8px, 2vw, 20px); margin-top: 14px; }
-.settings-main { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
-.settings-dialog .settings-layout .settings-tabs {
-	flex: 0 0 auto;
-	flex-direction: column;
-	overflow: auto;
-	border: 0;
-	mask-image: none;
-}
-.settings-layout .settings-tabs::after { display: none; }
-.settings-layout .settings-tabs button { text-align: left; }
-.settings-panels { position: relative; display: grid; flex: 1; min-width: 0; min-height: 0; }
-.settings-panels > .settings-content {
-	grid-area: 1 / 1;
-	min-width: 0;
-	min-height: 0;
-	overflow-y: auto;
-	overscroll-behavior: contain;
-	scrollbar-gutter: stable;
-	animation: none;
-	view-transition-name: none;
-}
-.settings-panels > .settings-content[data-motion-exit="true"] { position: absolute; inset: 0; }
-.settings-dialog .settings-tabs [role="tab"] { position: relative; box-shadow: none; }
-@starting-style {
-	.dialog-backdrop:has(> .settings-dialog) { opacity: 0; }
-	.settings-dialog.settings-dialog { opacity: 0; transform: translateY(10px) scale(.985); }
-}
-@media (max-width: 600px) {
-	.settings-dialog.settings-dialog { height: calc(100dvh - 20px); }
-}
-@media (prefers-reduced-motion: reduce) {
-	.dialog-backdrop:has(> .settings-dialog), .settings-dialog.settings-dialog { transition: none; }
+@layer base, components, theme, motion-reset, motion-allow, overrides;
+
+@layer components {
+	.dialog-backdrop:has(> .settings-dialog) {
+		background-color: var(--dialog-scrim);
+		opacity: 1;
+		animation: none;
+		transition: opacity 180ms cubic-bezier(0.23, 1, 0.32, 1);
+	}
+	.dialog-backdrop[data-closing="true"]:has(> .settings-dialog) {
+		background-color: var(--dialog-scrim);
+		opacity: 0;
+		animation: none;
+		transition: opacity 140ms cubic-bezier(0.23, 1, 0.32, 1);
+	}
+	.settings-dialog.settings-dialog {
+		display: flex;
+		flex-direction: column;
+		height: min(720px, calc(100dvh - 48px));
+		overflow: hidden;
+		opacity: 1;
+		transform: translateY(0) scale(1);
+		animation: none;
+		transition: opacity 200ms cubic-bezier(0.23, 1, 0.32, 1), transform 200ms cubic-bezier(0.23, 1, 0.32, 1);
+	}
+	.dialog-backdrop[data-closing="true"] .settings-dialog.settings-dialog {
+		opacity: 0;
+		transform: translateY(5px) scale(0.985);
+		animation: none;
+		transition: opacity 150ms cubic-bezier(0.23, 1, 0.32, 1), transform 150ms cubic-bezier(0.23, 1, 0.32, 1);
+	}
+	.settings-dialog > .panel-heading { flex: none; }
+	.settings-layout { display: flex; flex: 1; min-height: 0; gap: clamp(8px, 2vw, 20px); margin-top: 14px; }
+	.settings-main { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+	.settings-dialog .settings-layout .settings-tabs {
+		flex: 0 0 auto;
+		flex-direction: column;
+		overflow: auto;
+		border: 0;
+		mask-image: none;
+	}
+	.settings-layout .settings-tabs::after { display: none; }
+	.settings-layout .settings-tabs button { text-align: left; }
+	.settings-panels { position: relative; display: grid; flex: 1; min-width: 0; min-height: 0; }
+	.settings-panels > .settings-content {
+		grid-area: 1 / 1;
+		min-width: 0;
+		min-height: 0;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		scrollbar-gutter: stable;
+		animation: none;
+		view-transition-name: none;
+	}
+	.settings-panels > .settings-content[data-motion-exit="true"] { position: absolute; inset: 0; }
+	.settings-dialog .settings-tabs [role="tab"] { position: relative; box-shadow: none; }
+	@starting-style {
+		.dialog-backdrop:has(> .settings-dialog) { opacity: 0; }
+		.settings-dialog.settings-dialog { opacity: 0; transform: translateY(10px) scale(.985); }
+	}
+	@media (max-width: 600px) {
+		.settings-dialog.settings-dialog { height: calc(100dvh - 20px); }
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.dialog-backdrop:has(> .settings-dialog), .settings-dialog.settings-dialog { transition: none; }
+	}
 }

@@ -61,7 +61,7 @@ createRoot(document.getElementById("root")).render(fixtures[location.pathname.sl
 		bundle: true,
 		write: false,
 		jsx: "automatic",
-		loader: { ".css": "empty" },
+		loader: { ".css": "empty", ".module.css": "empty" },
 		format: "iife",
 		define: { "process.env.NODE_ENV": '"production"' },
 	});

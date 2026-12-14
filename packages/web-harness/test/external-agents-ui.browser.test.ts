@@ -39,7 +39,7 @@ createRoot(document.getElementById("root")).render(<Harness />);
 			bundle: true,
 			write: false,
 			jsx: "automatic",
-			loader: { ".css": "empty" },
+			loader: { ".css": "empty", ".module.css": "empty" },
 			format: "iife",
 			define: { "process.env.NODE_ENV": '"production"' },
 		});
@@ -276,7 +276,7 @@ createRoot(document.getElementById("root")).render(<>
 			bundle: true,
 			write: false,
 			jsx: "automatic",
-			loader: { ".css": "empty" },
+			loader: { ".css": "empty", ".module.css": "empty" },
 			format: "iife",
 			define: { "process.env.NODE_ENV": '"production"' },
 		});
@@ -373,7 +373,7 @@ createRoot(document.getElementById("root")).render(<Harness />);
 			bundle: true,
 			write: false,
 			jsx: "automatic",
-			loader: { ".css": "empty" },
+			loader: { ".css": "empty", ".module.css": "empty" },
 			format: "iife",
 			define: { "process.env.NODE_ENV": '"production"' },
 		});
@@ -540,7 +540,7 @@ createRoot(document.getElementById("root")).render(<Harness />);
 			bundle: true,
 			write: false,
 			jsx: "automatic",
-			loader: { ".css": "empty" },
+			loader: { ".css": "empty", ".module.css": "empty" },
 			format: "iife",
 			define: { "process.env.NODE_ENV": '"production"' },
 		});
@@ -758,7 +758,7 @@ createRoot(document.getElementById("root")).render(<Harness />);
 			bundle: true,
 			write: false,
 			jsx: "automatic",
-			loader: { ".css": "empty" },
+			loader: { ".css": "empty", ".module.css": "empty" },
 			format: "iife",
 			define: { "process.env.NODE_ENV": '"production"' },
 		});

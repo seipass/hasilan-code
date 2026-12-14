@@ -1,142 +1,149 @@
+@layer base, components, theme, motion-reset, motion-allow, overrides;
+
 /* Motion is enabled per interaction after its layout and interruption behavior are verified. */
-*, *::before, *::after {
-	animation: none !important;
-	transition: none !important;
-	scroll-behavior: auto !important;
+@layer motion-reset {
+	*, *::before, *::after {
+		animation: none;
+		transition: none;
+		scroll-behavior: auto;
+	}
+	::backdrop, ::details-content {
+		animation: none;
+		transition: none;
+	}
+	::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) {
+		animation: none;
+	}
 }
-::backdrop, ::details-content {
-	animation: none !important;
-	transition: none !important;
-}
-::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) {
-	animation: none !important;
-}
+
 /* Color feedback never changes layout and can reverse naturally during rapid pointer movement. */
-@media (prefers-reduced-motion: no-preference) {
-	.turn-activity[data-active="true"] > summary > .turn-activity-label,
-	.turn-activity-waiting > .turn-activity-label {
-		animation: turn-activity-shimmer 2s linear infinite !important;
-	}
-	:where(button:not(:disabled), a[href], summary, [role="button"]:not([aria-disabled="true"]), [role="tab"], input, textarea, select) {
-		transition: color 150ms ease, background-color 150ms ease, border-color 150ms ease, transform 130ms cubic-bezier(0.23, 1, 0.32, 1) !important;
-	}
-	.update-progress-fill {
-		transition: width 180ms ease !important;
-	}
-	.model-effort-control[data-dragging="false"] {
-		transition: --effort-progress 260ms cubic-bezier(.2, .75, .2, 1) !important;
-	}
-	.model-effort-thumb {
-		transition: transform 290ms cubic-bezier(.22, 1.55, .36, 1), box-shadow 200ms ease-out !important;
-	}
-	.model-effort-control:has(.model-effort-slider:not(:disabled):active) .model-effort-thumb {
-		transform: translate(-50%, -50%) scale(1.12, 1.08);
-		box-shadow: 0 1px 3px #0004, 0 0 0 4px color-mix(in srgb, var(--primary) 24%, transparent);
-		transition-duration: 130ms !important;
-	}
-	.model-effort-ticks > span {
-		transition: background-color 160ms ease !important;
-	}
-	.conversation .context-entry > summary::before {
-		transition: transform 220ms cubic-bezier(.2, .75, .25, 1) !important;
-	}
-	.conversation .thinking > summary::before {
-		transition: transform 220ms cubic-bezier(.4, 0, .2, 1) !important;
-	}
-	.workspace-accordion > summary::before {
-		transition: transform 220ms cubic-bezier(.4, 0, .2, 1) !important;
-	}
-	.tool-card > summary::after {
-		transition: transform 220ms cubic-bezier(.4, 0, .2, 1) !important;
-	}
-	.goal-panel > summary::before {
-		transition: transform 220ms cubic-bezier(.4, 0, .2, 1) !important;
-	}
-	.team-graph-edge.is-waiting {
-		animation: team-edge-flow 900ms linear infinite !important;
-	}
-	.sidebar {
-		transition: margin-left 240ms cubic-bezier(.4, 0, .2, 1), transform 240ms cubic-bezier(.4, 0, .2, 1), visibility 0s !important;
-	}
-	.sidebar-closed .sidebar {
-		transition: margin-left 240ms cubic-bezier(.4, 0, .2, 1), transform 240ms cubic-bezier(.4, 0, .2, 1), visibility 0s linear 240ms !important;
-	}
-	.topbar-leading {
-		transition: padding-left 240ms cubic-bezier(.4, 0, .2, 1) !important;
-	}
-	.app-shell .right-panel {
-		transition: margin-right 240ms cubic-bezier(.4, 0, .2, 1), transform 240ms cubic-bezier(.4, 0, .2, 1), visibility 0s !important;
-	}
-	.app-shell:not(.inspector-open) .right-panel {
-		transition: margin-right 240ms cubic-bezier(.4, 0, .2, 1), transform 240ms cubic-bezier(.4, 0, .2, 1), visibility 0s linear 240ms !important;
-	}
-	.app-shell:not(.inspector-open) .right-panel[data-settled-closed="true"],
-	.app-shell .right-panel[data-resizing="true"] {
-		transition: none !important;
-	}
-	.panel-resize::after,
-	.files-splitter::before,
-	.split-divider::after,
-	.chat-width-handle::after {
-		transition: opacity 120ms ease !important;
-	}
-	@media (min-width: 901px) {
-		.app-shell .detail-resize-slot { transition: visibility 0s !important; }
-		.app-shell:not(.inspector-open) .detail-resize-slot { transition: visibility 0s linear 240ms !important; }
-	}
-	@media (max-width: 900px) {
-		.navigation-scrim {
-			transition: opacity 240ms cubic-bezier(.4, 0, .2, 1), visibility 0s linear 240ms !important;
+@layer motion-allow {
+	@media (prefers-reduced-motion: no-preference) {
+		.turn-activity[data-active="true"] > summary > .turn-activity-label,
+		.turn-activity-waiting > .turn-activity-label {
+			animation: turn-activity-shimmer 2s linear infinite;
 		}
-		.sidebar-open .navigation-scrim {
-			transition: opacity 240ms cubic-bezier(.4, 0, .2, 1), visibility 0s !important;
+		:where(button:not(:disabled), a[href], summary, [role="button"]:not([aria-disabled="true"]), [role="tab"], input, textarea, select) {
+			transition: color 150ms ease, background-color 150ms ease, border-color 150ms ease, transform 130ms cubic-bezier(0.23, 1, 0.32, 1);
 		}
-	}
-	.session-import-dialog.motion-dialog {
-		transition: opacity 180ms ease, transform 180ms cubic-bezier(.4, 0, .2, 1), display 180ms allow-discrete, overlay 180ms allow-discrete !important;
-	}
-	.session-import-dialog.motion-dialog::backdrop {
-		transition: opacity 180ms ease, display 180ms allow-discrete, overlay 180ms allow-discrete !important;
-	}
-	.mobile-sheet:not(.is-top) {
-		transition: transform 240ms cubic-bezier(.4, 0, .2, 1), display 240ms allow-discrete, overlay 240ms allow-discrete !important;
-	}
-	.mobile-sheet:not(.is-top)::backdrop {
-		transition: opacity 200ms ease, display 200ms allow-discrete, overlay 200ms allow-discrete !important;
-	}
-	@supports (interpolate-size: allow-keywords) {
-		.conversation .context-entry::details-content {
-			transition: height 240ms cubic-bezier(.4, 0, .2, 1), opacity 160ms ease, content-visibility 240ms allow-discrete !important;
+		.update-progress-fill {
+			transition: width 180ms ease;
 		}
-		.conversation .thinking::details-content {
-			transition: height 240ms cubic-bezier(.4, 0, .2, 1), opacity 160ms ease, content-visibility 240ms allow-discrete !important;
+		.model-effort-control[data-dragging="false"] {
+			transition: --effort-progress 260ms cubic-bezier(.2, .75, .2, 1);
 		}
-		.workspace-accordion::details-content {
-			transition: height 240ms cubic-bezier(.4, 0, .2, 1), opacity 160ms ease, content-visibility 240ms allow-discrete !important;
+		.model-effort-thumb {
+			transition: transform 290ms cubic-bezier(.22, 1.55, .36, 1), box-shadow 200ms ease-out;
 		}
-		.tool-card::details-content {
-			transition: height 240ms cubic-bezier(.4, 0, .2, 1), opacity 160ms ease, content-visibility 240ms allow-discrete !important;
+		.model-effort-control:has(.model-effort-slider:not(:disabled):active) .model-effort-thumb {
+			transform: translate(-50%, -50%) scale(1.12, 1.08);
+			box-shadow: 0 1px 3px #0004, 0 0 0 4px color-mix(in srgb, var(--primary) 24%, transparent);
+			transition-duration: 130ms;
 		}
-		.goal-panel::details-content {
-			transition: height 240ms cubic-bezier(.4, 0, .2, 1), opacity 160ms ease, content-visibility 240ms allow-discrete !important;
+		.model-effort-ticks > span {
+			transition: background-color 160ms ease;
 		}
-	}
-	.dialog-backdrop:has(> .settings-dialog) {
-		opacity: 1;
-		transition: opacity 170ms ease !important;
-	}
-	.dialog-backdrop[data-closing="true"]:has(> .settings-dialog) {
-		opacity: 0;
-		background-color: var(--dialog-scrim, #11111bb3);
-	}
-	.settings-dialog.settings-dialog {
-		transition: opacity 170ms ease, transform 170ms cubic-bezier(.2, .75, .25, 1) !important;
-	}
-	.settings-panels > .settings-content:not([hidden]):not([data-motion-exit="true"]) {
-		animation: settings-panel-appear 140ms ease-out !important;
-	}
-	@starting-style {
-		.dialog-backdrop:has(> .settings-dialog) { opacity: 0; }
+		.conversation .context-entry > summary::before {
+			transition: transform 220ms cubic-bezier(.2, .75, .25, 1);
+		}
+		.conversation .thinking > summary::before {
+			transition: transform 220ms cubic-bezier(.4, 0, .2, 1);
+		}
+		.workspace-accordion > summary::before {
+			transition: transform 220ms cubic-bezier(.4, 0, .2, 1);
+		}
+		.tool-card > summary::after {
+			transition: transform 220ms cubic-bezier(.4, 0, .2, 1);
+		}
+		.goal-panel > summary::before {
+			transition: transform 220ms cubic-bezier(.4, 0, .2, 1);
+		}
+		.team-graph-edge.is-waiting {
+			animation: team-edge-flow 900ms linear infinite;
+		}
+		.sidebar {
+			transition: margin-left 240ms cubic-bezier(.4, 0, .2, 1), transform 240ms cubic-bezier(.4, 0, .2, 1), visibility 0s;
+		}
+		.sidebar-closed .sidebar {
+			transition: margin-left 240ms cubic-bezier(.4, 0, .2, 1), transform 240ms cubic-bezier(.4, 0, .2, 1), visibility 0s linear 240ms;
+		}
+		.topbar-leading {
+			transition: padding-left 240ms cubic-bezier(.4, 0, .2, 1);
+		}
+		.app-shell .right-panel {
+			transition: margin-right 240ms cubic-bezier(.4, 0, .2, 1), transform 240ms cubic-bezier(.4, 0, .2, 1), visibility 0s;
+		}
+		.app-shell:not(.inspector-open) .right-panel {
+			transition: margin-right 240ms cubic-bezier(.4, 0, .2, 1), transform 240ms cubic-bezier(.4, 0, .2, 1), visibility 0s linear 240ms;
+		}
+		.app-shell:not(.inspector-open) .right-panel[data-settled-closed="true"],
+		.app-shell .right-panel[data-resizing="true"] {
+			transition: none;
+		}
+		.panel-resize::after,
+		.files-splitter::before,
+		.split-divider::after,
+		.chat-width-handle::after {
+			transition: opacity 120ms ease;
+		}
+		@media (min-width: 901px) {
+			.app-shell .detail-resize-slot { transition: visibility 0s; }
+			.app-shell:not(.inspector-open) .detail-resize-slot { transition: visibility 0s linear 240ms; }
+		}
+		@media (max-width: 900px) {
+			.navigation-scrim {
+				transition: opacity 240ms cubic-bezier(.4, 0, .2, 1), visibility 0s linear 240ms;
+			}
+			.sidebar-open .navigation-scrim {
+				transition: opacity 240ms cubic-bezier(.4, 0, .2, 1), visibility 0s;
+			}
+		}
+		.session-import-dialog.motion-dialog {
+			transition: opacity 180ms ease, transform 180ms cubic-bezier(.4, 0, .2, 1), display 180ms allow-discrete, overlay 180ms allow-discrete;
+		}
+		.session-import-dialog.motion-dialog::backdrop {
+			transition: opacity 180ms ease, display 180ms allow-discrete, overlay 180ms allow-discrete;
+		}
+		.mobile-sheet:not(.is-top) {
+			transition: transform 240ms cubic-bezier(.4, 0, .2, 1), display 240ms allow-discrete, overlay 240ms allow-discrete;
+		}
+		.mobile-sheet:not(.is-top)::backdrop {
+			transition: opacity 200ms ease, display 200ms allow-discrete, overlay 200ms allow-discrete;
+		}
+		@supports (interpolate-size: allow-keywords) {
+			.conversation .context-entry::details-content {
+				transition: height 240ms cubic-bezier(.4, 0, .2, 1), opacity 160ms ease, content-visibility 240ms allow-discrete;
+			}
+			.conversation .thinking::details-content {
+				transition: height 240ms cubic-bezier(.4, 0, .2, 1), opacity 160ms ease, content-visibility 240ms allow-discrete;
+			}
+			.workspace-accordion::details-content {
+				transition: height 240ms cubic-bezier(.4, 0, .2, 1), opacity 160ms ease, content-visibility 240ms allow-discrete;
+			}
+			.tool-card::details-content {
+				transition: height 240ms cubic-bezier(.4, 0, .2, 1), opacity 160ms ease, content-visibility 240ms allow-discrete;
+			}
+			.goal-panel::details-content {
+				transition: height 240ms cubic-bezier(.4, 0, .2, 1), opacity 160ms ease, content-visibility 240ms allow-discrete;
+			}
+		}
+		.dialog-backdrop:has(> .settings-dialog) {
+			opacity: 1;
+			transition: opacity 170ms ease;
+		}
+		.dialog-backdrop[data-closing="true"]:has(> .settings-dialog) {
+			opacity: 0;
+			background-color: var(--dialog-scrim, #11111bb3);
+		}
+		.settings-dialog.settings-dialog {
+			transition: opacity 170ms ease, transform 170ms cubic-bezier(.2, .75, .25, 1);
+		}
+		.settings-panels > .settings-content:not([hidden]):not([data-motion-exit="true"]) {
+			animation: settings-panel-appear 140ms ease-out;
+		}
+		@starting-style {
+			.dialog-backdrop:has(> .settings-dialog) { opacity: 0; }
+		}
 	}
 }
 

@@ -22,7 +22,7 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
 		bundle: true,
 		write: false,
 		jsx: "automatic",
-		loader: { ".css": "empty" },
+		loader: { ".css": "empty", ".module.css": "empty" },
 		format: "iife",
 	});
 	await writeFile(join(directory, "app.js"), bundle.outputFiles[0].text);

@@ -1,0 +1,13 @@
+@layer base, components, theme, motion-reset, motion-allow, overrides;
+
+@layer components {
+	.panel {
+		flex: 1;
+		min-height: 0;
+		overflow: auto;
+		padding: 16px;
+	}
+	.application {
+		height: 100dvh;
+	}
+}

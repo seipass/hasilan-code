@@ -1,22 +1,26 @@
-.motion-contents { display: contents; }
-.motion-contents[hidden] { display: none; }
-[data-motion-exit="true"] { pointer-events: none !important; }
-.motion-label { animation: motion-label-enter 140ms ease; }
-@keyframes motion-label-enter { from { opacity: .25; } to { opacity: 1; } }
-.pending-input-row { flex-shrink: 0; }
-.session-list, .detail-tabs, .model-picker-results, .thinking-picker-results, .files-tree-list, .pending-input-list, .oauth-login-events, .session-import-candidates, .account-usage-panel { position: relative; }
-.motion-dialog {
-	opacity: 0;
-	transform: translateY(3px) scale(0.985);
-	transition: opacity var(--cursor-duration-normal, 120ms) ease, transform var(--cursor-duration-normal, 120ms) var(--ease-sharp, cubic-bezier(0.165, 0.84, 0.44, 1)), display var(--cursor-duration-normal, 120ms) allow-discrete, overlay var(--cursor-duration-normal, 120ms) allow-discrete;
-}
-.motion-dialog[open] { opacity: 1; transform: translateY(0) scale(1); transition-duration: 150ms; transition-timing-function: var(--ease-sharp, cubic-bezier(0.165, 0.84, 0.44, 1)); }
-.motion-dialog::backdrop { opacity: 0; transition: opacity var(--cursor-duration-normal, 120ms) ease, display var(--cursor-duration-normal, 120ms) allow-discrete, overlay var(--cursor-duration-normal, 120ms) allow-discrete; }
-.motion-dialog[open]::backdrop { opacity: 1; }
-@starting-style {
-	.motion-dialog[open] { opacity: 0; transform: translateY(3px) scale(0.985); }
-	.motion-dialog[open]::backdrop { opacity: 0; }
-}
-@media (prefers-reduced-motion: reduce) {
-	.motion-dialog, .motion-dialog::backdrop { transition: none !important; transform: none !important; }
+@layer base, components, theme, motion-reset, motion-allow, overrides;
+
+@layer components {
+	.motion-contents { display: contents; }
+	.motion-contents[hidden] { display: none; }
+	[data-motion-exit="true"] { pointer-events: none !important; }
+	.motion-label { animation: motion-label-enter 140ms ease; }
+	@keyframes motion-label-enter { from { opacity: .25; } to { opacity: 1; } }
+	.pending-input-row { flex-shrink: 0; }
+	.session-list, .detail-tabs, .model-picker-results, .thinking-picker-results, .files-tree-list, .pending-input-list, .oauth-login-events, .session-import-candidates, .account-usage-panel { position: relative; }
+	.motion-dialog {
+		opacity: 0;
+		transform: translateY(3px) scale(0.985);
+		transition: opacity var(--cursor-duration-normal, 120ms) ease, transform var(--cursor-duration-normal, 120ms) var(--ease-sharp, cubic-bezier(0.165, 0.84, 0.44, 1)), display var(--cursor-duration-normal, 120ms) allow-discrete, overlay var(--cursor-duration-normal, 120ms) allow-discrete;
+	}
+	.motion-dialog[open] { opacity: 1; transform: translateY(0) scale(1); transition-duration: 150ms; transition-timing-function: var(--ease-sharp, cubic-bezier(0.165, 0.84, 0.44, 1)); }
+	.motion-dialog::backdrop { opacity: 0; transition: opacity var(--cursor-duration-normal, 120ms) ease, display var(--cursor-duration-normal, 120ms) allow-discrete, overlay var(--cursor-duration-normal, 120ms) allow-discrete; }
+	.motion-dialog[open]::backdrop { opacity: 1; }
+	@starting-style {
+		.motion-dialog[open] { opacity: 0; transform: translateY(3px) scale(0.985); }
+		.motion-dialog[open]::backdrop { opacity: 0; }
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.motion-dialog, .motion-dialog::backdrop { transition: none; transform: none; }
+	}
 }
