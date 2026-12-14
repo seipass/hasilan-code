@@ -1,6 +1,6 @@
 @layer base, components, theme, motion-reset, motion-allow, overrides;
 
-@layer theme {
+@layer components {
 	.font-appearance { display: grid; gap: 14px; }
 	.font-appearance h3, .font-appearance p { margin: 0; }
 	.font-field { display: grid; gap: 6px; }

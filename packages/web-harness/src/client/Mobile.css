@@ -1,6 +1,6 @@
 @layer base, components, theme, motion-reset, motion-allow, overrides;
 
-@layer theme {
+@layer components {
 	/*
 	 * Phone and touch behaviour. Loaded after CleanAppearance.css and GlassSurfaces.css so
 	 * touch hit areas, 16px input sizing, and mobile layout rules always take precedence

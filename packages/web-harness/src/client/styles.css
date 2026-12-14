@@ -4,7 +4,7 @@
 
 @layer base, components, theme, motion-reset, motion-allow, overrides;
 
-@layer base {
+@layer components {
 @font-face {
 	font-family: "JetBrains Mono";
 	src: url("/fonts/JetBrainsMono-Regular.woff2") format("woff2");

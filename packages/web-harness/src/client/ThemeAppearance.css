@@ -1,6 +1,6 @@
 @layer base, components, theme, motion-reset, motion-allow, overrides;
 
-@layer theme {
+@layer components {
 	/* Shared Appearance card shell, jump navigation, and toggle switches. */
 	.appearance-stack:not([hidden]) {
 		display: grid;

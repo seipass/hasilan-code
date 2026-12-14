@@ -1,6 +1,6 @@
 @layer base, components, theme, motion-reset, motion-allow, overrides;
 
-@layer theme {
+@layer components {
 	.workspace-surface { position: relative; isolation: isolate; }
 	.home-backdrop-anchor { flex: none; height: 0; }
 	.home-backdrop-anchor .home-backdrop { top: auto; }
