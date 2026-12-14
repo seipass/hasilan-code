@@ -85,63 +85,71 @@ export function RecoveryModeView({ autoReason, onExit }: RecoveryModeViewProps) 
 
 	return (
 		<main className={styles.root} aria-label="hCode リカバリーモード" aria-busy={busy}>
+			<div className={styles.topBar}>
+				<div className={styles.topBarTitle}>
+					<span>hCode RECOVERY UTILITY</span>
+					<span className={styles.topBarTag}>ALWAYS-ON SAFE MODE</span>
+				</div>
+				<span>PLUGIN / STATE DIAGNOSTICS</span>
+			</div>
 			<div className={styles.container}>
-				<header className={styles.header}>
-					<div className={styles.titleGroup}>
-						<span className={styles.eyebrow}>hCode リカバリーモード（常時有効）</span>
-						<h1>プラグイン設定の復旧</h1>
-						<p className={styles.subtitle}>
-							プラグイン設定のミスや破損で通常画面が使えなくなった場合でも、ここから安全に確認・修復できます。
-						</p>
-					</div>
-					<div className={styles.headerActions}>
-						<button type="button" className={styles.btn} disabled={busy} onClick={() => void loadStatus()}>
-							状態を更新
-						</button>
-						<button
-							type="button"
-							className={`${styles.btn} ${styles.btnPrimary}`}
-							disabled={busy}
-							onClick={() => {
-								if (onExit) onExit();
-								else window.location.assign("/");
-							}}
+				<section className={styles.frame}>
+					<header className={styles.header}>
+						<div className={styles.titleGroup}>
+							<h1>=== プラグイン設定の復旧 ===</h1>
+							<p className={styles.subtitle}>
+								プラグイン設定ミスや破損で通常画面が使えない場合でも、このユーティリティから修復できます。
+							</p>
+						</div>
+						<div className={styles.headerActions}>
+							<button type="button" className={styles.btn} disabled={busy} onClick={() => void loadStatus()}>
+								[ 状態を更新 ]
+							</button>
+							<button
+								type="button"
+								className={`${styles.btn} ${styles.btnPrimary}`}
+								disabled={busy}
+								onClick={() => {
+									if (onExit) onExit();
+									else window.location.assign("/");
+								}}
+							>
+								[ 通常画面に戻る ]
+							</button>
+						</div>
+					</header>
+
+					{(status?.reason ?? autoReason) && (
+						<div
+							className={`${styles.banner} ${status?.pluginsJsonCorrupt || autoReason ? styles.bannerDanger : styles.bannerWarning}`}
+							role="status"
 						>
-							通常画面に戻る
-						</button>
-					</div>
-				</header>
+							<strong>
+								{status?.pluginsJsonCorrupt
+									? "[!] 設定ファイルが破損しています"
+									: status?.reason?.startsWith("--recovery")
+										? "[*] セーフモードで起動中です"
+										: "[!] リカバリーモードが自動起動しました"}
+							</strong>
+							<span>{status?.reason ?? autoReason}</span>
+							{status?.pluginsJsonPath && <code className={styles.pathCode}>FILE: {status.pluginsJsonPath}</code>}
+						</div>
+					)}
 
-				{(status?.reason ?? autoReason) && (
-					<div
-						className={`${styles.banner} ${status?.pluginsJsonCorrupt || autoReason ? styles.bannerDanger : styles.bannerWarning}`}
-						role="status"
-					>
-						<strong>
-							{status?.pluginsJsonCorrupt
-								? "設定ファイルが破損しています"
-								: status?.reason?.startsWith("--recovery")
-									? "セーフモードで起動中です"
-									: "リカバリーモードが自動起動しました"}
-						</strong>
-						<span>{status?.reason ?? autoReason}</span>
-						{status?.pluginsJsonPath && <code className={styles.pathCode}>{status.pluginsJsonPath}</code>}
-					</div>
-				)}
+					{notice && (
+						<div className={`${styles.banner} ${styles.bannerSuccess}`} role="status">
+							<strong>{notice.restartRecommended ? "[OK] 保存しました（再起動を推奨）" : "[OK] 反映しました"}</strong>
+							<span>{notice.message}</span>
+						</div>
+					)}
 
-				{notice && (
-					<div className={`${styles.banner} ${styles.bannerSuccess}`} role="status">
-						<strong>{notice.restartRecommended ? "保存しました（再起動を推奨）" : "反映しました"}</strong>
-						<span>{notice.message}</span>
-					</div>
-				)}
-
-				{error && (
-					<div className={`${styles.banner} ${styles.bannerDanger}`} role="alert">
-						<strong>エラー</strong>
-						<span>{error}</span>
-					</div>
-				)}
+					{error && (
+						<div className={`${styles.banner} ${styles.bannerDanger}`} role="alert">
+							<strong>[ERROR]</strong>
+							<span>{error}</span>
+						</div>
+					)}
+				</section>
 
 				<section className={styles.card} aria-label="クイック復旧操作">
 					<div className={styles.cardHeader}>
@@ -340,6 +348,12 @@ export function RecoveryModeView({ autoReason, onExit }: RecoveryModeViewProps) 
 					)}
 				</section>
 			</div>
+			<footer className={styles.footerBar}>
+				<span>hCode Recovery Mode (recovery-mode: LOCKED)</span>
+				<span>
+					ACTIVE: {status?.activeIds.length ?? 0} / TOTAL: {counts.total}
+				</span>
+			</footer>
 		</main>
 	);
 }
