@@ -8,6 +8,7 @@ import { normalizeMinimalTools } from "../shared/harness-mode.ts";
 import { GOAL_ID, HYAKKI_ID, NATIVE_PI_RUNTIME_ID, TEAM_TOOLS_ID } from "../shared/plugin-profile.ts";
 import { AgentWorktrees } from "./agent-worktrees.ts";
 import { ArtifactStore } from "./artifacts.ts";
+import { markBootCleanShutdown, markBootHealthy, recordBootStart, STABLE_BOOT_MS } from "./boot-health.ts";
 import { CLI_HELP, type CliOptions, openBrowser, parseCliArgs, resolveCliWorkspace } from "./cli.ts";
 import { createHarnessSettings, getHarnessAgentDir } from "./config.ts";
 import { EventHub } from "./events.ts";
@@ -142,36 +143,74 @@ async function createRecoveryHarness(
 export async function startHarness(options: CliOptions, hooks: HarnessHooks = {}) {
 	hydrateProcessEnvironment();
 	const cwd = await resolveCliWorkspace(options);
-	const release = await acquireProfile(getHarnessAgentDir());
+	const agentDir = getHarnessAgentDir();
+	const release = await acquireProfile(agentDir);
 	let closePlugins: (() => Promise<void>) | undefined;
+	let stableTimer: ReturnType<typeof setTimeout> | undefined;
 	try {
 		const setClose = (close: () => Promise<void>) => {
 			closePlugins = close;
 		};
 		let harness: Awaited<ReturnType<typeof createHarness>>;
+		let recordedBootStart = false;
 		if (options.recovery) {
 			harness = await createRecoveryHarness(options, hooks, setClose);
 		} else {
-			try {
-				harness = await createHarness(options, cwd, hooks, setClose);
-			} catch (error) {
-				if (isPortBindError(error)) throw error;
-				const reason = error instanceof Error ? error.message : String(error);
-				console.warn(`Normal startup failed (${reason}). Automatically starting in Recovery Mode...`);
-				await closePlugins?.().catch(() => {});
-				closePlugins = undefined;
-				harness = await createRecoveryHarness(options, hooks, setClose, reason);
+			const bootCheck = await recordBootStart(agentDir).catch(() => ({
+				crashLoopDetected: false,
+				consecutiveCrashes: 0,
+				reason: undefined,
+			}));
+			if (bootCheck.crashLoopDetected) {
+				console.warn(bootCheck.reason ?? "Crash loop detected. Starting in Recovery Mode...");
+				harness = await createRecoveryHarness(options, hooks, setClose, bootCheck.reason);
+			} else {
+				recordedBootStart = true;
+				try {
+					harness = await createHarness(options, cwd, hooks, setClose);
+					if (!harness.recoveryMode) {
+						stableTimer = setTimeout(() => {
+							stableTimer = undefined;
+							void markBootHealthy(agentDir).catch(() => {});
+						}, STABLE_BOOT_MS);
+						stableTimer.unref();
+					}
+				} catch (error) {
+					if (isPortBindError(error)) {
+						await markBootCleanShutdown(agentDir).catch(() => {});
+						throw error;
+					}
+					const reason = error instanceof Error ? error.message : String(error);
+					console.warn(`Normal startup failed (${reason}). Automatically starting in Recovery Mode...`);
+					await closePlugins?.().catch(() => {});
+					closePlugins = undefined;
+					harness = await createRecoveryHarness(options, hooks, setClose, reason);
+				}
 			}
 		}
 		let stopping: Promise<void> | undefined;
 		return {
 			...harness,
 			shutdown: () => {
-				stopping ??= harness.shutdown().finally(release);
+				stopping ??= (async () => {
+					if (stableTimer) {
+						clearTimeout(stableTimer);
+						stableTimer = undefined;
+					}
+					try {
+						await harness.shutdown();
+					} finally {
+						if (recordedBootStart) {
+							await markBootCleanShutdown(agentDir).catch(() => {});
+						}
+						await release();
+					}
+				})();
 				return stopping;
 			},
 		};
 	} catch (error) {
+		if (stableTimer) clearTimeout(stableTimer);
 		await closePlugins?.();
 		await release();
 		throw error;

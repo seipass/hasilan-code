@@ -26,7 +26,16 @@ export interface RecoveryDiagnosticItem {
 	detail?: string;
 }
 
+export interface RecoveryHealthCheck {
+	id: string;
+	label: string;
+	status: "ok" | "warn" | "error";
+	detail: string;
+}
+
 export const recoveryActionSchema = Type.Union([
+	Type.Object({ op: Type.Literal("clear-caches") }, { additionalProperties: false }),
+	Type.Object({ op: Type.Literal("reset-all-config") }, { additionalProperties: false }),
 	Type.Object({ op: Type.Literal("reset-plugins") }, { additionalProperties: false }),
 	Type.Object({ op: Type.Literal("reset-state") }, { additionalProperties: false }),
 	Type.Object({ op: Type.Literal("reset-file"), target: recoveryFileTargetSchema }, { additionalProperties: false }),
@@ -34,6 +43,7 @@ export const recoveryActionSchema = Type.Union([
 	Type.Object({ op: Type.Literal("disable-external") }, { additionalProperties: false }),
 	Type.Object({ op: Type.Literal("enable-core-ui") }, { additionalProperties: false }),
 	Type.Object({ op: Type.Literal("rollback-creator") }, { additionalProperties: false }),
+	Type.Object({ op: Type.Literal("rollback-lkg") }, { additionalProperties: false }),
 	Type.Object(
 		{ op: Type.Literal("toggle"), id: recoveryPluginIdSchema, enabled: Type.Boolean() },
 		{ additionalProperties: false },
@@ -53,6 +63,11 @@ export interface RecoveryStatus {
 	stateJsonCorrupt?: boolean;
 	hasCreatorBackup: boolean;
 	creatorBackupCreatedAt?: string;
+	hasLastKnownGood: boolean;
+	lastKnownGoodAt?: string;
+	consecutiveCrashes: number;
+	lastHealthyAt?: string;
+	healthChecks: RecoveryHealthCheck[];
 	diagnostics: RecoveryDiagnosticItem[];
 	entries: PluginManagementEntry[];
 	activeIds: string[];

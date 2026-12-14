@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
-import { copyFile, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { existsSync, constants as fsConstants } from "node:fs";
+import { access, copyFile, readdir, readFile, rename, rm, statfs, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import {
 	PLUGIN_MANAGER_ID,
 	type PluginChoice,
@@ -13,9 +15,17 @@ import {
 	type RecoveryActionResult,
 	type RecoveryDiagnosticItem,
 	type RecoveryFileTarget,
+	type RecoveryHealthCheck,
 	type RecoveryStatus,
 	recoveryActionSchema,
 } from "../../shared/recovery.ts";
+import {
+	CRASH_LOOP_THRESHOLD,
+	lastKnownGoodDir,
+	readBootHealth,
+	readLastKnownGoodMeta,
+	resetBootCrashCounter,
+} from "../boot-health.ts";
 import { HttpError, readJson, sendJson } from "../http-host.ts";
 import { reconcileOrphanedRuntimeState } from "../runtime-recovery.ts";
 import { readPluginChoices } from "./profile-config.ts";
@@ -47,6 +57,44 @@ function backupStamp(): string {
 	return new Date().toISOString().replace(/[:.]/g, "-");
 }
 
+function formatBytes(bytes: number): string {
+	if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+	if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(0)} MB`;
+	return `${Math.max(0, Math.round(bytes / 1024))} KB`;
+}
+
+export function maskSensitiveString(input: string): string {
+	let out = input;
+	const home = homedir();
+	if (home && home.length > 1) {
+		out = out.split(home).join("~");
+		const slashHome = home.replaceAll("\\", "/");
+		if (slashHome !== home) out = out.split(slashHome).join("~");
+	}
+	out = out.replace(/\bsk-[A-Za-z0-9_-]{12,}\b/g, "sk-***REDACTED***");
+	out = out.replace(/\bgh[pousr]_[A-Za-z0-9_]{12,}\b/g, "gh*_***REDACTED***");
+	out = out.replace(/\bAIza[A-Za-z0-9_-]{20,}\b/g, "AIza***REDACTED***");
+	out = out.replace(/\b(Bearer\s+)[A-Za-z0-9._-]{12,}\b/gi, "$1***REDACTED***");
+	out = out.replace(
+		/\b(api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|secret|password)(\s*[:=]\s*["']?)[^\s"',;}{]{6,}/gi,
+		"$1$2***REDACTED***",
+	);
+	return out;
+}
+
+function maskDeep(value: unknown): unknown {
+	if (typeof value === "string") return maskSensitiveString(value);
+	if (Array.isArray(value)) return value.map(maskDeep);
+	if (value && typeof value === "object") {
+		const out: Record<string, unknown> = {};
+		for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+			out[k] = maskDeep(v);
+		}
+		return out;
+	}
+	return value;
+}
+
 async function writeAtomicJson(targetPath: string, content: string): Promise<void> {
 	const temp = `${targetPath}.${randomUUID()}.tmp`;
 	try {
@@ -69,6 +117,22 @@ async function backupDirectoryByMove(dirPath: string): Promise<string | undefine
 	const backupPath = `${dirPath}.recovery-backup-${backupStamp()}`;
 	await rename(dirPath, backupPath);
 	return backupPath;
+}
+
+async function removeTempFilesIn(dirPath: string): Promise<number> {
+	if (!existsSync(dirPath)) return 0;
+	let removed = 0;
+	try {
+		const entries = await readdir(dirPath);
+		for (const name of entries) {
+			if (!name.endsWith(".tmp")) continue;
+			await rm(join(dirPath, name), { force: true });
+			removed++;
+		}
+	} catch {
+		// Ignore directory read errors.
+	}
+	return removed;
 }
 
 async function checkJsonFile(
@@ -183,6 +247,41 @@ async function readCreatorBackup(agentDir: string): Promise<CreatorBackupPayload
 	}
 }
 
+function checkSqliteOwnerDb(agentDir: string): RecoveryHealthCheck {
+	const dbPath = join(agentDir, "web-harness", "server-owner.sqlite");
+	if (!existsSync(dbPath)) {
+		return { id: "sqlite-lock-db", label: "ロック DB (SQLite)", status: "ok", detail: "未作成（問題なし）" };
+	}
+	try {
+		const db = new DatabaseSync(dbPath, { readOnly: true });
+		try {
+			const row = db.prepare("PRAGMA integrity_check;").get() as { integrity_check?: string } | undefined;
+			if (row?.integrity_check === "ok") {
+				return { id: "sqlite-lock-db", label: "ロック DB (SQLite)", status: "ok", detail: "integrity_check: ok" };
+			}
+			return {
+				id: "sqlite-lock-db",
+				label: "ロック DB (SQLite)",
+				status: "error",
+				detail: `整合性エラー: ${row?.integrity_check ?? "unknown"}`,
+			};
+		} finally {
+			db.close();
+		}
+	} catch (error) {
+		const msg = error instanceof Error ? error.message : String(error);
+		if (/database is locked|SQLITE_BUSY/i.test(msg)) {
+			return {
+				id: "sqlite-lock-db",
+				label: "ロック DB (SQLite)",
+				status: "ok",
+				detail: "稼働中プロセスの排他ロックを保持中",
+			};
+		}
+		return { id: "sqlite-lock-db", label: "ロック DB (SQLite)", status: "error", detail: msg };
+	}
+}
+
 function buildEntries(config: ReadonlyMap<string, PluginChoice>, runtime: RecoveryRuntime): PluginManagementEntry[] {
 	const current = new Map(runtime.profile.plugins.map((plugin) => [plugin.id, plugin]));
 	return [...new Set([...current.keys(), ...config.keys()])].map((id) => {
@@ -231,6 +330,68 @@ export function recoveryModePlugin(agentDir: string, getRuntime: () => RecoveryR
 				error: error instanceof Error ? error.message : String(error),
 			};
 		}
+	}
+
+	async function collectHealthChecks(consecutiveCrashes: number): Promise<RecoveryHealthCheck[]> {
+		const checks: RecoveryHealthCheck[] = [];
+
+		try {
+			await access(agentDir, fsConstants.R_OK | fsConstants.W_OK);
+			checks.push({
+				id: "agent-dir-access",
+				label: "データディレクトリ権限",
+				status: "ok",
+				detail: "読み取り・書き込み可能",
+			});
+		} catch (error) {
+			checks.push({
+				id: "agent-dir-access",
+				label: "データディレクトリ権限",
+				status: "error",
+				detail: error instanceof Error ? error.message : String(error),
+			});
+		}
+
+		try {
+			const stats = await statfs(agentDir);
+			const freeBytes = Number(stats.bavail) * Number(stats.bsize);
+			const status: RecoveryHealthCheck["status"] =
+				freeBytes < 100 * 1024 ** 2 ? "error" : freeBytes < 500 * 1024 ** 2 ? "warn" : "ok";
+			checks.push({
+				id: "disk-space",
+				label: "ディスク空き容量",
+				status,
+				detail: `空き ${formatBytes(freeBytes)}`,
+			});
+		} catch (error) {
+			checks.push({
+				id: "disk-space",
+				label: "ディスク空き容量",
+				status: "warn",
+				detail: error instanceof Error ? error.message : "取得できませんでした",
+			});
+		}
+
+		checks.push(checkSqliteOwnerDb(agentDir));
+
+		checks.push({
+			id: "boot-health",
+			label: "起動ヘルス（クラッシュループ検知）",
+			status: consecutiveCrashes >= CRASH_LOOP_THRESHOLD ? "error" : consecutiveCrashes > 0 ? "warn" : "ok",
+			detail:
+				consecutiveCrashes > 0
+					? `直近の連続異常終了: ${consecutiveCrashes} 回（閾値 ${CRASH_LOOP_THRESHOLD} 回）`
+					: "連続異常終了なし",
+		});
+
+		checks.push({
+			id: "runtime",
+			label: "実行ランタイム",
+			status: "ok",
+			detail: `Node ${process.version} (${process.platform} / ${process.arch})`,
+		});
+
+		return checks;
 	}
 
 	async function collectDiagnostics(
@@ -339,10 +500,13 @@ export function recoveryModePlugin(agentDir: string, getRuntime: () => RecoveryR
 
 	async function buildStatus(runtime: RecoveryRuntime): Promise<RecoveryStatus> {
 		const { config, error } = tryReadConfig();
-		const [creatorBackup, diagnostics] = await Promise.all([
+		const [creatorBackup, bootHealth, lkgMeta, diagnostics] = await Promise.all([
 			readCreatorBackup(agentDir),
+			readBootHealth(agentDir),
+			readLastKnownGoodMeta(agentDir),
 			collectDiagnostics(runtime, error),
 		]);
+		const healthChecks = await collectHealthChecks(bootHealth.consecutiveCrashes);
 		const profile = runtime.profile;
 		const pluginsJsonError = error ?? runtime.pluginsJsonError;
 		const stateItem = diagnostics.find((item) => item.target === "state-json");
@@ -364,6 +528,11 @@ export function recoveryModePlugin(agentDir: string, getRuntime: () => RecoveryR
 			...(stateJsonCorrupt ? { stateJsonCorrupt: true } : {}),
 			hasCreatorBackup: creatorBackup !== undefined,
 			...(creatorBackup?.createdAt ? { creatorBackupCreatedAt: creatorBackup.createdAt } : {}),
+			hasLastKnownGood: lkgMeta !== undefined,
+			...(lkgMeta?.savedAt ? { lastKnownGoodAt: lkgMeta.savedAt } : {}),
+			consecutiveCrashes: bootHealth.consecutiveCrashes,
+			...(bootHealth.lastHealthyAt ? { lastHealthyAt: bootHealth.lastHealthyAt } : {}),
+			healthChecks,
 			diagnostics,
 			entries: buildEntries(config, runtime),
 			activeIds: [...profile.activeIds],
@@ -382,6 +551,50 @@ export function recoveryModePlugin(agentDir: string, getRuntime: () => RecoveryR
 					sendJson(response, 200, await buildStatus(getRuntime()));
 					return true;
 				}
+				if (url.pathname === "/api/recovery/export") {
+					if (request.method !== "GET") throw new HttpError(405, "Method is not allowed");
+					const status = await buildStatus(getRuntime());
+					const report = maskDeep({
+						exportedAt: new Date().toISOString(),
+						app: "hCode",
+						environment: {
+							platform: process.platform,
+							arch: process.arch,
+							nodeVersion: process.version,
+							uptimeSec: Math.round(process.uptime()),
+							memoryRssMb: Number((process.memoryUsage().rss / 1024 ** 2).toFixed(1)),
+						},
+						recoveryMode: status.recoveryMode,
+						reason: status.reason,
+						bootHealth: {
+							consecutiveCrashes: status.consecutiveCrashes,
+							lastHealthyAt: status.lastHealthyAt,
+							hasLastKnownGood: status.hasLastKnownGood,
+							lastKnownGoodAt: status.lastKnownGoodAt,
+						},
+						healthChecks: status.healthChecks,
+						diagnostics: status.diagnostics,
+						plugins: status.entries.map((entry) => ({
+							id: entry.id,
+							source: entry.source,
+							status: entry.status,
+							enabled: entry.enabled,
+							locked: entry.locked ?? false,
+							requires: entry.requires,
+							reason: entry.reason,
+							lastError: entry.lastError,
+							errorCount: entry.errorCount ?? 0,
+						})),
+					});
+					const filename = `hcode-diagnostics-${backupStamp()}.json`;
+					response.writeHead(200, {
+						"Content-Type": "application/json; charset=utf-8",
+						"Content-Disposition": `attachment; filename="${filename}"`,
+						"Cache-Control": "no-store",
+					});
+					response.end(`${JSON.stringify(report, null, 2)}\n`);
+					return true;
+				}
 				if (url.pathname !== "/api/recovery/action") return false;
 				if (request.method !== "POST") throw new HttpError(405, "Method is not allowed");
 				const action = await readJson(request, recoveryActionSchema);
@@ -391,23 +604,79 @@ export function recoveryModePlugin(agentDir: string, getRuntime: () => RecoveryR
 					let restartRecommended = runtime.recoveryMode;
 
 					switch (action.op) {
+						case "clear-caches": {
+							const tmpCount =
+								(await removeTempFilesIn(agentDir)) + (await removeTempFilesIn(join(agentDir, "web-harness")));
+							let removedModelsStore = false;
+							if (existsSync(modelsStoreJsonPath)) {
+								await rm(modelsStoreJsonPath, { force: true });
+								removedModelsStore = true;
+							}
+							const surfaces = await reconcileOrphanedRuntimeState(agentDir);
+							await resetBootCrashCounter(agentDir).catch(() => {});
+							message = `キャッシュと一時ファイルを整理しました（一時ファイル ${tmpCount} 件、モデルキャッシュ ${removedModelsStore ? "削除" : "なし"}、保留サーフェス ${surfaces.reconciledSurfaces} 件解消）。`;
+							break;
+						}
+						case "reset-all-config": {
+							const targets: RecoveryFileTarget[] = [
+								"plugins-json",
+								"settings-json",
+								"models-json",
+								"models-store-json",
+								"plugin-configs",
+								"ui-preferences",
+							];
+							for (const target of targets) {
+								await resetFileTarget(target);
+							}
+							await resetBootCrashCounter(agentDir).catch(() => {});
+							restartRecommended = true;
+							message =
+								"全設定・キャッシュをバックアップ退避して初期化しました（認証情報 auth.json と会話履歴 sessions/ は保護されています）。再起動すると反映されます。";
+							break;
+						}
+						case "rollback-lkg": {
+							const meta = await readLastKnownGoodMeta(agentDir);
+							if (!meta) {
+								throw new HttpError(404, "前回の正常起動スナップショットが見つかりません。");
+							}
+							const lkgDir = lastKnownGoodDir(agentDir);
+							for (const name of ["plugins.json", "settings.json", "models.json"] as const) {
+								const target = join(agentDir, name);
+								const snapshot = join(lkgDir, name);
+								await backupFile(target);
+								if (existsSync(snapshot)) {
+									await copyFile(snapshot, target);
+								} else {
+									await rm(target, { force: true });
+								}
+							}
+							await resetBootCrashCounter(agentDir).catch(() => {});
+							restartRecommended = true;
+							message = `前回の正常起動時（${meta.savedAt}）の設定スナップショットへ復元しました。再起動すると反映されます。`;
+							break;
+						}
 						case "reset-plugins": {
 							message = await resetFileTarget("plugins-json");
+							await resetBootCrashCounter(agentDir).catch(() => {});
 							restartRecommended = true;
 							break;
 						}
 						case "reset-state": {
 							message = await resetFileTarget("state-json");
+							await resetBootCrashCounter(agentDir).catch(() => {});
 							restartRecommended = true;
 							break;
 						}
 						case "reset-file": {
 							message = await resetFileTarget(action.target);
+							await resetBootCrashCounter(agentDir).catch(() => {});
 							restartRecommended = true;
 							break;
 						}
 						case "reconcile-surfaces": {
 							const summary = await reconcileOrphanedRuntimeState(agentDir);
+							await resetBootCrashCounter(agentDir).catch(() => {});
 							message = `サーフェス ${summary.scannedFiles} 件を確認し、応答不能な保留 ${summary.reconciledSurfaces} 件を解消しました${summary.errors > 0 ? `（読取エラー ${summary.errors} 件）` : ""}。`;
 							break;
 						}
@@ -438,6 +707,7 @@ export function recoveryModePlugin(agentDir: string, getRuntime: () => RecoveryR
 							} else if (count > 0) {
 								restartRecommended = true;
 							}
+							await resetBootCrashCounter(agentDir).catch(() => {});
 							message =
 								count > 0
 									? `外部プラグイン ${count} 件を無効化しました。${restartRecommended ? "再起動すると完全に反映されます。" : ""}`
@@ -458,6 +728,7 @@ export function recoveryModePlugin(agentDir: string, getRuntime: () => RecoveryR
 								}
 							}
 							await writeAtomicJson(pluginsJsonPath, `${JSON.stringify(Object.fromEntries(config), null, 2)}\n`);
+							await resetBootCrashCounter(agentDir).catch(() => {});
 							restartRecommended = true;
 							message =
 								"標準ワークスペース UI とプラグイン管理を有効化しました。再起動すると通常画面に戻ります。";
@@ -474,6 +745,7 @@ export function recoveryModePlugin(agentDir: string, getRuntime: () => RecoveryR
 								await rm(pluginsJsonPath, { force: true });
 							}
 							await rm(join(agentDir, CREATOR_BACKUP_FILE), { force: true });
+							await resetBootCrashCounter(agentDir).catch(() => {});
 							restartRecommended = true;
 							message =
 								"Creator Mode のバックアップから plugins.json を復元しました。再起動すると反映されます。";
@@ -507,6 +779,7 @@ export function recoveryModePlugin(agentDir: string, getRuntime: () => RecoveryR
 							} else {
 								restartRecommended = true;
 							}
+							await resetBootCrashCounter(agentDir).catch(() => {});
 							message = `${action.id} を${action.enabled ? "有効化" : "無効化"}しました。${restartRecommended ? "再起動すると反映されます。" : ""}`;
 							break;
 						}
@@ -534,6 +807,7 @@ export function recoveryModePlugin(agentDir: string, getRuntime: () => RecoveryR
 							} else {
 								restartRecommended = true;
 							}
+							await resetBootCrashCounter(agentDir).catch(() => {});
 							message = `外部プラグイン ${action.id} の登録を解除しました。${restartRecommended ? "再起動すると反映されます。" : ""}`;
 							break;
 						}

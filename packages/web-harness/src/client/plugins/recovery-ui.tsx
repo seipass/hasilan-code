@@ -10,6 +10,7 @@ import styles from "./RecoveryMode.module.css";
 
 const STATUS_URL = "/api/recovery/status";
 const ACTION_URL = "/api/recovery/action";
+const EXPORT_URL = "/api/recovery/export";
 
 const STATUS_LABELS = {
 	enabled: "有効",
@@ -24,8 +25,15 @@ const DIAGNOSTIC_LABELS = {
 	corrupt: "破損",
 } as const;
 
+const HEALTH_LABELS = {
+	ok: "正常",
+	warn: "注意",
+	error: "異常",
+} as const;
+
 type Tab = "utilities" | "diagnostics" | "plugins";
 type Filter = "all" | "issues" | "external" | "disabled";
+type ConfirmKey = RecoveryFileTarget | "reset-all-config" | null;
 
 export interface RecoveryModeViewProps {
 	autoReason?: string;
@@ -39,7 +47,7 @@ export function RecoveryModeView({ autoReason, onExit }: RecoveryModeViewProps) 
 	const [busy, setBusy] = useState(false);
 	const [tab, setTab] = useState<Tab>("utilities");
 	const [filter, setFilter] = useState<Filter>("all");
-	const [confirmTarget, setConfirmTarget] = useState<RecoveryFileTarget | null>(null);
+	const [confirmKey, setConfirmKey] = useState<ConfirmKey>(null);
 
 	const loadStatus = useCallback(async (signal?: AbortSignal) => {
 		setError(undefined);
@@ -61,7 +69,7 @@ export function RecoveryModeView({ autoReason, onExit }: RecoveryModeViewProps) 
 		setBusy(true);
 		setError(undefined);
 		setNotice(undefined);
-		setConfirmTarget(null);
+		setConfirmKey(null);
 		try {
 			const result = await command<RecoveryActionResult>(ACTION_URL, action, "POST");
 			setStatus(result.status);
@@ -73,8 +81,34 @@ export function RecoveryModeView({ autoReason, onExit }: RecoveryModeViewProps) 
 		}
 	}
 
+	async function exportDiagnostics() {
+		setBusy(true);
+		setError(undefined);
+		try {
+			const response = await fetch(EXPORT_URL);
+			if (!response.ok) throw new Error(`HTTP ${response.status}`);
+			const blob = await response.blob();
+			const url = URL.createObjectURL(blob);
+			const link = document.createElement("a");
+			link.href = url;
+			link.download = `hcode-diagnostics-${new Date().toISOString().replace(/[:.]/g, "-")}.json`;
+			document.body.appendChild(link);
+			link.click();
+			link.remove();
+			URL.revokeObjectURL(url);
+			setNotice({
+				message: "機密情報をマスキングした診断レポート（JSON）を出力しました。",
+				restartRecommended: false,
+			});
+		} catch (reason: unknown) {
+			setError(errorMessage(reason));
+		} finally {
+			setBusy(false);
+		}
+	}
+
 	const counts = useMemo(() => {
-		if (!status) return { total: 0, issues: 0, external: 0, disabled: 0, corruptFiles: 0 };
+		if (!status) return { total: 0, issues: 0, external: 0, disabled: 0, corruptFiles: 0, healthIssues: 0 };
 		let issues = 0;
 		let external = 0;
 		let disabled = 0;
@@ -84,7 +118,8 @@ export function RecoveryModeView({ autoReason, onExit }: RecoveryModeViewProps) 
 			if (!entry.enabled) disabled++;
 		}
 		const corruptFiles = status.diagnostics.filter((item) => item.status === "corrupt").length;
-		return { total: status.entries.length, issues, external, disabled, corruptFiles };
+		const healthIssues = status.healthChecks.filter((item) => item.status !== "ok").length;
+		return { total: status.entries.length, issues, external, disabled, corruptFiles, healthIssues };
 	}, [status]);
 
 	const corruptDiagnostics = useMemo(
@@ -109,6 +144,7 @@ export function RecoveryModeView({ autoReason, onExit }: RecoveryModeViewProps) 
 	};
 
 	const statusReason = status?.reason ?? autoReason;
+	const totalDiagnosticAlerts = counts.corruptFiles + counts.healthIssues;
 
 	return (
 		<main className={styles.root} aria-label="hCode リカバリーモード" aria-busy={busy}>
@@ -119,6 +155,9 @@ export function RecoveryModeView({ autoReason, onExit }: RecoveryModeViewProps) 
 						<h1>システムの復旧</h1>
 					</div>
 					<div className={styles.headerActions}>
+						<button type="button" className={styles.btn} disabled={busy} onClick={() => void exportDiagnostics()}>
+							診断レポート出力
+						</button>
 						<button type="button" className={styles.btn} disabled={busy} onClick={() => void loadStatus()}>
 							更新
 						</button>
@@ -146,7 +185,7 @@ export function RecoveryModeView({ autoReason, onExit }: RecoveryModeViewProps) 
 							aria-selected={tab === "diagnostics"}
 							onClick={() => setTab("diagnostics")}
 						>
-							ファイル診断{counts.corruptFiles > 0 ? ` (${counts.corruptFiles})` : ""}
+							環境・ファイル診断{totalDiagnosticAlerts > 0 ? ` (${totalDiagnosticAlerts})` : ""}
 						</button>
 						<button
 							type="button"
@@ -165,7 +204,7 @@ export function RecoveryModeView({ autoReason, onExit }: RecoveryModeViewProps) 
 
 				{statusReason && (
 					<div
-						className={`${styles.notice} ${status?.pluginsJsonCorrupt || autoReason ? styles.noticeDanger : styles.noticeWarning}`}
+						className={`${styles.notice} ${status?.pluginsJsonCorrupt || autoReason || (status?.consecutiveCrashes ?? 0) >= 3 ? styles.noticeDanger : styles.noticeWarning}`}
 						role="status"
 					>
 						<span className={styles.noticeTitle}>
@@ -224,6 +263,23 @@ export function RecoveryModeView({ autoReason, onExit }: RecoveryModeViewProps) 
 						<ul className={styles.list} aria-label="復旧操作">
 							<li className={styles.row}>
 								<div className={styles.rowCopy}>
+									<h2>キャッシュ・一時ファイルを削除</h2>
+									<p>最も安全な復旧手順です。一時ファイル・モデルキャッシュ・残留承認を整理します。</p>
+								</div>
+								<div className={styles.rowActions}>
+									<button
+										type="button"
+										className={styles.btn}
+										disabled={busy}
+										onClick={() => void runAction({ op: "clear-caches" })}
+									>
+										整理する
+									</button>
+								</div>
+							</li>
+
+							<li className={styles.row}>
+								<div className={styles.rowCopy}>
 									<h2>標準 UI を復旧</h2>
 									<p>ワークスペース UI とプラグイン管理を有効化し、競合する外部アプリ画面を無効化します。</p>
 								</div>
@@ -256,39 +312,27 @@ export function RecoveryModeView({ autoReason, onExit }: RecoveryModeViewProps) 
 								</div>
 							</li>
 
-							<li className={styles.row}>
-								<div className={styles.rowCopy}>
-									<h2>UI 表示設定をリセット</h2>
-									<p>テーマ・フォント・背景画像・画面配置をバックアップ退避して既定状態に戻します。</p>
-								</div>
-								<div className={styles.rowActions}>
-									<button
-										type="button"
-										className={styles.btn}
-										disabled={busy}
-										onClick={() => void runAction({ op: "reset-file", target: "ui-preferences" })}
-									>
-										リセット
-									</button>
-								</div>
-							</li>
-
-							<li className={styles.row}>
-								<div className={styles.rowCopy}>
-									<h2>残留サーフェスを修復</h2>
-									<p>異常終了で残った応答不能な承認プロンプトや実行マーカーをクリーンアップします。</p>
-								</div>
-								<div className={styles.rowActions}>
-									<button
-										type="button"
-										className={styles.btn}
-										disabled={busy}
-										onClick={() => void runAction({ op: "reconcile-surfaces" })}
-									>
-										修復
-									</button>
-								</div>
-							</li>
+							{status?.hasLastKnownGood && (
+								<li className={styles.row}>
+									<div className={styles.rowCopy}>
+										<h2>前回の正常起動状態へ戻す</h2>
+										<p>
+											安定稼働時に自動保存された設定スナップショットへロールバックします
+											{status.lastKnownGoodAt ? `（${status.lastKnownGoodAt}）` : ""}。
+										</p>
+									</div>
+									<div className={styles.rowActions}>
+										<button
+											type="button"
+											className={styles.btn}
+											disabled={busy}
+											onClick={() => void runAction({ op: "rollback-lkg" })}
+										>
+											復元
+										</button>
+									</div>
+								</li>
+							)}
 
 							{status?.hasCreatorBackup && (
 								<li className={styles.row}>
@@ -314,17 +358,34 @@ export function RecoveryModeView({ autoReason, onExit }: RecoveryModeViewProps) 
 
 							<li className={styles.row}>
 								<div className={styles.rowCopy}>
-									<h2>plugins.json を初期状態にリセット</h2>
-									<p>現在の設定をバックアップ退避し、すべてのプラグイン設定を既定値に戻します。</p>
+									<h2>UI 表示設定をリセット</h2>
+									<p>テーマ・フォント・背景画像・画面配置をバックアップ退避して既定状態に戻します。</p>
 								</div>
 								<div className={styles.rowActions}>
-									{confirmTarget === "plugins-json" ? (
+									<button
+										type="button"
+										className={styles.btn}
+										disabled={busy}
+										onClick={() => void runAction({ op: "reset-file", target: "ui-preferences" })}
+									>
+										リセット
+									</button>
+								</div>
+							</li>
+
+							<li className={styles.row}>
+								<div className={styles.rowCopy}>
+									<h2>全設定を初期状態にリセット</h2>
+									<p>プラグイン・全体設定・UI 設定を退避して初期化します（認証情報と会話履歴は保護）。</p>
+								</div>
+								<div className={styles.rowActions}>
+									{confirmKey === "reset-all-config" ? (
 										<>
 											<button
 												type="button"
 												className={`${styles.btn} ${styles.btnDanger}`}
 												disabled={busy}
-												onClick={() => void runAction({ op: "reset-plugins" })}
+												onClick={() => void runAction({ op: "reset-all-config" })}
 											>
 												実行
 											</button>
@@ -332,7 +393,7 @@ export function RecoveryModeView({ autoReason, onExit }: RecoveryModeViewProps) 
 												type="button"
 												className={styles.btn}
 												disabled={busy}
-												onClick={() => setConfirmTarget(null)}
+												onClick={() => setConfirmKey(null)}
 											>
 												キャンセル
 											</button>
@@ -342,9 +403,9 @@ export function RecoveryModeView({ autoReason, onExit }: RecoveryModeViewProps) 
 											type="button"
 											className={`${styles.btn} ${styles.btnDanger}`}
 											disabled={busy}
-											onClick={() => setConfirmTarget("plugins-json")}
+											onClick={() => setConfirmKey("reset-all-config")}
 										>
-											リセット
+											一括リセット
 										</button>
 									)}
 								</div>
@@ -352,76 +413,116 @@ export function RecoveryModeView({ autoReason, onExit }: RecoveryModeViewProps) 
 						</ul>
 					</>
 				) : tab === "diagnostics" ? (
-					<div className={styles.list}>
-						{!status ? (
-							<p className={styles.empty} role="status">
-								診断中…
-							</p>
-						) : (
-							<ul className={styles.list} style={{ border: 0, borderRadius: 0 }} aria-label="設定・状態ファイル診断">
-								{status.diagnostics.map((item) => (
-									<li key={item.target} className={styles.pluginRow}>
+					<>
+						<ul className={styles.list} aria-label="セルフヘルスチェック">
+							{!status ? (
+								<li className={styles.empty} role="status">
+									診断中…
+								</li>
+							) : (
+								status.healthChecks.map((check) => (
+									<li key={check.id} className={styles.pluginRow}>
 										<div className={styles.pluginBody}>
 											<div className={styles.pluginTitleRow}>
 												<span
 													className={`${styles.statusDot} ${
-														item.status === "ok"
+														check.status === "ok"
 															? styles.statusDotEnabled
-															: item.status === "corrupt"
+															: check.status === "error"
 																? styles.statusDotFailed
-																: ""
+																: styles.statusDotBlocked
 													}`}
 													aria-hidden="true"
 												/>
-												<span className={styles.pluginTitle}>{item.label}</span>
+												<span className={styles.pluginTitle}>{check.label}</span>
 												<span
-													className={`${styles.tag} ${item.status === "corrupt" ? styles.tagFailed : ""}`}
+													className={`${styles.tag} ${
+														check.status === "error"
+															? styles.tagFailed
+															: check.status === "warn"
+																? styles.tagBlocked
+																: ""
+													}`}
 												>
-													{DIAGNOSTIC_LABELS[item.status]}
+													{HEALTH_LABELS[check.status]}
 												</span>
-												{item.detail && <span className={styles.pluginId}>{item.detail}</span>}
 											</div>
-											<div className={styles.pluginMeta}>{item.description}</div>
-											{item.error && (
-												<p className={`${styles.pluginReason} ${styles.pluginReasonError}`}>{item.error}</p>
-											)}
-										</div>
-										<div className={styles.rowActions}>
-											{confirmTarget === item.target ? (
-												<>
-													<button
-														type="button"
-														className={`${styles.btn} ${styles.btnDanger}`}
-														disabled={busy}
-														onClick={() => void runAction({ op: "reset-file", target: item.target })}
-													>
-														実行
-													</button>
-													<button
-														type="button"
-														className={styles.btn}
-														disabled={busy}
-														onClick={() => setConfirmTarget(null)}
-													>
-														キャンセル
-													</button>
-												</>
-											) : (
-												<button
-													type="button"
-													className={`${styles.btn} ${item.status === "corrupt" ? styles.btnDanger : ""}`}
-													disabled={busy || item.status === "missing"}
-													onClick={() => setConfirmTarget(item.target)}
-												>
-													リセット
-												</button>
-											)}
+											<div className={styles.pluginMeta}>{check.detail}</div>
 										</div>
 									</li>
-								))}
-							</ul>
-						)}
-					</div>
+								))
+							)}
+						</ul>
+
+						<div className={styles.list}>
+							{!status ? (
+								<p className={styles.empty} role="status">
+									診断中…
+								</p>
+							) : (
+								<ul className={styles.list} style={{ border: 0, borderRadius: 0 }} aria-label="設定・状態ファイル診断">
+									{status.diagnostics.map((item) => (
+										<li key={item.target} className={styles.pluginRow}>
+											<div className={styles.pluginBody}>
+												<div className={styles.pluginTitleRow}>
+													<span
+														className={`${styles.statusDot} ${
+															item.status === "ok"
+																? styles.statusDotEnabled
+																: item.status === "corrupt"
+																	? styles.statusDotFailed
+																	: ""
+														}`}
+														aria-hidden="true"
+													/>
+													<span className={styles.pluginTitle}>{item.label}</span>
+													<span className={`${styles.tag} ${item.status === "corrupt" ? styles.tagFailed : ""}`}>
+														{DIAGNOSTIC_LABELS[item.status]}
+													</span>
+													{item.detail && <span className={styles.pluginId}>{item.detail}</span>}
+												</div>
+												<div className={styles.pluginMeta}>{item.description}</div>
+												{item.error && (
+													<p className={`${styles.pluginReason} ${styles.pluginReasonError}`}>{item.error}</p>
+												)}
+											</div>
+											<div className={styles.rowActions}>
+												{confirmKey === item.target ? (
+													<>
+														<button
+															type="button"
+															className={`${styles.btn} ${styles.btnDanger}`}
+															disabled={busy}
+															onClick={() => void runAction({ op: "reset-file", target: item.target })}
+														>
+															実行
+														</button>
+														<button
+															type="button"
+															className={styles.btn}
+															disabled={busy}
+															onClick={() => setConfirmKey(null)}
+														>
+															キャンセル
+														</button>
+													</>
+												) : (
+													<button
+														type="button"
+														className={`${styles.btn} ${item.status === "corrupt" ? styles.btnDanger : ""}`}
+														disabled={busy || item.status === "missing"}
+														onClick={() => setConfirmKey(item.target)}
+													>
+														リセット
+													</button>
+												)}
+											</div>
+										</li>
+									))}
+								</ul>
+							)}
+						</div>
+					</>
 				) : (
 					<>
 						<div className={styles.filterBar}>
@@ -544,7 +645,7 @@ export function RecoveryModeView({ autoReason, onExit }: RecoveryModeViewProps) 
 
 				<footer className={styles.footer}>
 					<span>recovery-mode（固定有効） · 会話履歴本体（sessions/）はリセット対象外です</span>
-					{counts.corruptFiles > 0 && <span>破損ファイル: {counts.corruptFiles} 件</span>}
+					{status?.lastHealthyAt && <span>前回正常起動: {status.lastHealthyAt.slice(0, 19).replace("T", " ")}</span>}
 				</footer>
 			</div>
 		</main>

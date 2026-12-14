@@ -1,9 +1,11 @@
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { markBootHealthy, recordBootStart } from "../src/server/boot-health.ts";
 import { parseCliArgs } from "../src/server/cli.ts";
 import { startHarness } from "../src/server/main.ts";
+import { maskSensitiveString } from "../src/server/plugins/recovery-mode.ts";
 import { SessionRegistry } from "../src/server/session-registry.ts";
 import {
 	PLUGIN_MANAGER_ID,
@@ -358,6 +360,121 @@ it("diagnoses corrupt settings/models/plugin-config files, resets targets with b
 		const rootFiles = await readdir(dir);
 		expect(rootFiles.some((name) => name.startsWith("settings.json.recovery-backup-"))).toBe(true);
 		expect(rootFiles.some((name) => name.startsWith("plugin-config.recovery-backup-"))).toBe(true);
+	} finally {
+		await harness.shutdown();
+	}
+});
+
+it("detects crash loops after 3 consecutive abrupt boots and restores Last Known Good snapshot", async () => {
+	vi.stubEnv("HASILAN_CODE_AGENT_DIR", dir);
+	vi.stubEnv("PI_OFFLINE", "1");
+	await writeFile(join(dir, "plugins.json"), JSON.stringify({ "text-transform": false }, null, 2));
+	await writeFile(join(dir, "settings.json"), JSON.stringify({ theme: "dark" }, null, 2));
+	await markBootHealthy(dir);
+
+	// Now corrupt plugins.json (or change it) and simulate 3 abrupt crashes (never cleanly shut down).
+	await writeFile(join(dir, "plugins.json"), JSON.stringify({ "workspace-ui": false }, null, 2));
+	await recordBootStart(dir); // boot 1 (abrupt)
+	await recordBootStart(dir); // boot 2 -> crash 1
+	await recordBootStart(dir); // boot 3 -> crash 2
+
+	const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+	const harness = await startHarness({
+		cwd: dir,
+		port: 0,
+		noOpen: true,
+		help: false,
+		lan: false,
+		development: false,
+	}).finally(() => {
+		warnSpy.mockRestore();
+	});
+
+	try {
+		expect(harness.recoveryMode).toBe(true);
+		const request = await authClient(harness.launch.launchUrl, harness.launch.origin);
+		const status = (await (await request("/api/recovery/status")).json()) as RecoveryStatus;
+		expect(status.consecutiveCrashes).toBe(3);
+		expect(status.hasLastKnownGood).toBe(true);
+		expect(status.reason).toContain("3 回連続");
+		expect(status.healthChecks.find((c) => c.id === "boot-health")?.status).toBe("error");
+
+		// Roll back to Last Known Good snapshot
+		const rollback = (await (
+			await request("/api/recovery/action", "POST", { op: "rollback-lkg" })
+		).json()) as RecoveryActionResult;
+		expect(rollback.status.consecutiveCrashes).toBe(0);
+		const restoredPlugins = JSON.parse(await readFile(join(dir, "plugins.json"), "utf8")) as Record<string, unknown>;
+		expect(restoredPlugins).toEqual({ "text-transform": false });
+	} finally {
+		await harness.shutdown();
+	}
+});
+
+it("clears caches, resets all config while protecting auth.json and sessions/, and exports masked diagnostics", async () => {
+	vi.stubEnv("HASILAN_CODE_AGENT_DIR", dir);
+	vi.stubEnv("PI_OFFLINE", "1");
+	await writeFile(join(dir, "stale.tmp"), "temp");
+	await writeFile(join(dir, "models-store.json"), "{}");
+	await writeFile(join(dir, "auth.json"), JSON.stringify({ openai: { key: "sk-secret1234567890" } }));
+	await writeFile(join(dir, "settings.json"), JSON.stringify({ httpProxy: "http://127.0.0.1:9999" }));
+	const sessionsDir = join(dir, "web-harness", "sessions");
+	await mkdir(sessionsDir, { recursive: true });
+	await writeFile(join(sessionsDir, "keep-me.jsonl"), '{"type":"session"}\n');
+
+	const harness = await startHarness({
+		cwd: dir,
+		port: 0,
+		noOpen: true,
+		help: false,
+		lan: false,
+		development: false,
+		recovery: true,
+	});
+	try {
+		const request = await authClient(harness.launch.launchUrl, harness.launch.origin);
+
+		// 1. Clear caches
+		const cleared = (await (
+			await request("/api/recovery/action", "POST", { op: "clear-caches" })
+		).json()) as RecoveryActionResult;
+		expect(cleared.message).toContain("一時ファイル 1 件");
+		const afterClear = await readdir(dir);
+		expect(afterClear.includes("stale.tmp")).toBe(false);
+		expect(afterClear.includes("models-store.json")).toBe(false);
+
+		// 2. Reset all config (must preserve auth.json and web-harness/sessions/)
+		const resetAll = (await (
+			await request("/api/recovery/action", "POST", { op: "reset-all-config" })
+		).json()) as RecoveryActionResult;
+		expect(resetAll.restartRecommended).toBe(true);
+		expect(JSON.parse(await readFile(join(dir, "auth.json"), "utf8"))).toEqual({
+			openai: { key: "sk-secret1234567890" },
+		});
+		expect(await readFile(join(sessionsDir, "keep-me.jsonl"), "utf8")).toBe('{"type":"session"}\n');
+
+		// 3. Export masked diagnostics
+		const exportRes = await request("/api/recovery/export");
+		expect(exportRes.status).toBe(200);
+		expect(exportRes.headers.get("content-disposition")).toContain("attachment;");
+		const reportText = await exportRes.text();
+		expect(reportText).not.toContain("sk-secret1234567890");
+		const report = JSON.parse(reportText) as {
+			healthChecks: Array<{ id: string }>;
+			diagnostics: Array<{ target: string }>;
+		};
+		expect(report.healthChecks.some((c) => c.id === "disk-space")).toBe(true);
+		expect(report.healthChecks.some((c) => c.id === "agent-dir-access")).toBe(true);
+		expect(report.healthChecks.some((c) => c.id === "sqlite-lock-db")).toBe(true);
+		expect(report.diagnostics.length).toBeGreaterThanOrEqual(8);
+
+		// 4. Verify masking helper directly
+		const sample = `home=${homedir()}/secret key=sk-abcdefghijklmnop token=ghp_1234567890abcdef Bearer eyJhbGciOiJIUzI1NiJ9.payload`;
+		const masked = maskSensitiveString(sample);
+		expect(masked).not.toContain(homedir());
+		expect(masked).not.toContain("sk-abcdefghijklmnop");
+		expect(masked).not.toContain("ghp_1234567890abcdef");
+		expect(masked).not.toContain("eyJhbGciOiJIUzI1NiJ9");
 	} finally {
 		await harness.shutdown();
 	}
