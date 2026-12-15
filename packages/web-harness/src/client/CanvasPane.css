@@ -1,30 +1,36 @@
 @layer base, components, theme, motion-reset, motion-allow, overrides;
 
 @layer components {
-	.canvas-pane { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; height: 100%; overflow: auto; padding: 8px; user-select: none; -webkit-user-select: none; }
+	.canvas-pane { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; height: 100%; overflow: auto; padding: 0 10px 10px; user-select: none; -webkit-user-select: none; }
 	.canvas-pane input:not([type="range"]):not([type="color"]):not([type="checkbox"]):not([type="radio"]), .canvas-pane textarea { user-select: text; -webkit-user-select: text; }
 	.canvas-pane summary { cursor: pointer; font-size: var(--text-sm); line-height: var(--leading-normal); color: var(--on-surface-muted); }
 	.canvas-pane summary:hover { color: var(--on-surface); }
 	.canvas-pane summary:focus-visible, .canvas-node:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
 	.canvas-layout { display: flex; flex: 1; min-height: 0; }
-	.canvas-drawing { position: relative; display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; border: 1px solid var(--stroke-tertiary); border-radius: var(--radius-md); background: var(--surface-sunken); }
-	.canvas-view-controls { position: relative; z-index: var(--z-sticky); display: flex; align-items: center; flex-wrap: wrap; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--stroke-tertiary); border-radius: var(--radius-md) var(--radius-md) 0 0; flex: none; background: var(--surface-panel); }
-	.canvas-view-controls button, .canvas-properties > summary { padding: 4px 8px; min-height: 30px; font-size: var(--text-xs); white-space: nowrap; }
-	.canvas-view-controls .canvas-icon-btn { display: grid; place-items: center; width: 30px; padding: 0; }
-	.canvas-icon-btn svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+	.canvas-drawing { position: relative; display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; border: 1px solid var(--stroke-quaternary); border-radius: var(--radius-md); background: var(--surface-sunken); }
+	.canvas-view-controls { position: relative; z-index: var(--z-sticky); display: flex; align-items: center; flex-wrap: wrap; gap: 3px; padding: 6px 10px; border-bottom: 1px solid var(--stroke-quaternary); border-radius: var(--radius-md) var(--radius-md) 0 0; flex: none; background: var(--surface-panel); }
+	.canvas-view-controls button, .canvas-properties > summary { padding: 4px 8px; min-height: 28px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--on-surface-secondary); font-size: var(--text-xs); font-weight: 400; white-space: nowrap; }
+	.canvas-view-controls button:hover:not(:disabled), .canvas-properties > summary:hover { background: var(--cursor-bg-secondary); color: var(--on-surface); }
+	.canvas-view-controls .canvas-icon-btn { display: grid; place-items: center; width: 28px; padding: 0; }
+	.canvas-icon-btn svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
 	.canvas-view-controls output { color: var(--on-surface-muted); font-size: var(--text-xs); min-width: 36px; text-align: center; }
 	.canvas-history-group,
-	.canvas-zoom-group { display: inline-flex; align-items: center; flex-wrap: nowrap; gap: 3px; flex: none; }
+	.canvas-zoom-group { display: inline-flex; align-items: center; flex-wrap: nowrap; gap: 2px; flex: none; }
 	.canvas-use-short { display: none; }
 	.canvas-destination { display: flex; align-items: center; }
-	.canvas-destination select { padding: 4px 8px; min-height: 30px; font-size: var(--text-xs); }
-	.canvas-title { flex: 1 1 160px; min-width: 120px; max-width: 240px; padding: 4px 8px; min-height: 30px; font-size: var(--text-sm); font-weight: 600; background: transparent; border-color: transparent; }
-	.canvas-title:hover, .canvas-title:focus { border-color: var(--border-strong); background: var(--surface-raised); }
-	.canvas-add, .canvas-use { border-color: var(--primary); color: var(--on-primary-container); background: var(--primary-container); }
+	.canvas-destination select { padding: 4px 8px; min-height: 28px; font-size: var(--text-xs); border: 0; background: transparent; color: var(--on-surface-secondary); }
+	.canvas-destination .select-trigger { border: 0; background: transparent; color: var(--on-surface-secondary); min-height: 28px; padding: 4px 8px; }
+	.canvas-destination .select-trigger:hover:not(:disabled) { background: var(--cursor-bg-secondary); color: var(--on-surface); }
+	.canvas-title { flex: 1 1 160px; min-width: 120px; max-width: 240px; padding: 4px 8px; min-height: 28px; font-size: var(--text-sm); font-weight: 600; background: transparent; border-color: transparent; }
+	.canvas-title:hover, .canvas-title:focus { border-color: var(--stroke-secondary); background: var(--surface-raised); }
+	.canvas-view-controls .canvas-add { background: var(--cursor-bg-tertiary); color: var(--on-surface); font-weight: 600; }
+	.canvas-view-controls .canvas-add:hover:not(:disabled) { background: var(--cursor-bg-secondary-hover); }
+	.canvas-view-controls .canvas-use { background: var(--primary-container); color: var(--on-surface); font-weight: 600; }
+	.canvas-view-controls .canvas-use:hover:not(:disabled) { background: color-mix(in srgb, var(--primary) 26%, transparent); }
 	.canvas-toolbar-status { flex: 1; min-width: 72px; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-xs); color: var(--on-surface-muted); }
 	.canvas-toolbar-status.warning { color: var(--warning); }
 	.canvas-properties { position: relative; }
-	.canvas-properties > summary { border: 1px solid var(--stroke-tertiary); border-radius: var(--radius-sm); }
+	.canvas-properties > summary { border: 0; border-radius: var(--radius-sm); }
 	.canvas-properties > div { position: absolute; left: 0; top: calc(100% + 6px); z-index: var(--z-sticky); display: grid; gap: 10px; width: min(300px, calc(100vw - 40px)); max-height: min(420px, 60dvh); overflow: auto; padding: 12px; border: 1px solid var(--stroke-secondary); border-radius: var(--radius-sm); background: var(--surface-panel); box-shadow: var(--cursor-box-shadow-base); }
 	.canvas-file-menu > div { left: auto; right: 0; width: 248px; }
 	.canvas-properties label { display: grid; font-size: var(--text-xs); gap: 5px; }

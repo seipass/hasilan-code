@@ -17,10 +17,12 @@
 	:is(.session-context-menu, .detail-context-menu) button {
 		border: 0;
 		border-radius: var(--radius-sm);
-		padding: 7px 11px;
+		min-height: 24px;
+		padding: 3px 10px;
 		background: transparent;
 		color: var(--on-surface-secondary);
-		font-size: var(--text-sm);
+		font-size: var(--text-xs);
+		line-height: 16px;
 		text-align: left;
 	}
 	:is(.session-context-menu, .detail-context-menu) button:hover {

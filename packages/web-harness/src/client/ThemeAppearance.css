@@ -143,39 +143,43 @@
 		color: var(--on-surface-muted);
 	}
 	.app-shell .settings-dialog .settings-content .settings-toggle input[type="checkbox"] {
+		-webkit-appearance: none;
 		appearance: none;
+		box-sizing: border-box;
 		position: relative;
-		width: 32px;
-		height: 18px;
-		min-height: 18px;
+		width: 34px;
+		height: 20px;
+		min-width: 34px;
+		min-height: 20px;
 		padding: 0;
-		flex: none;
-		border-radius: var(--radius-pill);
-		border: 0;
-		background: var(--cursor-bg-secondary-hover);
-		cursor: pointer;
-		transition: background-color 140ms ease;
-		min-width: 32px;
 		margin: 0;
+		flex: none;
+		overflow: hidden;
+		border: 0;
+		border-radius: var(--radius-pill);
+		background: var(--cursor-bg-secondary-hover);
+		box-shadow: inset 0 0 0 1px var(--stroke-secondary);
+		cursor: pointer;
+		transition: background-color 140ms ease, box-shadow 140ms ease;
 	}
 	.app-shell .settings-dialog .settings-content .settings-toggle input[type="checkbox"]::after {
 		content: "";
 		position: absolute;
 		top: 2px;
 		left: 2px;
-		width: 14px;
-		height: 14px;
+		width: 16px;
+		height: 16px;
+		border: 0;
 		border-radius: var(--radius-pill);
 		background: #ffffff;
-		box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
-		transition: transform 140ms ease, opacity 140ms ease;
-		border: 0;
-		opacity: 0.92;
+		box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+		opacity: 0.94;
 		transform: translateX(0);
+		transition: transform 150ms var(--ease-out-quint), opacity 140ms ease;
 	}
 	.app-shell .settings-dialog .settings-content .settings-toggle input[type="checkbox"]:checked {
 		background: var(--primary);
-
+		box-shadow: none;
 	}
 	.app-shell .settings-dialog .settings-content .settings-toggle input[type="checkbox"]:checked::after {
 		transform: translateX(14px);

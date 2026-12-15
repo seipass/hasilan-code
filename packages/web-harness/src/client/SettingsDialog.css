@@ -305,7 +305,7 @@
 	.settings-form-footer > .settings-actions { margin-inline-start: auto; }
 
 	/* Unified form labels & inputs */
-	.settings-content label:not(.settings-toggle):not(.theme-color-card):not(.theme-range):not(.font-size-control):not(.ext-store-search) {
+	.settings-content label:not(.settings-toggle):not(.harness-mode-tool-row):not(.theme-color-card):not(.theme-range):not(.font-size-control):not(.ext-store-search) {
 		display: grid;
 		gap: 6px;
 		min-width: 0;

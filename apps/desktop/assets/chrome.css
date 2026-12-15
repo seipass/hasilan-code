@@ -71,6 +71,9 @@ html[data-desktop-platform]:not([data-desktop-platform="darwin"], [data-desktop-
 html[data-desktop-platform]:not([data-desktop-fallback], [data-desktop-fullscreen]) .chat-pane .conversation {
 	padding-top: calc(var(--desktop-titlebar-height) + 12px);
 }
+html[data-desktop-platform]:not([data-desktop-fallback], [data-desktop-fullscreen]) .mode-page {
+	padding-top: var(--desktop-titlebar-height);
+}
 html[data-desktop-platform]:not([data-desktop-fallback], [data-desktop-fullscreen]) .detail-workspace {
 	--detail-toolbar-height: var(--desktop-titlebar-height);
 }

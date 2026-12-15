@@ -113,7 +113,7 @@ export const themeVariantSchema = Type.Object(
 );
 export const appearanceSchema = Type.Object(
 	{
-		paletteVersion: Type.Optional(Type.Union([Type.Literal(2), Type.Literal(3), Type.Literal(4)])),
+		paletteVersion: Type.Optional(Type.Union([Type.Literal(2), Type.Literal(3), Type.Literal(4), Type.Literal(5)])),
 		mode: Type.Union([Type.Literal("system"), Type.Literal("dark"), Type.Literal("light")]),
 		dark: themeVariantSchema,
 		light: themeVariantSchema,

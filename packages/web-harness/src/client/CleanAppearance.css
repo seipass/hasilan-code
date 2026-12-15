@@ -201,7 +201,7 @@
 		border-width: 0;
 		line-height: 18px;
 	}
-	.session-context-menu button, .detail-context-menu button { min-height: 26px; padding-block: 4px; }
+	.session-context-menu button, .detail-context-menu button { min-height: 24px; padding-block: 3px; line-height: 16px; }
 	.settings-dialog button.danger { color: var(--on-surface-secondary); border-color: var(--border); background: transparent; }
 	.settings-dialog button.danger:hover:not(:disabled) { color: var(--danger); background: var(--danger-container); border-color: transparent; }
 	.back-to-bottom { display: grid; place-items: center; width: 32px; height: 32px; min-height: 32px; padding: 0; border-radius: 50%; }
@@ -219,7 +219,7 @@
 	}
 	.settings-dialog .settings-section { background: var(--cursor-bg-card); }
 	.settings-dialog .settings-provider-section { border-bottom-color: var(--border-subtle); border-radius: 0; }
-	.settings-dialog :is(input:not([type="range"]):not([type="color"]), select, textarea) { background: var(--surface-panel); border-color: var(--border); }
+	.settings-dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), select, textarea) { background: var(--surface-panel); border-color: var(--border); }
 	.settings-content :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), select) { min-height: 32px; padding: 6px 12px; }
 	.settings-content button { min-height: 28px; padding: 4px 8px; }
 	.settings-next-action { background: var(--surface-panel); }
@@ -234,7 +234,7 @@
 	.settings-dialog .settings-tabs [aria-selected="true"] svg { color: var(--on-surface); }
 	.settings-dialog .settings-main { padding: 24px 28px; }
 	.settings-dialog .settings-content { padding-top: 0; }
-	.settings-dialog :is(input, select, textarea):focus-visible { outline-offset: -1px; box-shadow: none; }
+	.settings-dialog :is(input:not([type="checkbox"], [type="radio"]), select, textarea):focus-visible { outline-offset: -1px; box-shadow: none; }
 	.settings-content > h3 { margin-bottom: 8px; }
 	.settings-content > h3:not(:first-child) { margin-top: 28px; }
 	.settings-content .settings-description { margin: 0 0 24px; color: var(--on-surface-muted); font-size: var(--text-sm); line-height: 20px; }

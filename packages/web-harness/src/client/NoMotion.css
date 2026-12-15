@@ -30,6 +30,12 @@
 				border-color var(--duration-fast) var(--ease-out-quint),
 				transform var(--duration-fast) var(--ease-out-quint);
 		}
+		.settings-toggle input[type="checkbox"] {
+			transition: background-color 140ms var(--ease-out-quint), box-shadow 140ms var(--ease-out-quint);
+		}
+		.settings-toggle input[type="checkbox"]::after {
+			transition: transform 150ms var(--ease-out-quint), opacity 140ms ease;
+		}
 		.update-progress-fill {
 			transition: width 180ms ease;
 		}

@@ -50,16 +50,16 @@ createRoot(document.getElementById("root")).render(<ApplicationTheme />);`,
 		const color = (name: string) =>
 			page.evaluate((variable) => document.documentElement.style.getPropertyValue(variable), name);
 		await setAppearance(appearance);
-		await expect.poll(() => color("--on-surface")).toBe("#f4f5f7");
-		expect(await color("--surface")).toBe("#18191d");
-		expect(await color("--surface-panel")).toBe("#141519");
-		expect(await color("--primary")).toBe("#2580f0");
-		expect(await color("--editor-surface")).toBe("#18191d");
+		await expect.poll(() => color("--on-surface")).toBe("#eceef2");
+		expect(await color("--surface")).toBe("#141518");
+		expect(await color("--surface-panel")).toBe("#111215");
+		expect(await color("--primary")).toBe("#3574e2");
+		expect(await color("--editor-surface")).toBe("#141518");
 		await setAppearance({ ...appearance, mode: "light" });
-		await expect.poll(() => color("--surface")).toBe("#ffffff");
-		expect(await color("--surface-panel")).toBe("#f7f8fa");
-		expect(await color("--primary")).toBe("#0e6ee0");
-		expect(await color("--editor-surface")).toBe("#ffffff");
+		await expect.poll(() => color("--surface")).toBe("#fbfcfd");
+		expect(await color("--surface-panel")).toBe("#f6f7f9");
+		expect(await color("--primary")).toBe("#2563eb");
+		expect(await color("--editor-surface")).toBe("#fbfcfd");
 		await setAppearance({
 			...appearance,
 			dark: { background: "#102030", foreground: "#ddeeff", accent: "#abcdef", contrast: 50 },

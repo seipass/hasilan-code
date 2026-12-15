@@ -238,8 +238,13 @@
 		color: var(--on-surface-sidebar, var(--on-surface));
 		font-size: var(--text-xs);
 		line-height: 16px;
-		font-weight: 600;
+		font-weight: 400;
 		justify-content: flex-start;
+	}
+	.sidebar .new-conversation > span {
+		font-size: var(--text-xs);
+		line-height: 16px;
+		color: inherit;
 	}
 	.sidebar .new-conversation:hover:not(:disabled),
 	.sidebar .sidebar-plugin-panels > button:hover:not(:disabled) {
@@ -871,7 +876,7 @@
 		line-height: 16px;
 	}
 	/* Portals carry genuine Z-axis elevation with subtle frosted depth. */
-	:is(.usage-popover-content, .cw-popover, .cw-flyout, .session-context-menu, .detail-context-menu, .quick-open, .select-menu, .conversation-find-bar, .ui-tooltip, .mention-picker, .pr-conflict-popover, .pr-check-tooltip, .ap-popover) {
+	:is(.usage-popover-content, .cw-popover, .cw-flyout, .harness-mode-popover, .session-context-menu, .detail-context-menu, .quick-open, .select-menu, .conversation-find-bar, .ui-tooltip, .mention-picker, .pr-conflict-popover, .pr-check-tooltip, .ap-popover) {
 		background: color-mix(in srgb, var(--surface-elevated) 92%, transparent);
 		border-color: var(--stroke-secondary);
 		border-radius: var(--radius-md);
@@ -1026,12 +1031,17 @@
 	}
 
 	/* Canvas floating toolbars & nodes: crisp widget geometry. */
-	:is(.canvas-toolbar, .canvas-view-controls, .canvas-properties > div, .canvas-import-bar, .canvas-style-panel, .browser-comment) {
+	:is(.canvas-toolbar, .canvas-properties > div, .canvas-import-bar, .canvas-style-panel, .browser-comment) {
 		background: var(--surface-panel);
 		border-color: var(--stroke-secondary);
 		border-radius: var(--radius-md);
 		backdrop-filter: none;
 		box-shadow: var(--cursor-box-shadow-base);
+	}
+	.canvas-view-controls {
+		background: var(--surface-panel);
+		border-bottom: 1px solid var(--stroke-quaternary);
+		box-shadow: none;
 	}
 	.canvas-node {
 		border-radius: var(--radius-md);
