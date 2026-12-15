@@ -61,13 +61,13 @@
 		align-items: center;
 	}
 	.home-bg-controls { display: grid; gap: 10px; align-content: start; min-width: 0; }
-	.home-background-preview { position: relative; isolation: isolate; overflow: hidden; aspect-ratio: 16 / 9; max-height: 150px; border: 1px solid var(--stroke-tertiary); border-radius: 8px; background: var(--surface); display: grid; place-items: start center; }
+	.home-background-preview { position: relative; isolation: isolate; overflow: hidden; aspect-ratio: 16 / 9; max-height: 150px; border: 1px solid var(--stroke-tertiary); border-radius: var(--radius-sm); background: var(--surface); display: grid; place-items: start center; }
 	.home-background-preview > span { margin-top: 14%; color: var(--on-surface-muted); font-size: var(--text-xs); }
 	.home-background-preview > .home-backdrop { height: 94%; }
 	.home-background-preview > .home-backdrop::after { backdrop-filter: blur(28px); }
 	.home-background-preview-composer { position: absolute; width: 70%; left: 15%; top: 48%; }
-	.home-background-preview-composer > span { display: block; margin: 0 3px 4px; font-size: 10px; color: var(--on-surface); }
-	.home-background-preview-composer > i { display: block; height: 30px; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--composer-surface); box-shadow: 0 3px 13px #11111b40; }
+	.home-background-preview-composer > span { display: block; margin: 0 3px 4px; font-size: var(--text-xs); color: var(--on-surface); }
+	.home-background-preview-composer > i { display: block; height: 30px; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); background: var(--composer-surface); box-shadow: 0 3px 13px rgba(0, 0, 0, 0.25); }
 	.home-background-name { overflow-wrap: anywhere; font-size: var(--text-xs); color: var(--on-surface-secondary); }
 	.home-background-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 	@media (max-width: 600px) { .home-bg-layout { grid-template-columns: 1fr; } }

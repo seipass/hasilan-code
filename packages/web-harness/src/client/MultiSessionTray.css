@@ -7,7 +7,7 @@
 		place-items: center;
 		width: 14px;
 		height: 14px;
-		border-radius: 999px;
+		border-radius: var(--radius-pill);
 		flex: none;
 	}
 	.mst-mini-glyph.is-working, .mst-row-glyph.is-working {
@@ -68,10 +68,10 @@
 	}
 	.mst-row-branch {
 		padding: 1px 6px;
-		border-radius: 4px;
+		border-radius: var(--radius-xs);
 		background: var(--surface-panel);
 		color: var(--on-surface-muted);
-		font-size: 11px;
+		font-size: var(--text-xs);
 		flex: none;
 		max-width: 120px;
 		overflow: hidden;
@@ -107,7 +107,7 @@
 		gap: 4px;
 		padding: 3px 9px;
 		border: 1px solid var(--stroke-tertiary);
-		border-radius: 6px;
+		border-radius: var(--radius-sm);
 		background: var(--surface-panel);
 		color: var(--on-surface-secondary);
 		font-size: var(--text-xs);
@@ -122,11 +122,11 @@
 	}
 	.split-child-branch {
 		padding: 1px 6px;
-		border-radius: 4px;
+		border-radius: var(--radius-xs);
 		background: var(--surface-panel);
 		border: 1px solid var(--stroke-tertiary);
 		color: var(--on-surface-muted);
-		font-size: 11px;
+		font-size: var(--text-xs);
 		flex: none;
 		font-variant-numeric: tabular-nums;
 	}

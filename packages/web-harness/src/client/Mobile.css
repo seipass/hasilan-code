@@ -37,112 +37,112 @@
 
 		/* Long-pressing a control should not start a text selection on a phone. Message
 		   text, code and links keep the native selection and callout menus. */
-		html body button,
-		html body summary,
-		html body [role="tab"] { -webkit-user-select: none; user-select: none; }
+		button,
+		summary,
+		[role="tab"] { -webkit-user-select: none; user-select: none; }
 
 		/* Comfortable touch targets across navigation, chrome, forms, and popovers. */
-		html body .topbar button,
-		html body .topbar a,
-		html body .sidebar-toggle,
-		html body .quiet-button,
-		html body .message-actions button,
-		html body .message-actions a,
-		html body .composer-chip,
-		html body .usage-popover-trigger,
-		html body .detail-toolbar button,
-		html body .file-editor-toolbar button,
-		html body .files-view-mode button,
-		html body .files-tree-entry,
-		html body .files-tree-action,
-		html body .files-tree-toggle,
-		html body .files-tab,
-		html body .files-tab-close,
-		html body .files-page button,
-		html body .image-viewer-toolbar button,
-		html body .image-viewer-open,
-		html body .settings-tabs button,
-		html body .settings-content button,
-		html body .settings-content summary,
-		html body .session-button,
-		html body .history-session-row,
-		html body .history-session-row > .session-button,
-		html body .workspace-accordion > summary,
-		html body .history-control,
-		html body .history-heading-actions button,
-		html body .model-picker-option,
-		html body .command-picker button,
-		html body .command-picker-option,
-		html body .command-picker-option[class*=" command-"],
-		html body .tool-card > summary,
-		html body .detail-file-empty button,
-		html body .brand,
-		html body .new-conversation,
-		html body .session-import-trigger,
-		html body .sidebar-bottom button,
-		html body .settings-content select,
-		html body .settings-content input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
-		html body .files-tree-filter,
-		html body .history-search input,
-		html body .quick-open-input,
-		html body .model-compact-search input,
-		html body .session-import-dialog input,
-		html body .session-import-dialog select { min-height: 44px; }
+		.topbar button,
+		.topbar a,
+		.sidebar-toggle,
+		.quiet-button,
+		.message-actions button,
+		.message-actions a,
+		.composer-chip,
+		.usage-popover-trigger,
+		.detail-toolbar button,
+		.file-editor-toolbar button,
+		.files-view-mode button,
+		.files-tree-entry,
+		.files-tree-action,
+		.files-tree-toggle,
+		.files-tab,
+		.files-tab-close,
+		.files-page button,
+		.image-viewer-toolbar button,
+		.image-viewer-open,
+		.settings-tabs button,
+		.settings-content button,
+		.settings-content summary,
+		.session-button,
+		.history-session-row,
+		.history-session-row > .session-button,
+		.workspace-accordion > summary,
+		.history-control,
+		.history-heading-actions button,
+		.model-picker-option,
+		.command-picker button,
+		.command-picker-option,
+		.command-picker-option[class*=" command-"],
+		.tool-card > summary,
+		.detail-file-empty button,
+		.brand,
+		.new-conversation,
+		.session-import-trigger,
+		.sidebar-bottom button,
+		.settings-content select,
+		.settings-content input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+		.files-tree-filter,
+		.history-search input,
+		.quick-open-input,
+		.model-compact-search input,
+		.session-import-dialog input,
+		.session-import-dialog select { min-height: 44px; }
 
-		html body .sidebar-toggle,
-		html body .quiet-button,
-		html body .message-actions button,
-		html body .files-tree-action,
-		html body .files-tab-close,
-		html body .image-viewer-toolbar button,
-		html body .history-heading-actions button,
-		html body .brand,
-		html body .new-conversation,
-		html body .session-import-trigger,
-		html body .split-actions button,
-		html body .file-editor-toolbar button { min-width: 44px; }
+		.sidebar-toggle,
+		.quiet-button,
+		.message-actions button,
+		.files-tree-action,
+		.files-tab-close,
+		.image-viewer-toolbar button,
+		.history-heading-actions button,
+		.brand,
+		.new-conversation,
+		.session-import-trigger,
+		.split-actions button,
+		.file-editor-toolbar button { min-width: 44px; }
 
 		/* Harmonized composer footer controls: large enough for thumbs without looking lopsided. */
-		html body .composer-input-row textarea { min-height: 30px; line-height: 22px; }
-		html body .composer-footer .model-trigger { height: auto; min-height: 38px; padding: 4px 8px; }
-		html body .composer-footer .composer-attach-button,
-		html body .composer-footer .cw-trigger,
-		html body .composer-footer .send-button,
-		html body .composer-footer .stop-button { width: 38px; height: 38px; min-width: 38px; min-height: 38px; }
+		.composer-input-row textarea { min-height: 30px; line-height: 22px; }
+		.composer-footer .model-trigger { height: auto; min-height: 38px; padding: 4px 8px; }
+		.composer-footer .composer-attach-button,
+		.composer-footer .cw-trigger,
+		.composer-footer .send-button,
+		.composer-footer .stop-button { width: 38px; height: 38px; min-width: 38px; min-height: 38px; }
 
-		html body .message-actions button,
-		html body .message-actions a { justify-content: center; padding: 0 8px; }
-		html body .sidebar-toggle { display: grid; place-items: center; }
-		html body .split-actions { opacity: 1; }
-		html body .split-actions button { min-height: 44px; }
+		.message-actions button,
+		.message-actions a { justify-content: center; padding: 0 8px; }
+		.sidebar-toggle { display: grid; place-items: center; }
+		.split-actions { opacity: 1; }
+		.split-actions button { min-height: 44px; }
 
 		/* Secondary & dynamic controls. */
-		html body .composer-notice > button,
-		html body .pending-input-actions button,
-		html body .browser-toolbar button,
-		html body .team-graph-toolbar button { min-width: 40px; min-height: 40px; }
-		html body .composer-notice > button { width: 40px; height: 40px; }
-		html body .home-card-action { width: 38px; height: 38px; min-width: 38px; min-height: 38px; }
-		html body .home-usage .usage-popover-trigger { min-height: 38px; }
-		html body .back-to-bottom { width: 44px; height: 44px; min-width: 44px; min-height: 44px; padding: 0; }
-		html body .history-control { height: auto; min-height: 44px; }
-		html body .history-control button { min-height: 44px; padding: 0 12px; }
-		html body .command-picker-option[class*=" command-"] { padding-block: 6px; }
+		.composer-notice > button,
+		.pending-input-actions button,
+		.browser-toolbar button,
+		.team-graph-toolbar button { min-width: 40px; min-height: 40px; }
+		.composer-notice > button { width: 40px; height: 40px; }
+		.home-card-action { width: 38px; height: 38px; min-width: 38px; min-height: 38px; }
+		.home-usage .usage-popover-trigger { min-height: 38px; }
+		.back-to-bottom { width: 44px; height: 44px; min-width: 44px; min-height: 44px; padding: 0; }
+		.history-control { height: auto; min-height: 44px; }
+		.history-control button { min-height: 44px; padding: 0 12px; }
+		.command-picker-option[class*=" command-"] { padding-block: 6px; }
 	}
 
 	/* Touch devices have no hover: lay sidebar row actions inline in flex flow so they never
 	   overlap the row title or adjacent rows, and hide desktop keyboard shortcut hints. */
 	@media (hover: none), (pointer: coarse) {
-		html body .sidebar .history-search kbd { display: none; }
-		html body .sidebar .history-search input { padding-right: 9px; }
-		html body .workspace-accordion > summary { min-height: 44px; padding: 4px 4px 4px 8px; }
-		html body .workspace-accordion > summary::before { opacity: .75; }
-		html body .workspace-accordion .workspace-name {
+		.sidebar .history-search kbd { display: none; }
+		.sidebar .history-search input { padding-right: 9px; }
+		.workspace-accordion > summary { min-height: 44px; padding: 4px 4px 4px 8px; }
+		.workspace-accordion > summary::before { opacity: .75; }
+		.workspace-accordion .workspace-name {
 			mask-image: none;
 			-webkit-mask-image: none;
 			text-overflow: ellipsis;
 		}
-		html body .workspace-accordion > summary :is(.workspace-remove, .workspace-new-conversation) {
+		.workspace-accordion > summary :is(.workspace-remove, .workspace-new-conversation) {
 			position: static;
 			top: auto;
 			right: auto;
@@ -154,14 +154,14 @@
 			min-width: 38px;
 			min-height: 38px;
 		}
-		html body .history-session-row { min-height: 44px; padding-right: 2px; }
-		html body .history-session-row > .session-button { min-height: 44px; padding: 6px 4px 6px 8px; }
-		html body .history-session-row .session-title {
+		.history-session-row { min-height: 44px; padding-right: 2px; }
+		.history-session-row > .session-button { min-height: 44px; padding: 6px 4px 6px 8px; }
+		.history-session-row .session-title {
 			mask-image: none;
 			-webkit-mask-image: none;
 			text-overflow: ellipsis;
 		}
-		html body .history-session-row .session-menu-button {
+		.history-session-row .session-menu-button {
 			position: static;
 			top: auto;
 			right: auto;
@@ -178,9 +178,9 @@
 	/* Prevent iOS Safari auto-zoom on focus: every editable input, textarea, and select
 	   must compute to at least 16px on phones and touch devices. */
 	@media (max-width: 900px), (pointer: coarse) {
-		html body input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]),
-		html body textarea,
-		html body select { font-size: 16px; }
+		input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]),
+		textarea,
+		select { font-size: var(--text-lg); }
 	}
 
 	/* iOS shows the page behind the keyboard unless the layout viewport is resized. The
@@ -215,55 +215,55 @@
 		.app-shell > .topbar { height: 42px; min-height: 42px; }
 		.sidebar-toggle { top: 6px; }
 		.composer-area { padding-top: 6px; padding-bottom: 8px; }
-		html body .composer { padding-top: 8px; padding-bottom: 6px; }
+		.composer { padding-top: 8px; padding-bottom: 6px; }
 		.detail-workspace { --detail-toolbar-height: 40px; }
 	}
 
 	/* Detail panel toolbar, composer hit targets & subagent breadcrumb on narrow phones:
 	   keep tab titles readable with zero button overlap and stack breadcrumb cleanly. */
 	@media (max-width: 640px) {
-		html body .composer-footer .model-trigger { height: auto; min-height: 36px; padding: 4px 8px; }
-		html body .composer-footer .composer-attach-button,
-		html body .composer-footer .cw-trigger,
-		html body .composer-footer .send-button,
-		html body .composer-footer .stop-button { width: 36px; height: 36px; min-width: 36px; min-height: 36px; }
-		html body .topbar .quiet-button { min-height: 34px; }
+		.composer-footer .model-trigger { height: auto; min-height: 36px; padding: 4px 8px; }
+		.composer-footer .composer-attach-button,
+		.composer-footer .cw-trigger,
+		.composer-footer .send-button,
+		.composer-footer .stop-button { width: 36px; height: 36px; min-width: 36px; min-height: 36px; }
+		.topbar .quiet-button { min-height: 34px; }
 
-		html body .detail-toolbar { min-height: 44px; height: 44px; padding: 0 4px 0 0; gap: 2px; }
-		html body .detail-tab-strip { flex: 1 1 0; height: 44px; }
-		html body .detail-tab { min-height: 44px; max-width: 156px; }
-		html body .detail-tab > [role="tab"] { min-height: 44px; padding: 6px 4px 6px 10px; }
-		html body .detail-tab:not([data-active="true"]) > [role="tab"] { padding-right: 10px; }
-		html body .detail-tab:not([data-active="true"]) > .detail-tab-close { display: none; }
-		html body .detail-tab-close { width: 32px; min-width: 32px; height: 44px; min-height: 44px; margin: 0; }
-		html body .detail-tab-overflow > button { display: none; }
-		html body .detail-tab-overflow .select-trigger { width: 34px; min-width: 34px; height: 44px; min-height: 44px; }
-		html body .detail-tab-new { width: 36px; min-width: 36px; height: 44px; min-height: 44px; margin: 0; }
-		html body .detail-toolbar > .detail-panel-actions { height: 44px; margin-left: 0; padding-inline: 0; gap: 0; }
-		html body .detail-panel-icon { width: 36px; min-width: 36px; height: 44px; min-height: 44px; padding: 0; }
+		.detail-toolbar { min-height: 44px; height: 44px; padding: 0 4px 0 0; gap: 2px; }
+		.detail-tab-strip { flex: 1 1 0; height: 44px; }
+		.detail-tab { min-height: 44px; max-width: 156px; }
+		.detail-tab > [role="tab"] { min-height: 44px; padding: 6px 4px 6px 10px; }
+		.detail-tab:not([data-active="true"]) > [role="tab"] { padding-right: 10px; }
+		.detail-tab:not([data-active="true"]) > .detail-tab-close { display: none; }
+		.detail-tab-close { width: 32px; min-width: 32px; height: 44px; min-height: 44px; margin: 0; }
+		.detail-tab-overflow > button { display: none; }
+		.detail-tab-overflow .select-trigger { width: 34px; min-width: 34px; height: 44px; min-height: 44px; }
+		.detail-tab-new { width: 36px; min-width: 36px; height: 44px; min-height: 44px; margin: 0; }
+		.detail-toolbar > .detail-panel-actions { height: 44px; margin-left: 0; padding-inline: 0; gap: 0; }
+		.detail-panel-icon { width: 36px; min-width: 36px; height: 44px; min-height: 44px; padding: 0; }
 
-		html body .subagent-breadcrumb { flex-direction: column; align-items: stretch; gap: 4px; padding: 6px 12px; }
-		html body .subagent-breadcrumb-trail { min-height: 36px; }
-		html body .subagent-breadcrumb-parent { max-width: 55%; min-height: 36px; padding: 4px 8px 4px 4px; }
-		html body .subagent-breadcrumb-siblings { padding-bottom: 2px; }
-		html body .subagent-breadcrumb-chip { min-height: 34px; padding: 4px 10px; font-size: var(--text-xs); }
-		html body .back-to-bottom { bottom: 118px; }
+		.subagent-breadcrumb { flex-direction: column; align-items: stretch; gap: 4px; padding: 6px 12px; }
+		.subagent-breadcrumb-trail { min-height: 36px; }
+		.subagent-breadcrumb-parent { max-width: 55%; min-height: 36px; padding: 4px 8px 4px 4px; }
+		.subagent-breadcrumb-siblings { padding-bottom: 2px; }
+		.subagent-breadcrumb-chip { min-height: 34px; padding: 4px 10px; font-size: var(--text-xs); }
+		.back-to-bottom { bottom: 118px; }
 		html[data-keyboard="open"] body .back-to-bottom { bottom: 92px; }
 	}
 
 	/* Phone-width refinements for composer, conversation reading measure, and code gutters. */
 	@media (max-width: 520px) {
 		.right-panel { inset: 0; width: 100%; }
-		html body .topbar .detail-toggle { width: 34px; min-width: 34px; height: 34px; min-height: 34px; }
-		html body .conversation { padding-left: 14px; padding-right: 14px; }
-		html body .composer-area { padding: 8px 12px max(14px, calc(8px + env(safe-area-inset-bottom))); }
-		html body .app-shell.has-status-bar .composer-area { padding-bottom: 10px; }
+		.topbar .detail-toggle { width: 34px; min-width: 34px; height: 34px; min-height: 34px; }
+		.conversation { padding-left: 14px; padding-right: 14px; }
+		.composer-area { padding: 8px 12px max(14px, calc(8px + env(safe-area-inset-bottom))); }
+		.app-shell.has-status-bar .composer-area { padding-bottom: 10px; }
 		html[data-keyboard="open"] body .composer-area { padding-bottom: 8px; }
-		html body .composer { padding: 10px 10px 8px; }
-		html body .composer-footer { gap: 6px; padding-top: 6px; }
-		html body .composer-footer .model-trigger-name { max-width: 132px; }
-		html body .chat-pane.is-empty:not(.has-home-dashboard) .composer-area { margin-top: auto; margin-bottom: 0; }
-		html body .file-editor-body .cm-lineNumbers .cm-gutterElement { min-width: 2.6rem; padding: 0 7px 0 6px; }
-		html body .files-markdown { padding: 16px 14px 28px; }
+		.composer { padding: 10px 10px 8px; }
+		.composer-footer { gap: 6px; padding-top: 6px; }
+		.composer-footer .model-trigger-name { max-width: 132px; }
+		.chat-pane.is-empty:not(.has-home-dashboard) .composer-area { margin-top: auto; margin-bottom: 0; }
+		.file-editor-body .cm-lineNumbers .cm-gutterElement { min-width: 2.6rem; padding: 0 7px 0 6px; }
+		.files-markdown { padding: 16px 14px 28px; }
 	}
 }

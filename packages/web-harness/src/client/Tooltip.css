@@ -1,9 +1,9 @@
 @layer base, components, theme, motion-reset, motion-allow, overrides;
 
 @layer components {
-	:root body .ui-tooltip {
+	.ui-tooltip {
 		position: fixed;
-		z-index: 120;
+		z-index: var(--z-modal);
 		pointer-events: none;
 		display: inline-flex;
 		align-items: center;
@@ -11,12 +11,12 @@
 		max-width: min(300px, calc(100vw - 16px));
 		padding: 4px 8px;
 		border: 1px solid var(--stroke-secondary);
-		border-radius: 6px;
+		border-radius: var(--radius-sm);
 		background: var(--surface-elevated);
 		backdrop-filter: none;
 		box-shadow: var(--cursor-box-shadow-sm);
 		color: var(--on-surface);
-		font-size: 11px;
+		font-size: var(--text-xs);
 		line-height: 16px;
 		white-space: nowrap;
 	}
@@ -39,11 +39,11 @@
 		height: 16px;
 		padding: 0 4px;
 		border: 1px solid var(--stroke-tertiary, var(--border-subtle));
-		border-radius: 4px;
+		border-radius: var(--radius-xs);
 		background: var(--surface-panel);
 		color: var(--text-tertiary, var(--on-surface-muted));
 		font-family: var(--font-code);
-		font-size: 10px;
+		font-size: var(--text-xs);
 		line-height: 1;
 	}
 }

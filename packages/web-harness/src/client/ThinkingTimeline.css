@@ -8,7 +8,7 @@
 		gap: 6px;
 		padding: 4px 8px 6px;
 		border: 1px solid var(--stroke-tertiary);
-		border-radius: 8px;
+		border-radius: var(--radius-sm);
 		background: var(--surface-panel);
 		box-shadow: none;
 	}
@@ -38,7 +38,7 @@
 		height: 18px;
 		display: grid;
 		place-items: center;
-		z-index: 1;
+		z-index: var(--z-base);
 	}
 	.tt-node-anchor.is-main { left: -34px; }
 	.tt-node-anchor.is-branch { left: -20px; }
@@ -49,14 +49,14 @@
 		position: relative;
 		width: 16px;
 		height: 16px;
-		border-radius: 999px;
+		border-radius: var(--radius-pill);
 		background: var(--surface-panel);
 	}
 	.tt-glyph.is-step::after {
 		content: "";
 		width: 6px;
 		height: 6px;
-		border-radius: 999px;
+		border-radius: var(--radius-pill);
 		background: var(--border-strong);
 	}
 	.tt-glyph.is-step.is-active::after { background: var(--on-surface); }
@@ -64,7 +64,7 @@
 		content: "";
 		width: 8px;
 		height: 8px;
-		border-radius: 999px;
+		border-radius: var(--radius-pill);
 		border: 1.6px solid var(--border-strong);
 		background: var(--surface-panel);
 	}
@@ -73,7 +73,7 @@
 		content: "";
 		position: absolute;
 		inset: 0;
-		border-radius: 999px;
+		border-radius: var(--radius-pill);
 		border: 1.5px solid transparent;
 		border-top-color: var(--on-surface);
 		border-right-color: var(--on-surface);
@@ -116,7 +116,7 @@
 	.tt-thought-body {
 		margin: 0;
 		padding: 6px 8px;
-		border-radius: 6px;
+		border-radius: var(--radius-sm);
 		background: var(--surface-panel);
 		color: var(--on-surface-muted);
 		font-size: var(--text-xs);
@@ -131,7 +131,7 @@
 		gap: 4px;
 		padding: 2px 7px;
 		border: 1px solid var(--stroke-tertiary);
-		border-radius: 4px;
+		border-radius: var(--radius-xs);
 		background: transparent;
 		color: var(--on-surface-secondary);
 		font-size: var(--text-xs);
@@ -147,7 +147,7 @@
 	.tt-more-citations {
 		padding: 2px 6px;
 		border: 0;
-		border-radius: 999px;
+		border-radius: var(--radius-pill);
 		background: transparent;
 		color: var(--on-surface-muted);
 		font-size: var(--text-xs);
@@ -159,7 +159,7 @@
 		justify-self: start;
 		padding: 2px 6px;
 		border: 0;
-		border-radius: 6px;
+		border-radius: var(--radius-sm);
 		background: transparent;
 		color: var(--on-surface-muted);
 		font-size: var(--text-xs);

@@ -9,14 +9,14 @@
 		max-width: calc(100vw - 16px);
 		padding: 5px;
 		border: 1px solid var(--stroke-tertiary);
-		border-radius: 8px;
+		border-radius: var(--radius-sm);
 		background: var(--surface-panel);
 		box-shadow: var(--cursor-box-shadow-base);
 		user-select: none;
 	}
 	:is(.session-context-menu, .detail-context-menu) button {
 		border: 0;
-		border-radius: 6px;
+		border-radius: var(--radius-sm);
 		padding: 7px 11px;
 		background: transparent;
 		color: var(--on-surface-secondary);
@@ -32,16 +32,16 @@
 		background: var(--danger-container);
 		color: var(--danger);
 	}
-	.session-context-menu { z-index: 18; min-width: 176px; }
+	.session-context-menu { z-index: var(--z-popover); min-width: 176px; }
 	.session-context-menu button:focus-visible { outline-offset: -2px; }
 
-	html body .session-action-dialog[open] {
+	.session-action-dialog[open] {
 		width: min(440px, calc(100% - 32px));
 		max-height: calc(100dvh - 32px);
 		overflow: auto;
 		padding: 0;
 		border: 1px solid var(--stroke-secondary);
-		border-radius: 10px;
+		border-radius: var(--radius-md);
 		color: var(--on-surface);
 		background: var(--surface);
 		box-shadow: var(--cursor-box-shadow-lg);
@@ -63,7 +63,7 @@
 		height: 36px;
 		padding: 6px 11px;
 		border: 1px solid var(--stroke-secondary);
-		border-radius: 6px;
+		border-radius: var(--radius-sm);
 		background: var(--surface);
 		color: var(--on-surface);
 		font-size: var(--text-sm);
@@ -79,7 +79,7 @@
 	.session-action-buttons button {
 		min-height: 32px;
 		padding: 6px 14px;
-		border-radius: 6px;
+		border-radius: var(--radius-sm);
 		font-size: var(--text-xs);
 		font-weight: 600;
 	}
@@ -105,7 +105,7 @@
 	}
 	@media (pointer: coarse) {
 		:is(.session-context-menu, .detail-context-menu) button { min-height: 42px; padding: 9px 12px; }
-		.session-action-dialog input { height: 44px; font-size: 16px; }
+		.session-action-dialog input { height: 44px; font-size: var(--text-lg); }
 		.session-action-buttons button { min-height: 42px; padding: 8px 16px; }
 	}
 

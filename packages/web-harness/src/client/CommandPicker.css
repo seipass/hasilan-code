@@ -2,12 +2,12 @@
 
 @layer components {
 	/* Compact slash-command and mention picker menu. */
-	.chat-pane.has-surface:has(.command-picker), .chat-pane.is-empty:has(.command-picker) { overflow: visible; z-index: 6; }
+	.chat-pane.has-surface:has(.command-picker), .chat-pane.is-empty:has(.command-picker) { overflow: visible; z-index: var(--z-sticky); }
 	.command-picker-anchor { position: relative; }
 
-	:root body .command-picker {
+	.command-picker {
 		position: absolute;
-		z-index: 12;
+		z-index: var(--z-floating);
 		left: 0;
 		right: auto;
 		bottom: calc(100% + 4px);
@@ -18,7 +18,7 @@
 		max-height: min(342px, var(--command-picker-available-height, 342px));
 		padding: 0;
 		border: 0;
-		border-radius: 12px;
+		border-radius: var(--radius-md);
 		background: var(--surface-elevated);
 		backdrop-filter: none;
 		box-shadow: var(--cursor-box-shadow-base);
@@ -27,10 +27,10 @@
 		transform-origin: bottom left;
 		animation: surface-enter var(--motion-base) var(--motion-ease);
 	}
-	:root body .command-picker[data-wide="true"] {
+	.command-picker[data-wide="true"] {
 		width: min(380px, 100%);
 	}
-	:root body .command-picker.is-below {
+	.command-picker.is-below {
 		top: calc(100% + 4px);
 		bottom: auto;
 		transform-origin: top left;
@@ -54,13 +54,13 @@
 		min-height: 18px;
 		padding: 3px 10px 2px;
 		color: var(--text-tertiary);
-		font-size: 11px;
+		font-size: var(--text-xs);
 		font-weight: 400;
 		line-height: 14px;
 		user-select: none;
 	}
 
-	html body .command-picker-option {
+	.command-picker-option {
 		position: relative;
 		display: flex;
 		flex: none;
@@ -78,32 +78,32 @@
 		outline: none;
 		box-sizing: border-box;
 	}
-	html body .command-picker-option[data-has-description="true"] {
+	.command-picker-option[data-has-description="true"] {
 		align-items: flex-start;
 		padding-block: 3px;
 	}
-	html body .command-picker-option::before {
+	.command-picker-option::before {
 		content: "";
 		position: absolute;
 		top: 0;
 		bottom: 0;
 		inset-inline: 4px;
-		border-radius: 8px;
+		border-radius: var(--radius-sm);
 		background: transparent;
 		pointer-events: none;
 		z-index: 0;
 	}
-	html body .command-picker-option[aria-selected="true"]::before {
+	.command-picker-option[aria-selected="true"]::before {
 		background: var(--cursor-bg-secondary);
 	}
-	html body .command-picker-option[aria-selected="true"],
-	html body .command-picker-option:hover {
+	.command-picker-option[aria-selected="true"],
+	.command-picker-option:hover {
 		background: transparent;
 	}
 
 	.command-picker-icon {
 		position: relative;
-		z-index: 1;
+		z-index: var(--z-base);
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
@@ -128,7 +128,7 @@
 
 	.command-picker-copy {
 		position: relative;
-		z-index: 1;
+		z-index: var(--z-base);
 		flex: 1 1 0;
 		min-width: 0;
 		display: flex;
@@ -142,7 +142,7 @@
 		gap: 6px;
 		width: 100%;
 		min-width: 0;
-		font-size: 13px;
+		font-size: var(--text-sm);
 		font-weight: 400;
 		line-height: 1.5;
 		color: var(--on-surface);
@@ -157,11 +157,11 @@
 	.command-picker-badge {
 		flex: none;
 		padding: 0 5px;
-		border-radius: 4px;
+		border-radius: var(--radius-xs);
 		background: var(--cursor-bg-secondary);
 		color: var(--text-tertiary);
-		font-size: 10px;
-		font-weight: 500;
+		font-size: var(--text-xs);
+		font-weight: 600;
 		line-height: 15px;
 		letter-spacing: 0.02em;
 	}
@@ -184,7 +184,7 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 		color: var(--text-tertiary);
-		font-size: 12px;
+		font-size: var(--text-xs);
 		font-weight: 400;
 		line-height: 16px;
 	}
@@ -195,14 +195,14 @@
 		min-height: 24px;
 		padding: 3px 10px;
 		color: var(--text-tertiary);
-		font-size: 12px;
+		font-size: var(--text-xs);
 		line-height: 16px;
 		cursor: default;
 	}
 
 	@media (max-width: 600px) {
-		:root body .command-picker,
-		:root body .command-picker[data-wide="true"] {
+		.command-picker,
+		.command-picker[data-wide="true"] {
 			width: 100%;
 		}
 	}

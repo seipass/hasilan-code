@@ -4,7 +4,7 @@
 	.layout-switcher-overlay {
 		position: fixed;
 		inset: 0;
-		z-index: 10000;
+		z-index: var(--z-system);
 		display: flex;
 		align-items: center;
 		justify-content: center;
@@ -23,7 +23,7 @@
 		gap: 10px;
 		padding: 12px 14px 14px;
 		border: 1px solid var(--stroke-primary, var(--border-strong));
-		border-radius: 14px;
+		border-radius: var(--radius-lg);
 		background: color-mix(in srgb, var(--surface-panel) 92%, transparent);
 		-webkit-backdrop-filter: blur(8px);
 		backdrop-filter: blur(8px);
@@ -42,7 +42,7 @@
 		min-height: 92px;
 		padding: 10px 10px 8px;
 		border: 1px solid transparent;
-		border-radius: 10px;
+		border-radius: var(--radius-md);
 		background: transparent;
 		color: var(--on-surface-secondary);
 		cursor: pointer;
@@ -76,13 +76,13 @@
 		padding: 3px;
 		gap: 3px;
 		border: 1px solid var(--stroke-secondary, var(--border));
-		border-radius: 5px;
+		border-radius: var(--radius-sm);
 		background: var(--surface-sunken);
 	}
 	.layout-preview-icon__sidebar,
 	.layout-preview-icon__main,
 	.layout-preview-icon__right {
-		border-radius: 2px;
+		border-radius: var(--radius-xs);
 		background: var(--cursor-bg-secondary, var(--surface-hover));
 	}
 	.layout-preview-icon__sidebar { width: 12px; }

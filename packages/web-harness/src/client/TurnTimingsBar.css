@@ -23,7 +23,7 @@
 	.turn-timings-bar {
 		position: relative;
 		height: 8px;
-		border-radius: 999px;
+		border-radius: var(--radius-pill);
 		background: var(--cursor-bg-secondary, var(--surface-sunken));
 		overflow: hidden;
 	}

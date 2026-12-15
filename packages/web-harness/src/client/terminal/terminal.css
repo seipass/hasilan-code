@@ -35,7 +35,7 @@
 		align-items: center;
 		flex-shrink: 0;
 		border: 1px solid transparent;
-		border-radius: 5px;
+		border-radius: var(--radius-sm);
 		transition: border-color var(--motion-quick) ease, background-color var(--motion-quick) ease;
 	}
 	.terminal-tab-item:has([aria-selected="true"]) {
@@ -68,7 +68,7 @@
 	}
 	.terminal-pane .terminal-tab[aria-selected="true"] { color: var(--on-surface); }
 	.terminal-pane .terminal-tab-close { width: 26px; padding: 2px; font-size: var(--text-lg); }
-	.terminal-pane .terminal-new { width: 30px; padding: 2px; flex-shrink: 0; font-size: 19px; }
+	.terminal-pane .terminal-new { width: 30px; padding: 2px; flex-shrink: 0; font-size: var(--text-xl); }
 	.terminal-pane .terminal-new:disabled { width: auto; min-width: 30px; font-size: var(--text-sm); }
 	.terminal-pane .terminal-tab:hover,
 	.terminal-pane .terminal-tab-close:hover,
@@ -86,13 +86,13 @@
 		background: var(--surface-panel);
 		white-space: nowrap;
 	}
-	.terminal-status-controls .terminal-status { font-size: 11px; font-variant-numeric: tabular-nums; color: var(--on-surface-muted); transition: color var(--motion-base) ease; }
+	.terminal-status-controls .terminal-status { font-size: var(--text-xs); font-variant-numeric: tabular-nums; color: var(--on-surface-muted); transition: color var(--motion-base) ease; }
 	.terminal-status[data-connection="disconnected"] { color: var(--danger); }
 	.terminal-status-controls button {
 		min-height: 24px;
 		padding: 2px 7px;
-		border-radius: 5px;
-		font-size: 11px;
+		border-radius: var(--radius-sm);
+		font-size: var(--text-xs);
 	}
 	.terminal-status-controls button:hover:not(:disabled) { background: var(--cursor-bg-secondary, var(--surface-hover)); }
 	.terminal-view { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }

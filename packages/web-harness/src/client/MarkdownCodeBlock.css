@@ -4,7 +4,7 @@
 	.md-codeblock {
 		margin: 0.9em 0;
 		border: 1px solid var(--stroke-tertiary, var(--border-subtle));
-		border-radius: 8px;
+		border-radius: var(--radius-sm);
 		background: var(--code-surface, var(--surface-panel));
 		overflow: hidden;
 	}
@@ -23,7 +23,7 @@
 
 	.md-codeblock-lang {
 		font-family: var(--font-code);
-		font-size: 11px;
+		font-size: var(--text-xs);
 		line-height: 1;
 		letter-spacing: var(--tracking-micro, 0.024em);
 		color: var(--on-surface-muted);
@@ -47,10 +47,10 @@
 		min-height: 20px;
 		padding: 0 6px;
 		border: 0;
-		border-radius: 4px;
+		border-radius: var(--radius-xs);
 		background: transparent;
 		color: var(--on-surface-muted);
-		font-size: 11px;
+		font-size: var(--text-xs);
 		line-height: 1;
 		cursor: pointer;
 		transition: background-color var(--cursor-duration-fast, 80ms) ease, color var(--cursor-duration-fast, 80ms) ease;
@@ -76,8 +76,8 @@
 		flex: none;
 	}
 
-	html body .message-content .md-codeblock-pre,
-	html body .files-markdown .md-codeblock-pre {
+	.message-content .md-codeblock-pre,
+	.files-markdown .md-codeblock-pre {
 		margin: 0;
 		padding: 11px 13px;
 		border: 0;
@@ -89,8 +89,8 @@
 		line-height: var(--leading-code);
 	}
 
-	html body .message-content .md-codeblock.is-wrapped .md-codeblock-pre,
-	html body .files-markdown .md-codeblock.is-wrapped .md-codeblock-pre {
+	.message-content .md-codeblock.is-wrapped .md-codeblock-pre,
+	.files-markdown .md-codeblock.is-wrapped .md-codeblock-pre {
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
 	}

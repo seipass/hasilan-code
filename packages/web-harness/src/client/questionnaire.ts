@@ -32,6 +32,26 @@ function assistantText(message: ChatMessage): string {
 const QUESTION_CUE = /[?？]|どれ|どちら|選んで|お選び|いかが|選択|方針|案|option|choose|prefer|which/i;
 const OPTION_LINE = /^\s*(?:[-*]\s+)?(?:(\d+)[.)]|([A-F])[.)])\s+(.+)$/;
 
+function findTopLevelColon(text: string): number {
+	let depth = 0;
+	for (let i = 0; i < text.length; i += 1) {
+		const ch = text[i];
+		if (ch === "(" || ch === "（" || ch === "[" || ch === "「" || ch === "『") {
+			depth += 1;
+			continue;
+		}
+		if (ch === ")" || ch === "）" || ch === "]" || ch === "」" || ch === "』") {
+			depth = Math.max(0, depth - 1);
+			continue;
+		}
+		if (depth === 0 && (ch === ":" || ch === "：")) {
+			const next = text[i + 1];
+			if (ch === "：" || next === " " || next === "\t") return i;
+		}
+	}
+	return -1;
+}
+
 function splitOptionBody(raw: string): { label: string; description?: string } {
 	const cleaned = raw.trim();
 	const boldMatch = /^\*\*([^*]+)\*\*\s*(?:[:：—–-]\s*(.+))?$/.exec(cleaned);
@@ -41,12 +61,12 @@ function splitOptionBody(raw: string): { label: string; description?: string } {
 			description: boldMatch[2]?.trim() || undefined,
 		};
 	}
-	const colonIndex = cleaned.search(/\s*[:：]\s+/);
+	const colonIndex = findTopLevelColon(cleaned);
 	if (colonIndex > 0 && colonIndex < 48) {
 		const head = cleaned.slice(0, colonIndex).trim();
 		const rest = cleaned
 			.slice(colonIndex)
-			.replace(/^\s*[:：]\s+/, "")
+			.replace(/^\s*[:：]\s*/, "")
 			.trim();
 		if (head && rest) return { label: head, description: rest };
 	}

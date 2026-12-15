@@ -50,7 +50,7 @@ function Directory({ workspaceId, path, refreshKey, activePath, visible, onOpen,
 			<button className="files-tree-entry" title={entry.path} aria-current={entry.path === activePath ? "true" : undefined} aria-expanded={entry.kind === "directory" ? open.includes(entry.path) : undefined} onClick={() => {
 				if (entry.kind === "directory") onToggle(entry.path);
 				else onOpen(entry.path);
-			}}>{entry.kind === "file" ? <FileIcon name={entry.name} /> : <span className="files-tree-marker" aria-hidden="true">{entry.kind === "directory" ? "▸" : "↗"}</span>}<span>{entry.name}</span>{entry.kind === "file" && isDraftDirty(draftKey(workspaceId, entry.path)) && <span className="files-tree-dirty" aria-label="未保存の変更">●</span>}</button>
+			}}>{entry.kind === "file" ? <FileIcon name={entry.name} /> : <span className="files-tree-marker" aria-hidden="true">{entry.kind === "directory" ? "▸" : "\u2197\uFE0E"}</span>}<span>{entry.name}</span>{entry.kind === "file" && isDraftDirty(draftKey(workspaceId, entry.path)) && <span className="files-tree-dirty" aria-label="未保存の変更">●</span>}</button>
 			{entry.kind === "directory" && (() => { const expanded = !!filter || open.includes(entry.path); return <div className="files-tree-children" data-open={expanded} aria-hidden={!expanded} inert={!expanded}><div><Directory workspaceId={workspaceId} path={entry.path} refreshKey={refreshKey} activePath={activePath} visible={visible && expanded} onOpen={onOpen} open={open} onToggle={onToggle} filter={filter} /></div></div>; })()}
 		</li>}</MotionItems>
 	</ul>;

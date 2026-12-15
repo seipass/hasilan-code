@@ -15,9 +15,10 @@
 		background: #161618;
 		color: #f2f2f4;
 		font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Segoe UI", sans-serif;
-		font-size: 13.5px;
+		font-size: 14px;
 		line-height: 1.5;
 		-webkit-font-smoothing: antialiased;
+		font-synthesis: none;
 		box-sizing: border-box;
 	}
 
@@ -43,8 +44,8 @@
 	}
 
 	.eyebrow {
-		font-size: 11.5px;
-		font-weight: 500;
+		font-size: 12px;
+		font-weight: 600;
 		color: #8e8e93;
 		letter-spacing: 0.02em;
 	}
@@ -77,8 +78,8 @@
 
 	.segmented {
 		display: inline-flex;
-		padding: 2px;
-		border-radius: 7px;
+		padding: 4px;
+		border-radius: 8px;
 		background: rgba(255, 255, 255, 0.05);
 	}
 
@@ -86,12 +87,12 @@
 		height: 26px;
 		padding: 0 12px;
 		border: 0;
-		border-radius: 5px;
+		border-radius: 4px;
 		background: transparent;
 		color: #9a9aa0;
 		font: inherit;
 		font-size: 12px;
-		font-weight: 500;
+		font-weight: 600;
 		cursor: pointer;
 	}
 
@@ -119,7 +120,7 @@
 		border: 1px solid rgba(255, 255, 255, 0.08);
 		display: grid;
 		gap: 3px;
-		font-size: 12.5px;
+		font-size: 13px;
 	}
 
 	.noticeTitle {
@@ -158,7 +159,7 @@
 
 	.pathCode {
 		font-family: ui-monospace, "SF Mono", Menlo, Monaco, monospace;
-		font-size: 11px;
+		font-size: 12px;
 		color: #6e6e73;
 		word-break: break-all;
 		margin-top: 2px;
@@ -169,7 +170,7 @@
 		list-style: none;
 		margin: 0;
 		padding: 0;
-		border-radius: 10px;
+		border-radius: 12px;
 		border: 1px solid rgba(255, 255, 255, 0.08);
 		background: #1c1c1f;
 		overflow: hidden;
@@ -197,8 +198,8 @@
 
 	.rowCopy h2 {
 		margin: 0;
-		font-size: 13.5px;
-		font-weight: 500;
+		font-size: 14px;
+		font-weight: 600;
 		color: #f2f2f4;
 	}
 
@@ -219,13 +220,13 @@
 	.btn {
 		height: 30px;
 		padding: 0 12px;
-		border-radius: 6px;
+		border-radius: 8px;
 		border: 1px solid rgba(255, 255, 255, 0.12);
 		background: transparent;
 		color: #e5e5ea;
 		font: inherit;
 		font-size: 12px;
-		font-weight: 500;
+		font-weight: 600;
 		cursor: pointer;
 		white-space: nowrap;
 	}
@@ -318,20 +319,20 @@
 	}
 
 	.pluginTitle {
-		font-weight: 500;
+		font-weight: 600;
 		color: #f2f2f4;
 		font-size: 13px;
 	}
 
 	.pluginId {
 		font-family: ui-monospace, "SF Mono", Menlo, monospace;
-		font-size: 11px;
+		font-size: 12px;
 		color: #6e6e73;
 	}
 
 	.tag {
-		font-size: 11px;
-		font-weight: 500;
+		font-size: 12px;
+		font-weight: 600;
 		color: #8e8e93;
 	}
 
@@ -349,14 +350,14 @@
 
 	.pluginMeta {
 		padding-left: 14px;
-		font-size: 11.5px;
+		font-size: 12px;
 		color: #7c7c82;
 	}
 
 	.pluginReason {
 		margin: 2px 0 0;
 		padding-left: 14px;
-		font-size: 11.5px;
+		font-size: 12px;
 		color: #a1a1a6;
 		word-break: break-word;
 	}
@@ -369,7 +370,7 @@
 		margin: 0;
 		padding: 24px 16px;
 		text-align: center;
-		font-size: 12.5px;
+		font-size: 13px;
 		color: #8e8e93;
 	}
 
@@ -378,7 +379,7 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 12px;
-		font-size: 11.5px;
+		font-size: 12px;
 		color: #6e6e73;
 	}
 

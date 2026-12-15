@@ -5,7 +5,7 @@
 	.hyakki-panel {
 		margin: 0 0 10px;
 		border: 1px solid var(--stroke-tertiary);
-		border-radius: 8px;
+		border-radius: var(--radius-sm);
 		background: var(--surface-panel);
 		font-size: var(--text-sm);
 		min-width: 0;
@@ -40,10 +40,10 @@
 		gap: 4px;
 		padding: 1px 7px;
 		border: 1px solid var(--stroke-tertiary);
-		border-radius: 4px;
+		border-radius: var(--radius-xs);
 		background: var(--surface-panel);
 		color: var(--on-surface-secondary);
-		font-size: 11px;
+		font-size: var(--text-xs);
 		font-variant-numeric: tabular-nums;
 		white-space: nowrap;
 	}
@@ -79,7 +79,7 @@
 	.hyakki-objective { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--on-surface); }
 	.hyakki-reason { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--on-surface-muted); font-size: var(--text-xs); }
 	.hyakki-section { display: grid; gap: 6px; }
-	.hyakki-section-title { font-size: var(--text-xs); color: var(--on-surface-muted); font-weight: 500; }
+	.hyakki-section-title { font-size: var(--text-xs); color: var(--on-surface-muted); font-weight: 600; }
 	.hyakki-task-list, .hyakki-check-list {
 		list-style: none;
 		margin: 0;
@@ -94,14 +94,14 @@
 		gap: 6px;
 		padding: 6px 8px;
 		border: 1px solid var(--stroke-tertiary);
-		border-radius: 8px;
+		border-radius: var(--radius-sm);
 		background: var(--surface-panel);
 		font-size: var(--text-xs);
 	}
-	.hyakki-task-id { color: var(--on-surface-muted); font-family: var(--font-mono); font-size: 11px; }
-	.hyakki-task-title { color: var(--on-surface); font-weight: 500; flex: 1 1 140px; min-width: 0; overflow-wrap: anywhere; }
+	.hyakki-task-id { color: var(--on-surface-muted); font-family: var(--font-mono); font-size: var(--text-xs); }
+	.hyakki-task-title { color: var(--on-surface); font-weight: 600; flex: 1 1 140px; min-width: 0; overflow-wrap: anywhere; }
 	.hyakki-task-owner { color: var(--on-surface-secondary); }
-	.hyakki-task-state { font-size: 11px; white-space: nowrap; }
+	.hyakki-task-state { font-size: var(--text-xs); white-space: nowrap; }
 	.hyakki-task-state.is-done { color: var(--success); }
 	.hyakki-task-state.is-in_progress { color: var(--secondary); }
 	.hyakki-task-state.is-in_review, .hyakki-task-state.is-blocked { color: var(--warning); }
@@ -109,22 +109,22 @@
 	.hyakki-paths { display: flex; flex-wrap: wrap; gap: 4px; width: 100%; }
 	.hyakki-path {
 		padding: 1px 5px;
-		border-radius: 4px;
+		border-radius: var(--radius-xs);
 		background: var(--surface-sunken);
 		color: var(--on-surface-muted);
 		font-family: var(--font-mono);
-		font-size: 10px;
+		font-size: var(--text-xs);
 	}
 	.hyakki-check-command {
 		font-family: var(--font-mono);
-		font-size: 11px;
+		font-size: var(--text-xs);
 		color: var(--on-surface-muted);
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 		flex: 1 1 120px;
 	}
-	.hyakki-check-state { font-size: 11px; font-weight: 500; white-space: nowrap; }
+	.hyakki-check-state { font-size: var(--text-xs); font-weight: 600; white-space: nowrap; }
 	.hyakki-check-state.is-passed { color: var(--success); }
 	.hyakki-check-state.is-failed { color: var(--danger); }
 	.hyakki-check-state.is-pending { color: var(--on-surface-muted); }

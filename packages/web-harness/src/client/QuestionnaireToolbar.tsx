@@ -15,12 +15,10 @@ export function QuestionnaireToolbar({
 	onDismiss: () => void;
 }) {
 	const [collapsed, setCollapsed] = useState(false);
-	const [custom, setCustom] = useState("");
 
 	function choose(option: QuestionnaireOption) {
 		if (disabled) return;
-		const reply = option.description ? `${option.key}. ${option.label}` : `${option.key}. ${option.label}`;
-		onSubmit(reply);
+		onSubmit(`${option.key}. ${option.label}`);
 	}
 
 	return (
@@ -68,28 +66,6 @@ export function QuestionnaireToolbar({
 							</button>
 						))}
 					</div>
-					<form
-						className="composer-questionnaire-custom"
-						onSubmit={(event) => {
-							event.preventDefault();
-							const trimmed = custom.trim();
-							if (!trimmed || disabled) return;
-							setCustom("");
-							onSubmit(trimmed);
-						}}
-					>
-						<input
-							type="text"
-							value={custom}
-							disabled={disabled}
-							aria-label="その他の回答を入力"
-							placeholder="その他の回答を入力…"
-							onChange={(event) => setCustom(event.target.value)}
-						/>
-						<button type="submit" disabled={disabled || !custom.trim()}>
-							送信
-						</button>
-					</form>
 				</div>
 			)}
 		</section>

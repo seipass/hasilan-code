@@ -1,13 +1,13 @@
 @layer base, components, theme, motion-reset, motion-allow, overrides;
 
 @layer components {
-	html body .work-overview.work-overview {
+	.work-overview.work-overview {
 		width: min(960px, calc(100vw - 32px));
 		height: min(680px, calc(100dvh - 40px));
 		max-width: none;
 		padding: 0;
 		border: 1px solid var(--stroke-secondary);
-		border-radius: 10px;
+		border-radius: var(--radius-md);
 		background: var(--surface);
 		color: var(--on-surface);
 		overflow: hidden;
@@ -39,10 +39,10 @@
 	}
 	.work-overview-total {
 		padding: 2px 8px;
-		border-radius: 4px;
+		border-radius: var(--radius-xs);
 		background: var(--surface-hover);
 		color: var(--on-surface-muted);
-		font-size: 11px;
+		font-size: var(--text-xs);
 		font-variant-numeric: tabular-nums;
 	}
 	.work-overview-hint {
@@ -56,7 +56,7 @@
 		gap: 5px;
 		padding: 5px 10px;
 		border: 1px solid var(--stroke-tertiary);
-		border-radius: 6px;
+		border-radius: var(--radius-sm);
 		background: transparent;
 		color: var(--on-surface-secondary);
 		font-size: var(--text-xs);
@@ -98,7 +98,7 @@
 		height: 34px;
 		padding: 6px 30px 6px 32px;
 		border: 1px solid var(--stroke-secondary);
-		border-radius: 6px;
+		border-radius: var(--radius-sm);
 		background: var(--surface);
 		color: var(--on-surface);
 		font-size: var(--text-sm);
@@ -112,7 +112,7 @@
 		height: 24px;
 		padding: 0;
 		border: 0;
-		border-radius: 6px;
+		border-radius: var(--radius-sm);
 		background: transparent;
 		color: var(--on-surface-muted);
 	}
@@ -129,7 +129,7 @@
 		gap: 5px;
 		padding: 4px 10px;
 		border: 1px solid var(--stroke-tertiary);
-		border-radius: 6px;
+		border-radius: var(--radius-sm);
 		background: transparent;
 		color: var(--on-surface-secondary);
 		font-size: var(--text-xs);
@@ -159,7 +159,7 @@
 		width: 100%;
 		padding: 10px 11px;
 		border: 1px solid transparent;
-		border-radius: 6px;
+		border-radius: var(--radius-sm);
 		background: transparent;
 		text-align: left;
 	}
@@ -212,9 +212,9 @@
 	.work-overview-wt-tag {
 		flex: none;
 		padding: 1px 6px;
-		border-radius: 4px;
+		border-radius: var(--radius-xs);
 		background: var(--surface-hover);
-		font-size: 11px;
+		font-size: var(--text-xs);
 		font-variant-numeric: tabular-nums;
 	}
 	.work-overview-status-tag.is-completed { background: var(--success-container); color: var(--success); }
@@ -247,10 +247,10 @@
 		gap: 6px;
 		justify-self: start;
 		padding: 3px 9px;
-		border-radius: 4px;
+		border-radius: var(--radius-xs);
 		background: var(--surface-hover);
 		color: var(--on-surface-secondary);
-		font-size: 11px;
+		font-size: var(--text-xs);
 		font-weight: 600;
 		font-variant-numeric: tabular-nums;
 	}
@@ -270,7 +270,7 @@
 		height: 34px;
 		padding: 0 14px;
 		border: 0;
-		border-radius: 6px;
+		border-radius: var(--radius-sm);
 		background: var(--primary);
 		color: var(--on-primary);
 		font-size: var(--text-xs);
@@ -290,10 +290,10 @@
 		max-width: 100%;
 		padding: 4px 10px;
 		border: 1px solid var(--stroke-tertiary);
-		border-radius: 4px;
+		border-radius: var(--radius-xs);
 		background: color-mix(in srgb, var(--surface-panel) 72%, transparent);
 		color: var(--on-surface-secondary);
-		font-size: 11px;
+		font-size: var(--text-xs);
 		font-variant-numeric: tabular-nums;
 	}
 	.work-overview-meta-chip code {
@@ -308,7 +308,7 @@
 		gap: 8px;
 		padding: 13px 15px;
 		border: 1px solid var(--stroke-tertiary);
-		border-radius: 8px;
+		border-radius: var(--radius-sm);
 		background: var(--surface-panel);
 	}
 	.work-overview-section-card h4 {
@@ -343,7 +343,7 @@
 		border: 1px solid var(--stroke-tertiary);
 		background: var(--surface-sunken);
 		padding: 10px 0;
-		border-radius: 8px;
+		border-radius: var(--radius-sm);
 		font-family: var(--font-code);
 		font-size: var(--text-xs);
 		line-height: 1.55;
@@ -363,7 +363,7 @@
 
 	@media (max-width: 700px) {
 		.work-overview-hint { display: none; }
-		html body .work-overview.work-overview {
+		.work-overview.work-overview {
 			width: 100%;
 			height: var(--visual-viewport-height, 100dvh);
 			max-height: var(--visual-viewport-height, 100dvh);
@@ -376,7 +376,7 @@
 		.work-overview-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 2fr) minmax(0, 3fr); }
 		.work-overview-list { border-right: 0; border-bottom: 1px solid var(--stroke-tertiary); padding: 10px 14px; }
 		.work-overview-detail { padding: 14px 14px calc(18px + env(safe-area-inset-bottom, 0px)); }
-		.work-overview-search input { height: 40px; font-size: 16px; }
+		.work-overview-search input { height: 40px; font-size: var(--text-lg); }
 	}
 	@media (pointer: coarse) {
 		.work-overview-close { min-height: 40px; padding: 6px 12px; }

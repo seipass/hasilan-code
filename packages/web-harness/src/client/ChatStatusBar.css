@@ -4,7 +4,7 @@
 	/* Single-line full-width bottom status bar for chat mode. */
 	.chat-status-bar {
 		position: relative;
-		z-index: 6;
+		z-index: var(--z-sticky);
 		display: flex;
 		align-items: stretch;
 		justify-content: space-between;
@@ -22,8 +22,8 @@
 		overflow: hidden;
 	}
 
-	html body .app-shell .chat-status-bar {
-		font-size: 11px;
+	.app-shell .chat-status-bar {
+		font-size: var(--text-xs);
 	}
 
 	.app-shell[data-home-background="true"] .chat-status-bar {
@@ -51,7 +51,7 @@
 	}
 
 	.chat-status-item,
-	html body .chat-status-bar .usage-popover-trigger {
+	.chat-status-bar .usage-popover-trigger {
 		display: inline-flex;
 		align-items: center;
 		gap: 5px;
@@ -66,7 +66,7 @@
 		background: transparent;
 		color: var(--on-surface-muted);
 		font: inherit;
-		font-size: 11px;
+		font-size: var(--text-xs);
 		line-height: 1;
 		white-space: nowrap;
 		text-decoration: none;
@@ -88,9 +88,9 @@
 		opacity: 0.85;
 	}
 
-	html body .chat-status-bar button.chat-status-item:hover:not(:disabled),
+	.chat-status-bar button.chat-status-item:hover:not(:disabled),
 	a.chat-status-item:hover,
-	html body .chat-status-bar .usage-popover-trigger:hover:not(:disabled),
+	.chat-status-bar .usage-popover-trigger:hover:not(:disabled),
 	button.chat-status-item.is-open {
 		background: var(--cursor-bg-secondary, var(--tint-hover));
 		color: var(--on-surface);
@@ -154,12 +154,12 @@
 	}
 
 	.chat-status-running {
-		font-weight: 500;
+		font-weight: 600;
 	}
 
 	.chat-status-elapsed {
 		font-family: var(--font-code);
-		font-size: 11px;
+		font-size: var(--text-xs);
 	}
 
 	.chat-status-pulse {
@@ -183,13 +183,13 @@
 	/* GitHub status popover anchored upward above the status bar. */
 	.chat-status-popover {
 		position: fixed;
-		z-index: 30;
+		z-index: var(--z-popover);
 		width: min(360px, calc(100vw - 24px));
 		display: flex;
 		flex-direction: column;
 		overflow: hidden;
 		border: 1px solid var(--stroke-secondary);
-		border-radius: 8px;
+		border-radius: var(--radius-sm);
 		background: var(--surface-elevated, var(--surface));
 		backdrop-filter: none;
 		box-shadow: var(--cursor-box-shadow-base);
@@ -237,7 +237,7 @@
 		min-height: 24px;
 		padding: 0;
 		border: 0;
-		border-radius: 5px;
+		border-radius: var(--radius-sm);
 		background: transparent;
 		color: var(--on-surface-muted);
 	}
@@ -288,7 +288,7 @@
 		gap: 2px;
 		padding: 6px 8px;
 		margin-inline: -8px;
-		border-radius: 6px;
+		border-radius: var(--radius-sm);
 		text-decoration: none;
 		color: var(--on-surface);
 	}
@@ -299,7 +299,7 @@
 
 	.chat-status-pr-list strong {
 		font-size: var(--text-xs);
-		font-weight: 500;
+		font-weight: 600;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
@@ -330,7 +330,7 @@
 			gap: 4px;
 		}
 		.chat-status-item,
-		html body .chat-status-bar .usage-popover-trigger {
+		.chat-status-bar .usage-popover-trigger {
 			min-height: 0;
 			height: 26px;
 			padding: 0 5px;
@@ -367,7 +367,7 @@
 
 	/* Smooth status bar hover transitions */
 	.chat-status-item,
-	html body .chat-status-bar .usage-popover-trigger {
+	.chat-status-bar .usage-popover-trigger {
 		transition: background-color 120ms ease, color 120ms ease;
 	}
 }

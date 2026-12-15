@@ -72,6 +72,23 @@ describe("questionnaire extraction", () => {
 		});
 	});
 
+	it("does not split option labels on colons inside parentheses or brackets", () => {
+		const messages: ChatMessage[] = [
+			{
+				messageId: "m1b",
+				role: "assistant",
+				partial: false,
+				content:
+					"詳細を教えてください？\n1. 何をするプラグインか（例：「天気取得ツール」「メモ帳パネル」）\n2. 対象範囲（例: サーバーのみ / UI 付き）",
+			},
+		];
+		const detected = extractQuestionnaire(messages);
+		expect(detected?.options).toEqual([
+			{ key: "1", label: "何をするプラグインか（例：「天気取得ツール」「メモ帳パネル」）" },
+			{ key: "2", label: "対象範囲（例: サーバーのみ / UI 付き）" },
+		]);
+	});
+
 	it("ignores partial messages, user messages, and code blocks", () => {
 		expect(
 			extractQuestionnaire([

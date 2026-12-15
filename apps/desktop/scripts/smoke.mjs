@@ -52,11 +52,13 @@ try {
 		const chrome = await page.evaluate(() => {
 			const titlebar = document.querySelector(".desktop-titlebar");
 			const controls = document.querySelector(".desktop-window-controls");
+			const history = document.querySelector(".desktop-history-controls");
 			const details = document.querySelector('.pane-corner-actions button[aria-label="詳細"]');
 			const sidebarToggle = document.querySelector(".sidebar-toggle");
 			return {
 				platform: document.documentElement.dataset.desktopPlatform,
 				controls: controls?.getBoundingClientRect().toJSON(),
+				history: history?.getBoundingClientRect().toJSON(),
 				buttons: controls
 					? [...controls.children].map((button) => ({
 							width: button.getBoundingClientRect().width,
@@ -74,14 +76,27 @@ try {
 		});
 		assert.equal(chrome.platform, process.platform);
 		assert.equal(chrome.titlebar.height, 35);
-		assert.ok(chrome.details.top >= chrome.titlebar.bottom, "Detail button must sit below the title bar");
-		assert.ok(chrome.sidebarToggle.top >= chrome.titlebar.bottom, "Sidebar toggle must sit below the title bar");
+		assert.ok(
+			chrome.details.top >= chrome.titlebar.top && chrome.details.bottom <= chrome.titlebar.bottom,
+			"Detail button must align inside the unified 35px title bar row",
+		);
+		assert.ok(
+			chrome.sidebarToggle.top >= chrome.titlebar.top && chrome.sidebarToggle.bottom <= chrome.titlebar.bottom,
+			"Sidebar toggle must align inside the unified 35px title bar row",
+		);
+		if (chrome.history) {
+			assert.ok(
+				chrome.sidebarToggle.left >= chrome.history.right,
+				"Sidebar toggle must sit clear of the history controls",
+			);
+		}
 		assert.equal(chrome.background, "rgba(0, 0, 0, 0)");
 		assert.equal(chrome.text, "");
 		assert.equal(chrome.titlebarDrag, "drag");
 		if (process.platform !== "darwin") {
 			assert.equal(chrome.buttonDrag, "no-drag");
 			assert.equal(chrome.controls.height, 35);
+			assert.ok(chrome.details.right <= chrome.controls.left, "Detail button must sit clear of the window controls");
 			assert.deepEqual(
 				chrome.buttons,
 				Array.from({ length: 3 }, () => ({ width: 46, iconWidth: 16 })),
@@ -90,7 +105,7 @@ try {
 		}
 	};
 	await checkChrome();
-	const { backdropTop, titlebarBottom } = await page.evaluate(() => {
+	const { backdropTop, titlebarTop } = await page.evaluate(() => {
 		const backdrop = document.createElement("div");
 		backdrop.className = "home-backdrop";
 		document.querySelector(".home-backdrop-anchor").append(backdrop);
@@ -98,10 +113,10 @@ try {
 		backdrop.remove();
 		return {
 			backdropTop: top,
-			titlebarBottom: document.querySelector(".desktop-titlebar").getBoundingClientRect().bottom,
+			titlebarTop: document.querySelector(".desktop-titlebar").getBoundingClientRect().top,
 		};
 	});
-	assert.equal(backdropTop, titlebarBottom, "Home background must start below the title bar");
+	assert.equal(backdropTop, titlebarTop, "Home background must extend seamlessly behind the transparent title bar");
 	await page.locator(".sidebar-toggle").click();
 	await expect(page.locator(".app-shell")).toHaveClass(/sidebar-closed/);
 	await page.locator(".sidebar-toggle").click();

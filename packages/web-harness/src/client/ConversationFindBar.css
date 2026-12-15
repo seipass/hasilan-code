@@ -6,14 +6,14 @@
 		top: 10px;
 		left: 50%;
 		transform: translateX(-50%);
-		z-index: 6;
+		z-index: var(--z-sticky);
 		display: flex;
 		align-items: center;
 		gap: 6px;
 		width: min(380px, calc(100% - 32px));
 		padding: 4px 6px 4px 10px;
 		border: 1px solid var(--stroke-secondary);
-		border-radius: 8px;
+		border-radius: var(--radius-sm);
 		background: var(--surface-panel);
 		backdrop-filter: none;
 		box-shadow: var(--cursor-box-shadow-base);
@@ -30,7 +30,7 @@
 		height: 24px;
 		padding: 2px 4px;
 		border: 0;
-		border-radius: 4px;
+		border-radius: var(--radius-xs);
 		background: transparent;
 		color: var(--on-surface);
 		font-size: var(--text-sm);
@@ -44,7 +44,7 @@
 		flex: none;
 		padding-inline: 4px;
 		color: var(--text-tertiary, var(--on-surface-muted));
-		font-size: 11px;
+		font-size: var(--text-xs);
 		font-variant-numeric: tabular-nums;
 		white-space: nowrap;
 	}
@@ -64,7 +64,7 @@
 		min-height: 24px;
 		padding: 0;
 		border: 0;
-		border-radius: 5px;
+		border-radius: var(--radius-sm);
 		background: transparent;
 		color: var(--icon-secondary, var(--on-surface-muted));
 	}
@@ -96,7 +96,7 @@
 		}
 		.conversation-find-bar .conversation-find-input {
 			height: 36px;
-			font-size: 16px;
+			font-size: var(--text-lg);
 			line-height: 22px;
 		}
 		.conversation-find-btn {

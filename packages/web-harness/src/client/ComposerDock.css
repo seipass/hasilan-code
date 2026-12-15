@@ -16,9 +16,9 @@
 		flex-wrap: wrap;
 		gap: 6px;
 	}
-	html body .composer-dock .composer-dock-tray {
+	.composer-dock .composer-dock-tray {
 		border: 1px solid var(--stroke-tertiary);
-		border-radius: 8px;
+		border-radius: var(--radius-sm);
 		background: var(--cursor-bg-card);
 		box-shadow: none;
 		overflow: hidden;
@@ -34,7 +34,7 @@
 		border-radius: 0;
 		background: transparent;
 		color: var(--on-surface-secondary);
-		font-size: 12px;
+		font-size: var(--text-xs);
 		text-align: left;
 		font-variant-numeric: tabular-nums;
 	}

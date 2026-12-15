@@ -10,16 +10,16 @@
 	}
 	.account-usage-toolbar h3 {
 		margin: 0;
-		font-size: 17px;
-		font-weight: 500;
+		font-size: var(--text-lg);
+		font-weight: 600;
 		letter-spacing: -0.015em;
 		line-height: 21px;
 		color: var(--on-surface);
 	}
-	html body .settings-dialog .account-usage-panel .settings-section.account-usage-card {
+	.settings-dialog .account-usage-panel .settings-section.account-usage-card {
 		min-width: 0;
 		animation: account-usage-enter 160ms ease;
-		border-radius: 12px;
+		border-radius: var(--radius-md);
 		border: 0;
 		background: var(--cursor-bg-card);
 		padding: 16px 18px;
@@ -36,10 +36,10 @@
 	.account-usage-plan {
 		padding: 2px 9px;
 		border: 1px solid var(--stroke-tertiary);
-		border-radius: 4px;
+		border-radius: var(--radius-xs);
 		background: var(--surface-sunken);
 		color: var(--on-surface-secondary);
-		font-size: 11px;
+		font-size: var(--text-xs);
 		overflow-wrap: anywhere;
 		font-variant-numeric: tabular-nums;
 	}
@@ -53,7 +53,7 @@
 		min-height: 180px;
 		padding: 16px 18px;
 		border: 0;
-		border-radius: 12px;
+		border-radius: var(--radius-md);
 		background: var(--cursor-bg-card);
 		color: var(--on-surface-muted);
 		font-size: var(--text-xs);
@@ -63,7 +63,7 @@
 		display: block;
 		height: 9px;
 		width: 82%;
-		border-radius: 999px;
+		border-radius: var(--radius-pill);
 		background: color-mix(in srgb, var(--on-surface) 9%, transparent);
 		animation: account-usage-pulse 1.4s ease-in-out infinite;
 	}
@@ -98,22 +98,22 @@
 		height: 6px;
 		margin: 7px 0 8px;
 		border: 0;
-		border-radius: 999px;
+		border-radius: var(--radius-pill);
 		overflow: hidden;
 		background: var(--surface-sunken);
 	}
 	.account-usage-metric progress::-webkit-progress-bar {
 		background: var(--surface-sunken);
-		border-radius: 999px;
+		border-radius: var(--radius-pill);
 	}
 	.account-usage-metric progress::-webkit-progress-value {
 		background: var(--primary);
-		border-radius: 999px;
+		border-radius: var(--radius-pill);
 		transition: width 220ms cubic-bezier(0.23, 1, 0.32, 1);
 	}
 	.account-usage-metric progress::-moz-progress-bar {
 		background: var(--primary);
-		border-radius: 999px;
+		border-radius: var(--radius-pill);
 	}
 	.account-usage-metric progress[data-level="warn"]::-webkit-progress-value { background: var(--warning); }
 	.account-usage-metric progress[data-level="warn"]::-moz-progress-bar { background: var(--warning); }

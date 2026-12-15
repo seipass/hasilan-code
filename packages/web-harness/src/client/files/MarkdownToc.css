@@ -51,26 +51,26 @@
 		border-left: 1px solid var(--stroke-tertiary);
 		background: var(--surface-panel);
 		color: var(--text-tertiary, var(--on-surface-muted));
-		font-size: 12px;
+		font-size: var(--text-xs);
 	}
-	html body .markdown-toc.is-floating {
+	.markdown-toc.is-floating {
 		position: sticky;
 		top: 10px;
 		justify-self: end;
-		z-index: 4;
+		z-index: var(--z-sticky);
 		width: min(220px, calc(100% - 24px));
 		max-height: 55dvh;
 		margin: 10px 12px 10px 0;
 		padding: 8px;
 		border: 1px solid var(--stroke-secondary);
-		border-radius: 8px;
+		border-radius: var(--radius-sm);
 		background: var(--surface-elevated);
 		box-shadow: var(--cursor-box-shadow-base);
 	}
 	.markdown-toc-title {
 		padding: 0 6px 6px;
 		color: var(--text-tertiary, var(--on-surface-muted));
-		font-size: 12px;
+		font-size: var(--text-xs);
 		font-weight: 600;
 	}
 	.markdown-toc ol {
@@ -93,10 +93,10 @@
 		min-height: 22px;
 		padding: 2px 6px;
 		border: 0;
-		border-radius: 5px;
+		border-radius: var(--radius-sm);
 		background: transparent;
 		color: var(--text-tertiary, var(--on-surface-muted));
-		font-size: 12px;
+		font-size: var(--text-xs);
 		line-height: 16px;
 		text-align: left;
 	}

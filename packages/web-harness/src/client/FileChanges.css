@@ -4,7 +4,7 @@
 	.file-changes {
 		margin: 10px 0 4px;
 		border: 1px solid var(--stroke-tertiary);
-		border-radius: 8px;
+		border-radius: var(--radius-sm);
 		background: var(--surface-panel);
 		box-shadow: none;
 		font-size: var(--text-xs);
@@ -95,7 +95,7 @@
 		min-height: 22px;
 		padding: 0;
 		border: 0;
-		border-radius: 5px;
+		border-radius: var(--radius-sm);
 		background: transparent;
 		color: var(--icon-secondary, var(--on-surface-muted));
 	}

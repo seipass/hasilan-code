@@ -3,9 +3,85 @@
 html[data-desktop-platform] {
 	--desktop-zoom: 1;
 	--desktop-titlebar-height: 35px;
+	--desktop-left-chrome-width: calc(92px / var(--desktop-zoom));
+	--desktop-right-chrome-width: calc(138px / var(--desktop-zoom));
 }
-html[data-desktop-platform]:not([data-desktop-fallback], [data-desktop-fullscreen]) .app-shell {
-	padding-top: var(--desktop-titlebar-height);
+html[data-desktop-platform="darwin"] {
+	--desktop-left-chrome-width: calc(158px / var(--desktop-zoom));
+	--desktop-right-chrome-width: 0px;
+}
+/* Unified single-row 35px top chrome: sidebar toggle, corner actions, detail tabs, and window controls share one layer. */
+html[data-desktop-platform]:not([data-desktop-fallback], [data-desktop-fullscreen]) .sidebar {
+	padding-top: 0;
+}
+html[data-desktop-platform]:not([data-desktop-fallback], [data-desktop-fullscreen]) .sidebar-rail-header {
+	height: var(--desktop-titlebar-height);
+	justify-content: flex-end;
+	align-items: center;
+	margin-bottom: 4px;
+	padding-left: var(--desktop-left-chrome-width);
+	-webkit-app-region: drag;
+}
+html[data-desktop-platform]:not([data-desktop-fallback], [data-desktop-fullscreen]) .sidebar-rail-header button {
+	-webkit-app-region: no-drag;
+}
+@media (min-width: 901px) {
+	html[data-desktop-platform]:not([data-desktop-fallback], [data-desktop-fullscreen]) .sidebar-closed .sidebar {
+		padding-top: var(--desktop-titlebar-height);
+	}
+	html[data-desktop-platform]:not([data-desktop-fallback], [data-desktop-fullscreen]) .sidebar-closed .sidebar-rail-header {
+		height: auto;
+		justify-content: center;
+		padding-left: 0;
+		padding-top: 4px;
+		-webkit-app-region: no-drag;
+	}
+	html[data-desktop-platform]:not([data-desktop-fallback], [data-desktop-fullscreen]) .sidebar-closed .pane-corner-leading {
+		left: max(8px, calc(var(--desktop-left-chrome-width) - 44px + 6px));
+	}
+}
+@media (max-width: 900px) {
+	html[data-desktop-platform]:not([data-desktop-fallback], [data-desktop-fullscreen]) .pane-corner-leading {
+		left: var(--desktop-left-chrome-width);
+	}
+}
+html[data-desktop-platform]:not([data-desktop-fallback], [data-desktop-fullscreen]) .chat-column::before {
+	content: "";
+	position: absolute;
+	top: 0;
+	left: 0;
+	right: 0;
+	height: var(--desktop-titlebar-height);
+	z-index: var(--z-sticky, 10);
+	-webkit-app-region: drag;
+	pointer-events: auto;
+}
+html[data-desktop-platform]:not([data-desktop-fallback], [data-desktop-fullscreen]) :is(.pane-corner-leading, .pane-corner-actions) {
+	top: 0;
+	height: var(--desktop-titlebar-height);
+	align-items: center;
+	z-index: calc(var(--z-sticky, 10) + 1);
+}
+html[data-desktop-platform]:not([data-desktop-fallback], [data-desktop-fullscreen]) :is(.pane-corner-leading, .pane-corner-actions) > * {
+	-webkit-app-region: no-drag;
+}
+html[data-desktop-platform]:not([data-desktop-platform="darwin"], [data-desktop-fallback], [data-desktop-fullscreen]) .app-shell:not(.inspector-open) .pane-corner-actions {
+	right: calc(var(--desktop-right-chrome-width) + 8px);
+}
+html[data-desktop-platform]:not([data-desktop-fallback], [data-desktop-fullscreen]) .chat-pane .conversation {
+	padding-top: calc(var(--desktop-titlebar-height) + 12px);
+}
+html[data-desktop-platform]:not([data-desktop-fallback], [data-desktop-fullscreen]) .detail-workspace {
+	--detail-toolbar-height: var(--desktop-titlebar-height);
+}
+html[data-desktop-platform]:not([data-desktop-fallback], [data-desktop-fullscreen]) .detail-toolbar {
+	-webkit-app-region: drag;
+}
+html[data-desktop-platform]:not([data-desktop-fallback], [data-desktop-fullscreen]) .detail-toolbar :is(button, a, input, select) {
+	-webkit-app-region: no-drag;
+}
+html[data-desktop-platform]:not([data-desktop-platform="darwin"], [data-desktop-fallback], [data-desktop-fullscreen]) .detail-toolbar {
+	padding-right: calc(var(--desktop-right-chrome-width) + 6px);
 }
 .desktop-titlebar {
 	position: fixed;
@@ -18,11 +94,12 @@ html[data-desktop-platform]:not([data-desktop-fallback], [data-desktop-fullscree
 	height: var(--desktop-titlebar-height);
 	background: transparent;
 	-webkit-app-region: drag;
-	pointer-events: auto;
+	pointer-events: none;
 	user-select: none;
 }
 html[data-desktop-fallback] .desktop-titlebar {
 	background: #1c1d21;
+	pointer-events: auto;
 }
 .desktop-titlebar[hidden] { display: none; }
 .desktop-titlebar-icon { width: 20px; height: 20px; margin-left: 8px; zoom: calc(1 / var(--desktop-zoom)); pointer-events: none; }
@@ -42,7 +119,7 @@ html[data-desktop-platform="darwin"] .desktop-titlebar-icon { margin-left: 74px;
 	height: 26px;
 	padding: 0;
 	border: 0;
-	border-radius: 5px;
+	border-radius: var(--radius-sm, 8px);
 	background: transparent;
 	color: var(--on-surface-secondary, var(--on-surface, #e0e0e0));
 }
@@ -87,8 +164,8 @@ html[data-desktop-platform="darwin"] .desktop-titlebar-icon { margin-left: 74px;
 }
 .desktop-window-controls > .window-icon.window-close:hover { background: rgb(232 17 35 / 90%); color: white; }
 :is(.desktop-history-controls, .desktop-window-controls) > .window-icon:focus-visible {
-	outline: 2px solid var(--focus-ring, var(--accent, #228be6));
+	outline: 2px solid var(--focus-ring, var(--accent, #2580f0));
 	outline-offset: -2px;
 }
-.desktop-link-menu { position: fixed; z-index: 2999; display: flex; gap: 4px; padding: 5px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-raised); box-shadow: 0 8px 24px #0008; }
+.desktop-link-menu { position: fixed; z-index: 2999; display: flex; gap: 4px; padding: 5px; border: 1px solid var(--border); border-radius: var(--radius-md, 12px); background: var(--surface-raised); box-shadow: var(--elevation-md, 0 8px 24px #0008); }
 .desktop-link-menu button { padding: 7px 9px; white-space: nowrap; font-size: 12px; }

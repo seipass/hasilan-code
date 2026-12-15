@@ -1,7 +1,7 @@
 @layer base, components, theme, motion-reset, motion-allow, overrides;
 
 @layer components {
-	.computer-activity { min-width: 0; margin: 8px 0 28px; border: 1px solid var(--stroke-tertiary); border-radius: 8px; overflow: hidden; background: var(--surface-panel); box-shadow: none; animation: motion-label-enter 160ms ease; }
+	.computer-activity { min-width: 0; margin: 8px 0 28px; border: 1px solid var(--stroke-tertiary); border-radius: var(--radius-sm); overflow: hidden; background: var(--surface-panel); box-shadow: none; animation: motion-label-enter 160ms ease; }
 	.computer-activity-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; }
 	.computer-activity-header > div { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; min-width: 0; }
 	.computer-activity-header strong { font-size: var(--text-sm); font-weight: 600; }
@@ -9,7 +9,7 @@
 	.computer-activity[data-live="true"] .computer-activity-state:not([data-error="true"]) { color: var(--primary); }
 	.computer-activity[data-live="true"] .computer-activity-state:not([data-error="true"])::before { content: ""; width: 5px; height: 5px; background: currentColor; border-radius: 50%; }
 	.computer-activity-state[data-error="true"], .computer-activity-operation [data-error="true"] { color: var(--danger); }
-	.computer-activity-header a { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 7px; flex: none; transition: background-color var(--motion-quick) ease; }
+	.computer-activity-header a { width: 30px; height: 30px; display: grid; place-items: center; border-radius: var(--radius-sm); flex: none; transition: background-color var(--motion-quick) ease; }
 	.computer-activity-header a:hover { background: var(--surface-hover); }
 	.computer-activity-header svg { width: 17px; height: 17px; stroke: currentColor; stroke-width: 1.6; fill: none; }
 	.computer-activity-screen { background: var(--surface-sunken); min-width: 0; }

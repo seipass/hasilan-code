@@ -5,7 +5,7 @@
 	.ap-card {
 		position: relative;
 		border: 1px solid var(--stroke-tertiary);
-		border-radius: 8px;
+		border-radius: var(--radius-sm);
 		background: var(--surface-panel);
 		overflow: visible;
 	}
@@ -18,7 +18,7 @@
 
 	.ap-steps { list-style: none; margin: 0; padding: 8px 6px; display: grid; gap: 2px; }
 	.ap-step {
-		border-radius: 8px;
+		border-radius: var(--radius-sm);
 		transition: background-color 140ms ease, box-shadow 140ms ease, opacity 140ms ease;
 	}
 	.ap-wrap.is-draft .ap-step:hover { background: var(--cursor-bg-secondary, var(--surface-hover)); }
@@ -37,21 +37,21 @@
 		height: 18px;
 		margin-top: 2px;
 		flex: none;
-		border-radius: 999px;
+		border-radius: var(--radius-pill);
 	}
 	.ap-step-icon.is-completed { background: var(--secondary); color: var(--on-primary); }
 	.ap-circle-dashed {
 		display: block;
 		width: 14px;
 		height: 14px;
-		border-radius: 999px;
+		border-radius: var(--radius-pill);
 		border: 1.5px dashed var(--border-strong);
 	}
 	.ap-spinner {
 		display: block;
 		width: 14px;
 		height: 14px;
-		border-radius: 999px;
+		border-radius: var(--radius-pill);
 		border: 1.8px solid var(--stroke-tertiary);
 		border-top-color: var(--secondary);
 		animation: ap-spin 0.8s linear infinite;
@@ -85,7 +85,7 @@
 		width: 100%;
 		padding: 3px 6px;
 		border: 1px solid var(--secondary);
-		border-radius: 6px;
+		border-radius: var(--radius-sm);
 		background: var(--surface-panel);
 		color: var(--on-surface);
 		font-size: var(--text-base);
@@ -116,7 +116,7 @@
 		height: 22px;
 		padding: 0;
 		border: 0;
-		border-radius: 6px;
+		border-radius: var(--radius-sm);
 		background: transparent;
 		color: var(--on-surface-muted);
 	}
@@ -145,7 +145,7 @@
 		top: 6px;
 		width: 6px;
 		height: 6px;
-		border-radius: 999px;
+		border-radius: var(--radius-pill);
 		background: var(--border-strong);
 	}
 	.ap-tool-item.is-latest .ap-tool-dot { background: var(--on-surface); }
@@ -167,7 +167,7 @@
 		gap: 5px;
 		padding: 3px 8px;
 		border: 1px solid var(--stroke-tertiary);
-		border-radius: 6px;
+		border-radius: var(--radius-sm);
 		background: var(--surface-panel);
 		color: var(--on-surface-secondary);
 		font-size: var(--text-xs);
@@ -193,12 +193,12 @@
 		position: absolute;
 		bottom: calc(100% + 8px);
 		left: 0;
-		z-index: 25;
+		z-index: var(--z-popover);
 		width: min(440px, 82vw);
 		max-height: 260px;
 		overflow: auto;
 		border: 1px solid var(--stroke-tertiary);
-		border-radius: 8px;
+		border-radius: var(--radius-sm);
 		background: var(--surface-panel);
 		box-shadow: none;
 		pointer-events: none;
@@ -215,10 +215,10 @@
 	}
 	.ap-new-tag {
 		padding: 1px 6px;
-		border-radius: 4px;
+		border-radius: var(--radius-xs);
 		background: var(--success-container);
 		color: var(--on-success-container);
-		font-size: 11px;
+		font-size: var(--text-xs);
 		font-variant-numeric: tabular-nums;
 	}
 	.ap-popover-diff {
@@ -246,7 +246,7 @@
 		gap: 6px;
 		padding: 4px 6px;
 		border: 0;
-		border-radius: 6px;
+		border-radius: var(--radius-sm);
 		background: transparent;
 		color: var(--on-surface-muted);
 		font-size: var(--text-sm);
@@ -257,7 +257,7 @@
 		flex: 1;
 		padding: 4px 8px;
 		border: 1px solid var(--secondary);
-		border-radius: 6px;
+		border-radius: var(--radius-sm);
 		background: var(--surface-panel);
 		color: var(--on-surface);
 		font-size: var(--text-sm);
@@ -276,7 +276,7 @@
 	.ap-cancel-button {
 		padding: 5px 10px;
 		border: 1px solid var(--stroke-tertiary);
-		border-radius: 6px;
+		border-radius: var(--radius-sm);
 		background: transparent;
 		color: var(--on-surface-muted);
 		font-size: var(--text-xs);
@@ -284,7 +284,7 @@
 	.ap-approve-button {
 		padding: 5px 12px;
 		border: 1px solid color-mix(in srgb, var(--secondary) 40%, var(--stroke-tertiary));
-		border-radius: 6px;
+		border-radius: var(--radius-sm);
 		background: var(--primary);
 		color: var(--on-primary);
 		font-size: var(--text-xs);
@@ -316,7 +316,7 @@
 		display: block;
 		width: 3px;
 		height: 3px;
-		border-radius: 1px;
+		border-radius: var(--radius-xs);
 		background: var(--on-surface-muted);
 		opacity: 0.45;
 	}
@@ -339,7 +339,7 @@
 		.ap-cancel-button,
 		.ap-approve-button { min-height: 38px; }
 		.ap-step-edit-input,
-		.ap-add-input { font-size: 16px; min-height: 40px; }
+		.ap-add-input { font-size: var(--text-lg); min-height: 40px; }
 	}
 	@media (max-width: 600px) {
 		.ap-chip-anchor { position: static; }

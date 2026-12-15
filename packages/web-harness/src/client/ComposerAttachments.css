@@ -10,7 +10,7 @@
 		height: 30px;
 		padding: 6px;
 		border: 0;
-		border-radius: 8px;
+		border-radius: var(--radius-sm);
 		background: transparent;
 		color: var(--on-surface-muted);
 	}
@@ -35,28 +35,28 @@
 		max-width: 100%;
 		padding: 4px 6px;
 		border: 1px solid var(--stroke-tertiary);
-		border-radius: 6px;
+		border-radius: var(--radius-sm);
 		background: var(--cursor-bg-card);
 	}
 	.composer-attachments .composer-attachment:hover { border-color: var(--stroke-secondary); }
-	.composer-attachment > img, .composer-attachment-icon { width: 40px; height: 40px; border-radius: 6px; flex: none; }
+	.composer-attachment > img, .composer-attachment-icon { width: 40px; height: 40px; border-radius: var(--radius-sm); flex: none; }
 	.composer-attachment > img { object-fit: cover; }
 	.composer-attachment-icon { display: grid; place-items: center; background: var(--cursor-bg-secondary); color: var(--icon-secondary); }
 	.composer-attachment-icon svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.5; }
 	.composer-attachment-info { display: flex; flex: 1; flex-direction: column; min-width: 0; gap: 3px; font-size: var(--text-sm); }
 	.composer-attachment-info > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.composer-attachment-info small { color: var(--on-surface-muted); font-size: var(--text-xs); }
-	.composer-attachment > button { flex: none; width: 24px; height: 24px; padding: 0; border: 0; background: transparent; color: var(--on-surface-muted); border-radius: 6px; font-size: 17px; }
+	.composer-attachment > button { flex: none; width: 24px; height: 24px; padding: 0; border: 0; background: transparent; color: var(--on-surface-muted); border-radius: var(--radius-sm); font-size: var(--text-lg); }
 	.composer-attachment > button:hover { background: var(--surface-hover); color: var(--on-surface); }
 	.composer.is-dragging::after {
 		content: "ここにドロップして添付";
 		position: absolute;
 		inset: 6px;
-		z-index: 8;
+		z-index: var(--z-sticky);
 		display: grid;
 		place-items: center;
 		border: 1px dashed var(--primary);
-		border-radius: 12px;
+		border-radius: var(--radius-md);
 		background: color-mix(in srgb, var(--surface-raised) 92%, transparent);
 		color: var(--on-surface);
 		font-size: var(--text-md);
