@@ -28,13 +28,7 @@
 				color var(--duration-fast) var(--ease-out-quint),
 				background-color var(--duration-fast) var(--ease-out-quint),
 				border-color var(--duration-fast) var(--ease-out-quint),
-				box-shadow var(--duration-fast) var(--ease-out-quint),
 				transform var(--duration-fast) var(--ease-out-quint);
-		}
-		@media (hover: hover) and (pointer: fine) {
-			:where(button:not(:disabled):not(.session-button):not(.files-tree-entry):not([role="tab"])):active {
-				transform: scale(0.97);
-			}
 		}
 		.update-progress-fill {
 			transition: width 180ms ease;
