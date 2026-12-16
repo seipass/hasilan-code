@@ -4,6 +4,7 @@ import { GITHUB_DASHBOARD_ID, USAGE_ANALYTICS_ID } from "../shared/plugin-profil
 import { aggregateUsage, cacheReadPercent, type DailyUsagePoint } from "../shared/usage.ts";
 import { api } from "./api.ts";
 import { Icon } from "./Icon.tsx";
+import { OnboardingCard, type OnboardingCardProps } from "./OnboardingCard.tsx";
 import { usePluginProfile } from "./plugins/profile.tsx";
 import { PluginErrorBoundary, resolveActiveHomeWidgets, useRegisteredClientPlugins } from "./plugins/registry.tsx";
 import { sessionRecency } from "./session-recency.ts";
@@ -16,7 +17,17 @@ import "./HomeDashboard.css";
 const count = new Intl.NumberFormat("ja-JP", { notation: "compact", maximumFractionDigits: 1 });
 const cost = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 3 });
 
-export function HomeDashboard({ sessions, workspaces, onSession }: { sessions: SessionSummary[]; workspaces: Workspace[]; onSession: (id: string) => void }) {
+export function HomeDashboard({
+	sessions,
+	workspaces,
+	onSession,
+	onboarding,
+}: {
+	sessions: SessionSummary[];
+	workspaces: Workspace[];
+	onSession: (id: string) => void;
+	onboarding?: OnboardingCardProps;
+}) {
 	const profile = usePluginProfile();
 	const registeredPlugins = useRegisteredClientPlugins();
 	const githubEnabled = profile?.activeIds.includes(GITHUB_DASHBOARD_ID) ?? false;
@@ -64,6 +75,7 @@ export function HomeDashboard({ sessions, workspaces, onSession }: { sessions: S
 	const hit = cacheReadPercent(total);
 	const unpriced = usage.some((model) => model.provider === "devin");
 	return <div className="home-dashboard" data-github={githubEnabled} aria-label="ホームのウィジェット">
+		{onboarding && <OnboardingCard {...onboarding} />}
 		{githubEnabled && <section className="home-card home-contributions" aria-label="GitHubのコントリビューション">
 			<header><span className="home-card-heading"><Icon name="graph" />GitHub</span>{github?.login ? <a href={github.profileUrl} target="_blank" rel="noreferrer">@{github.login}<Icon name="arrowUpRight" size="inline" /></a> : <button type="button" className="home-card-action" aria-label="GitHubを再読み込み" onClick={() => setRefresh((value) => value + 1)}><Icon name="refresh" size="inline" /></button>}</header>
 			{github?.state === "ready" && github.contributions ? <>

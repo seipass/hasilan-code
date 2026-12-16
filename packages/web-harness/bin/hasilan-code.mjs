@@ -94,7 +94,7 @@ try {
 		console.log("hCode setup completed.");
 		if (process.platform === "linux" && !args.includes("--build-pty") && terminalModuleFailure())
 			console.log(
-				"Terminal support is not built yet. Run hsc setup --build-pty before starting the server; the terminal feature needs a C++ compiler, make and Python.",
+				"Terminal support is not built yet. hCode will still start without the integrated terminal; run 'hsc setup --build-pty' (needs C++ compiler, make, Python) whenever you want terminal support.",
 			);
 	} else {
 		const options = parseCliArgs(args);

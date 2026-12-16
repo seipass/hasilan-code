@@ -37,10 +37,11 @@ export interface CliOptions {
 
 export const CLI_HELP = `hCode
 
-Usage: hsc [--lan [--allow-insecure-lan]] [--dev] [--recovery] [--no-open] [--port <0..65535>] [--cwd <directory>]
+Usage: hsc [--open | --no-open] [--lan [--allow-insecure-lan]] [--dev] [--recovery] [--port <0..65535>] [--cwd <directory>]
 
   --port                Loopback HTTP port (default 3080; 0 chooses an OS-assigned port)
   --cwd                 Initial workspace directory (default current working directory)
+  --open                Open the loopback launch URL in the default browser automatically
   --no-open             Show launch instructions only (default; never opens a browser automatically)
   --lan                 Share on Tailscale IPv4 addresses (100.64.0.0/10); print authenticated links and QR codes
   --allow-insecure-lan  With --lan, also allow unencrypted HTTP on private LAN IPv4 addresses (trusted networks only)
@@ -86,6 +87,10 @@ export function parseCliArgs(argv: string[]): CliOptions {
 		}
 		if (argument === "--allow-insecure-lan") {
 			options.allowInsecureLan = true;
+			continue;
+		}
+		if (argument === "--open") {
+			options.noOpen = false;
 			continue;
 		}
 		if (argument === "--no-open") {

@@ -78,7 +78,10 @@ describe("CLI startup boundaries", () => {
 		await expect(resolveCliWorkspace({ cwd: join(directory, "file.txt") })).rejects.toThrow("does not exist");
 	});
 
-	it("does not launch a browser when started without flags", async () => {
+	it("does not launch a browser when started without flags, and supports explicit --open", async () => {
+		expect(parseCliArgs([]).noOpen).toBe(true);
+		expect(parseCliArgs(["--open"]).noOpen).toBe(false);
+		expect(parseCliArgs(["--open", "--no-open"]).noOpen).toBe(true);
 		await expect(openBrowser("http://127.0.0.1:3080/", { ...parseCliArgs([]), env: {} })).resolves.toBe(false);
 	});
 
