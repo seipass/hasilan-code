@@ -8,6 +8,7 @@ type PreviewStyle = { property: string; original: InlineStyle; applied: InlineSt
 let mode: Mode | undefined;
 let start: { x: number; y: number } | undefined;
 let marker: HTMLDivElement | undefined;
+let markerLabel: HTMLDivElement | undefined;
 let markerBounds: (() => MarkerRect | undefined) | undefined;
 let markerFrame: number | undefined;
 let suppressClick = false;
@@ -43,28 +44,74 @@ function clear(): void {
 	markerFrame = undefined;
 	marker?.remove();
 	marker = undefined;
+	markerLabel?.remove();
+	markerLabel = undefined;
 }
 
-function box(rect: MarkerRect): void {
+function describeTarget(element: Element): string {
+	let label = element.localName;
+	if (element.id) label += `#${element.id}`;
+	else if (typeof element.className === "string" && element.className.trim()) {
+		const classes = element.className.trim().split(/\s+/).slice(0, 2).join(".");
+		if (classes) label += `.${classes}`;
+	}
+	return label.slice(0, 48);
+}
+
+function box(rect: MarkerRect, label?: string): void {
 	if (!marker) {
 		marker = document.createElement("div");
 		Object.assign(marker.style, {
 			position: "fixed",
 			pointerEvents: "none",
-			zIndex: "2147483647",
-			outline: "2px solid #1688ff",
+			zIndex: "2147483646",
+			outline: "2px solid #3574e2",
+			borderRadius: "2px",
 			boxSizing: "border-box",
 		});
 		document.documentElement.append(marker);
 	}
 	marker.hidden = false;
-	marker.style.background = markerBounds ? "transparent" : "#1688ff22";
+	marker.style.background = markerBounds ? "transparent" : "rgba(53, 116, 226, 0.14)";
 	Object.assign(marker.style, {
 		left: `${rect.x}px`,
 		top: `${rect.y}px`,
 		width: `${rect.width}px`,
 		height: `${rect.height}px`,
 	});
+	if (label && !markerBounds) {
+		if (!markerLabel) {
+			markerLabel = document.createElement("div");
+			Object.assign(markerLabel.style, {
+				position: "fixed",
+				pointerEvents: "none",
+				zIndex: "2147483647",
+				padding: "2px 7px",
+				borderRadius: "4px",
+				background: "#141518",
+				color: "#eceef2",
+				border: "1px solid rgba(236, 238, 242, 0.16)",
+				boxShadow: "0 4px 12px rgba(0, 0, 0, 0.35)",
+				fontFamily: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace',
+				fontSize: "11px",
+				lineHeight: "16px",
+				whiteSpace: "nowrap",
+				maxWidth: "260px",
+				overflow: "hidden",
+				textOverflow: "ellipsis",
+			});
+			document.documentElement.append(markerLabel);
+		}
+		markerLabel.hidden = false;
+		markerLabel.textContent = `${label} · ${Math.round(rect.width)}×${Math.round(rect.height)}`;
+		const aboveY = rect.y - 24;
+		const top = aboveY >= 4 ? aboveY : Math.min(innerHeight - 24, rect.y + rect.height + 4);
+		const left = Math.max(4, Math.min(innerWidth - 264, rect.x));
+		markerLabel.style.left = `${left}px`;
+		markerLabel.style.top = `${Math.max(4, top)}px`;
+	} else if (markerLabel) {
+		markerLabel.hidden = true;
+	}
 }
 
 function scheduleMarkerUpdate(): void {
@@ -235,12 +282,40 @@ ipcRenderer.on("hasilan:browser-suspend", async () => {
 window.addEventListener(
 	"keydown",
 	(event) => {
-		if (event.isTrusted && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "l") {
+		if (!event.isTrusted) return;
+		const mod = event.ctrlKey || event.metaKey;
+		const key = event.key.toLowerCase();
+		if (mod && key === "l") {
 			event.preventDefault();
 			event.stopImmediatePropagation();
 			ipcRenderer.sendToHost("hasilan:browser-focus-address");
+			return;
 		}
-		if (event.isTrusted && mode && event.key === "Escape") {
+		if ((mod && key === "r") || event.key === "F5") {
+			event.preventDefault();
+			event.stopImmediatePropagation();
+			ipcRenderer.sendToHost("hasilan:browser-reload");
+			return;
+		}
+		if (mod && (event.key === "=" || event.key === "+")) {
+			event.preventDefault();
+			event.stopImmediatePropagation();
+			ipcRenderer.sendToHost("hasilan:browser-zoom", "in");
+			return;
+		}
+		if (mod && event.key === "-") {
+			event.preventDefault();
+			event.stopImmediatePropagation();
+			ipcRenderer.sendToHost("hasilan:browser-zoom", "out");
+			return;
+		}
+		if (mod && event.key === "0") {
+			event.preventDefault();
+			event.stopImmediatePropagation();
+			ipcRenderer.sendToHost("hasilan:browser-zoom", "reset");
+			return;
+		}
+		if (mode && event.key === "Escape") {
 			clear();
 			ipcRenderer.sendToHost("hasilan:browser-cancel");
 		}
@@ -253,7 +328,7 @@ window.addEventListener(
 		if (!event.isTrusted) return;
 		if (mode === "element") {
 			const target = document.elementFromPoint(event.clientX, event.clientY);
-			if (target) box(target.getBoundingClientRect());
+			if (target) box(target.getBoundingClientRect(), describeTarget(target));
 		} else if (mode === "text" && textAnchor) {
 			const end = document.caretRangeFromPoint(event.clientX, event.clientY);
 			if (end)
@@ -266,12 +341,15 @@ window.addEventListener(
 						end.startOffset,
 					);
 		} else if (mode === "region" && start)
-			box({
-				x: Math.min(start.x, event.clientX),
-				y: Math.min(start.y, event.clientY),
-				width: Math.abs(start.x - event.clientX),
-				height: Math.abs(start.y - event.clientY),
-			});
+			box(
+				{
+					x: Math.min(start.x, event.clientX),
+					y: Math.min(start.y, event.clientY),
+					width: Math.abs(start.x - event.clientX),
+					height: Math.abs(start.y - event.clientY),
+				},
+				"範囲",
+			);
 	},
 	true,
 );

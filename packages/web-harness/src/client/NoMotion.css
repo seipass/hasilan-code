@@ -23,6 +23,9 @@
 		.turn-activity-waiting > .turn-activity-label {
 			animation: turn-activity-shimmer 2s linear infinite;
 		}
+		.browser-progress::after {
+			animation: browser-progress-slide 1.1s ease-in-out infinite;
+		}
 		:where(button:not(:disabled), a[href], summary, [role="button"]:not([aria-disabled="true"]), [role="tab"], input, textarea, select) {
 			transition:
 				color var(--duration-fast) var(--ease-out-quint),

@@ -1031,7 +1031,7 @@
 	}
 
 	/* Canvas floating toolbars & nodes: crisp widget geometry. */
-	:is(.canvas-toolbar, .canvas-properties > div, .canvas-import-bar, .canvas-style-panel, .browser-comment) {
+	:is(.canvas-toolbar, .canvas-properties > div, .canvas-import-bar, .canvas-style-panel) {
 		background: var(--surface-panel);
 		border-color: var(--stroke-secondary);
 		border-radius: var(--radius-md);
