@@ -2065,6 +2065,9 @@ export class SessionRegistry {
 					live.adapter = undefined;
 				}
 				live.loading = undefined;
+				if (live.manager.getEntryCount() > 0) {
+					live.manager.appendModelChange(resolvedSelection.provider, resolvedSelection.id);
+				}
 			}
 			descriptor.externalThreadId = undefined;
 		} else if (adapter && changed) {
