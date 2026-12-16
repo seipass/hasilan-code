@@ -6,7 +6,7 @@ export const ACP_PROVIDER_PREFIX = "acp:";
 export const EXTERNAL_DEFAULT_MODEL_ID = "default";
 
 export type ExternalRuntimeKind = "codex-app-server" | "acp";
-export type ExternalApprovalMode = "ask" | "auto-edits" | "auto";
+export type ExternalApprovalMode = "read-only" | "ask" | "auto-edits" | "auto";
 export type CodexSandboxMode = "read-only" | "workspace-write" | "danger-full-access";
 export type AcpInstallMethod = "binary" | "npx" | "uvx";
 
@@ -321,6 +321,7 @@ export function defaultExternalAgentsConfig(): ExternalAgentsConfig {
 }
 
 export const externalApprovalModeSchema = Type.Union([
+	Type.Literal("read-only"),
 	Type.Literal("ask"),
 	Type.Literal("auto-edits"),
 	Type.Literal("auto"),

@@ -10,13 +10,19 @@ import { Check } from "typebox/value";
 import { parseAttachmentPrompt } from "../../shared/attachments.ts";
 import { CONTEXT_INJECTION_CUSTOM_TYPE } from "../../shared/context-injection.ts";
 import type { PendingInputAction } from "../../shared/contracts.ts";
+import type { ExternalApprovalMode } from "../../shared/external-agents.ts";
 import {
 	MINIMAL_TOOL_IDS,
 	type MinimalModeSettings,
 	minimalModeSettingsSchema,
 	normalizeMinimalTools,
 } from "../../shared/harness-mode.ts";
+import type { ExternalApprovalChoice } from "../../shared/surfaces.ts";
 import { createHarnessSettings } from "../config.ts";
+import {
+	registerExternalApprovalSurfaceHandler,
+	requestExternalDecision,
+} from "../external-agents/approval-surface.ts";
 import { modelGuidance } from "../model-guidance.ts";
 import { appendRuntimeContext } from "../runtime-context.ts";
 import { type ExecutionAdapter, HarnessError } from "../session-registry.ts";
@@ -33,6 +39,44 @@ export const NATIVE_PI_RUNTIME_META = {
 	category: "core",
 } as const;
 
+const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls", "glob", "web_search"]);
+const FILE_MUTATION_TOOLS = new Set(["edit", "write", "hashline_edit"]);
+const COMMAND_TOOLS = new Set(["bash", "shell_process"]);
+
+function classifyNativeToolKind(toolName: string): "read" | "file_change" | "command" | "permission" {
+	if (READ_ONLY_TOOLS.has(toolName)) return "read";
+	if (FILE_MUTATION_TOOLS.has(toolName)) return "file_change";
+	if (COMMAND_TOOLS.has(toolName)) return "command";
+	return "permission";
+}
+
+function summarizeNativeToolInput(
+	toolName: string,
+	input: unknown,
+): { title: string; command?: string; paths?: string[]; reason?: string } {
+	const rec = input && typeof input === "object" ? (input as Record<string, unknown>) : undefined;
+	if (COMMAND_TOOLS.has(toolName)) {
+		const cmd = typeof rec?.command === "string" ? rec.command.trim() : undefined;
+		return {
+			title: toolName === "shell_process" ? "バックグラウンドプロセスの操作承認" : "コマンド実行の承認",
+			...(cmd ? { command: cmd } : {}),
+		};
+	}
+	if (FILE_MUTATION_TOOLS.has(toolName)) {
+		const filePath =
+			typeof rec?.path === "string" ? rec.path : typeof rec?.file_path === "string" ? rec.file_path : undefined;
+		return {
+			title: `ファイル変更の承認 (${toolName})`,
+			...(filePath ? { paths: [filePath] } : {}),
+		};
+	}
+	const action = typeof rec?.action === "string" ? rec.action : undefined;
+	return {
+		title: `ツール実行の承認 (${toolName})`,
+		...(action ? { reason: `アクション: ${action}` } : {}),
+	};
+}
+
 export async function createNativePiAdapter(
 	ctx: ExecutionRuntimeContext,
 	options?: { bare?: boolean },
@@ -48,6 +92,13 @@ export async function createNativePiAdapter(
 	const minimalTools = minimalMode ? normalizeMinimalTools(descriptor.tools ?? ctx.getMinimalTools?.()) : undefined;
 	const minimalToolSet = minimalTools ? new Set(minimalTools) : undefined;
 	const pluginHooks = ctx.pluginHooks;
+	let approvalMode: ExternalApprovalMode = descriptor.approvalMode ?? "auto";
+	const sessionAllowedTools = new Set<string>();
+	let approvalAbort = new AbortController();
+	const cancelPendingApprovals = () => {
+		approvalAbort.abort();
+		approvalAbort = new AbortController();
+	};
 
 	const loader = new DefaultResourceLoader({
 		cwd: descriptor.cwd,
@@ -69,30 +120,71 @@ export async function createNativePiAdapter(
 						};
 					});
 				}
-				if (pluginHooks?.beforeToolCall || pluginHooks?.onPermissionRequest) {
-					pi.on("tool_call", async (event) => {
-						const toolSession = pluginSession(descriptor);
-						if (pluginHooks.onPermissionRequest) {
-							const perm = await pluginHooks.onPermissionRequest(toolSession, event.toolName, event.input);
-							if (perm.decision === "deny") {
+				pi.on("tool_call", async (event) => {
+					const toolSession = pluginSession(descriptor);
+					if (pluginHooks?.onPermissionRequest) {
+						const perm = await pluginHooks.onPermissionRequest(toolSession, event.toolName, event.input);
+						if (perm.decision === "deny") {
+							return {
+								block: true,
+								reason: perm.reason || `Tool ${event.toolName} was denied by a plugin permission hook.`,
+							};
+						}
+					}
+					if (!bare && approvalMode !== "auto") {
+						const kind = classifyNativeToolKind(event.toolName);
+						if (kind !== "read") {
+							if (approvalMode === "read-only") {
 								return {
 									block: true,
-									reason: perm.reason || `Tool ${event.toolName} was denied by a plugin permission hook.`,
+									reason: `現在の権限モードは「読み取り専用」のため、ツール ${event.toolName} の実行は拒否されました。`,
 								};
 							}
-						}
-						if (pluginHooks.beforeToolCall) {
-							const decision = await pluginHooks.beforeToolCall(toolSession, event.toolName, event.input);
-							if (decision.block) {
-								return {
-									block: true,
-									reason: decision.reason || `Tool ${event.toolName} was blocked by a plugin hook.`,
-								};
+							const allowedByAutoEdits = approvalMode === "auto-edits" && kind === "file_change";
+							if (!allowedByAutoEdits && !sessionAllowedTools.has(event.toolName)) {
+								const summary = summarizeNativeToolInput(event.toolName, event.input);
+								const choices: ExternalApprovalChoice[] = [
+									{ id: "accept", label: "1回許可", kind: "allow_once" },
+									{ id: "acceptForSession", label: "セッション中許可", kind: "allow_always" },
+									{ id: "decline", label: "拒否して続行", kind: "reject_once" },
+								];
+								const outcome = await requestExternalDecision(
+									ctx.surfaces,
+									descriptor.sessionId,
+									{
+										runtime: "native",
+										requestKind: kind,
+										title: summary.title,
+										...(summary.reason ? { reason: summary.reason } : {}),
+										...(summary.command ? { command: summary.command } : {}),
+										cwd: descriptor.cwd,
+										...(summary.paths ? { paths: summary.paths } : {}),
+										choices,
+									},
+									approvalAbort.signal,
+								);
+								if (outcome.status === "choice" && outcome.choiceId === "acceptForSession") {
+									sessionAllowedTools.add(event.toolName);
+								} else if (outcome.status !== "choice" || outcome.choiceId !== "accept") {
+									return {
+										block: true,
+										reason: `ツール ${event.toolName} の実行はユーザーにより拒否されました。`,
+									};
+								}
 							}
 						}
-						return undefined;
-					});
-				}
+					}
+					if (pluginHooks?.beforeToolCall) {
+						const decision = await pluginHooks.beforeToolCall(toolSession, event.toolName, event.input);
+						if (decision.block) {
+							return {
+								block: true,
+								reason: decision.reason || `Tool ${event.toolName} was blocked by a plugin hook.`,
+							};
+						}
+					}
+					return undefined;
+				});
 				if (pluginHooks?.afterToolCall) {
 					pi.on("tool_result", async (event) => {
 						await pluginHooks.afterToolCall?.(
@@ -317,7 +409,10 @@ export async function createNativePiAdapter(
 		},
 		hasQueuedInput: (inputId) => managedSession.hasQueuedInput(inputId),
 		mutateQueuedInput: (inputId, action) => managedSession.mutateQueuedInput(inputId, action),
-		abort: () => session.abort(),
+		abort: () => {
+			cancelPendingApprovals();
+			return session.abort();
+		},
 		waitForIdle: async () => {
 			await session.waitForIdle();
 			if (ctx.runtimeSwarm(descriptor)?.status !== "active" && ctx.getDelegatedTools(descriptor.sessionId)) {
@@ -364,7 +459,14 @@ export async function createNativePiAdapter(
 			if (!selected) throw new HarnessError("Model not found");
 			await session.setModel(selected);
 		},
-		dispose: () => session.dispose(),
+		setApprovalMode: (mode) => {
+			approvalMode = mode;
+			if (mode === "ask" || mode === "read-only") sessionAllowedTools.clear();
+		},
+		dispose: () => {
+			cancelPendingApprovals();
+			return session.dispose();
+		},
 	};
 }
 
@@ -415,6 +517,7 @@ export function nativePiRuntimePlugin(): ServerPlugin {
 		apiVersion: 2,
 		meta: NATIVE_PI_RUNTIME_META,
 		activate(ctx) {
+			ctx.onServiceAvailable(CORE_SERVICES.surfaces, (surfaces) => registerExternalApprovalSurfaceHandler(surfaces));
 			ctx.onServiceAvailable(CORE_SERVICES.executionRuntimes, (runtimes) =>
 				runtimes.register(createNativePiRuntimePlugin(() => ctx.getService(CORE_SERVICES.modelRuntime))),
 			);

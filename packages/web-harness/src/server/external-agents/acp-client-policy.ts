@@ -215,6 +215,9 @@ export function acpPermissionDisposition(input: {
 				? input.toolCall.kind
 				: "other";
 	if (input.approvalMode === "auto") return "allow";
+	if (input.approvalMode === "read-only") {
+		return isAcpReadKind(toolKind) ? "allow" : "ask";
+	}
 	if (input.approvalMode === "auto-edits") {
 		if (isAcpReadKind(toolKind)) return "allow";
 		if (isAcpMutationKind(toolKind)) {

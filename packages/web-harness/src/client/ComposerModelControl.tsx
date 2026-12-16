@@ -13,6 +13,11 @@ const APPROVAL_MODE_META: Record<
 	ExternalApprovalMode,
 	{ next: ExternalApprovalMode; label: string; tooltip: string }
 > = {
+	"read-only": {
+		next: "ask",
+		label: "読み取り専用",
+		tooltip: "読み取り専用・変更とコマンドを拒否（クリックで確認ありへ切替）",
+	},
 	ask: {
 		next: "auto-edits",
 		label: "確認あり",
@@ -24,9 +29,9 @@ const APPROVAL_MODE_META: Record<
 		tooltip: "編集のみ自動承認・コマンドは確認（クリックで全自動承認へ切替）",
 	},
 	auto: {
-		next: "ask",
+		next: "read-only",
 		label: "自動承認",
-		tooltip: "自動承認中（クリックで確認ありへ切替）",
+		tooltip: "自動承認中（クリックで読み取り専用へ切替）",
 	},
 };
 
@@ -62,7 +67,7 @@ export function ComposerModelControl({
 	const thinkingLabel = thinking ?? "自動";
 	const runtimeTag = getExternalRuntimeLabel(selectedRuntime);
 	const showExternalModeSelect = selectedRuntime === "acp" && availableExternalModes.length > 0;
-	const showApprovalModeChip = selectedRuntime !== undefined && !showExternalModeSelect;
+	const showApprovalModeChip = !!selectedModel && !showExternalModeSelect;
 	const activeExternalModeInfo = availableExternalModes.find((entry) => entry.id === effectiveExternalMode);
 	const approvalMeta = APPROVAL_MODE_META[effectiveApprovalMode];
 	const modeKey = `${effectiveExternalMode ?? ""} ${activeExternalModeInfo?.name ?? ""}`.toLowerCase();

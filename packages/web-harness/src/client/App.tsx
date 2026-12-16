@@ -574,7 +574,7 @@ export function App() {
 				workspaceId,
 				model: { provider: model.provider, id: model.id },
 				...(draftThinking ? { thinkingLevel: draftThinking } : {}),
-				...(isExternalProvider(model.provider) && draftApprovalMode ? { approvalMode: draftApprovalMode } : {}),
+				...(draftApprovalMode ? { approvalMode: draftApprovalMode } : {}),
 				...(isAcpProvider(model.provider) && draftExternalMode ? { externalMode: draftExternalMode } : {}),
 				...(isCodexAppServerProvider(model.provider) && draftServiceTier !== undefined
 					? { serviceTier: draftServiceTier }
@@ -889,7 +889,8 @@ export function App() {
 	}
 	const thinking = session?.thinkingLevel ?? draftThinking;
 	const externalModelSelected = isExternalProvider(model?.provider);
-	const effectiveApprovalMode: ExternalApprovalMode = session?.approvalMode ?? draftApprovalMode ?? "ask";
+	const effectiveApprovalMode: ExternalApprovalMode =
+		session?.approvalMode ?? draftApprovalMode ?? (externalModelSelected ? "ask" : "auto");
 	const availableExternalModes =
 		selectedRuntime === "acp" ? (session?.availableModes ?? selectedCatalogProvider?.modes ?? []) : [];
 	const effectiveExternalMode =

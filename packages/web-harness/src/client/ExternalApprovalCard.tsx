@@ -42,6 +42,7 @@ function renderDiffLines(patch: string): { kind: "add" | "remove" | "meta" | "co
 }
 
 function runtimeBadge(runtime: ExternalApprovalSurface["runtime"]): string {
+	if (runtime === "native") return "hCode";
 	return runtime === "codex-app-server" ? "Codex App Server" : "ACP";
 }
 

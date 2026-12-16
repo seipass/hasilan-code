@@ -364,6 +364,7 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 			}
 
 			const approvalPolicy = this.approvalMode === "auto" ? "never" : "on-request";
+			const effectiveSandbox = this.approvalMode === "read-only" ? "read-only" : config.sandbox;
 			const modelOverride = isPlaceholderExternalModelId(this.modelId) ? null : this.modelId;
 
 			if (this.threadId) {
@@ -375,7 +376,7 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 							model: modelOverride,
 							...(this.serviceTier !== undefined ? { serviceTier: this.serviceTier } : {}),
 							approvalPolicy,
-							sandbox: config.sandbox,
+							sandbox: effectiveSandbox,
 						}),
 					);
 					const resumedId = asRecord(resumed?.thread)?.id;
@@ -1288,6 +1289,7 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 		const signal = this.serverRequestSignal();
 
 		if (method === "item/commandExecution/requestApproval") {
+			if (this.approvalMode === "read-only") return { decision: "decline" };
 			if (this.approvalMode === "auto") return { decision: "accept" };
 			const command = formatCodexCommand(rec?.command).trim() || undefined;
 			const cwd = typeof rec?.cwd === "string" ? rec.cwd : undefined;
@@ -1316,6 +1318,7 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 		}
 
 		if (method === "item/fileChange/requestApproval") {
+			if (this.approvalMode === "read-only") return { decision: "decline" };
 			if (this.approvalMode === "auto" || this.approvalMode === "auto-edits") return { decision: "accept" };
 			const grantRoot = typeof rec?.grantRoot === "string" ? rec.grantRoot : undefined;
 			const reason = typeof rec?.reason === "string" ? rec.reason : undefined;

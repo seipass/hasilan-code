@@ -68,9 +68,7 @@ export async function sendWorkspacePrompt(input: {
 			workspaceId: workspace.workspaceId,
 			model: { provider: input.model.provider, id: input.model.id },
 			...(input.thinkingLevel ? { thinkingLevel: input.thinkingLevel } : {}),
-			...(isExternalProvider(input.model.provider) && input.approvalMode
-				? { approvalMode: input.approvalMode }
-				: {}),
+			...(input.approvalMode ? { approvalMode: input.approvalMode } : {}),
 			...(isAcpProvider(input.model.provider) && input.externalMode ? { externalMode: input.externalMode } : {}),
 			...(isCodexAppServerProvider(input.model.provider) && input.serviceTier !== undefined
 				? { serviceTier: input.serviceTier }

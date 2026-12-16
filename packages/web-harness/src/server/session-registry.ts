@@ -499,6 +499,7 @@ export function validateState(value: unknown): asserts value is HarnessState {
 			throw new Error("Invalid external thread ID");
 		if (
 			session.approvalMode !== undefined &&
+			session.approvalMode !== "read-only" &&
 			session.approvalMode !== "ask" &&
 			session.approvalMode !== "auto-edits" &&
 			session.approvalMode !== "auto"
@@ -1263,7 +1264,9 @@ export class SessionRegistry {
 				? {
 						approvalMode: options.approvalMode ?? runtime?.getDefaultApprovalMode?.(model.provider) ?? "ask",
 					}
-				: {}),
+				: options.approvalMode
+					? { approvalMode: options.approvalMode }
+					: {}),
 		};
 		if (model && runtime) {
 			const levels = runtime.getSupportedThinkingLevels?.(model);
@@ -2075,8 +2078,8 @@ export class SessionRegistry {
 		descriptor.model = { ...resolvedSelection };
 		if (nextExternal && (!descriptor.approvalMode || providerChanged)) {
 			descriptor.approvalMode = nextRuntime?.getDefaultApprovalMode?.(resolvedSelection.provider) ?? "ask";
-		} else if (!nextExternal) {
-			descriptor.approvalMode = undefined;
+		} else if (!nextExternal && crossesRuntimeBoundary && !descriptor.approvalMode) {
+			descriptor.approvalMode = "auto";
 		}
 		const supportsExternalMode = nextRuntime?.supportsExternalMode === true;
 		const supportsServiceTier = nextRuntime?.supportsServiceTier === true;

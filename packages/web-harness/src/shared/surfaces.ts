@@ -119,7 +119,7 @@ export interface ExternalApprovalSurface {
 	surfaceId: string;
 	sessionId: string;
 	runId?: string;
-	runtime: "codex-app-server" | "acp";
+	runtime: "native" | "codex-app-server" | "acp";
 	requestKind: "command" | "file_change" | "permission" | "user_input";
 	title: string;
 	reason?: string;
