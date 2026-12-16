@@ -71,6 +71,11 @@ try {
 				background: getComputedStyle(titlebar).backgroundColor,
 				text: titlebar.textContent.trim(),
 				titlebarDrag: getComputedStyle(titlebar).getPropertyValue("-webkit-app-region"),
+				chatStripDrag: getComputedStyle(document.querySelector(".chat-column"), "::before").getPropertyValue(
+					"-webkit-app-region",
+				),
+				detailsDrag: getComputedStyle(details).getPropertyValue("-webkit-app-region"),
+				sidebarToggleDrag: getComputedStyle(sidebarToggle).getPropertyValue("-webkit-app-region"),
 				buttonDrag: controls && getComputedStyle(controls).getPropertyValue("-webkit-app-region"),
 			};
 		});
@@ -92,7 +97,10 @@ try {
 		}
 		assert.equal(chrome.background, "rgba(0, 0, 0, 0)");
 		assert.equal(chrome.text, "");
-		assert.equal(chrome.titlebarDrag, "drag");
+		assert.notEqual(chrome.titlebarDrag, "drag", "Overlay titlebar must not swallow clicks on lower top-row buttons");
+		assert.equal(chrome.chatStripDrag, "drag");
+		assert.equal(chrome.detailsDrag, "no-drag");
+		assert.equal(chrome.sidebarToggleDrag, "no-drag");
 		if (process.platform !== "darwin") {
 			assert.equal(chrome.buttonDrag, "no-drag");
 			assert.equal(chrome.controls.height, 35);

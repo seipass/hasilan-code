@@ -27,7 +27,17 @@ html[data-desktop-platform]:not([data-desktop-fallback], [data-desktop-fullscree
 }
 @media (min-width: 901px) {
 	html[data-desktop-platform]:not([data-desktop-fallback], [data-desktop-fullscreen]) .sidebar-closed .sidebar {
+		position: relative;
 		padding-top: var(--desktop-titlebar-height);
+	}
+	html[data-desktop-platform]:not([data-desktop-fallback], [data-desktop-fullscreen]) .sidebar-closed .sidebar::before {
+		content: "";
+		position: absolute;
+		top: 0;
+		left: 0;
+		right: 0;
+		height: var(--desktop-titlebar-height);
+		-webkit-app-region: drag;
 	}
 	html[data-desktop-platform]:not([data-desktop-fallback], [data-desktop-fullscreen]) .sidebar-closed .sidebar-rail-header {
 		height: auto;
@@ -61,8 +71,9 @@ html[data-desktop-platform]:not([data-desktop-fallback], [data-desktop-fullscree
 	height: var(--desktop-titlebar-height);
 	align-items: center;
 	z-index: calc(var(--z-sticky, 10) + 1);
+	-webkit-app-region: no-drag;
 }
-html[data-desktop-platform]:not([data-desktop-fallback], [data-desktop-fullscreen]) :is(.pane-corner-leading, .pane-corner-actions) > * {
+html[data-desktop-platform]:not([data-desktop-fallback], [data-desktop-fullscreen]) :is(.pane-corner-leading, .pane-corner-actions) * {
 	-webkit-app-region: no-drag;
 }
 html[data-desktop-platform]:not([data-desktop-platform="darwin"], [data-desktop-fallback], [data-desktop-fullscreen]) .app-shell:not(.inspector-open) .pane-corner-actions {
@@ -80,12 +91,16 @@ html[data-desktop-platform]:not([data-desktop-fallback], [data-desktop-fullscree
 html[data-desktop-platform]:not([data-desktop-fallback], [data-desktop-fullscreen]) .detail-toolbar {
 	-webkit-app-region: drag;
 }
-html[data-desktop-platform]:not([data-desktop-fallback], [data-desktop-fullscreen]) .detail-toolbar :is(button, a, input, select) {
+html[data-desktop-platform]:not([data-desktop-fallback], [data-desktop-fullscreen]) .detail-toolbar :is(button, a, input, select, [role="tab"], [role="button"], .detail-tab, .detail-tab-overflow, .detail-panel-actions, .split-actions) {
 	-webkit-app-region: no-drag;
 }
 html[data-desktop-platform]:not([data-desktop-platform="darwin"], [data-desktop-fallback], [data-desktop-fullscreen]) .detail-toolbar {
 	padding-right: calc(var(--desktop-right-chrome-width) + 6px);
 }
+/* Do not set -webkit-app-region: drag on this z-index: 3000 overlay, because Chromium's
+   draggable-region compositor ignores pointer-events: none and would swallow clicks on
+   lower-z-index top-row controls (.sidebar-toggle, .pane-corner-actions, .detail-toolbar).
+   Dragging is owned by those underlying 35px strips instead; fallback screens re-enable drag. */
 .desktop-titlebar {
 	position: fixed;
 	top: 0;
@@ -96,12 +111,12 @@ html[data-desktop-platform]:not([data-desktop-platform="darwin"], [data-desktop-
 	align-items: center;
 	height: var(--desktop-titlebar-height);
 	background: transparent;
-	-webkit-app-region: drag;
 	pointer-events: none;
 	user-select: none;
 }
 html[data-desktop-fallback] .desktop-titlebar {
 	background: #1c1d21;
+	-webkit-app-region: drag;
 	pointer-events: auto;
 }
 .desktop-titlebar[hidden] { display: none; }
