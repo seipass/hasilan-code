@@ -7,10 +7,42 @@ permissions:
   contents: read
 
 jobs:
-  windows:
+  desktop:
     if: github.repository == 'seipass/hasilan-code'
-    runs-on: windows-latest
-    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows
+            os: windows-latest
+            pack_args: ''
+            executable: '.artifacts/desktop/win-unpacked/hCode.exe'
+            smoke_prefix: ''
+            artifact_paths: |
+              .artifacts/desktop/*.exe
+              .artifacts/desktop/*.blockmap
+              .artifacts/desktop/latest.yml
+          - platform: macos
+            os: macos-latest
+            pack_args: ''
+            executable: '.artifacts/desktop/mac-arm64/hCode.app/Contents/MacOS/hCode'
+            smoke_prefix: ''
+            artifact_paths: |
+              .artifacts/desktop/*.dmg
+              .artifacts/desktop/*.zip
+              .artifacts/desktop/*.blockmap
+              .artifacts/desktop/latest-mac.yml
+          - platform: linux
+            os: ubuntu-latest
+            pack_args: '-- --build-pty'
+            executable: '.artifacts/desktop/linux-unpacked/hCode'
+            smoke_prefix: 'xvfb-run -a'
+            artifact_paths: |
+              .artifacts/desktop/*.AppImage
+              .artifacts/desktop/*.deb
+              .artifacts/desktop/latest-linux.yml
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     env:
       PI_OFFLINE: '1'
       PI_NO_LOCAL_LLM: '1'
@@ -27,15 +59,18 @@ jobs:
       - run: npm run build:desktop
       - run: npm run check
       - run: node --test apps/desktop/test/host.test.ts apps/desktop/test/launch.test.mjs
-      - run: npm run smoke:desktop
-      - run: npm run pack:desktop
-      - run: npm run smoke:desktop -- --executable ".artifacts/desktop/win-unpacked/Hasilan Code.exe"
+      - name: Smoke test unpackaged desktop host
+        shell: bash
+        run: ${{ matrix.smoke_prefix }} npm run smoke:desktop
+      - name: Package desktop application
+        shell: bash
+        run: npm run pack:desktop ${{ matrix.pack_args }}
+      - name: Smoke test packaged desktop executable
+        shell: bash
+        run: ${{ matrix.smoke_prefix }} npm run smoke:desktop -- --executable "${{ matrix.executable }}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: hasilan-desktop-windows-preview
-          path: |
-            .artifacts/desktop/*.exe
-            .artifacts/desktop/*.blockmap
-            .artifacts/desktop/latest.yml
+          name: hasilan-desktop-${{ matrix.platform }}-preview
+          path: ${{ matrix.artifact_paths }}
           if-no-files-found: error
           retention-days: 14

@@ -71,7 +71,10 @@ try {
 		stdio: "inherit",
 	});
 	const platform = Platform.current();
-	const targets = createTargets([platform], directoryOnly ? "dir" : undefined, process.arch);
+	const archIndex = process.argv.indexOf("--arch");
+	const targetArch = archIndex !== -1 && process.argv[archIndex + 1] ? process.argv[archIndex + 1] : process.arch;
+	const hasMacSigning = Boolean(process.env.CSC_LINK || process.env.CSC_NAME);
+	const targets = createTargets([platform], directoryOnly ? "dir" : undefined, targetArch);
 	await build({
 		projectDir: root,
 		targets,
@@ -114,8 +117,14 @@ try {
 				target: ["dmg", "zip"],
 				icon: join(appDirectory, "dist/icon.png"),
 				category: "public.app-category.developer-tools",
+				...(hasMacSigning ? {} : { identity: null }),
 			},
-			linux: { target: "AppImage", icon: join(appDirectory, "dist/icon.png"), category: "Development" },
+			linux: {
+				target: ["AppImage", "deb"],
+				icon: join(appDirectory, "dist/icon.png"),
+				category: "Development",
+				maintainer: "Hasilan <noreply@hasilan.dev>",
+			},
 		},
 	});
 } finally {
