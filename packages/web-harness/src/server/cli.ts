@@ -50,6 +50,7 @@ Usage: hsc [--open | --no-open] [--lan [--allow-insecure-lan]] [--dev] [--recove
   --help                Show this help
   --version             Show the hCode and bundled Pi versions
   setup                 Install Chromium; --build-pty explicitly builds the terminal addon
+  service               Manage background daemon (install | uninstall | status; supports --lan via Tailscale)
   update                Check for or install the latest hCode release (--check, --version, --setup)
 
 Source checkout: npm run web -- [options]

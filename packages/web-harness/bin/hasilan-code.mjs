@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CLI_HELP, parseCliArgs, terminalSupportFailure } from "../dist/server/cli.js";
 import { runSelfUpdate } from "../dist/server/self-update.js";
+import { runServiceCommand } from "../dist/server/service-manager.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
@@ -23,6 +24,11 @@ try {
 		await runSelfUpdate({
 			packageRoot: root,
 			currentVersion: manifest.version,
+			args: args.slice(1),
+		});
+	} else if (args[0] === "service") {
+		await runServiceCommand({
+			packageRoot: root,
 			args: args.slice(1),
 		});
 	} else if (args[0] === "setup") {
