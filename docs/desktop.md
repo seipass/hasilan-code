@@ -38,7 +38,9 @@ npm run build:hasilan
 npm run desktop:dev
 ```
 
-`build:desktop` は共有サーバー、Web UI、Electron シェルをビルドします（Pi SDK のモデルカタログは変更しません）。Electron バイナリは固定バージョンおよび npm の SHA-256 チェックサムを用いて取得され、`apps/desktop/.runtime/electron/` に展開されます。
+`npm run desktop:dev` は `npm run web:dev` と同じ開発体験を提供します。フロントエンド（`packages/web-harness/src/client` / `src/shared`）は Electron ウィンドウ内で Vite HMR により即時反映され、バックエンド（`src/server` / `src/shared`）は保存時に自動再起動し、Electron シェル（`apps/desktop/src` / `assets`）も保存時に高速再ビルド＆自動再起動します。
+
+`npm run build:desktop` は共有サーバー、Web UI、Electron シェルを本番構成でビルドします（Pi SDK のモデルカタログは変更しません）。Electron バイナリは固定バージョンおよび npm の SHA-256 チェックサムを用いて取得され、`apps/desktop/.runtime/electron/` に展開されます。
 
 ### テスト・検証
 

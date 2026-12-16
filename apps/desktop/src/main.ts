@@ -24,6 +24,7 @@ import {
 	type DesktopWindowState,
 	describeActivity,
 	externalLink,
+	localOrigin,
 	MIN_WINDOW_HEIGHT,
 	MIN_WINDOW_WIDTH,
 	parseDesktopUpdateAction,
@@ -70,6 +71,19 @@ const shellAssets = join(app.getAppPath(), "dist");
 const fallbackPage = join(shellAssets, "startup.html");
 const fallbackUrl = pathToFileURL(fallbackPage).href;
 const boundsPath = join(app.getPath("userData"), "window.json");
+const devOrigin =
+	!app.isPackaged && process.env.HASILAN_CODE_DESKTOP_DEV_URL
+		? localOrigin(process.env.HASILAN_CODE_DESKTOP_DEV_URL)
+		: undefined;
+const devUrl = devOrigin ? `${devOrigin}/` : undefined;
+
+function activeOrigin(): string | undefined {
+	return devOrigin ?? host?.origin;
+}
+
+function activeUrl(): string | undefined {
+	return devUrl ?? host?.url;
+}
 
 function showWindow(): void {
 	if (!window || window.isDestroyed()) return;
@@ -90,7 +104,8 @@ async function status(message: string, failed = false, action: "retry" | "reload
 async function reloadWorkbench(): Promise<void> {
 	try {
 		await flushPreferences();
-		if (host?.url) await window.loadURL(host.url);
+		const target = activeUrl();
+		if (target) await window.loadURL(target);
 		else await launchHost();
 	} catch (error) {
 		dialog.showErrorBox(
@@ -105,6 +120,21 @@ async function launchHost(): Promise<void> {
 	starting = true;
 	try {
 		await flushPreferences();
+		if (devUrl && devOrigin) {
+			try {
+				const response = await fetch(`${devOrigin}/api/plugin-profile`);
+				if (response.ok) {
+					const profile = (await response.json()) as { activeIds?: unknown };
+					if (Array.isArray(profile.activeIds) && profile.activeIds.every((item) => typeof item === "string")) {
+						applyPluginCapabilities?.(profile.activeIds as string[]);
+					}
+				}
+			} catch {
+				/* Keep default desktop capabilities if the dev backend is still warming up. */
+			}
+			if (!quitting && !installingUpdate) await window.loadURL(devUrl);
+			return;
+		}
 		await status("ワークスペースを準備しています…");
 		await host?.stop();
 		host = new DesktopHost();
@@ -136,7 +166,7 @@ async function launchHost(): Promise<void> {
 			await status(
 				error instanceof Error ? error.message : "サーバーを起動できませんでした。",
 				true,
-				host?.url ? "reload" : "retry",
+				activeUrl() ? "reload" : "retry",
 			);
 		}
 	} finally {
@@ -214,8 +244,8 @@ function recoverFromInstallError(): void {
 }
 
 async function flushPreferences(): Promise<void> {
-	if (!window || window.isDestroyed() || !host?.origin || !window.webContents.getURL().startsWith(`${host.origin}/`))
-		return;
+	const origin = activeOrigin();
+	if (!window || window.isDestroyed() || !origin || !window.webContents.getURL().startsWith(`${origin}/`)) return;
 	const deadline = Promise.withResolvers<never>();
 	const timeout = setTimeout(() => deadline.reject(new Error("設定の保存がタイムアウトしました。")), 3_000);
 	try {
@@ -284,7 +314,10 @@ async function start(): Promise<void> {
 		if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) return false;
 		try {
 			const url = new URL(event.senderFrame.url);
-			return url.origin === host?.origin || (url.protocol === "file:" && url.href.split("?")[0] === fallbackUrl);
+			const origin = activeOrigin();
+			return (
+				(!!origin && url.origin === origin) || (url.protocol === "file:" && url.href.split("?")[0] === fallbackUrl)
+			);
 		} catch {
 			return false;
 		}
@@ -341,7 +374,7 @@ async function start(): Promise<void> {
 	window.on("close", (event) => {
 		if (quitting || installingUpdate) return;
 		event.preventDefault();
-		if (tray) window.hide();
+		if (tray && !devUrl) window.hide();
 		else void requestQuit();
 	});
 	window.on("resize", saveBounds);
@@ -371,7 +404,8 @@ async function start(): Promise<void> {
 	});
 	const navigate = (event: Electron.Event, url: string, isMainFrame = true) => {
 		try {
-			if (host?.origin && new URL(url).origin === host.origin) return;
+			const origin = activeOrigin();
+			if (origin && new URL(url).origin === origin) return;
 		} catch {
 			/* Malformed links are blocked below. */
 		}
@@ -403,9 +437,10 @@ async function start(): Promise<void> {
 		}
 		const prefix = "about:blank#resume=";
 		const restore = params.src?.startsWith(prefix) ? readBrowserHistory(params.src.slice(prefix.length)) : undefined;
+		const origin = activeOrigin();
 		if (
-			!host?.origin ||
-			!window.webContents.getURL().startsWith(`${host.origin}/`) ||
+			!origin ||
+			!window.webContents.getURL().startsWith(`${origin}/`) ||
 			(params.src !== "about:blank" && !restore)
 		) {
 			event.preventDefault();
@@ -483,23 +518,29 @@ async function start(): Promise<void> {
 			void status("画面が終了しました。再読み込みして作業を再開できます。", true, "reload");
 	});
 	const desktopSession = window.webContents.session;
-	const allowsClipboardWrite = (contents: Electron.WebContents | null, permission: string) =>
-		permission === "clipboard-sanitized-write" &&
-		contents === window.webContents &&
-		!contents.isDestroyed() &&
-		!!host?.origin &&
-		contents.getURL().startsWith(`${host.origin}/`);
+	const allowsClipboardWrite = (contents: Electron.WebContents | null, permission: string) => {
+		const origin = activeOrigin();
+		return (
+			permission === "clipboard-sanitized-write" &&
+			contents === window.webContents &&
+			!contents.isDestroyed() &&
+			!!origin &&
+			contents.getURL().startsWith(`${origin}/`)
+		);
+	};
 	desktopSession.setPermissionCheckHandler(
 		(contents, permission, requestingOrigin, details) =>
-			details.isMainFrame && requestingOrigin === host?.origin && allowsClipboardWrite(contents, permission),
+			details.isMainFrame && requestingOrigin === activeOrigin() && allowsClipboardWrite(contents, permission),
 	);
-	desktopSession.setPermissionRequestHandler((contents, permission, callback, details) =>
+	desktopSession.setPermissionRequestHandler((contents, permission, callback, details) => {
+		const origin = activeOrigin();
 		callback(
 			details.isMainFrame &&
 				allowsClipboardWrite(contents, permission) &&
-				details.requestingUrl.startsWith(`${host?.origin}/`),
-		),
-	);
+				!!origin &&
+				details.requestingUrl.startsWith(`${origin}/`),
+		);
+	});
 	const configureBrowserSession = () => {
 		if (browserSessionConfigured || !browserPluginEnabled) return;
 		browserSessionConfigured = true;
