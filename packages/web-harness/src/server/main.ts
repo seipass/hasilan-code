@@ -11,6 +11,7 @@ import { ArtifactStore } from "./artifacts.ts";
 import { markBootCleanShutdown, markBootHealthy, recordBootStart, STABLE_BOOT_MS } from "./boot-health.ts";
 import { CLI_HELP, type CliOptions, openBrowser, parseCliArgs, resolveCliWorkspace } from "./cli.ts";
 import { createHarnessSettings, getHarnessAgentDir } from "./config.ts";
+import { removeDaemonEndpoint, writeDaemonEndpoint } from "./daemon-endpoint.ts";
 import { EventHub } from "./events.ts";
 import { pickWorkspaceFolder } from "./folder-picker.ts";
 import { createHttpHost, HttpError, readJson, sendJson } from "./http-host.ts";
@@ -188,6 +189,10 @@ export async function startHarness(options: CliOptions, hooks: HarnessHooks = {}
 				}
 			}
 		}
+		await writeDaemonEndpoint(agentDir, {
+			url: harness.launch.url,
+			launchUrl: harness.launch.launchUrl,
+		}).catch(() => {});
 		let stopping: Promise<void> | undefined;
 		return {
 			...harness,
@@ -198,6 +203,7 @@ export async function startHarness(options: CliOptions, hooks: HarnessHooks = {}
 						stableTimer = undefined;
 					}
 					try {
+						await removeDaemonEndpoint(agentDir);
 						await harness.shutdown();
 					} finally {
 						if (recordedBootStart) {

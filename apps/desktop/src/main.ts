@@ -17,6 +17,7 @@ import {
 } from "electron";
 import { autoUpdater } from "electron-updater";
 import { installContextMenu } from "./context-menu.ts";
+import { type AttachedDaemon, discoverRunningDaemon } from "./daemon-client.ts";
 import { DesktopHost } from "./host.ts";
 import {
 	clampWindowBounds,
@@ -58,6 +59,7 @@ else
 let window: BrowserWindow;
 let tray: Tray | undefined;
 let host: DesktopHost | undefined;
+let attachedDaemon: AttachedDaemon | undefined;
 let updater: DesktopUpdater | undefined;
 let updatesPluginEnabled = true;
 let browserPluginEnabled = true;
@@ -78,11 +80,11 @@ const devOrigin =
 const devUrl = devOrigin ? `${devOrigin}/` : undefined;
 
 function activeOrigin(): string | undefined {
-	return devOrigin ?? host?.origin;
+	return devOrigin ?? attachedDaemon?.origin ?? host?.origin;
 }
 
 function activeUrl(): string | undefined {
-	return devUrl ?? host?.url;
+	return devUrl ?? attachedDaemon?.url ?? host?.url;
 }
 
 function showWindow(): void {
@@ -136,6 +138,16 @@ async function launchHost(): Promise<void> {
 			return;
 		}
 		await status("ワークスペースを準備しています…");
+		const runningDaemon = await discoverRunningDaemon();
+		if (runningDaemon) {
+			await host?.stop();
+			host = undefined;
+			attachedDaemon = runningDaemon;
+			applyPluginCapabilities?.(runningDaemon.activePluginIds);
+			if (!quitting && !installingUpdate) await window.loadURL(runningDaemon.launchUrl);
+			return;
+		}
+		attachedDaemon = undefined;
 		await host?.stop();
 		host = new DesktopHost();
 		host.on("crashed", () => {
