@@ -6,6 +6,7 @@ import type { Static, TSchema } from "typebox";
 import { Check } from "typebox/value";
 import { WebSocket, WebSocketServer } from "ws";
 import type { ArtifactStore } from "./artifacts.ts";
+import { type DeviceTokenStore, deviceTokenCreateSchema } from "./device-tokens.ts";
 import { getLanAddresses, getTailscaleAddresses } from "./network.ts";
 import { HttpError, LOOPBACK_HOST, LoopbackSecurity, setSecurityHeaders } from "./security.ts";
 
@@ -18,6 +19,7 @@ export interface HttpHostOptions {
 	development?: boolean;
 	staticDir?: string;
 	artifacts?: ArtifactStore;
+	deviceTokens?: DeviceTokenStore;
 	handleApi?: (request: IncomingMessage, response: ServerResponse, url: URL) => boolean | Promise<boolean>;
 	handleWebSocket?: (socket: WebSocket, request: IncomingMessage, url: URL) => void;
 	acceptWebSocket?: (url: URL) => boolean;
@@ -161,7 +163,7 @@ export class HttpHost {
 					);
 			}
 		}
-		this.security = new LoopbackSecurity(lanAddresses, options.development);
+		this.security = new LoopbackSecurity(lanAddresses, options.development, options.deviceTokens);
 		const port = options.port ?? 3080;
 		if (!Number.isInteger(port) || port < 0 || port > 65535)
 			throw new Error("Port must be an integer from 0 to 65535");
@@ -181,8 +183,8 @@ export class HttpHost {
 		this.webSockets = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024, perMessageDeflate: false });
 		this.server.on("upgrade", (request, socket, head) => {
 			try {
-				this.security.authorizeWebSocket(request);
 				const url = this.security.parseUrl(request);
+				this.security.authorizeWebSocket(request, url.pathname);
 				const accepted = this.options.acceptWebSocket?.(url) ?? url.pathname === "/api/events";
 				if (!this.options.handleWebSocket || !accepted) throw new HttpError(404, "WebSocket endpoint not found");
 				this.webSockets.handleUpgrade(request, socket, head, (webSocket) => {
@@ -269,7 +271,17 @@ export class HttpHost {
 		const url = this.security.parseUrl(request);
 		if (this.security.exchangeLaunchToken(request, response, url)) return;
 		if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
-			this.security.authorizeApi(request);
+			const scope = this.security.authorizeApi(request, url.pathname);
+			if (
+				this.options.deviceTokens &&
+				(url.pathname === "/api/device-tokens" || url.pathname.startsWith("/api/device-tokens/"))
+			) {
+				if (scope !== "full") {
+					throw new HttpError(403, "デバイストークンの管理にはフル権限（full）が必要です。");
+				}
+				await this.handleDeviceTokens(request, response, url, this.options.deviceTokens);
+				return;
+			}
 			if (url.pathname.startsWith("/api/artifacts/")) {
 				this.serveArtifact(request, response, url);
 				return;
@@ -278,6 +290,36 @@ export class HttpHost {
 			throw new HttpError(404, "API endpoint not found");
 		}
 		await this.serveStatic(request, response, url);
+	}
+
+	private async handleDeviceTokens(
+		request: IncomingMessage,
+		response: ServerResponse,
+		url: URL,
+		store: DeviceTokenStore,
+	): Promise<void> {
+		if (url.pathname === "/api/device-tokens" && request.method === "GET") {
+			sendJson(response, 200, { tokens: store.list() });
+			return;
+		}
+		if (url.pathname === "/api/device-tokens" && request.method === "POST") {
+			const input = await readJson(request, deviceTokenCreateSchema);
+			const issued = await store.issue(input.name, input.scope);
+			const lanOrigins = this.security.lanLaunchUrls.map((entry) => new URL(entry).origin);
+			const pairingUrls = [this.security.origin, ...lanOrigins].map(
+				(origin) => `${origin}/?token=${encodeURIComponent(issued.token)}`,
+			);
+			sendJson(response, 201, { ...issued, pairingUrls });
+			return;
+		}
+		const match = /^\/api\/device-tokens\/([^/]+)$/.exec(url.pathname);
+		if (match && request.method === "DELETE") {
+			const removed = await store.revoke(decodeURIComponent(match[1]));
+			if (!removed) throw new HttpError(404, "デバイストークンが見つかりません。");
+			sendJson(response, 200, { revoked: true });
+			return;
+		}
+		throw new HttpError(405, "Method is not allowed");
 	}
 
 	private serveArtifact(request: IncomingMessage, response: ServerResponse, url: URL): void {

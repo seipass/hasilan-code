@@ -12,6 +12,7 @@ import { markBootCleanShutdown, markBootHealthy, recordBootStart, STABLE_BOOT_MS
 import { CLI_HELP, type CliOptions, openBrowser, parseCliArgs, resolveCliWorkspace } from "./cli.ts";
 import { createHarnessSettings, getHarnessAgentDir } from "./config.ts";
 import { removeDaemonEndpoint, writeDaemonEndpoint } from "./daemon-endpoint.ts";
+import { DeviceTokenStore } from "./device-tokens.ts";
 import { EventHub } from "./events.ts";
 import { pickWorkspaceFolder } from "./folder-picker.ts";
 import { createHttpHost, HttpError, readJson, sendJson } from "./http-host.ts";
@@ -87,6 +88,7 @@ async function createRecoveryHarness(
 		development: options.development,
 		staticDir: hooks.staticDir ?? fileURLToPath(new URL("../client/", import.meta.url)),
 		artifacts,
+		deviceTokens: new DeviceTokenStore(agentDir),
 		acceptWebSocket: (url) => !shuttingDown && url.pathname === "/api/events",
 		handleWebSocket: (socket, _request, url) => {
 			if (url.pathname === "/api/events") hub.attach(socket);
@@ -372,6 +374,7 @@ async function createHarness(
 		development: options.development,
 		staticDir: hooks.staticDir ?? fileURLToPath(new URL("../client/", import.meta.url)),
 		artifacts,
+		deviceTokens: new DeviceTokenStore(agentDir),
 		acceptWebSocket: (url) => !shuttingDown && (url.pathname === "/api/events" || !!plugins.webSocketHandler(url)),
 		handleWebSocket: (socket, request, url) => {
 			if (url.pathname === "/api/events") hub.attach(socket);

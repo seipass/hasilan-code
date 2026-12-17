@@ -24,6 +24,7 @@ import {
 	requestExternalDecision,
 } from "../external-agents/approval-surface.ts";
 import { modelGuidance } from "../model-guidance.ts";
+import { evaluateProjectPolicy, loadProjectPolicy } from "../project-policy.ts";
 import { appendRuntimeContext } from "../runtime-context.ts";
 import { type ExecutionAdapter, HarnessError } from "../session-registry.ts";
 import { limitToolContext } from "../tool-context.ts";
@@ -131,8 +132,38 @@ export async function createNativePiAdapter(
 							};
 						}
 					}
+					const kind = classifyNativeToolKind(event.toolName);
+					let policyAllowed = false;
+					if (!bare) {
+						const policy = await loadProjectPolicy(descriptor.cwd);
+						if (policy) {
+							const rec =
+								event.input && typeof event.input === "object"
+									? (event.input as Record<string, unknown>)
+									: undefined;
+							const command = typeof rec?.command === "string" ? rec.command : undefined;
+							const filePath =
+								typeof rec?.path === "string"
+									? rec.path
+									: typeof rec?.file_path === "string"
+										? rec.file_path
+										: undefined;
+							const policyResult = evaluateProjectPolicy(policy, {
+								toolName: event.toolName,
+								kind,
+								cwd: descriptor.cwd,
+								...(command ? { command } : {}),
+								...(filePath ? { paths: [filePath] } : {}),
+							});
+							if (policyResult.decision === "deny") {
+								return { block: true, reason: policyResult.reason };
+							}
+							if (policyResult.decision === "allow") {
+								policyAllowed = true;
+							}
+						}
+					}
 					if (!bare && approvalMode !== "auto") {
-						const kind = classifyNativeToolKind(event.toolName);
 						if (kind !== "read") {
 							if (approvalMode === "read-only") {
 								return {
@@ -141,7 +172,7 @@ export async function createNativePiAdapter(
 								};
 							}
 							const allowedByAutoEdits = approvalMode === "auto-edits" && kind === "file_change";
-							if (!allowedByAutoEdits && !sessionAllowedTools.has(event.toolName)) {
+							if (!policyAllowed && !allowedByAutoEdits && !sessionAllowedTools.has(event.toolName)) {
 								const summary = summarizeNativeToolInput(event.toolName, event.input);
 								const choices: ExternalApprovalChoice[] = [
 									{ id: "accept", label: "1回許可", kind: "allow_once" },

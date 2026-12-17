@@ -1,5 +1,6 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { type DeviceTokenScope, type DeviceTokenStore, isRequestAllowedForScope } from "./device-tokens.ts";
 import { isLanAddress, isPrivateLanAddress, isTailscaleAddress } from "./network.ts";
 
 export const LOOPBACK_HOST = "127.0.0.1";
@@ -38,8 +39,9 @@ export class LoopbackSecurity {
 	private readonly allowedHosts = new Set<string>();
 	private readonly lanAddresses: readonly string[];
 	private readonly development: boolean;
+	private readonly deviceTokens?: DeviceTokenStore;
 
-	constructor(lanAddresses: readonly string[] = [], development = false) {
+	constructor(lanAddresses: readonly string[] = [], development = false, deviceTokens?: DeviceTokenStore) {
 		if (development && process.env.NODE_ENV !== "development")
 			throw new Error("Authentication-free development requires NODE_ENV=development");
 		if (development && lanAddresses.length) throw new Error("Authentication-free development is loopback only");
@@ -47,6 +49,7 @@ export class LoopbackSecurity {
 			throw new Error("LAN addresses must be private or Tailscale IPv4 addresses");
 		this.lanAddresses = lanAddresses;
 		this.development = development;
+		this.deviceTokens = deviceTokens;
 	}
 
 	setPort(port: number): void {
@@ -109,10 +112,17 @@ export class LoopbackSecurity {
 	exchangeLaunchToken(request: IncomingMessage, response: ServerResponse, url: URL): boolean {
 		if (request.method !== "GET" || url.pathname !== "/" || !url.searchParams.has("token")) return false;
 		const tokens = url.searchParams.getAll("token");
-		if (tokens.length !== 1 || !equalSecret(tokens[0], this.launchToken)) {
+		if (tokens.length !== 1) throw new HttpError(401, "Invalid launch token");
+		let cookieValue: string | undefined;
+		if (equalSecret(tokens[0], this.launchToken)) {
+			cookieValue = this.cookieToken;
+		} else if (this.deviceTokens?.verify(tokens[0])) {
+			cookieValue = `dt:${tokens[0]}`;
+		}
+		if (!cookieValue) {
 			throw new HttpError(401, "Invalid launch token");
 		}
-		response.setHeader("Set-Cookie", `${this.cookieName}=${this.cookieToken}; HttpOnly; SameSite=Strict; Path=/`);
+		response.setHeader("Set-Cookie", `${this.cookieName}=${cookieValue}; HttpOnly; SameSite=Strict; Path=/`);
 		response.setHeader("Cache-Control", "private, no-store");
 		response.setHeader("Referrer-Policy", "no-referrer");
 		response.writeHead(303, { Location: "/" });
@@ -120,10 +130,17 @@ export class LoopbackSecurity {
 		return true;
 	}
 
-	requireAuthentication(request: IncomingMessage): void {
+	requireAuthentication(request: IncomingMessage): DeviceTokenScope {
 		if (this.development) {
 			this.checkHost(request);
-			return;
+			return "full";
+		}
+		const authHeader = singleHeader(request, "authorization");
+		if (authHeader?.startsWith("Bearer ")) {
+			const bearer = authHeader.slice("Bearer ".length).trim();
+			const record = this.deviceTokens?.verify(bearer);
+			if (record) return record.scope;
+			throw new HttpError(401, "Invalid or revoked device token");
 		}
 		const cookieHeader = singleHeader(request, "cookie") ?? "";
 		const matches: string[] = [];
@@ -134,9 +151,14 @@ export class LoopbackSecurity {
 				matches.push(cookie.slice(separator + 1).trim());
 			}
 		}
-		if (matches.length !== 1 || !equalSecret(matches[0], this.cookieToken)) {
-			throw new HttpError(401, "Authentication required; open the launch URL");
+		if (matches.length === 1) {
+			if (equalSecret(matches[0], this.cookieToken)) return "full";
+			if (matches[0].startsWith("dt:")) {
+				const record = this.deviceTokens?.verify(matches[0].slice(3));
+				if (record) return record.scope;
+			}
 		}
+		throw new HttpError(401, "Authentication required; open the launch URL");
 	}
 
 	requireOrigin(request: IncomingMessage): void {
@@ -144,15 +166,29 @@ export class LoopbackSecurity {
 			throw new HttpError(403, "Origin is not allowed");
 	}
 
-	authorizeApi(request: IncomingMessage): void {
-		this.requireAuthentication(request);
-		if (request.method !== "GET" && request.method !== "HEAD") this.requireOrigin(request);
+	authorizeApi(request: IncomingMessage, pathname?: string): DeviceTokenScope {
+		const scope = this.requireAuthentication(request);
+		const usesBearer = Boolean(singleHeader(request, "authorization")?.startsWith("Bearer "));
+		if (!usesBearer && request.method !== "GET" && request.method !== "HEAD") this.requireOrigin(request);
+		if (pathname && !isRequestAllowedForScope(scope, request.method, pathname)) {
+			throw new HttpError(
+				403,
+				scope === "read-only"
+					? "このデバイストークンは読み取り専用（read-only）のため変更操作はできません。"
+					: "このデバイストークンは承認専用（approve-only）のため、この操作は許可されていません。",
+			);
+		}
+		return scope;
 	}
 
-	authorizeWebSocket(request: IncomingMessage): void {
+	authorizeWebSocket(request: IncomingMessage, pathname?: string): DeviceTokenScope {
 		this.checkHost(request);
-		this.requireAuthentication(request);
+		const scope = this.requireAuthentication(request);
 		this.requireOrigin(request);
+		if (scope !== "full" && pathname?.startsWith("/api/terminals/")) {
+			throw new HttpError(403, "このデバイストークンでは統合ターミナルに接続できません。");
+		}
+		return scope;
 	}
 }
 
