@@ -4,10 +4,10 @@
 	.session-overview {
 		position: absolute;
 		z-index: var(--z-base);
-		inset-block-start: 14px;
+		inset-block-start: 44px;
 		inset-inline-end: 16px;
 		max-width: 256px;
-		max-height: calc(100% - 28px);
+		max-height: calc(100% - 58px);
 		overflow-x: hidden;
 		overflow-y: auto;
 		overscroll-behavior: contain;

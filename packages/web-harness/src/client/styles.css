@@ -529,7 +529,7 @@ legend { font-weight: 600; padding: 0 .4rem; }
 .subagent-breadcrumb-chip > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .subagent-breadcrumb-chip:hover { background: var(--list-hover-bg, var(--surface-hover)); color: var(--on-surface); }
 .subagent-breadcrumb-chip[aria-current="page"] { border-color: var(--stroke-secondary); background: var(--surface-raised); color: var(--on-surface); font-weight: 600; }
-.chat-pane:has(.subagent-breadcrumb, .split-child-bar) > :is(.session-overview, .chat-floating-actions, .chat-review-trigger, .conversation-find-bar) { inset-block-start: 46px; }
+.chat-pane:has(.subagent-breadcrumb, .split-child-bar) > :is(.session-overview, .chat-floating-actions, .chat-review-trigger, .conversation-find-bar) { inset-block-start: 78px; }
 .conversation { flex: 1; min-height: 0; overflow: auto; scroll-behavior: auto; padding: 24px 28px 8px; }
 .conversation-content { width: min(100%, 744px); margin: auto; }
 .message { margin-bottom: 32px; min-width: 0; overflow-wrap: break-word; }

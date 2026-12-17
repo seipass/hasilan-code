@@ -82,6 +82,12 @@ html[data-desktop-platform]:not([data-desktop-platform="darwin"], [data-desktop-
 html[data-desktop-platform]:not([data-desktop-fallback], [data-desktop-fullscreen]) .chat-pane .conversation {
 	padding-top: calc(var(--desktop-titlebar-height) + 12px);
 }
+html[data-desktop-platform]:not([data-desktop-fallback], [data-desktop-fullscreen]) .chat-pane > :is(.session-overview, .chat-floating-actions, .chat-review-trigger, .conversation-find-bar) {
+	inset-block-start: calc(var(--desktop-titlebar-height) + 10px);
+}
+html[data-desktop-platform]:not([data-desktop-fallback], [data-desktop-fullscreen]) .chat-pane:has(.subagent-breadcrumb, .split-child-bar) > :is(.session-overview, .chat-floating-actions, .chat-review-trigger, .conversation-find-bar) {
+	inset-block-start: calc(var(--desktop-titlebar-height) + 46px);
+}
 html[data-desktop-platform]:not([data-desktop-fallback], [data-desktop-fullscreen]) .mode-page {
 	padding-top: var(--desktop-titlebar-height);
 }
