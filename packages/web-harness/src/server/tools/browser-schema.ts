@@ -2,6 +2,7 @@ import { type Static, Type } from "typebox";
 
 const tabIdSchema = Type.String({ minLength: 1 });
 const selectorSchema = Type.String({ minLength: 1 });
+const refSchema = Type.String({ pattern: "^@e\\d+$" });
 export const browserSchema = Type.Union([
 	Type.Object(
 		{ action: Type.Literal("open"), url: Type.Optional(Type.String({ minLength: 1 })) },
@@ -14,11 +15,22 @@ export const browserSchema = Type.Union([
 	),
 	Type.Object({ action: Type.Literal("read"), tabId: tabIdSchema }, { additionalProperties: false }),
 	Type.Object(
-		{ action: Type.Literal("click"), tabId: tabIdSchema, selector: selectorSchema },
+		{
+			action: Type.Literal("click"),
+			tabId: tabIdSchema,
+			selector: Type.Optional(selectorSchema),
+			ref: Type.Optional(refSchema),
+		},
 		{ additionalProperties: false },
 	),
 	Type.Object(
-		{ action: Type.Literal("fill"), tabId: tabIdSchema, selector: selectorSchema, value: Type.String() },
+		{
+			action: Type.Literal("fill"),
+			tabId: tabIdSchema,
+			selector: Type.Optional(selectorSchema),
+			ref: Type.Optional(refSchema),
+			value: Type.String(),
+		},
 		{ additionalProperties: false },
 	),
 	Type.Object(
@@ -28,6 +40,10 @@ export const browserSchema = Type.Union([
 			selector: selectorSchema,
 			key: Type.String({ minLength: 1 }),
 		},
+		{ additionalProperties: false },
+	),
+	Type.Object(
+		{ action: Type.Literal("logs"), tabId: tabIdSchema, clear: Type.Optional(Type.Boolean()) },
 		{ additionalProperties: false },
 	),
 	Type.Object(

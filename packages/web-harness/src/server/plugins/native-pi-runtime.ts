@@ -35,7 +35,7 @@ import { appendRuntimeContext } from "../runtime-context.ts";
 import { type ExecutionAdapter, HarnessError } from "../session-registry.ts";
 import { limitToolContext } from "../tool-context.ts";
 import { PluginConfigValidationError } from "./config-store.ts";
-import { CORE_SERVICES } from "./core-services.ts";
+import { CORE_SERVICES, type CommandSandboxService } from "./core-services.ts";
 import type { ExecutionRuntimeContext, ExecutionRuntimePlugin } from "./execution-runtime.ts";
 import { defineServerPlugin, type ServerPlugin } from "./server-profile.ts";
 import { pluginSession } from "./session.ts";
@@ -46,9 +46,20 @@ export const NATIVE_PI_RUNTIME_META = {
 	category: "core",
 } as const;
 
-const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls", "glob", "web_search", "ast_grep"]);
+const READ_ONLY_TOOLS = new Set([
+	"read",
+	"grep",
+	"find",
+	"ls",
+	"glob",
+	"web_search",
+	"webfetch",
+	"ast_grep",
+	"memory_recall",
+	"todo_write",
+]);
 const FILE_MUTATION_TOOLS = new Set(["edit", "write", "hashline_edit", "ast_edit"]);
-const COMMAND_TOOLS = new Set(["bash", "shell_process"]);
+const COMMAND_TOOLS = new Set(["bash", "shell_process", "python_exec"]);
 const LSP_MUTATING_ACTIONS = new Set(["rename", "rename_file", "format"]);
 const MANAGER_ALLOWED_TOOLS = new Set([
 	"read",
@@ -88,8 +99,14 @@ function summarizeNativeToolInput(
 	const rec = input && typeof input === "object" ? (input as Record<string, unknown>) : undefined;
 	if (COMMAND_TOOLS.has(toolName)) {
 		const cmd = typeof rec?.command === "string" ? rec.command.trim() : undefined;
+		const title =
+			toolName === "shell_process"
+				? "バックグラウンドプロセスの操作承認"
+				: toolName === "python_exec"
+					? "Python コード実行の承認"
+					: "コマンド実行の承認";
 		return {
-			title: toolName === "shell_process" ? "バックグラウンドプロセスの操作承認" : "コマンド実行の承認",
+			title,
 			...(cmd ? { command: cmd } : {}),
 		};
 	}
@@ -112,7 +129,7 @@ function summarizeNativeToolInput(
 
 export async function createNativePiAdapter(
 	ctx: ExecutionRuntimeContext,
-	options?: { bare?: boolean },
+	options?: { bare?: boolean; getCommandSandbox?: () => CommandSandboxService | undefined },
 ): Promise<ExecutionAdapter> {
 	const { descriptor, manager, modelRuntime: runtime } = ctx;
 	if (!runtime) throw new Error("Model runtime is not configured");
@@ -246,6 +263,28 @@ export async function createNativePiAdapter(
 									return {
 										block: true,
 										reason: `ツール ${event.toolName} の実行はユーザーにより拒否されました。`,
+									};
+								}
+							}
+						}
+					}
+					if (!bare && event.toolName === "bash" && event.input && typeof event.input === "object") {
+						// Wrap bash commands AFTER policy and approval checks so rules and prompts see the original command.
+						const sandbox = options?.getCommandSandbox?.();
+						const sandboxMode = sandbox?.getMode() ?? "off";
+						if (sandbox && sandboxMode !== "off") {
+							const target = event.input as Record<string, unknown>;
+							const originalCommand = typeof target.command === "string" ? target.command : undefined;
+							if (originalCommand !== undefined) {
+								try {
+									target.command = await sandbox.wrapCommand(originalCommand, {
+										cwd: descriptor.cwd,
+										mode: sandboxMode,
+									});
+								} catch (error) {
+									return {
+										block: true,
+										reason: error instanceof Error ? error.message : String(error),
 									};
 								}
 							}
@@ -578,7 +617,10 @@ export async function createNativePiAdapter(
 	};
 }
 
-export function createNativePiRuntimePlugin(getModelRuntime: () => ModelRuntime | undefined): ExecutionRuntimePlugin {
+export function createNativePiRuntimePlugin(
+	getModelRuntime: () => ModelRuntime | undefined,
+	getCommandSandbox?: () => CommandSandboxService | undefined,
+): ExecutionRuntimePlugin {
 	return {
 		id: "native-pi-runtime",
 		priority: 0,
@@ -615,7 +657,7 @@ export function createNativePiRuntimePlugin(getModelRuntime: () => ModelRuntime 
 			return model ? clampThinkingLevel(model, level) : level;
 		},
 		createAdapter(ctx) {
-			return createNativePiAdapter(ctx);
+			return createNativePiAdapter(ctx, { getCommandSandbox });
 		},
 	};
 }
@@ -627,7 +669,12 @@ export function nativePiRuntimePlugin(): ServerPlugin {
 		activate(ctx) {
 			ctx.onServiceAvailable(CORE_SERVICES.surfaces, (surfaces) => registerExternalApprovalSurfaceHandler(surfaces));
 			ctx.onServiceAvailable(CORE_SERVICES.executionRuntimes, (runtimes) =>
-				runtimes.register(createNativePiRuntimePlugin(() => ctx.getService(CORE_SERVICES.modelRuntime))),
+				runtimes.register(
+					createNativePiRuntimePlugin(
+						() => ctx.getService(CORE_SERVICES.modelRuntime),
+						() => ctx.getService(CORE_SERVICES.commandSandbox),
+					),
+				),
 			);
 			ctx.registerConfigHandler({
 				validate(next) {

@@ -64,6 +64,10 @@ const ALL_BUILTIN_IDS = [
 	"updates",
 	"ttsr",
 	"session-checkpoints",
+	"python-kernel",
+	"memory",
+	"session-todo",
+	"sandbox",
 ];
 
 async function runSingleMeasurement(mode) {

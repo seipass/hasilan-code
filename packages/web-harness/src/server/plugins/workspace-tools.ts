@@ -50,6 +50,7 @@ export function shellProcessPlugin(agentDirOverride?: string): ServerPlugin {
 					processes.createTool(sessionId, cwd, {
 						shellPath: settings.getShellPath(),
 						commandPrefix: settings.getShellCommandPrefix(),
+						getSandbox: () => ctx.getService(CORE_SERVICES.commandSandbox),
 					}) as unknown as ToolDefinition,
 				];
 			});

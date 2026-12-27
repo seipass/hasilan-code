@@ -1,0 +1,169 @@
+@layer base, components, theme, motion-reset, motion-allow, overrides;
+
+@layer components {
+	.tray {
+		border: 1px solid var(--stroke-tertiary);
+		border-radius: var(--radius-sm);
+		background: var(--cursor-bg-card);
+		overflow: hidden;
+	}
+
+	.header {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		width: 100%;
+		min-height: 30px;
+		padding: 4px 10px;
+		border: 0;
+		border-radius: 0;
+		background: transparent;
+		color: var(--on-surface-secondary);
+		font-size: var(--text-xs);
+		text-align: left;
+		font-variant-numeric: tabular-nums;
+		cursor: pointer;
+	}
+
+	.header:hover {
+		background: var(--cursor-bg-secondary);
+		color: var(--on-surface);
+	}
+
+	.header:focus-visible {
+		outline: 2px solid var(--focus-ring);
+		outline-offset: -2px;
+	}
+
+	.label {
+		font-weight: 600;
+		color: var(--on-surface);
+		flex: none;
+	}
+
+	.count {
+		color: var(--on-surface-muted);
+		flex: none;
+	}
+
+	.track {
+		width: 64px;
+		height: 4px;
+		border-radius: var(--radius-pill);
+		background: var(--stroke-tertiary);
+		overflow: hidden;
+		flex: none;
+	}
+
+	.fill {
+		height: 100%;
+		border-radius: var(--radius-pill);
+		background: var(--success);
+		transition: width 160ms ease;
+	}
+
+	.activePreview {
+		flex: 1 1 auto;
+		min-width: 0;
+		color: var(--on-surface-muted);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.blockedBadge {
+		padding: 0 5px;
+		border-radius: var(--radius-pill);
+		background: var(--danger-container);
+		color: var(--danger);
+		font-size: var(--text-2xs);
+		font-weight: 600;
+		flex: none;
+	}
+
+	.chevron {
+		margin-inline-start: auto;
+		color: var(--on-surface-muted);
+		display: grid;
+		place-items: center;
+		flex: none;
+	}
+
+	.list {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		border-top: 1px solid var(--stroke-tertiary);
+		max-height: 220px;
+		overflow-y: auto;
+	}
+
+	.item {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 5px 10px;
+		font-size: var(--text-xs);
+		color: var(--on-surface);
+	}
+
+	.item + .item {
+		border-top: 1px solid var(--stroke-tertiary);
+	}
+
+	.glyph {
+		display: grid;
+		place-items: center;
+		width: 14px;
+		height: 14px;
+		border-radius: var(--radius-pill);
+		flex: none;
+	}
+
+	.glyphPending {
+		border: 1.5px solid var(--border-strong);
+	}
+
+	.glyphInProgress {
+		border: 1.6px solid var(--stroke-tertiary);
+		border-top-color: var(--primary);
+	}
+
+	.glyphCompleted {
+		background: var(--success-container);
+		color: var(--success);
+	}
+
+	.glyphBlocked {
+		background: var(--danger-container);
+		color: var(--danger);
+	}
+
+	.glyph svg {
+		width: 10px;
+		height: 10px;
+	}
+
+	.itemTitle {
+		flex: 1 1 auto;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.itemCompleted {
+		color: var(--on-surface-muted);
+		text-decoration: line-through;
+	}
+
+	.itemBlocked {
+		color: var(--danger);
+	}
+
+	.statusText {
+		font-size: var(--text-2xs);
+		color: var(--on-surface-muted);
+		flex: none;
+	}
+}

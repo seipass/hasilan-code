@@ -5,6 +5,7 @@ import { credentialSchema } from "../../shared/contracts.ts";
 import { HttpError, readJson, sendJson } from "../http-host.ts";
 import { DEFAULT_RUSTXNG_URL, type SearchProviderId, searchProviderSchema } from "../search-providers/types.ts";
 import { SearchService } from "../tools/search.ts";
+import { WebFetchService } from "../tools/web-fetch.ts";
 import { PluginConfigValidationError } from "./config-store.ts";
 import { defineServerPlugin, type ServerPlugin } from "./server-profile.ts";
 
@@ -119,7 +120,8 @@ export function webSearchPlugin(): ServerPlugin {
 			});
 
 			let search: SearchService | undefined;
-			ctx.registerTools(() => {
+			let webFetch: WebFetchService | undefined;
+			ctx.registerTools(({ sessionId }) => {
 				search ??= new SearchService({
 					getConfig: async () => {
 						const stored = await ctx.config.get<Partial<WebSearchConfig>>();
@@ -130,7 +132,19 @@ export function webSearchPlugin(): ServerPlugin {
 					},
 					getSearchKey: (provider) => ctx.secrets.get(provider),
 				});
-				return [search.createTool() as unknown as ToolDefinition];
+				webFetch ??= new WebFetchService({
+					getFirecrawlKey: () => ctx.secrets.get("firecrawl"),
+				});
+				return [
+					search.createTool() as unknown as ToolDefinition,
+					webFetch.createTool(sessionId) as unknown as ToolDefinition,
+				];
+			});
+			ctx.onSessionClose((sessionId) => {
+				webFetch?.closeSession(sessionId);
+			});
+			ctx.scope.onDispose(() => {
+				webFetch?.clear();
 			});
 		},
 	});

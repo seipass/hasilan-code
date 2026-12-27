@@ -89,8 +89,9 @@
 | **スラッシュコマンドピッカー** | `/` を打つと出る候補一覧 | 組み込み・プラグイン・外部エージェント（ACP/Codex）の `/` コマンド補完 | `CommandPicker.tsx`, `slash-command.ts` |
 | **ファイルメンションピッカー** | `@` を打つと出るファイル一覧 | ワークスペース内のファイル・フォルダーを `@path` として参照挿入 | `MentionPicker.tsx`, `mention.ts` |
 | **送信先ルーター（候補ピッカー）** | `Ctrl/Cmd+Shift+Enter` | 判断モデル（JEV）が選んだワークスペース/既存会話候補の表示 | `ChatPane.tsx`, `workspace-send.ts` |
-| **コンポーザードック** | 入力欄のすぐ上に載るトレイ領域 | マルチセッショントレイ、PR ドックトレイ、質問ツールバーの差し込み枠 | `ComposerDock.tsx` |
+| **コンポーザードック** | 入力欄のすぐ上に載るトレイ領域 | マルチセッショントレイ、セッション Todo バー、PR ドックトレイ、質問ツールバーの差し込み枠 | `ComposerDock.tsx` |
 | **マルチセッショントレイ** | 分割会話の切替タブ帯 | `/split` で分岐した同一ファミリーの会話・実行中会話の切替 | `MultiSessionTray.tsx` |
+| **セッション Todo バー** | 入力欄上の折りたたみ進捗バー | `todo_write` で更新された会話単位の作業チェックリスト進捗表示 | `SessionTodoBar.tsx`, `SessionTodoBar.module.css` |
 | **PR ドックトレイ** | 入力欄上の PR 進行バー | PR の CI・競合・マージ操作のコンパクト操作バー | `PrDockTray.tsx` |
 | **質問ツールバー** | AI が番号付き選択肢を聞いたとき入力欄上に出るバー | 1 クリックで選択肢を選んで返信できるツールバー | `QuestionnaireToolbar.tsx`, `questionnaire.ts` |
 
@@ -154,6 +155,7 @@
 | **使用量・ストレージ設定** | 設定 > `使用量` | アカウント枠（レート制限）確認とローカル保存容量の確認 | `AccountUsagePanel.tsx`, `StoragePanel.tsx` |
 | **アーカイブ設定** | 設定 > `アーカイブ` | アーカイブ済みセッションの復元 | `SessionArchivePanel.tsx` |
 | **Web 検索設定** | 設定 > `検索` | 既定の検索サービス（Brave / Tavily / Exa / Firecrawl / RustXNG）と API キー | `SettingsDialog.tsx` |
+| **メモリ設定** | 設定 > `メモリ` | セッション横断の長期メモリ（好み・設計方針・落とし穴・手順）の一覧・検索・追加・削除、`autoRecall` 切替 | `MemorySettings.tsx`, `MemorySettings.module.css` |
 | **エージェント設定** | 設定 > `エージェント` | サブエージェント役割別モデル、判断モデル（JEV）、Computer Use 文章生成モデル、同時実行数・深さ上限 | `AgentModelSettings.tsx`, `SettingsDialog.tsx` |
 | **翻訳・要約設定** | 設定 > `翻訳・要約` | テキスト選択・タブ右クリックの翻訳/要約で使う母国語とモデル | `SettingsDialog.tsx` |
 | **外観設定** | 設定 > `外観` | テーマ配色、フォント・文字サイズ、ホーム画面（ウィジェット・背景画像）、完了通知、キー割り当て | `ThemeAppearance.tsx`, `FontAppearance.tsx`, `HomeAppearance.tsx`, `NotificationPreference.tsx`, `KeybindingSettings.tsx` |

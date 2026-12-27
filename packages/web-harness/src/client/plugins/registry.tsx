@@ -31,6 +31,7 @@ import {
 	JEV_COMPUTER_ID,
 	LAYOUT_SWITCHER_ID,
 	MCP_TOOLS_ID,
+	MEMORY_ID,
 	MULTI_SESSION_TRAY_ID,
 	NATIVE_PI_RUNTIME_ID,
 	PLAN_EXECUTION_ID,
@@ -42,6 +43,7 @@ import {
 	SESSION_IMPORT_ID,
 	SESSION_SEARCH_ID,
 	SESSION_SPLIT_ID,
+	SESSION_TODO_ID,
 	TEAM_TOOLS_ID,
 	TERMINAL_ID,
 	TEXT_TRANSFORM_ID,
@@ -71,11 +73,13 @@ import { record } from "../Content.tsx";
 import { Icon, type IconName } from "../Icon.tsx";
 import { LayoutSwitcherOverlay, type WorkbenchLayoutPreset } from "../LayoutSwitcherOverlay.tsx";
 import { McpSettings } from "../McpSettings.tsx";
+import { MemorySettings } from "../MemorySettings.tsx";
 import { Presence } from "../Motion.tsx";
 import { MultiSessionTray } from "../MultiSessionTray.tsx";
 import { PlanImplementationBar } from "../PlanImplementationBar.tsx";
 import { SessionArchivePanel } from "../SessionArchivePanel.tsx";
 import { SessionImportDialog, SessionImportNoticeBanner } from "../SessionImportDialog.tsx";
+import { SessionTodoBar } from "../SessionTodoBar.tsx";
 import type {
 	ComposerCommandEntry,
 	ComposerCommandPlugin,
@@ -988,6 +992,32 @@ export const BUILTIN_CLIENT_PLUGINS: readonly ClientPlugin[] = [
 						onSelectSession={ctx.onSelectSession}
 					/>
 				) : null,
+		},
+	},
+	{
+		id: MEMORY_ID,
+		order: 38,
+		settingsTab: { tabId: "memory" },
+		settingsTabs: [
+			{
+				id: "memory",
+				label: "メモリ",
+				icon: "brain",
+				order: 55,
+				render: (ctx) => <MemorySettings busy={ctx.busy} onNotice={ctx.onNotice} onError={ctx.onError} />,
+			},
+		],
+	},
+	{
+		id: SESSION_TODO_ID,
+		order: 15,
+		slots: {
+			composerDock: (ctx) => {
+				if (!ctx.sessionId) return null;
+				const latestTodo = ctx.session?.toolCalls.findLast((tool) => tool.name === "todo_write");
+				const refreshKey = latestTodo ? `${latestTodo.key}:${latestTodo.status}` : "";
+				return <SessionTodoBar sessionId={ctx.sessionId} refreshKey={refreshKey} />;
+			},
 		},
 	},
 ];

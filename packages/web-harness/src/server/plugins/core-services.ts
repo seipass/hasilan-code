@@ -51,6 +51,13 @@ export interface AstBlockResolver {
 	resolveBlock(path: string, lines: readonly string[], startLine: number): { start: number; end: number } | undefined;
 }
 
+export type CommandSandboxMode = "off" | "workspace-write" | "read-only";
+
+export interface CommandSandboxService {
+	getMode(): CommandSandboxMode;
+	wrapCommand(command: string, options: { cwd: string; mode?: Exclude<CommandSandboxMode, "off"> }): Promise<string>;
+}
+
 export const CORE_SERVICES = {
 	cwd: createServiceKey<string>("core:cwd"),
 	agentDir: createServiceKey<string>("core:agent-dir"),
@@ -87,6 +94,7 @@ export const CORE_SERVICES = {
 	hyakkiEngine: createServiceKey<HyakkiEngine>("plugin:hyakki:engine"),
 	lspManager: createServiceKey<LspManager>("plugin:lsp:manager"),
 	astBlockResolver: createServiceKey<AstBlockResolver>("plugin:ast-tools:block-resolver"),
+	commandSandbox: createServiceKey<CommandSandboxService>("plugin:sandbox:command"),
 } as const;
 
 export function createEnvironmentStatusRegistry(): EnvironmentStatusRegistry {

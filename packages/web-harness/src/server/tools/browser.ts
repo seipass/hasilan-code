@@ -9,11 +9,70 @@ import { type BrowserStatus, type BrowserToolDetails, browserSchema } from "./br
 
 export { type BrowserInput, type BrowserStatus, type BrowserToolDetails, browserSchema } from "./browser-schema.ts";
 
+const MAX_LOG_ENTRIES = 50;
+
+export interface BrowserConsoleEntry {
+	type: string;
+	text: string;
+	timestamp: number;
+}
+
+export interface BrowserNetworkErrorEntry {
+	url: string;
+	method: string;
+	status?: number;
+	statusText?: string;
+	failure?: string;
+	timestamp: number;
+}
+
 interface Tab {
 	id: string;
 	page: Page;
 	queue: Promise<void>;
 	status: number | null;
+	lastDocumentUrl: string;
+	nextRef: number;
+	refs: Map<string, string>;
+	consoleLogs: BrowserConsoleEntry[];
+	networkErrors: BrowserNetworkErrorEntry[];
+}
+
+function pushBounded<T>(buffer: T[], entry: T, limit = MAX_LOG_ENTRIES): void {
+	buffer.push(entry);
+	if (buffer.length > limit) {
+		buffer.splice(0, buffer.length - limit);
+	}
+}
+
+function documentKey(url: string): string {
+	try {
+		const parsed = new URL(url);
+		parsed.hash = "";
+		return parsed.href;
+	} catch {
+		return url;
+	}
+}
+
+function countConsoleErrors(logs: readonly BrowserConsoleEntry[]): number {
+	let count = 0;
+	for (const entry of logs) {
+		if (entry.type === "error" || entry.type === "pageerror") count++;
+	}
+	return count;
+}
+
+function resolveTargetSelector(tab: Tab, selector?: string, ref?: string): string {
+	if (ref !== undefined) {
+		const mapped = tab.refs.get(ref);
+		if (!mapped) {
+			throw new Error(`Unknown element ref ${ref}; run read to refresh refs`);
+		}
+		return mapped;
+	}
+	if (selector !== undefined) return selector;
+	throw new Error("Either ref or selector must be provided");
 }
 interface SessionBrowser {
 	agentId: string;
@@ -88,7 +147,7 @@ export class BrowserManager {
 			name: "browser",
 			label: "Browser",
 			description:
-				"Operate the built-in Playwright Chromium browser. Each agent session has an isolated context. Use explicit tabId for every tab action; tabs includes popups. open/navigate accept http/https URLs only. read returns visible body text and candidate selectors (maximum 64 KiB, truncation reported). evaluate runs a JavaScript expression inside the page, not Node or the host. Screenshot returns a PNG image. Cancellation closes the operated tab.",
+				'Operate the built-in Playwright Chromium browser. Each agent session has an isolated context. Use explicit tabId for every tab action; tabs includes popups. open/navigate accept http/https URLs only. read returns visible body text, error counts, and interactive elements with stable @eN refs (maximum 64 KiB, truncation reported). click and fill accept either ref (e.g. "@e1") or CSS selector. logs returns bounded console messages and failed/4xx+ network requests for the tab. evaluate runs a JavaScript expression inside the page, not Node or the host. Screenshot returns a PNG image. Cancellation closes the operated tab.',
 			promptSnippet: "Use Chromium tabs to navigate, read, interact, evaluate page JavaScript, and screenshot",
 			parameters: browserSchema,
 			execute: (_toolCallId, params, signal) => this.execute(sessionId, agentId, params, signal),
@@ -142,25 +201,43 @@ export class BrowserManager {
 				case "read": {
 					const [text, candidates, description] = await Promise.all([
 						page.locator("body").innerText({ timeout: 10_000 }),
-						page.locator("a,button,input,select,textarea").evaluateAll((elements) => ({
-							count: elements.length,
-							items: elements.slice(0, 256).map((element, index) => ({
-								tag: element.tagName.toLowerCase(),
-								text: (element.textContent ?? "").trim().slice(0, 512),
-								role: element.getAttribute("role") ?? "",
-								name: (element.getAttribute("aria-label") ?? element.getAttribute("name") ?? "").slice(0, 512),
-								id: element.id.slice(0, 512),
-								selector: `:nth-match(a,button,input,select,textarea,${index + 1})`,
-							})),
-						})),
+						page.locator("a,button,input,select,textarea").evaluateAll((elements, startNextRef) => {
+							let next = startNextRef;
+							const items = elements.slice(0, 256).map((element) => {
+								let refId = element.getAttribute("data-hcode-ref") ?? "";
+								if (!/^e\d+$/.test(refId)) {
+									refId = `e${next++}`;
+									element.setAttribute("data-hcode-ref", refId);
+								}
+								return {
+									ref: `@${refId}`,
+									tag: element.tagName.toLowerCase(),
+									text: (element.textContent ?? "").trim().slice(0, 512),
+									role: element.getAttribute("role") ?? "",
+									name: (element.getAttribute("aria-label") ?? element.getAttribute("name") ?? "").slice(
+										0,
+										512,
+									),
+									id: element.id.slice(0, 512),
+									selector: `[data-hcode-ref="${refId}"]`,
+								};
+							});
+							return { count: elements.length, nextRef: next, items };
+						}, tab.nextRef),
 						this.describeTab(tab),
 					]);
+					tab.nextRef = candidates.nextRef;
+					for (const item of candidates.items) {
+						tab.refs.set(item.ref, item.selector);
+					}
 					const result = {
 						...description,
 						url: truncateUtf8(description.url, 4096),
 						title: truncateUtf8(description.title, 4096),
 						text: truncateUtf8(text, 48 * 1024),
 						candidates: candidates.items,
+						consoleErrorCount: countConsoleErrors(tab.consoleLogs),
+						networkErrorCount: tab.networkErrors.length,
 						truncated: candidates.count > candidates.items.length,
 					};
 					result.truncated ||=
@@ -176,18 +253,41 @@ export class BrowserManager {
 					details = { action: "read", ...result };
 					break;
 				}
-				case "click":
-					await page.locator(input.selector).click({ timeout: 10_000 });
+				case "click": {
+					const target = resolveTargetSelector(tab, input.selector, input.ref);
+					await page.locator(target).click({ timeout: 10_000 });
 					details = { action: "click", ...(await this.describeTab(tab)) };
 					break;
-				case "fill":
-					await page.locator(input.selector).fill(input.value, { timeout: 10_000 });
+				}
+				case "fill": {
+					const target = resolveTargetSelector(tab, input.selector, input.ref);
+					await page.locator(target).fill(input.value, { timeout: 10_000 });
 					details = { action: "fill", ...(await this.describeTab(tab)) };
 					break;
+				}
 				case "press":
 					await page.locator(input.selector).press(input.key, { timeout: 10_000 });
 					details = { action: "press", ...(await this.describeTab(tab)) };
 					break;
+				case "logs": {
+					const consoleLogs = [...tab.consoleLogs];
+					const networkErrors = [...tab.networkErrors];
+					const consoleErrorCount = countConsoleErrors(consoleLogs);
+					const networkErrorCount = networkErrors.length;
+					if (input.clear) {
+						tab.consoleLogs.length = 0;
+						tab.networkErrors.length = 0;
+					}
+					details = {
+						action: "logs",
+						...(await this.describeTab(tab)),
+						console: consoleLogs,
+						networkErrors,
+						consoleErrorCount,
+						networkErrorCount,
+					};
+					break;
+				}
 				case "evaluate": {
 					const value: unknown = await page.evaluate(input.expression);
 					details = { action: "evaluate", ...(await this.describeTab(tab)), value };
@@ -330,14 +430,64 @@ export class BrowserManager {
 
 	private registerTab(session: SessionBrowser, page: Page): Tab {
 		for (const tab of session.tabs.values()) if (tab.page === page) return tab;
-		const tab: Tab = { id: randomUUID(), page, queue: Promise.resolve(), status: null };
+		const tab: Tab = {
+			id: randomUUID(),
+			page,
+			queue: Promise.resolve(),
+			status: null,
+			lastDocumentUrl: documentKey(page.url()),
+			nextRef: 1,
+			refs: new Map(),
+			consoleLogs: [],
+			networkErrors: [],
+		};
 		session.tabs.set(tab.id, tab);
 		page.on("close", () => {
 			session.tabs.delete(tab.id);
 		});
+		page.on("framenavigated", (frame) => {
+			if (frame !== page.mainFrame()) return;
+			const nextKey = documentKey(frame.url());
+			if (nextKey !== tab.lastDocumentUrl) {
+				tab.lastDocumentUrl = nextKey;
+				tab.refs.clear();
+				tab.nextRef = 1;
+			}
+		});
+		page.on("console", (message) => {
+			pushBounded(tab.consoleLogs, {
+				type: message.type(),
+				text: message.text().slice(0, 1024),
+				timestamp: Date.now(),
+			});
+		});
+		page.on("pageerror", (error) => {
+			pushBounded(tab.consoleLogs, {
+				type: "pageerror",
+				text: error.message.slice(0, 1024),
+				timestamp: Date.now(),
+			});
+		});
+		page.on("requestfailed", (request) => {
+			pushBounded(tab.networkErrors, {
+				url: request.url().slice(0, 1024),
+				method: request.method(),
+				failure: request.failure()?.errorText ?? "failed",
+				timestamp: Date.now(),
+			});
+		});
 		page.on("response", (response) => {
 			if (response.request().isNavigationRequest() && response.frame() === page.mainFrame())
 				tab.status = response.status();
+			if (response.status() >= 400) {
+				pushBounded(tab.networkErrors, {
+					url: response.url().slice(0, 1024),
+					method: response.request().method(),
+					status: response.status(),
+					statusText: response.statusText().slice(0, 128),
+					timestamp: Date.now(),
+				});
+			}
 		});
 		return tab;
 	}

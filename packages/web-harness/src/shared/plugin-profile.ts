@@ -119,6 +119,10 @@ export const MULTI_SESSION_TRAY_ID = "multi-session-tray";
 export const UPDATES_ID = "updates";
 export const TTSR_ID = "ttsr";
 export const SESSION_CHECKPOINTS_ID = "session-checkpoints";
+export const PYTHON_KERNEL_ID = "python-kernel";
+export const MEMORY_ID = "memory";
+export const SESSION_TODO_ID = "session-todo";
+export const SANDBOX_ID = "sandbox";
 
 export const DEFAULT_THEME_ID = "theme-default";
 export const themePluginSchema = Type.Object(

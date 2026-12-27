@@ -1,0 +1,193 @@
+@layer base, components, theme, motion-reset, motion-allow, overrides;
+
+@layer components {
+	.root {
+		display: flex;
+		flex-direction: column;
+		gap: 14px;
+	}
+
+	.headerRow {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		flex-wrap: wrap;
+	}
+
+	.toggleRow {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		padding: 10px 12px;
+		border: 1px solid var(--stroke-tertiary);
+		border-radius: var(--radius-md);
+		background: var(--settings-input-bg);
+	}
+
+	.toggleLabel {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		font-size: var(--text-sm);
+		font-weight: 500;
+		color: var(--on-surface);
+		cursor: pointer;
+	}
+
+	.toggleHint {
+		margin: 4px 0 0;
+		font-size: var(--text-xs);
+		color: var(--on-surface-muted);
+	}
+
+	.filterRow {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		flex-wrap: wrap;
+	}
+
+	.searchInput {
+		flex: 1 1 200px;
+		min-width: 0;
+	}
+
+	.filterSelect {
+		width: auto;
+		min-width: 128px;
+	}
+
+	.memoryList {
+		display: grid;
+		gap: 10px;
+	}
+
+	.memoryCard {
+		display: grid;
+		gap: 6px;
+		padding: 12px 14px;
+		border: 1px solid var(--stroke-tertiary);
+		border-radius: var(--radius-md);
+		background: var(--settings-input-bg);
+	}
+
+	.memoryTop {
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: 10px;
+		flex-wrap: wrap;
+	}
+
+	.memoryIdentity {
+		display: grid;
+		gap: 4px;
+		min-width: 0;
+		flex: 1 1 220px;
+	}
+
+	.titleRow {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		flex-wrap: wrap;
+	}
+
+	.memoryTitle {
+		font-size: var(--text-sm);
+		font-weight: 600;
+		color: var(--on-surface);
+	}
+
+	.badge {
+		display: inline-flex;
+		align-items: center;
+		padding: 1px 6px;
+		border: 1px solid var(--stroke-tertiary);
+		border-radius: var(--radius-xs);
+		background: var(--cursor-bg-secondary);
+		color: var(--on-surface-secondary);
+		font-size: var(--text-2xs);
+		line-height: 1.4;
+	}
+
+	.badgeWorkspace {
+		border-color: color-mix(in srgb, var(--primary) 34%, transparent);
+		background: color-mix(in srgb, var(--primary) 12%, transparent);
+		color: var(--primary);
+	}
+
+	.badgePitfall {
+		border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+		background: color-mix(in srgb, var(--danger-container) 65%, transparent);
+		color: var(--danger);
+	}
+
+	.memoryBody {
+		margin: 0;
+		font-size: var(--text-xs);
+		color: var(--on-surface-secondary);
+		white-space: pre-wrap;
+		word-break: break-word;
+		line-height: 1.5;
+	}
+
+	.metaRow {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		flex-wrap: wrap;
+		font-size: var(--text-2xs);
+		color: var(--on-surface-muted);
+	}
+
+	.pathChip {
+		padding: 1px 6px;
+		border-radius: var(--radius-xs);
+		background: var(--cursor-bg-secondary);
+		font-family: var(--font-code);
+		color: var(--on-surface-secondary);
+		word-break: break-all;
+	}
+
+	.errorBanner {
+		margin: 0;
+		padding: 8px 10px;
+		border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+		border-radius: var(--radius-sm);
+		background: color-mix(in srgb, var(--danger-container) 72%, var(--surface-panel));
+		color: var(--danger);
+		font-size: var(--text-xs);
+	}
+
+	.emptyState {
+		margin: 0;
+		font-size: var(--text-xs);
+		color: var(--on-surface-muted);
+	}
+
+	.formGrid {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 10px;
+	}
+
+	.fullSpan {
+		grid-column: 1 / -1;
+	}
+
+	.formActions {
+		display: flex;
+		align-items: center;
+		justify-content: flex-end;
+		gap: 8px;
+	}
+
+	@media (max-width: 640px) {
+		.formGrid {
+			grid-template-columns: minmax(0, 1fr);
+		}
+	}
+}

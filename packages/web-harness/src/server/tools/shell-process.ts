@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { getShellConfig, SHELL_COMMAND_ENV_VAR, type ToolDefinition } from "@hasilan-code/pi-coding-agent";
 import { Type } from "typebox";
+import type { CommandSandboxService } from "../plugins/core-services.ts";
 
 const schema = Type.Union([
 	Type.Object({
@@ -43,7 +44,11 @@ export class ShellProcessManager {
 	createTool(
 		sessionId: string,
 		cwd: string,
-		options?: { shellPath?: string; commandPrefix?: string },
+		options?: {
+			shellPath?: string;
+			commandPrefix?: string;
+			getSandbox?: () => CommandSandboxService | undefined;
+		},
 	): ToolDefinition<typeof schema> {
 		return {
 			name: "shell_process",
@@ -71,7 +76,14 @@ export class ShellProcessManager {
 						throw new Error(
 							"This shell cannot accept both a command and later stdin; use the bash tool instead.",
 						);
-					const command = options?.commandPrefix ? `${options.commandPrefix}\n${input.command}` : input.command;
+					const rawCommand = options?.commandPrefix ? `${options.commandPrefix}\n${input.command}` : input.command;
+					const sandbox = options?.getSandbox?.();
+					const sandboxMode = sandbox?.getMode() ?? "off";
+					const command =
+						sandbox && sandboxMode !== "off"
+							? await sandbox.wrapCommand(rawCommand, { cwd, mode: sandboxMode })
+							: rawCommand;
+					signal?.throwIfAborted();
 					const env: NodeJS.ProcessEnv = { ...process.env, PI_SESSION_ID: sessionId };
 					delete env.PI_SESSION_FILE;
 					delete env.PI_PROVIDER;

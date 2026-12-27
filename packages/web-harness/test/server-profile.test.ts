@@ -239,6 +239,10 @@ it("applies live plugin management changes and preserves existing Canvas data ac
 				"updates",
 				"ttsr",
 				"session-checkpoints",
+				"python-kernel",
+				"memory",
+				"session-todo",
+				"sandbox",
 			],
 			panels: [],
 			clientModules: [],
@@ -332,6 +336,10 @@ it("applies live plugin management changes and preserves existing Canvas data ac
 				"updates",
 				"ttsr",
 				"session-checkpoints",
+				"python-kernel",
+				"memory",
+				"session-todo",
+				"sandbox",
 			],
 			panels: [],
 			plugins: expect.arrayContaining([
@@ -807,6 +815,10 @@ it("runs Pi with zero built-in plugins and responds using only external plugins"
 		"updates",
 		"ttsr",
 		"session-checkpoints",
+		"python-kernel",
+		"memory",
+		"session-todo",
+		"sandbox",
 	];
 	await writeFile(
 		join(dir, "plugins.json"),
