@@ -213,19 +213,14 @@ export class HashlineSession {
 			if (commit.files.every((item) => item.status === "applied" && !item.error)) this.registers = nextRegisters;
 			const diff = diffs.join("\n\n");
 			const errors = commit.files.filter((item) => item.error).map((item) => `${item.path}: ${item.error}`);
+			const guidance = headers.length
+				? "Use the returned header for unchanged, unshifted previously read lines and complete numbered preview rows. Read other lines before editing."
+				: "";
 			return {
 				content: [
 					{
 						type: "text",
-						text: [
-							...headers,
-							diff,
-							...previews,
-							...errors,
-							"Use the returned header for unchanged, unshifted previously read lines and complete numbered preview rows. Read other lines before editing.",
-						]
-							.filter(Boolean)
-							.join("\n\n"),
+						text: [...headers, diff, ...previews, ...errors, guidance].filter(Boolean).join("\n\n"),
 					},
 				],
 				details: { ...commit, headers, diff },

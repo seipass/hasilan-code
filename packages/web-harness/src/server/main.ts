@@ -303,6 +303,7 @@ async function createHarness(
 		readAttachments: (workspaceId, attachments) => readAttachmentImages(files, workspaceId, attachments),
 		pluginOwnedTools: ["read", "edit", "write"],
 		customTools: (descriptor) => plugins.toolsForSession(pluginSession(descriptor), { wrapToolHooks: false }),
+		piExtensions: (descriptor) => plugins.getPiExtensions(pluginSession(descriptor)),
 		runtimeContext: plugins.contextForSession,
 		pluginHooks: {
 			beforeToolCall: (session, toolName, args) => plugins.runBeforeToolCall(session, toolName, args),

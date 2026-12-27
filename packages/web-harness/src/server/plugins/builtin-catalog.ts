@@ -6,6 +6,7 @@ import {
 	BROWSER_ADJUSTMENTS_ID,
 	BROWSER_TOOLS_ID,
 	CANVAS_ID,
+	CODEMODE_TOOLS_ID,
 	COMPACTION_ID,
 	COMPUTER_TOOLS_ID,
 	DEFAULT_THEME_ID,
@@ -17,6 +18,7 @@ import {
 	HYAKKI_ID,
 	JEV_COMPUTER_ID,
 	LAYOUT_SWITCHER_ID,
+	MCP_TOOLS_ID,
 	MODEL_PROVIDERS_ID,
 	MULTI_SESSION_TRAY_ID,
 	NATIVE_PI_RUNTIME_ID,
@@ -38,6 +40,7 @@ import {
 	TEAM_TOOLS_ID,
 	TERMINAL_ID,
 	TEXT_TRANSFORM_ID,
+	TOOL_SEARCH_ID,
 	UPDATES_ID,
 	USAGE_ANALYTICS_ID,
 	WEB_SEARCH_ID,
@@ -160,6 +163,37 @@ export function createBuiltinPluginCatalog(
 			},
 			hotReloadable: true,
 			load: lazyFactory("web-search", "webSearchPlugin"),
+		}),
+		defineBuiltinPlugin({
+			id: MCP_TOOLS_ID,
+			meta: {
+				label: "MCP サーバー連携",
+				description: "mcp.json で設定された MCP サーバーへ接続し、ツール・リソースをエージェントへ提供します。",
+				category: "tools",
+			},
+			hotReloadable: true,
+			load: lazyFactory("mcp-tools", "mcpToolsPlugin"),
+		}),
+		defineBuiltinPlugin({
+			id: CODEMODE_TOOLS_ID,
+			meta: {
+				label: "CodeMode（JS サンドボックス）",
+				description: "QuickJS サンドボックス内で複数ツールを連携・並列実行できる codemode ツールを提供します。",
+				category: "tools",
+			},
+			hotReloadable: true,
+			load: lazyFactory("codemode-tools", "codemodeToolsPlugin"),
+		}),
+		defineBuiltinPlugin({
+			id: TOOL_SEARCH_ID,
+			meta: {
+				label: "ツール遅延検索（BM25）",
+				description:
+					"大量のツールや MCP ツールを必要に応じて BM25 で検索・有効化する tool_search ツールを提供します。",
+				category: "tools",
+			},
+			hotReloadable: true,
+			load: lazyFactory("codemode-tools", "toolSearchPlugin"),
 		}),
 		defineBuiltinPlugin({
 			id: TEAM_TOOLS_ID,

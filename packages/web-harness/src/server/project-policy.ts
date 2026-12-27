@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { parsePatch } from "./tools/hashline/parser.ts";
 
 export interface ProjectPermissionPolicy {
 	/** Command patterns auto-allowed without prompting (unless matched by denyCommands). */
@@ -114,6 +115,64 @@ function matchPathPattern(cwd: string, targetPath: string, pattern: string): boo
 	const base = rel.split("/").pop();
 	if (base && !pattern.includes("/") && rx.test(base)) return true;
 	return false;
+}
+
+/** Extracts target file paths referenced by a tool call input (including Hashline patches and MV targets). */
+export function extractToolTargetPaths(toolName: string, input: unknown): string[] {
+	if (!input || typeof input !== "object") return [];
+	const rec = input as Record<string, unknown>;
+	const paths = new Set<string>();
+	const addPath = (value: unknown) => {
+		if (typeof value === "string" && value.trim().length > 0) {
+			paths.add(value.trim());
+		}
+	};
+
+	if ((toolName === "edit" || toolName === "hashline_edit") && typeof rec.input === "string") {
+		try {
+			for (const entry of parsePatch(rec.input)) {
+				addPath(entry.path);
+				for (const op of entry.operations) {
+					if (op.kind === "move") {
+						addPath(op.destination);
+					}
+				}
+			}
+		} catch {
+			// Fall back to header/move scanning so malformed patches cannot bypass path policy.
+			const headerRx = /^\[([^\r\n]+)#[A-F0-9]{4}\]$/gm;
+			let headerMatch: RegExpExecArray | null = headerRx.exec(rec.input);
+			while (headerMatch) {
+				addPath(headerMatch[1]);
+				headerMatch = headerRx.exec(rec.input);
+			}
+			const moveRx = /^MV\s+(.+)$/gm;
+			let moveMatch: RegExpExecArray | null = moveRx.exec(rec.input);
+			while (moveMatch) {
+				const rawDest = moveMatch[1].trim();
+				if (rawDest.startsWith('"')) {
+					try {
+						const decoded: unknown = JSON.parse(rawDest);
+						addPath(typeof decoded === "string" ? decoded : rawDest);
+					} catch {
+						addPath(rawDest);
+					}
+				} else {
+					addPath(rawDest);
+				}
+				moveMatch = moveRx.exec(rec.input);
+			}
+		}
+	}
+
+	addPath(rec.path);
+	addPath(rec.file_path);
+	addPath(rec.newPath);
+	if (Array.isArray(rec.paths)) {
+		for (const item of rec.paths) addPath(item);
+	}
+
+	return [...paths];
 }
 
 export function evaluateProjectPolicy(

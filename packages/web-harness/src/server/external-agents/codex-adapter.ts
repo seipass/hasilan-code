@@ -17,6 +17,7 @@ import {
 } from "../../shared/external-agents.ts";
 import type { ExternalApprovalChoice, ExternalApprovalQuestion } from "../../shared/surfaces.ts";
 import { upsertExternalPlan } from "../plugins/action-plan.ts";
+import { evaluateProjectPolicy, extractToolTargetPaths, loadProjectPolicy } from "../project-policy.ts";
 import type { ExecutionAdapter, ModelSelection } from "../session-registry.ts";
 import type { SurfaceManager } from "../surface-manager.ts";
 import { requestExternalDecision } from "./approval-surface.ts";
@@ -1289,10 +1290,23 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 		const signal = this.serverRequestSignal();
 
 		if (method === "item/commandExecution/requestApproval") {
-			if (this.approvalMode === "read-only") return { decision: "decline" };
-			if (this.approvalMode === "auto") return { decision: "accept" };
 			const command = formatCodexCommand(rec?.command).trim() || undefined;
 			const cwd = typeof rec?.cwd === "string" ? rec.cwd : undefined;
+			const policyRoot = this.cwdRealPath ?? this.options.cwd;
+			const policy = await loadProjectPolicy(policyRoot);
+			let policyAllowed = false;
+			if (policy) {
+				const policyResult = evaluateProjectPolicy(policy, {
+					toolName: "bash",
+					kind: "command",
+					cwd: cwd ?? policyRoot,
+					...(command ? { command } : {}),
+				});
+				if (policyResult.decision === "deny") return { decision: "decline" };
+				if (policyResult.decision === "allow") policyAllowed = true;
+			}
+			if (this.approvalMode === "read-only") return { decision: "decline" };
+			if (this.approvalMode === "auto" || policyAllowed) return { decision: "accept" };
 			const reason = typeof rec?.reason === "string" ? rec.reason : undefined;
 			const choices: ExternalApprovalChoice[] = [
 				{ id: "accept", label: "1回許可", kind: "allow_once" },
@@ -1318,9 +1332,29 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 		}
 
 		if (method === "item/fileChange/requestApproval") {
-			if (this.approvalMode === "read-only") return { decision: "decline" };
-			if (this.approvalMode === "auto" || this.approvalMode === "auto-edits") return { decision: "accept" };
 			const grantRoot = typeof rec?.grantRoot === "string" ? rec.grantRoot : undefined;
+			const diffPaths = extractDiffPreview(rec?.changes ?? rec?.fileChanges).paths;
+			const extractedPaths = new Set<string>(diffPaths);
+			if (grantRoot) extractedPaths.add(grantRoot);
+			for (const path of extractToolTargetPaths("edit", rec)) extractedPaths.add(path);
+			const paths = [...extractedPaths];
+			const policyRoot = this.cwdRealPath ?? this.options.cwd;
+			const policy = await loadProjectPolicy(policyRoot);
+			let policyAllowed = false;
+			if (policy) {
+				const policyResult = evaluateProjectPolicy(policy, {
+					toolName: "edit",
+					kind: "file_change",
+					cwd: policyRoot,
+					...(paths.length > 0 ? { paths } : {}),
+				});
+				if (policyResult.decision === "deny") return { decision: "decline" };
+				if (policyResult.decision === "allow") policyAllowed = true;
+			}
+			if (this.approvalMode === "read-only") return { decision: "decline" };
+			if (this.approvalMode === "auto" || this.approvalMode === "auto-edits" || policyAllowed) {
+				return { decision: "accept" };
+			}
 			const reason = typeof rec?.reason === "string" ? rec.reason : undefined;
 			const choices: ExternalApprovalChoice[] = [
 				{ id: "accept", label: "1回許可", kind: "allow_once" },
@@ -1499,13 +1533,28 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 
 		if (method === "execCommandApproval" || method === "applyPatchApproval") {
 			const isPatch = method === "applyPatchApproval";
-			if (this.approvalMode === "auto" || (this.approvalMode === "auto-edits" && isPatch)) {
-				return { decision: "approved" };
-			}
 			const command = !isPatch ? formatCodexCommand(rec?.command).trim() || undefined : undefined;
 			const { paths, diffPreview } = isPatch
 				? extractDiffPreview(rec?.changes ?? rec?.fileChanges)
 				: { paths: [] as string[], diffPreview: "" };
+			const policyRoot = this.cwdRealPath ?? this.options.cwd;
+			const policy = await loadProjectPolicy(policyRoot);
+			let policyAllowed = false;
+			if (policy) {
+				const policyResult = evaluateProjectPolicy(policy, {
+					toolName: isPatch ? "edit" : "bash",
+					kind: isPatch ? "file_change" : "command",
+					cwd: typeof rec?.cwd === "string" ? rec.cwd : policyRoot,
+					...(command ? { command } : {}),
+					...(paths.length > 0 ? { paths } : {}),
+				});
+				if (policyResult.decision === "deny") return { decision: "denied" };
+				if (policyResult.decision === "allow") policyAllowed = true;
+			}
+			if (this.approvalMode === "read-only") return { decision: "denied" };
+			if (this.approvalMode === "auto" || (this.approvalMode === "auto-edits" && isPatch) || policyAllowed) {
+				return { decision: "approved" };
+			}
 			const outcome = await requestExternalDecision(
 				this.options.surfaces,
 				this.options.sessionId,

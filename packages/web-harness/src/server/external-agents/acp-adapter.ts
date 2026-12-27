@@ -20,9 +20,10 @@ import {
 } from "../../shared/external-agents.ts";
 import type { ExternalApprovalChoice } from "../../shared/surfaces.ts";
 import { upsertExternalPlan } from "../plugins/action-plan.ts";
+import { evaluateProjectPolicy, extractToolTargetPaths, loadProjectPolicy } from "../project-policy.ts";
 import type { ExecutionAdapter, ModelSelection } from "../session-registry.ts";
 import type { SurfaceManager } from "../surface-manager.ts";
-import { acpPermissionDisposition } from "./acp-client-policy.ts";
+import { acpPermissionDisposition, isAcpReadKind } from "./acp-client-policy.ts";
 import {
 	filterAutoAnswerablePermissionOptions,
 	isCopilotLostSessionError,
@@ -1731,9 +1732,64 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 			subjectType === "command" ? "execute" : typeof toolCall?.kind === "string" ? toolCall.kind : "other";
 		const rememberKey = `${toolKind}:${title}`;
 
+		const details = toolCall ? extractAcpToolDetails(toolCall, this.terminals) : { text: "", paths: [], diff: "" };
+		const rawInput = asRecord(toolCall?.rawInput);
+		const agyFields = toolCall && this.isAntigravity ? extractAntigravityToolFields(toolCall) : undefined;
+		const command = agyFields?.command ?? (typeof rawInput?.command === "string" ? rawInput.command : undefined);
+		const extractedPaths = new Set<string>(details.paths);
+		if (agyFields?.path) extractedPaths.add(agyFields.path);
+		for (const extracted of extractToolTargetPaths(toolKind, rawInput)) {
+			extractedPaths.add(extracted);
+		}
+		const paths = [...extractedPaths];
+
+		const policyRoot = this.cwdRealPath ?? this.options.cwd;
+		const policy = await loadProjectPolicy(policyRoot);
+		if (policy) {
+			const policyKind =
+				toolKind === "execute" || command !== undefined
+					? "command"
+					: toolKind === "edit" || toolKind === "delete" || toolKind === "move"
+						? "file_change"
+						: toolKind === "read"
+							? "read"
+							: "permission";
+			const policyResult = evaluateProjectPolicy(policy, {
+				toolName: toolKind,
+				kind: policyKind,
+				cwd: agyFields?.cwd ?? policyRoot,
+				...(command ? { command } : {}),
+				...(paths.length > 0 ? { paths } : {}),
+			});
+			if (policyResult.decision === "deny") {
+				const rejectOpt =
+					options.find((opt) => opt.kind === "reject_once") ?? options.find((opt) => opt.kind === "reject_always");
+				if (rejectOpt) {
+					return { outcome: { outcome: "selected", optionId: rejectOpt.optionId } };
+				}
+				return { outcome: { outcome: "cancelled" } };
+			}
+			if (policyResult.decision === "allow" && this.approvalMode !== "read-only") {
+				const safeOptions = filterAutoAnswerablePermissionOptions(options);
+				const preferred =
+					safeOptions.find((opt) => opt.kind === "allow_once") ??
+					safeOptions.find((opt) => opt.kind === "allow_always");
+				if (preferred) return { outcome: { outcome: "selected", optionId: preferred.optionId } };
+			}
+		}
+
+		if (this.approvalMode === "read-only" && !isAcpReadKind(toolKind)) {
+			const rejectOpt =
+				options.find((opt) => opt.kind === "reject_once") ?? options.find((opt) => opt.kind === "reject_always");
+			if (rejectOpt) {
+				return { outcome: { outcome: "selected", optionId: rejectOpt.optionId } };
+			}
+			return { outcome: { outcome: "cancelled" } };
+		}
+
 		const disposition = acpPermissionDisposition({
 			approvalMode: this.approvalMode,
-			cwd: this.cwdRealPath ?? this.options.cwd,
+			cwd: policyRoot,
 			toolCall,
 			subjectType,
 		});
@@ -1765,11 +1821,6 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 			return { outcome: { outcome: "cancelled" } };
 		}
 
-		const details = toolCall ? extractAcpToolDetails(toolCall, this.terminals) : { text: "", paths: [], diff: "" };
-		const rawInput = asRecord(toolCall?.rawInput);
-		const agyFields = toolCall && this.isAntigravity ? extractAntigravityToolFields(toolCall) : undefined;
-		const command = agyFields?.command ?? (typeof rawInput?.command === "string" ? rawInput.command : undefined);
-		const paths = details.paths.length > 0 ? details.paths : agyFields?.path ? [agyFields.path] : [];
 		let diffPreview = details.diff;
 		if (
 			this.isAntigravity &&
@@ -1938,6 +1989,18 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 	private async handleReadTextFile(rec: Record<string, unknown> | undefined): Promise<{ content: string }> {
 		const root = this.cwdRealPath ?? resolve(this.options.cwd);
 		const target = await resolveConfinedPath(root, typeof rec?.path === "string" ? rec.path : "");
+		const policy = await loadProjectPolicy(root);
+		if (policy) {
+			const policyResult = evaluateProjectPolicy(policy, {
+				toolName: "read",
+				kind: "read",
+				cwd: root,
+				paths: [target],
+			});
+			if (policyResult.decision === "deny") {
+				throw new JsonRpcResponseError(-32001, policyResult.reason);
+			}
+		}
 		const info = await stat(target);
 		if (info.size > MAX_READ_TEXT_FILE_BYTES) {
 			throw new JsonRpcResponseError(
@@ -1960,6 +2023,18 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 	private async handleWriteTextFile(rec: Record<string, unknown> | undefined): Promise<Record<string, never>> {
 		const root = this.cwdRealPath ?? resolve(this.options.cwd);
 		const target = await resolveConfinedPath(root, typeof rec?.path === "string" ? rec.path : "");
+		const policy = await loadProjectPolicy(root);
+		if (policy) {
+			const policyResult = evaluateProjectPolicy(policy, {
+				toolName: "write",
+				kind: "file_change",
+				cwd: root,
+				paths: [target],
+			});
+			if (policyResult.decision === "deny") {
+				throw new JsonRpcResponseError(-32001, policyResult.reason);
+			}
+		}
 		if (typeof rec?.content !== "string") {
 			throw new JsonRpcResponseError(-32602, "content must be a string");
 		}
@@ -1974,6 +2049,19 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 		if (!command) throw new JsonRpcResponseError(-32602, "command is required");
 		const args = Array.isArray(rec?.args) ? rec.args.filter((item): item is string => typeof item === "string") : [];
 		const cwd = typeof rec?.cwd === "string" && rec.cwd.trim() ? await resolveConfinedPath(root, rec.cwd) : root;
+		const policy = await loadProjectPolicy(root);
+		if (policy) {
+			const fullCommand = args.length > 0 ? `${command} ${args.join(" ")}` : command;
+			const policyResult = evaluateProjectPolicy(policy, {
+				toolName: "bash",
+				kind: "command",
+				cwd,
+				command: fullCommand,
+			});
+			if (policyResult.decision === "deny") {
+				throw new JsonRpcResponseError(-32001, policyResult.reason);
+			}
+		}
 		const env: NodeJS.ProcessEnv = { ...process.env };
 		if (Array.isArray(rec?.env)) {
 			for (const pair of rec.env) {

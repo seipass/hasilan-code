@@ -1,6 +1,6 @@
 import type { ThinkingLevel } from "@hasilan-code/pi-agent-core";
 import type { ImageContent } from "@hasilan-code/pi-ai";
-import type { ModelRuntime, SessionManager, ToolDefinition } from "@hasilan-code/pi-coding-agent";
+import type { ExtensionFactory, ModelRuntime, SessionManager, ToolDefinition } from "@hasilan-code/pi-coding-agent";
 import type { PromptAttachment } from "../../shared/attachments.ts";
 import type { ExternalApprovalMode } from "../../shared/external-agents.ts";
 import type { Goal } from "../../shared/goals.ts";
@@ -23,6 +23,7 @@ export interface ExecutionRuntimeContext {
 	readonly pluginHooks?: RegistryPluginHooks;
 	readonly pluginOwnedTools?: readonly string[];
 	readonly customTools?: (descriptor: SessionDescriptor) => ToolDefinition[];
+	readonly piExtensions?: (descriptor: SessionDescriptor) => ExtensionFactory[];
 	readonly getMinimalTools?: () => readonly string[];
 	readonly readAttachments?: (workspaceId: string, attachments: PromptAttachment[]) => Promise<ImageContent[]>;
 	readonly getRuntimeSections: (descriptor: SessionDescriptor) => readonly string[];

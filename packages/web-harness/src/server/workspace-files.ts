@@ -337,7 +337,28 @@ export class WorkspaceFiles {
 		return mutate(async () => {
 			if (!changes.length) throw new Error("Empty commit");
 			const occupied = new Set<string>();
-			const prepared: { change: FileChange; absolute: string; destination?: string; staged?: string }[] = [];
+			const prepared: {
+				change: FileChange;
+				absolute: string;
+				mode: number;
+				destination?: string;
+				staged?: string;
+			}[] = [];
+			const restoreFile = async (absolute: string, bytes: Buffer, mode: number): Promise<void> => {
+				const rollbackTemp = path.join(path.dirname(absolute), `.pi-web-rollback-${randomUUID()}.tmp`);
+				try {
+					const handle = await open(rollbackTemp, "wx", mode);
+					try {
+						await handle.writeFile(bytes);
+						await handle.chmod(mode);
+					} finally {
+						await handle.close();
+					}
+					await rename(rollbackTemp, absolute);
+				} finally {
+					await rm(rollbackTemp, { force: true });
+				}
+			};
 			const validateSource = async (change: FileChange): Promise<string> => {
 				const resolved = await this.resolve(id, change.path);
 				if (!resolved.relative) throw new Error("Cannot delete or move workspace root");
@@ -370,9 +391,10 @@ export class WorkspaceFiles {
 							if (!missing(error)) throw error;
 						}
 					}
-					prepared.push({ change, absolute, destination });
+					prepared.push({ change, absolute, mode: 0, destination });
 				}
 				for (const item of prepared) {
+					item.mode = (await stat(item.absolute)).mode & 0o777;
 					if (item.change.operation === "delete") continue;
 					const target = item.destination ?? item.absolute;
 					if (item.destination) {
@@ -380,9 +402,10 @@ export class WorkspaceFiles {
 						await this.resolve(id, item.change.moveDest!, true);
 					}
 					item.staged = path.join(path.dirname(target), `.pi-web-${randomUUID()}.tmp`);
-					const handle = await open(item.staged, "wx", (await stat(item.absolute)).mode & 0o777);
+					const handle = await open(item.staged, "wx", item.mode);
 					try {
 						await handle.writeFile(item.change.afterBytes);
+						await handle.chmod(item.mode);
 					} finally {
 						await handle.close();
 					}
@@ -393,6 +416,7 @@ export class WorkspaceFiles {
 						throw new Error("Stale snapshot; read the file again");
 				}
 				const files: FileCommitResult[] = [];
+				const applied: { item: (typeof prepared)[number]; result: FileCommitResult }[] = [];
 				const changed: string[] = [];
 				let failed = false;
 				for (const item of prepared) {
@@ -418,7 +442,17 @@ export class WorkspaceFiles {
 							try {
 								await rename(item.staged!, item.destination);
 							} catch (error) {
-								await unlink(item.destination);
+								try {
+									await unlink(item.destination);
+								} catch (cleanupError) {
+									if (!missing(cleanupError)) {
+										const primary = error instanceof Error ? error.message : "Filesystem operation failed";
+										const cleanup =
+											cleanupError instanceof Error ? cleanupError.message : "Filesystem operation failed";
+										result.error = `${primary} (destination cleanup failed: ${cleanup})`;
+										changed.push(item.change.moveDest!);
+									}
+								}
 								throw error;
 							}
 							// If source deletion fails, destination is rolled back; report partial failure only if rollback fails.
@@ -427,10 +461,15 @@ export class WorkspaceFiles {
 							} catch (error) {
 								try {
 									await unlink(item.destination);
-								} catch {
-									result.status = "applied";
-									result.error = "Move destination written but source removal and rollback failed";
-									changed.push(item.change.moveDest!);
+								} catch (rollbackError) {
+									if (!missing(rollbackError)) {
+										const primary = error instanceof Error ? error.message : "Filesystem operation failed";
+										const rollback =
+											rollbackError instanceof Error ? rollbackError.message : "Filesystem operation failed";
+										result.status = "applied";
+										result.error = `${primary} (move destination written; rollback failed: ${rollback})`;
+										changed.push(item.change.moveDest!);
+									}
 								}
 								throw error;
 							}
@@ -438,10 +477,55 @@ export class WorkspaceFiles {
 						else await rename(item.staged!, item.absolute);
 						result.status = "applied";
 						if (item.change.operation !== "delete") result.revision = fileRevision(item.change.afterBytes);
-						changed.push(item.change.path, ...(item.change.moveDest ? [item.change.moveDest] : []));
+						applied.push({ item, result });
 					} catch (error) {
 						failed = true;
 						result.error ??= error instanceof Error ? error.message : "Filesystem operation failed";
+					}
+				}
+				if (failed) {
+					for (let index = applied.length - 1; index >= 0; index--) {
+						const { item, result } = applied[index];
+						const rollbackErrors: string[] = [];
+						if (item.change.operation === "move" && item.destination) {
+							// Restore source bytes before removing the moved destination so data is never lost.
+							try {
+								await restoreFile(item.absolute, item.change.beforeBytes, item.mode);
+							} catch (rollbackError) {
+								rollbackErrors.push(
+									`source restore failed: ${rollbackError instanceof Error ? rollbackError.message : "Filesystem operation failed"}`,
+								);
+							}
+							try {
+								await unlink(item.destination);
+							} catch (rollbackError) {
+								if (!missing(rollbackError))
+									rollbackErrors.push(
+										`destination cleanup failed: ${rollbackError instanceof Error ? rollbackError.message : "Filesystem operation failed"}`,
+									);
+							}
+						} else {
+							try {
+								await restoreFile(item.absolute, item.change.beforeBytes, item.mode);
+							} catch (rollbackError) {
+								rollbackErrors.push(
+									rollbackError instanceof Error ? rollbackError.message : "Filesystem operation failed",
+								);
+							}
+						}
+						if (rollbackErrors.length) {
+							result.status = "applied";
+							result.error = `Rollback failed after atomic commit failure: ${rollbackErrors.join("; ")}`;
+							changed.push(item.change.path, ...(item.change.moveDest ? [item.change.moveDest] : []));
+						} else {
+							result.status = "not_applied";
+							delete result.revision;
+							result.error = "Rolled back after atomic commit failure";
+						}
+					}
+				} else {
+					for (const { item } of applied) {
+						changed.push(item.change.path, ...(item.change.moveDest ? [item.change.moveDest] : []));
 					}
 				}
 				this.notify(id, changed);

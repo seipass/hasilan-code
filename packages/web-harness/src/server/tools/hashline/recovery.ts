@@ -3,6 +3,57 @@ import { type LineRange, resolveBlock } from "./blocks.ts";
 import type { PatchFile } from "./parser.ts";
 import type { HashlineSnapshot } from "./snapshots.ts";
 
+type RemapAttempt = { ok: true; mapped: LineRange[] } | { ok: false; kind: "inconsistent" | "error"; reason: string };
+
+const STRUCTURAL_EXTENSIONS = new Set([
+	".md",
+	".markdown",
+	".ts",
+	".tsx",
+	".js",
+	".jsx",
+	".mts",
+	".cts",
+	".mjs",
+	".cjs",
+]);
+
+function enclosingConstructs(snapshot: HashlineSnapshot, target: LineRange): LineRange[] {
+	const ancestors: LineRange[] = [];
+	for (let line = 1; line <= target.start; line++) {
+		let block: LineRange;
+		try {
+			block = resolveBlock(snapshot.path, snapshot.lines, line);
+		} catch {
+			// A non-opener is normal. No provable enclosing construct fails closed below.
+			continue;
+		}
+		if (block.end >= target.end) ancestors.push(block);
+	}
+	return ancestors;
+}
+
+function validateRecoveredOrder(sourceRanges: LineRange[], mappedRanges: LineRange[]): boolean {
+	for (let left = 0; left < sourceRanges.length; left++) {
+		const sourceLeft = sourceRanges[left];
+		const mappedLeft = mappedRanges[left];
+		for (let right = left + 1; right < sourceRanges.length; right++) {
+			const sourceRight = sourceRanges[right];
+			const mappedRight = mappedRanges[right];
+			if (sourceLeft.end < sourceRight.start) {
+				if (mappedLeft.end >= mappedRight.start) return false;
+			} else if (sourceLeft.start > sourceRight.end) {
+				if (mappedLeft.start <= mappedRight.end) return false;
+			} else if (sourceLeft.start === sourceRight.start && sourceLeft.end === sourceRight.end) {
+				if (mappedLeft.start !== mappedRight.start || mappedLeft.end !== mappedRight.end) return false;
+			} else if (mappedLeft.start - sourceLeft.start !== mappedRight.start - sourceRight.start) {
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
 /** Recover only exact, unique target spans with unchanged adjacent context, never fuzzy text. */
 export function recoverPatch(file: PatchFile, source: HashlineSnapshot, current: HashlineSnapshot): PatchFile {
 	if (
@@ -15,75 +66,8 @@ export function recoverPatch(file: PatchFile, source: HashlineSnapshot, current:
 	)
 		throw new Error("Stale snapshot: raw drift or whole-file operation; read the file again");
 
-	let remapOffset: number | undefined;
-	const extension = path.extname(source.path).toLowerCase();
-	const structural = [".md", ".markdown", ".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs"].includes(
-		extension,
-	);
-	const enclosing = (snapshot: HashlineSnapshot, target: LineRange): LineRange[] => {
-		const ancestors: LineRange[] = [];
-		for (let line = 1; line <= target.start; line++) {
-			let block: LineRange;
-			try {
-				block = resolveBlock(snapshot.path, snapshot.lines, line);
-			} catch {
-				// A non-opener is normal. No provable enclosing construct fails closed below.
-				continue;
-			}
-			if (block.end >= target.end) ancestors.push(block);
-		}
-		return ancestors;
-	};
-
-	const remap = (range: LineRange): LineRange => {
-		const first = Math.max(1, range.start - 1);
-		const last = Math.min(source.lines.length, range.end + 1);
-		const context = source.lines.slice(first - 1, last);
-		const matches: number[] = [];
-		for (const lines of [source.lines, current.lines]) {
-			let found = -1;
-			for (let index = 0; index <= lines.length - context.length; index++) {
-				if (range.start === 1 && index !== 0) continue;
-				if (range.end === source.lines.length && index + context.length !== lines.length) continue;
-				if (!context.every((line, offset) => line === lines[index + offset])) continue;
-				if (found !== -1) throw new Error("Stale snapshot: ambiguous target context; read the file again");
-				found = index;
-			}
-			if (found === -1) throw new Error("Stale snapshot: target or context changed; read the file again");
-			matches.push(found);
-		}
-		const start = matches[1] + 1 + range.start - first;
-		const end = start + range.end - range.start;
-		const offset = start - range.start;
-		if (remapOffset !== undefined && remapOffset !== offset)
-			throw new Error("Stale snapshot: inconsistent target shifts; read the file again");
-		remapOffset = offset;
-		if (structural) {
-			const before = enclosing(source, range);
-			const after = enclosing(current, { start, end });
-			if (
-				!before.length ||
-				before.length !== after.length ||
-				before.some((block, index) => {
-					const mapped = after[index];
-					if (block.start + offset !== mapped.start) return true;
-					// Keep the enclosing header, including decorators/doc comments, and its prefix exact.
-					// This intentionally rejects changes within the prefix instead of guessing identity.
-					for (let line = block.start; line <= range.start; line++)
-						if (source.lines[line - 1] !== current.lines[line + offset - 1]) return true;
-					return false;
-				})
-			)
-				throw new Error("Stale snapshot: enclosing construct changed or unproven; read the file again");
-		}
-		for (let line = start; line <= end; line++) current.seenLines.add(line);
-		return { start, end };
-	};
-
-	// Only unchanged, unshifted seen lines retain their old numbered provenance.
-	for (const line of source.seenLines)
-		if (source.lines[line - 1] === current.lines[line - 1]) current.seenLines.add(line);
-	const operations = file.operations.map((operation) => {
+	const structural = STRUCTURAL_EXTENSIONS.has(path.extname(source.path).toLowerCase());
+	const sourceRanges: LineRange[] = file.operations.map((operation) => {
 		if (operation.kind === "remove" || operation.kind === "move") throw new Error("Stale whole-file operation");
 		const locator = operation.locator;
 		let range: LineRange;
@@ -99,7 +83,86 @@ export function recoverPatch(file: PatchFile, source: HashlineSnapshot, current:
 		// Validate the source, not merely the fresh mapped lines: recovery cannot bypass unread protection.
 		for (let line = range.start; line <= range.end; line++)
 			if (!source.seenLines.has(line)) throw new Error(`Unread line ${line}; read the file again`);
-		const mapped = remap(range);
+		return range;
+	});
+
+	const attemptRemap = (contextRadius: number, requireUniform: boolean): RemapAttempt => {
+		let uniformOffset: number | undefined;
+		const mapped: LineRange[] = [];
+		for (const range of sourceRanges) {
+			const first = Math.max(1, range.start - contextRadius);
+			const last = Math.min(source.lines.length, range.end + contextRadius);
+			const context = source.lines.slice(first - 1, last);
+			const matches: number[] = [];
+			for (const lines of [source.lines, current.lines]) {
+				let found = -1;
+				for (let index = 0; index <= lines.length - context.length; index++) {
+					if (range.start === 1 && index !== 0) continue;
+					if (range.end === source.lines.length && index + context.length !== lines.length) continue;
+					if (!context.every((line, offset) => line === lines[index + offset])) continue;
+					if (found !== -1) return { ok: false, kind: "error", reason: "ambiguous target context" };
+					found = index;
+				}
+				if (found === -1) return { ok: false, kind: "error", reason: "target or context changed" };
+				matches.push(found);
+			}
+			const start = matches[1] + 1 + range.start - first;
+			const end = start + range.end - range.start;
+			if (start < 1 || end > current.lines.length)
+				return { ok: false, kind: "error", reason: "recovered range out of bounds" };
+			const offset = start - range.start;
+			if (requireUniform) {
+				if (uniformOffset !== undefined && uniformOffset !== offset)
+					return { ok: false, kind: "inconsistent", reason: "inconsistent target shifts" };
+				uniformOffset = offset;
+			}
+			if (structural) {
+				const before = enclosingConstructs(source, range);
+				const after = enclosingConstructs(current, { start, end });
+				if (
+					!before.length ||
+					before.length !== after.length ||
+					before.some((block, index) => {
+						const shifted = after[index];
+						if (block.start + offset !== shifted.start) return true;
+						// Keep the enclosing header, including decorators/doc comments, and its prefix exact.
+						// This intentionally rejects changes within the prefix instead of guessing identity.
+						for (let line = block.start; line <= range.start; line++)
+							if (source.lines[line - 1] !== current.lines[line + offset - 1]) return true;
+						return false;
+					})
+				)
+					return { ok: false, kind: "error", reason: "enclosing construct changed or unproven" };
+			}
+			mapped.push({ start, end });
+		}
+		if (!validateRecoveredOrder(sourceRanges, mapped))
+			return { ok: false, kind: "error", reason: "recovered hunks overlap or reorder" };
+		return { ok: true, mapped };
+	};
+
+	let result = attemptRemap(1, true);
+	if (!result.ok && result.kind === "inconsistent") {
+		// When external edits shifted hunks by different offsets, allow independent remap only with
+		// stricter 2-line unchanged context around each hunk plus enclosing construct and order checks.
+		const independent = attemptRemap(2, false);
+		if (!independent.ok)
+			throw new Error(`Stale snapshot: inconsistent target shifts (${independent.reason}); read the file again`);
+		result = independent;
+	} else if (!result.ok) {
+		throw new Error(`Stale snapshot: ${result.reason}; read the file again`);
+	}
+
+	// Only unchanged, unshifted seen lines retain their old numbered provenance.
+	for (const line of source.seenLines)
+		if (source.lines[line - 1] === current.lines[line - 1]) current.seenLines.add(line);
+	for (const range of result.mapped)
+		for (let line = range.start; line <= range.end; line++) current.seenLines.add(line);
+
+	const operations = file.operations.map((operation, index) => {
+		if (operation.kind === "remove" || operation.kind === "move") throw new Error("Stale whole-file operation");
+		const locator = operation.locator;
+		const mapped = result.mapped[index];
 		if (locator.kind === "gap")
 			return {
 				...operation,

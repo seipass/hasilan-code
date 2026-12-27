@@ -24,7 +24,7 @@ import {
 	requestExternalDecision,
 } from "../external-agents/approval-surface.ts";
 import { modelGuidance } from "../model-guidance.ts";
-import { evaluateProjectPolicy, loadProjectPolicy } from "../project-policy.ts";
+import { evaluateProjectPolicy, extractToolTargetPaths, loadProjectPolicy } from "../project-policy.ts";
 import { appendRuntimeContext } from "../runtime-context.ts";
 import { type ExecutionAdapter, HarnessError } from "../session-registry.ts";
 import { limitToolContext } from "../tool-context.ts";
@@ -64,11 +64,10 @@ function summarizeNativeToolInput(
 		};
 	}
 	if (FILE_MUTATION_TOOLS.has(toolName)) {
-		const filePath =
-			typeof rec?.path === "string" ? rec.path : typeof rec?.file_path === "string" ? rec.file_path : undefined;
+		const paths = extractToolTargetPaths(toolName, input);
 		return {
 			title: `ファイル変更の承認 (${toolName})`,
-			...(filePath ? { paths: [filePath] } : {}),
+			...(paths.length > 0 ? { paths } : {}),
 		};
 	}
 	const action = typeof rec?.action === "string" ? rec.action : undefined;
@@ -123,6 +122,25 @@ export async function createNativePiAdapter(
 				}
 				pi.on("tool_call", async (event) => {
 					const toolSession = pluginSession(descriptor);
+					if (pluginHooks?.beforeToolCall) {
+						const decision = await pluginHooks.beforeToolCall(toolSession, event.toolName, event.input);
+						if (decision.block) {
+							return {
+								block: true,
+								reason: decision.reason || `Tool ${event.toolName} was blocked by a plugin hook.`,
+							};
+						}
+						if (decision.updatedArgs && event.input && typeof event.input === "object") {
+							// Full-replacement semantics matching runBeforeToolCall; mutated before policy/approval checks.
+							const target = event.input as Record<string, unknown>;
+							for (const key of Object.keys(target)) {
+								if (!Object.hasOwn(decision.updatedArgs, key)) {
+									delete target[key];
+								}
+							}
+							Object.assign(target, decision.updatedArgs);
+						}
+					}
 					if (pluginHooks?.onPermissionRequest) {
 						const perm = await pluginHooks.onPermissionRequest(toolSession, event.toolName, event.input);
 						if (perm.decision === "deny") {
@@ -142,18 +160,13 @@ export async function createNativePiAdapter(
 									? (event.input as Record<string, unknown>)
 									: undefined;
 							const command = typeof rec?.command === "string" ? rec.command : undefined;
-							const filePath =
-								typeof rec?.path === "string"
-									? rec.path
-									: typeof rec?.file_path === "string"
-										? rec.file_path
-										: undefined;
+							const paths = extractToolTargetPaths(event.toolName, event.input);
 							const policyResult = evaluateProjectPolicy(policy, {
 								toolName: event.toolName,
 								kind,
 								cwd: descriptor.cwd,
 								...(command ? { command } : {}),
-								...(filePath ? { paths: [filePath] } : {}),
+								...(paths.length > 0 ? { paths } : {}),
 							});
 							if (policyResult.decision === "deny") {
 								return { block: true, reason: policyResult.reason };
@@ -205,26 +218,22 @@ export async function createNativePiAdapter(
 							}
 						}
 					}
-					if (pluginHooks?.beforeToolCall) {
-						const decision = await pluginHooks.beforeToolCall(toolSession, event.toolName, event.input);
-						if (decision.block) {
-							return {
-								block: true,
-								reason: decision.reason || `Tool ${event.toolName} was blocked by a plugin hook.`,
-							};
-						}
-					}
 					return undefined;
 				});
 				if (pluginHooks?.afterToolCall) {
 					pi.on("tool_result", async (event) => {
-						await pluginHooks.afterToolCall?.(
+						const afterResult = await pluginHooks.afterToolCall?.(
 							pluginSession(descriptor),
 							event.toolName,
 							event.isError,
 							event.input,
 							event.content,
 						);
+						if (afterResult?.appendText && afterResult.appendText.length > 0) {
+							return {
+								content: [...event.content, { type: "text", text: afterResult.appendText }],
+							};
+						}
 						return undefined;
 					});
 				}
@@ -242,6 +251,7 @@ export async function createNativePiAdapter(
 					event.systemPromptOptions.selectedTools.sort();
 				});
 			},
+			...(!bare && !minimalMode ? (ctx.piExtensions?.(descriptor) ?? []) : []),
 		],
 		appendSystemPrompt: [
 			descriptor.role ? `Agent role: ${descriptor.role}` : "",
@@ -452,6 +462,14 @@ export async function createNativePiAdapter(
 		},
 		clearQueue: () => session.clearQueue(),
 		getActiveToolNames: () => session.getActiveToolNames(),
+		setActiveTools: (tools) => {
+			const current = session.getActiveToolNames();
+			const nextSet = new Set(tools);
+			if (current.length === nextSet.size && current.every((name) => nextSet.has(name))) {
+				return;
+			}
+			session.setActiveToolsByName([...nextSet]);
+		},
 		getActiveToolSchemas: () => {
 			const active = new Set(session.getActiveToolNames());
 			return session

@@ -254,6 +254,115 @@ describe("Hashline read and mutation", () => {
 		);
 		expect((await files.read(id, name)).bytes.toString()).toBe(current);
 	});
+	it("recovers a multi-hunk patch when edits shift hunks by different offsets with unchanged 2-line context", async () => {
+		const source = "a\nb\nfirst\nc\nd\nsep\ne\nf\nsecond\ng\nh\n";
+		const current = "top\na\nb\nfirst\nc\nd\nmiddle\nsep\ne\nf\nsecond\ng\nh\n";
+		const { agent, root, files, id, name } = await fixture(source);
+		const read = await agent.read(name);
+		await writeFile(path.join(root, name), current);
+		const result = await agent.edit(patch(name, read.details.tag!, "PUT 3.=3:\n+FIRST\nPUT 9.=9:\n+SECOND"));
+		expect((await files.read(id, name)).bytes.toString()).toBe(
+			"top\na\nb\nFIRST\nc\nd\nmiddle\nsep\ne\nf\nSECOND\ng\nh\n",
+		);
+		expect(result.content[0]).toMatchObject({ type: "text", text: expect.stringContaining("4:FIRST") });
+		expect(result.content[0]).toMatchObject({ type: "text", text: expect.stringContaining("11:SECOND") });
+	});
+	it("recovers independently shifted hunks across separate TypeScript functions when enclosing headers remain exact", async () => {
+		const source = [
+			"function first() {",
+			"  beforeFirst();",
+			"  targetFirst();",
+			"  afterFirst();",
+			"  doneFirst();",
+			"}",
+			"function second() {",
+			"  beforeSecond();",
+			"  targetSecond();",
+			"  afterSecond();",
+			"  doneSecond();",
+			"}",
+			"",
+		].join("\n");
+		const current = [
+			"// top comment",
+			"function first() {",
+			"  beforeFirst();",
+			"  targetFirst();",
+			"  afterFirst();",
+			"  doneFirst();",
+			"}",
+			"// middle comment",
+			"function second() {",
+			"  beforeSecond();",
+			"  targetSecond();",
+			"  afterSecond();",
+			"  doneSecond();",
+			"}",
+			"",
+		].join("\n");
+		const { agent, root, files, id, name } = await fixture(source, "file.ts");
+		const read = await agent.read(name);
+		await writeFile(path.join(root, name), current);
+		await agent.edit(
+			patch(name, read.details.tag!, "PUT 3.=3:\n+  replacedFirst();\nPUT 9.=9:\n+  replacedSecond();"),
+		);
+		expect((await files.read(id, name)).bytes.toString()).toBe(
+			current.replace("  targetFirst();", "  replacedFirst();").replace("  targetSecond();", "  replacedSecond();"),
+		);
+	});
+	it("fails closed when an independently shifted hunk is ambiguous in the current file", async () => {
+		const source = "a\nb\nfirst\nc\nd\nsep\ne\nf\nsecond\ng\nh\n";
+		const current = "top\na\nb\nfirst\nc\nd\nmiddle\nsep\ne\nf\nsecond\ng\nh\ndup\ne\nf\nsecond\ng\nh\n";
+		const { agent, root, files, id, name } = await fixture(source);
+		const read = await agent.read(name);
+		await writeFile(path.join(root, name), current);
+		await expect(agent.edit(patch(name, read.details.tag!, "PUT 3.=3:\n+FIRST\nPUT 9.=9:\n+SECOND"))).rejects.toThrow(
+			"ambiguous",
+		);
+		expect((await files.read(id, name)).bytes.toString()).toBe(current);
+	});
+	it("fails closed when independently remapped hunks reorder relative to source order", async () => {
+		const source = "a1\na2\nfirst\nb1\nb2\nsep\nc1\nc2\nsecond\nd1\nd2\n";
+		const current = "c1\nc2\nsecond\nd1\nd2\nsep\na1\na2\nfirst\nb1\nb2\n";
+		const { agent, root, files, id, name } = await fixture(source);
+		const read = await agent.read(name);
+		await writeFile(path.join(root, name), current);
+		await expect(agent.edit(patch(name, read.details.tag!, "PUT 3.=3:\n+FIRST\nPUT 9.=9:\n+SECOND"))).rejects.toThrow(
+			"overlap or reorder",
+		);
+		expect((await files.read(id, name)).bytes.toString()).toBe(current);
+	});
+	it("omits returned-header guidance and preserves registers when commit rolls back all files", async () => {
+		const { agent, files, id, name } = await fixture();
+		await files.create(id, "second.txt", Buffer.from("second\n"));
+		const first = await agent.read(name);
+		const second = await agent.read("second.txt");
+		const commitSpy = vi.spyOn(files, "commit").mockResolvedValueOnce({
+			files: [
+				{
+					path: name,
+					operation: "update",
+					status: "not_applied",
+					error: "Rolled back after atomic commit failure",
+				},
+				{ path: "second.txt", operation: "update", status: "not_applied", error: "Injected rename I/O failure" },
+			],
+		});
+		try {
+			const result = await agent.edit(
+				`*** Begin Patch\n[${name}#${first.details.tag}]\nCUT 2.=2 @rolled\n[second.txt#${second.details.tag}]\nPUT 1.=1:\n+UPDATED\n*** End Patch`,
+			);
+			expect(result.details.headers).toEqual([]);
+			const text = result.content[0].type === "text" ? result.content[0].text : "";
+			expect(text).toContain("Rolled back after atomic commit failure");
+			expect(text).not.toContain("Use the returned header");
+			await expect(agent.edit(patch(name, first.details.tag!, "PUT >1 @rolled"))).rejects.toThrow(
+				"Undefined register",
+			);
+		} finally {
+			commitSpy.mockRestore();
+		}
+	});
 	it("bounds retained raw bytes while allowing one oversized current snapshot", () => {
 		const store = new SnapshotStore();
 		const bytes = Buffer.alloc(17 * 1024 * 1024, "a");

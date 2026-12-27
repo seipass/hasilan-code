@@ -134,12 +134,26 @@ function readConfigFile(path: string, scope: "global" | "project", state: McpCon
 /**
  * Load global and (when trusted) project MCP configuration. Disabled servers are included with
  * `enabled: false`, so they can be enabled again.
+ *
+ * When `projectConfigDirNames` is supplied, directories are listed highest-priority first
+ * (for example `[".hasilan-code", ".pi"]`). Files are merged in reverse order so earlier
+ * directories override later ones. `projectConfig` points to the highest-priority existing file,
+ * or the first candidate when none exists yet.
  */
-export function loadMcpConfig(options: { agentDir: string; cwd: string; projectTrusted: boolean }): LoadedMcpConfig {
+export function loadMcpConfig(options: {
+	agentDir: string;
+	cwd: string;
+	projectTrusted: boolean;
+	projectConfigDirNames?: readonly string[];
+}): LoadedMcpConfig {
 	const state: McpConfigState = { servers: new Map(), errors: [] };
 	readConfigFile(join(options.agentDir, "mcp.json"), "global", state);
-	const projectConfig = options.projectTrusted ? join(options.cwd, CONFIG_DIR_NAME, "mcp.json") : undefined;
-	if (projectConfig) readConfigFile(projectConfig, "project", state);
+	const dirNames = options.projectConfigDirNames ?? [CONFIG_DIR_NAME];
+	const projectCandidates = options.projectTrusted ? dirNames.map((dir) => join(options.cwd, dir, "mcp.json")) : [];
+	for (const candidate of [...projectCandidates].reverse()) {
+		readConfigFile(candidate, "project", state);
+	}
+	const projectConfig = projectCandidates.find((candidate) => existsSync(candidate)) ?? projectCandidates[0];
 	return {
 		servers: [...state.servers.values()],
 		...(state.autoEnableCodemode === undefined ? {} : { autoEnableCodemode: state.autoEnableCodemode }),

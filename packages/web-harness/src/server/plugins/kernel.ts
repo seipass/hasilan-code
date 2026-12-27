@@ -4,7 +4,7 @@ import type { WebSocket } from "ws";
 import type { PluginManifestMeta, ThemePlugin } from "../../shared/plugin-profile.ts";
 import type { PluginConfigHandler, PluginConfigStore } from "./config-store.ts";
 import type { ScopedPluginSecrets } from "./secret-store.ts";
-import type { AgentLifecycleHooks, RuntimeContextFactory, ToolFactory } from "./session.ts";
+import type { AgentLifecycleHooks, PiExtensionFactory, RuntimeContextFactory, ToolFactory } from "./session.ts";
 import type { SessionStorage } from "./session-storage.ts";
 
 export type PluginApi = (
@@ -262,6 +262,7 @@ export interface PluginContext {
 	requireService<T>(key: ServiceKey<T> | string): T;
 	onServiceAvailable<T>(key: ServiceKey<T> | string, listener: (value: T) => (() => void) | undefined): () => void;
 	registerTools(factory: ToolFactory): () => void;
+	registerPiExtension(factory: PiExtensionFactory): () => void;
 	registerContext(factory: RuntimeContextFactory): () => void;
 	registerHooks(hooks: AgentLifecycleHooks): () => void;
 	registerApi(handler: PluginApi): () => void;

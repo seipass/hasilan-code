@@ -150,6 +150,7 @@
 | **設定ダイアログ** | 左下の `設定` | 11 カテゴリの設定をまとめたモーダル | `SettingsDialog.tsx`, `SettingsDialog.css` |
 | **プロバイダー設定** | 設定 > `プロバイダー` | ネイティブ LLM プロバイダーの OAuth 接続・API キー設定・カスタムプロバイダー追加 | `SettingsDialog.tsx`, `OAuthLogin.tsx`, `CustomProviderForm.tsx` |
 | **外部エージェント設定** | 設定 > `外部エージェント` | ACP ストア（導入/一覧）・インストール済み ACP・Codex App Server の管理と接続確認 | `ExternalAgentSettings.tsx` |
+| **MCP 設定** | 設定 > `MCP` | `mcp.json`（グローバル / プロジェクト）の MCP サーバー追加・有効/無効切替・公開方式（`codemode` / `deferred` / `direct` / `hidden`）・削除 | `McpSettings.tsx`, `McpSettings.module.css` |
 | **使用量・ストレージ設定** | 設定 > `使用量` | アカウント枠（レート制限）確認とローカル保存容量の確認 | `AccountUsagePanel.tsx`, `StoragePanel.tsx` |
 | **アーカイブ設定** | 設定 > `アーカイブ` | アーカイブ済みセッションの復元 | `SessionArchivePanel.tsx` |
 | **Web 検索設定** | 設定 > `検索` | 既定の検索サービス（Brave / Tavily / Exa / Firecrawl / RustXNG）と API キー | `SettingsDialog.tsx` |

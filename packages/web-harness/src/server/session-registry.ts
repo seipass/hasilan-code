@@ -6,6 +6,7 @@ import { clampThinkingLevel, getSupportedThinkingLevels, type ImageContent } fro
 import {
 	type AgentSessionEvent,
 	DEFAULT_COMPACTION_SETTINGS,
+	type ExtensionFactory,
 	estimateProjectedContextTokens,
 	type ModelRuntime,
 	SessionManager,
@@ -60,6 +61,7 @@ import {
 import { createNativePiAdapter, createNativePiRuntimePlugin } from "./plugins/native-pi-runtime.ts";
 import { standardRuntimeSections } from "./plugins/runtime-context.ts";
 import {
+	type AfterToolCallResult,
 	type BeforeToolCallResult,
 	type BeforeTurnResult,
 	type PermissionRequestResult,
@@ -165,6 +167,7 @@ export interface ExecutionAdapter {
 	waitForIdle(): Promise<void>;
 	clearQueue(): unknown;
 	getActiveToolNames(): string[];
+	setActiveTools?(tools: readonly string[]): void;
 	getActiveToolSchemas?(): readonly ActiveToolSchemaInfo[];
 	getCompactionLimits?(): { reserveTokens: number; maxContextTokens?: number };
 	getContextUsage?(): ContextUsageSnapshot | undefined;
@@ -194,7 +197,7 @@ export interface RegistryPluginHooks {
 		isError: boolean,
 		args?: unknown,
 		result?: unknown,
-	) => Promise<void>;
+	) => Promise<AfterToolCallResult>;
 	readonly onPermissionRequest?: (
 		session: ToolSession,
 		toolName: string,
@@ -221,6 +224,7 @@ export interface RegistryOptions {
 	modelRuntime?: ModelRuntime;
 	executionRuntimes?: ExecutionRuntimeRegistry;
 	customTools?: (descriptor: SessionDescriptor) => ToolDefinition[];
+	piExtensions?: (descriptor: SessionDescriptor) => ExtensionFactory[];
 	runtimeContext?: RuntimeContextFactory;
 	pluginOwnedTools?: readonly string[];
 	pluginHooks?: RegistryPluginHooks;
@@ -1749,6 +1753,7 @@ export class SessionRegistry {
 			pluginHooks: this.options.pluginHooks,
 			pluginOwnedTools: this.options.pluginOwnedTools,
 			customTools: this.options.customTools,
+			piExtensions: this.options.piExtensions,
 			getMinimalTools: this.options.getMinimalTools,
 			readAttachments: this.options.readAttachments,
 			getRuntimeSections: (desc) => this.runtimeContextSections(desc),
@@ -1948,8 +1953,11 @@ export class SessionRegistry {
 		let outcome: ExecutionOutcome = { aborted: false };
 		const toolSession = pluginSession(this.descriptor(id));
 		try {
-			await this.options.pluginHooks?.beforeTurn?.(toolSession, runId);
+			const turnDecision = await this.options.pluginHooks?.beforeTurn?.(toolSession, runId);
 			const adapter = await this.adapter(id);
+			if (turnDecision?.activeTools) {
+				adapter.setActiveTools?.(turnDecision.activeTools);
+			}
 			if (signal.aborted) {
 				outcome = { aborted: true };
 				return outcome;

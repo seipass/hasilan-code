@@ -21,6 +21,7 @@ import {
 	BROWSER_ADJUSTMENTS_ID,
 	BROWSER_TOOLS_ID,
 	CANVAS_ID,
+	CODEMODE_TOOLS_ID,
 	COMPACTION_ID,
 	COMPUTER_TOOLS_ID,
 	EXTERNAL_AGENTS_ID,
@@ -29,6 +30,7 @@ import {
 	HYAKKI_ID,
 	JEV_COMPUTER_ID,
 	LAYOUT_SWITCHER_ID,
+	MCP_TOOLS_ID,
 	MULTI_SESSION_TRAY_ID,
 	NATIVE_PI_RUNTIME_ID,
 	PLAN_EXECUTION_ID,
@@ -58,8 +60,10 @@ import {
 	registerAppKeybindingDefaults,
 } from "../app-keybindings.ts";
 import { ExternalAgentSettings } from "../ExternalAgentSettings.tsx";
+import { record } from "../Content.tsx";
 import { Icon, type IconName } from "../Icon.tsx";
 import { LayoutSwitcherOverlay, type WorkbenchLayoutPreset } from "../LayoutSwitcherOverlay.tsx";
+import { McpSettings } from "../McpSettings.tsx";
 import { Presence } from "../Motion.tsx";
 import { MultiSessionTray } from "../MultiSessionTray.tsx";
 import { PlanImplementationBar } from "../PlanImplementationBar.tsx";
@@ -72,7 +76,7 @@ import type {
 	ComposerRuntime,
 	PluginSlashCommandSpec,
 } from "../slash-command.ts";
-import type { ToolDetails, ToolView } from "../tools/tool-view.tsx";
+import { MetaChips, type ToolDetails, type ToolView } from "../tools/tool-view.tsx";
 import { Tooltip } from "../Tooltip.tsx";
 import type {
 	Model,
@@ -360,6 +364,69 @@ export class PluginErrorBoundary extends Component<
 	}
 }
 
+interface CodemodeNestedCallView {
+	readonly id: string;
+	readonly name: string;
+	readonly args: string;
+	readonly status: string;
+	readonly durationMs?: number;
+	readonly error?: string;
+}
+
+function parseCodemodeCalls(details: Record<string, unknown> | undefined): CodemodeNestedCallView[] {
+	if (!details || !Array.isArray(details.calls)) return [];
+	const calls: CodemodeNestedCallView[] = [];
+	for (const entry of details.calls) {
+		if (!record(entry)) continue;
+		if (typeof entry.id !== "string" || typeof entry.name !== "string") continue;
+		calls.push({
+			id: entry.id,
+			name: entry.name,
+			args: typeof entry.args === "string" ? entry.args : "",
+			status: typeof entry.status === "string" ? entry.status : "unknown",
+			durationMs: typeof entry.durationMs === "number" ? entry.durationMs : undefined,
+			error: typeof entry.error === "string" ? entry.error : undefined,
+		});
+	}
+	return calls;
+}
+
+function renderCodemodeToolView(details: ToolDetails): ToolView | undefined {
+	const code = typeof details.input?.code === "string" ? details.input.code : undefined;
+	const calls = parseCodemodeCalls(details.details);
+	if (!code && calls.length === 0) return undefined;
+	return {
+		meta: calls.length > 0 ? <MetaChips items={[`${calls.length} nested call${calls.length === 1 ? "" : "s"}`]} /> : undefined,
+		body: (
+			<>
+				{code && (
+					<details className="tool-secondary" open={calls.length === 0}>
+						<summary>Script</summary>
+						<pre className="tool-code">{code}</pre>
+					</details>
+				)}
+				{calls.length > 0 && (
+					<details className="tool-secondary" open>
+						<summary>Nested Calls ({calls.length})</summary>
+						<ul className="tool-meta">
+							{calls.map((call) => (
+								<li key={call.id}>
+									<span>
+										<strong>{call.name}</strong> ({call.status}
+										{call.durationMs !== undefined ? `, ${Math.round(call.durationMs)}ms` : ""})
+									</span>
+									{call.args && <code> {call.args}</code>}
+									{call.error && <span> — {call.error}</span>}
+								</li>
+							))}
+						</ul>
+					</details>
+				)}
+			</>
+		),
+	};
+}
+
 export const BUILTIN_CLIENT_PLUGINS: readonly ClientPlugin[] = [
 	{
 		id: CANVAS_ID,
@@ -494,6 +561,42 @@ export const BUILTIN_CLIENT_PLUGINS: readonly ClientPlugin[] = [
 						onError={ctx.onError}
 					/>
 				),
+			},
+		],
+	},
+	{
+		id: MCP_TOOLS_ID,
+		order: 12,
+		settingsTab: { tabId: "mcp" },
+		settingsTabs: [
+			{
+				id: "mcp",
+				label: "MCP",
+				icon: "plug",
+				order: 25,
+				render: (ctx) => <McpSettings busy={ctx.busy} onNotice={ctx.onNotice} onError={ctx.onError} />,
+			},
+		],
+	},
+	{
+		id: CODEMODE_TOOLS_ID,
+		order: 13,
+		toolRenderers: [
+			{
+				toolNames: ["codemode"],
+				label: "CodeMode",
+				kind: "terminal",
+				summarize: (input) => {
+					const code = typeof input?.code === "string" ? input.code.trim().split(/\r?\n/, 1)[0] : undefined;
+					if (!code) return undefined;
+					return code.length > 120 ? `${code.slice(0, 120)}…` : code;
+				},
+				resultNote: (_result, details) => {
+					const calls = parseCodemodeCalls(details);
+					if (calls.length === 0) return undefined;
+					return `${calls.length} call${calls.length === 1 ? "" : "s"}`;
+				},
+				render: renderCodemodeToolView,
 			},
 		],
 	},

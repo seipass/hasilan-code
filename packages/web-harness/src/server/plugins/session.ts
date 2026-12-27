@@ -1,4 +1,4 @@
-import type { AgentSessionEvent, ToolDefinition } from "@hasilan-code/pi-coding-agent";
+import type { AgentSessionEvent, ExtensionFactory, ToolDefinition } from "@hasilan-code/pi-coding-agent";
 import type { HarnessMode } from "../../shared/harness-mode.ts";
 import type { SessionDescriptor } from "../session-registry.ts";
 
@@ -14,6 +14,7 @@ export interface ToolSession {
 
 export type ToolFactory = (session: ToolSession) => readonly ToolDefinition[];
 export type RuntimeContextFactory = (session: ToolSession) => readonly string[];
+export type PiExtensionFactory = (session: ToolSession) => ExtensionFactory | undefined;
 
 export function pluginSession(descriptor: SessionDescriptor): ToolSession {
 	return {
@@ -30,6 +31,11 @@ export function pluginSession(descriptor: SessionDescriptor): ToolSession {
 export interface BeforeToolCallResult {
 	readonly block?: boolean;
 	readonly reason?: string;
+	readonly updatedArgs?: Record<string, unknown>;
+}
+
+export interface AfterToolCallResult {
+	readonly appendText?: string;
 }
 
 export interface BeforeTurnResult {
@@ -69,7 +75,8 @@ export interface AgentLifecycleHooks {
 		readonly args?: unknown;
 		readonly result?: unknown;
 		readonly isError: boolean;
-	}) => void | Promise<void>;
+		// biome-ignore lint/suspicious/noConfusingVoidType: hook handlers may omit return value
+	}) => AfterToolCallResult | void | Promise<AfterToolCallResult | void>;
 	readonly onCompaction?: (ctx: {
 		readonly session: ToolSession;
 		readonly instructions?: string;

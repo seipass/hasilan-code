@@ -1,11 +1,13 @@
 import { constants } from "node:fs";
 import {
+	chmod,
 	type FileHandle,
 	mkdir,
 	mkdtemp,
 	readFile,
 	realpath,
 	rm,
+	stat,
 	symlink,
 	truncate,
 	writeFile,
@@ -21,7 +23,8 @@ import { workspaceFilesPlugin } from "../src/server/plugins/workspace-files.ts";
 import { type FileChange, type FilesChanged, WorkspaceFiles } from "../src/server/workspace-files.ts";
 
 const failure = vi.hoisted(() => ({
-	destination: "",
+	destinations: new Set<string>(),
+	errors: new Map<string, string>(),
 	open: vi.fn<(filename: string, flags: string | number) => FileHandle | undefined>(),
 }));
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -33,14 +36,18 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 				? Promise.resolve(failure.open(args[0], args[1]) ?? actual.open(...args))
 				: actual.open(...args),
 		rename: async (...args: Parameters<typeof actual.rename>) => {
-			if (String(args[1]) === failure.destination) throw new Error("Injected rename I/O failure");
+			const dest = String(args[1]);
+			if (failure.destinations.has(dest)) {
+				throw new Error(failure.errors.get(dest) ?? "Injected rename I/O failure");
+			}
 			return actual.rename(...args);
 		},
 	};
 });
 const temporary: string[] = [];
 afterEach(async () => {
-	failure.destination = "";
+	failure.destinations.clear();
+	failure.errors.clear();
 	failure.open.mockReset();
 	await Promise.all(temporary.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
@@ -193,20 +200,89 @@ describe("WorkspaceFiles", () => {
 			"File exists; use read and edit",
 		);
 	});
-	it("reports applied and unapplied files accurately after an I/O failure, with no temp residue", async () => {
+	it("rolls back previously applied files byte-for-byte with original mode after an I/O failure, with no temp residue", async () => {
 		const { root, id, files, events } = await fixture();
 		for (const name of ["first", "second", "third"]) await files.create(id, name, Buffer.from(name));
+		if (process.platform !== "win32") await chmod(path.join(root, "first"), 0o751);
+		const originalMode = (await stat(path.join(root, "first"))).mode & 0o777;
 		const changes = await Promise.all(
 			["first", "second", "third"].map((name) => update(files, id, name, name.toUpperCase())),
 		);
-		failure.destination = path.join(files.getWorkspaceRoot(id), "second");
+		failure.destinations.add(path.join(files.getWorkspaceRoot(id), "second"));
+		events.length = 0;
 		const result = await files.commit(id, changes);
-		expect(result.files.map((file) => file.status)).toEqual(["applied", "not_applied", "not_applied"]);
+		expect(result.files.map((file) => file.status)).toEqual(["not_applied", "not_applied", "not_applied"]);
+		expect(result.files[0].revision).toBeUndefined();
+		expect(result.files[0].error).toContain("Rolled back");
 		expect(result.files[1].error).toContain("Injected rename");
-		expect(await readFile(path.join(root, "first"), "utf8")).toBe("FIRST");
+		expect(result.files[2].error).toContain("Not applied");
+		expect(await readFile(path.join(root, "first"), "utf8")).toBe("first");
+		expect((await stat(path.join(root, "first"))).mode & 0o777).toBe(originalMode);
 		expect(await readFile(path.join(root, "second"), "utf8")).toBe("second");
 		expect(await readFile(path.join(root, "third"), "utf8")).toBe("third");
 		expect((await files.list(id)).map((entry) => entry.name)).toEqual(["first", "second", "third"]);
+		expect(events).toEqual([]);
+	});
+	it("rolls back prior delete and move operations in reverse order when a later update fails", async () => {
+		const { root, id, files, events } = await fixture();
+		await files.create(id, "deleted.txt", Buffer.from("keep me"));
+		await files.create(id, "moved.txt", Buffer.from("original moved"));
+		await files.create(id, "failing.txt", Buffer.from("unchanged"));
+		if (process.platform !== "win32") {
+			await chmod(path.join(root, "deleted.txt"), 0o740);
+			await chmod(path.join(root, "moved.txt"), 0o660);
+		}
+		const deletedMode = (await stat(path.join(root, "deleted.txt"))).mode & 0o777;
+		const movedMode = (await stat(path.join(root, "moved.txt"))).mode & 0o777;
+		const del: FileChange = { ...(await update(files, id, "deleted.txt", "")), operation: "delete" };
+		const mv: FileChange = {
+			...(await update(files, id, "moved.txt", "new moved")),
+			operation: "move",
+			moveDest: "dest/moved-copy.txt",
+		};
+		const fail = await update(files, id, "failing.txt", "modified");
+		failure.destinations.add(path.join(files.getWorkspaceRoot(id), "failing.txt"));
+		events.length = 0;
+		const result = await files.commit(id, [del, mv, fail]);
+		expect(result.files.map((file) => file.status)).toEqual(["not_applied", "not_applied", "not_applied"]);
+		expect(await readFile(path.join(root, "deleted.txt"), "utf8")).toBe("keep me");
+		expect((await stat(path.join(root, "deleted.txt"))).mode & 0o777).toBe(deletedMode);
+		expect(await readFile(path.join(root, "moved.txt"), "utf8")).toBe("original moved");
+		expect((await stat(path.join(root, "moved.txt"))).mode & 0o777).toBe(movedMode);
+		await expect(readFile(path.join(root, "dest/moved-copy.txt"), "utf8")).rejects.toThrow();
+		expect(await readFile(path.join(root, "failing.txt"), "utf8")).toBe("unchanged");
+		expect(events).toEqual([]);
+	});
+	it("preserves the primary error if rolling back an earlier file also fails", async () => {
+		const { root, id, files, events } = await fixture();
+		await files.create(id, "first", Buffer.from("one"));
+		await files.create(id, "second", Buffer.from("two"));
+		const first = await update(files, id, "first", "ONE");
+		const second = await update(files, id, "second", "TWO");
+		const firstPath = path.join(files.getWorkspaceRoot(id), "first");
+		const secondPath = path.join(files.getWorkspaceRoot(id), "second");
+		let firstRenameCount = 0;
+		// Fail second's apply, and also fail the rollback rename back to first.
+		failure.destinations.add(secondPath);
+		failure.errors.set(secondPath, "Primary second failure");
+		const originalOpen = failure.open.getMockImplementation();
+		failure.open.mockImplementation((filename, flags) => {
+			if (filename.startsWith(path.join(root, ".pi-web-rollback-"))) {
+				firstRenameCount++;
+				failure.destinations.add(firstPath);
+				failure.errors.set(firstPath, "Secondary rollback failure");
+			}
+			return originalOpen?.(filename, flags);
+		});
+		const result = await files.commit(id, [first, second]);
+		expect(firstRenameCount).toBe(1);
+		expect(result.files[0].status).toBe("applied");
+		expect(result.files[0].error).toContain("Rollback failed");
+		expect(result.files[0].error).toContain("Secondary rollback failure");
+		expect(result.files[1].status).toBe("not_applied");
+		expect(result.files[1].error).toBe("Primary second failure");
+		expect(await readFile(path.join(root, "first"), "utf8")).toBe("ONE");
+		expect(await readFile(path.join(root, "second"), "utf8")).toBe("two");
 		expect(events.at(-1)?.paths).toEqual(["first"]);
 	});
 	it("supports move-with-update and deletion while notifying source and destination", async () => {

@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Provider } from "@hasilan-code/pi-ai";
-import type { AgentSessionEvent, ToolDefinition } from "@hasilan-code/pi-coding-agent";
+import type { AgentSessionEvent, ExtensionFactory, ToolDefinition } from "@hasilan-code/pi-coding-agent";
 import { Check } from "typebox/value";
 import {
 	type ExternalPanelEntry,
@@ -41,10 +41,12 @@ import { migrateLegacySettings } from "./legacy-settings-migration.ts";
 import { readPluginChoices } from "./profile-config.ts";
 import { createPluginSecretStore, type PluginSecretStore, scopePluginSecrets } from "./secret-store.ts";
 import type {
+	AfterToolCallResult,
 	AgentLifecycleHooks,
 	BeforeToolCallResult,
 	BeforeTurnResult,
 	PermissionRequestResult,
+	PiExtensionFactory,
 	RuntimeContextFactory,
 	ToolFactory,
 	ToolSession,
@@ -206,6 +208,7 @@ interface ActivePluginRecord {
 	readonly modulePath?: string;
 	readonly scope: EffectScope;
 	readonly tools: ToolFactory[];
+	readonly piExtensions: PiExtensionFactory[];
 	readonly contexts: RuntimeContextFactory[];
 	readonly hooks: AgentLifecycleHooks[];
 	readonly apis: PluginApi[];
@@ -423,6 +426,7 @@ export async function loadServerProfile(
 			modulePath: loaded.modulePath,
 			scope,
 			tools: [],
+			piExtensions: [],
 			contexts: [],
 			hooks: [],
 			apis: [],
@@ -459,6 +463,14 @@ export async function loadServerProfile(
 				return scope.onDispose(() => {
 					const idx = record.tools.indexOf(factory);
 					if (idx !== -1) record.tools.splice(idx, 1);
+				});
+			},
+			registerPiExtension(factory) {
+				if (typeof factory !== "function") throw new Error("piExtension must be a function");
+				record.piExtensions.push(factory);
+				return scope.onDispose(() => {
+					const idx = record.piExtensions.indexOf(factory);
+					if (idx !== -1) record.piExtensions.splice(idx, 1);
 				});
 			},
 			registerContext(factory) {
@@ -942,19 +954,25 @@ export async function loadServerProfile(
 		toolName: string,
 		args: unknown,
 	): Promise<BeforeToolCallResult> {
+		let currentArgs = args;
+		let updatedArgs: Record<string, unknown> | undefined;
 		for (const [id, record] of active) {
 			for (const hooks of record.hooks) {
 				const hook = hooks.beforeToolCall;
 				if (!hook) continue;
 				try {
-					const result = await hook({ session, toolName, args });
+					const result = await hook({ session, toolName, args: currentArgs });
 					if (result?.block) return result;
+					if (result?.updatedArgs !== undefined) {
+						currentArgs = result.updatedArgs;
+						updatedArgs = result.updatedArgs;
+					}
 				} catch (error) {
 					recordPluginError(id, "beforeToolCall hook failed", error);
 				}
 			}
 		}
-		return {};
+		return updatedArgs !== undefined ? { updatedArgs } : {};
 	}
 
 	async function runAfterToolCall(
@@ -963,18 +981,23 @@ export async function loadServerProfile(
 		isError: boolean,
 		args?: unknown,
 		result?: unknown,
-	): Promise<void> {
+	): Promise<AfterToolCallResult> {
+		const appendParts: string[] = [];
 		for (const [id, record] of active) {
 			for (const hooks of record.hooks) {
 				const hook = hooks.afterToolCall;
 				if (!hook) continue;
 				try {
-					await hook({ session, toolName, args, result, isError });
+					const hookResult = await hook({ session, toolName, args, result, isError });
+					if (hookResult?.appendText && hookResult.appendText.length > 0) {
+						appendParts.push(hookResult.appendText);
+					}
 				} catch (error) {
 					recordPluginError(id, "afterToolCall hook failed", error);
 				}
 			}
 		}
+		return appendParts.length > 0 ? { appendText: appendParts.join("\n\n") } : {};
 	}
 
 	async function runOnCompaction(session: ToolSession, instructions?: string): Promise<string | undefined> {
@@ -1090,6 +1113,25 @@ export async function loadServerProfile(
 		return {};
 	}
 
+	function getPiExtensions(session: ToolSession): ExtensionFactory[] {
+		const factories: ExtensionFactory[] = [];
+		for (const [id, record] of active) {
+			for (const factory of record.piExtensions) {
+				try {
+					const ext = factory(session);
+					if (typeof ext === "function") {
+						factories.push(ext);
+					} else if (ext !== undefined) {
+						throw new Error("piExtension factory must return a function or undefined");
+					}
+				} catch (error) {
+					recordPluginError(id, "could not provide Pi extension", error);
+				}
+			}
+		}
+		return factories;
+	}
+
 	function toolsForSession(session: ToolSession, options?: { wrapToolHooks?: boolean }) {
 		const wrapToolHooks = options?.wrapToolHooks !== false;
 		const tools = new Map<string, ToolDefinition>();
@@ -1120,17 +1162,43 @@ export async function loadServerProfile(
 								if (decision.block) {
 									throw new Error(decision.reason || `Tool ${tool.name} was blocked by a plugin hook.`);
 								}
+								const effectiveParams = (decision.updatedArgs ?? params) as typeof params;
 								let isError = false;
 								let result: unknown;
 								try {
-									result = await originalExecute.call(tool, toolCallId, params, signal, onUpdate, ctx);
-									return result as Awaited<ReturnType<ToolDefinition["execute"]>>;
+									result = await originalExecute.call(
+										tool,
+										toolCallId,
+										effectiveParams,
+										signal,
+										onUpdate,
+										ctx,
+									);
 								} catch (error) {
 									isError = true;
+									await runAfterToolCall(session, tool.name, true, effectiveParams, error);
 									throw error;
-								} finally {
-									await runAfterToolCall(session, tool.name, isError, params, result);
 								}
+								const afterResult = await runAfterToolCall(
+									session,
+									tool.name,
+									isError,
+									effectiveParams,
+									result,
+								);
+								if (
+									afterResult.appendText &&
+									result &&
+									typeof result === "object" &&
+									Array.isArray((result as { content?: unknown }).content)
+								) {
+									const typed = result as { content: unknown[] } & Record<string, unknown>;
+									return {
+										...typed,
+										content: [...typed.content, { type: "text", text: afterResult.appendText }],
+									} as Awaited<ReturnType<ToolDefinition["execute"]>>;
+								}
+								return result as Awaited<ReturnType<ToolDefinition["execute"]>>;
 							},
 						};
 						tools.set(tool.name, wrapped);
@@ -1245,6 +1313,7 @@ export async function loadServerProfile(
 			return selected;
 		},
 		isBuiltinActive: (id: string) => inventory.get(id)?.source === "built-in" && active.has(id),
+		getPiExtensions,
 		toolsForSession,
 		contextForSession,
 		handleApi,
