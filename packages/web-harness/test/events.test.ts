@@ -207,6 +207,9 @@ describe("channel subscriptions", () => {
 			slow.bufferedAmount = 2 * 1024 * 1024 + 1;
 			hub.publish("workspace", "w");
 			await vi.advanceTimersByTimeAsync(50);
+			expect(slow.closed).toBeUndefined();
+			expect(fast.messages).toHaveLength(1);
+			await vi.advanceTimersByTimeAsync(200);
 			expect(slow.closed).toBe(1013);
 			expect(fast.messages[1].seq).toBe(1);
 		} finally {

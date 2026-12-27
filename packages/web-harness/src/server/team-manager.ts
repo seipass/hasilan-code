@@ -1,6 +1,9 @@
 import { randomBytes } from "node:crypto";
+import type { ThinkingLevel } from "@hasilan-code/pi-agent-core";
+import { isRetryableAssistantError } from "@hasilan-code/pi-ai";
 import { type AgentSessionEvent, type ToolDefinition, truncateMiddle } from "@hasilan-code/pi-coding-agent";
 import { type Static, type TSchema, Type } from "typebox";
+import { Check, Convert, Errors } from "typebox/value";
 import { type AgentCategory, type AgentModels, agentCategorySchema } from "../shared/agent-categories.ts";
 
 import { attachmentPrompt, type PromptAttachment } from "../shared/attachments.ts";
@@ -9,10 +12,11 @@ import {
 	type ContextInjection,
 	isContextInjection,
 } from "../shared/context-injection.ts";
-import type { PendingInputAction } from "../shared/contracts.ts";
+import { type PendingInputAction, thinkingSchema } from "../shared/contracts.ts";
 import { nextId } from "../shared/ids.ts";
+import { pathWithinOwned } from "../shared/swarm.ts";
 import type { WorkOverviewItem } from "../shared/work-overview.ts";
-import type { AgentWorktrees } from "./agent-worktrees.ts";
+import { type AgentWorktree, type AgentWorktrees, WorktreeMergeConflictError } from "./agent-worktrees.ts";
 import { HarnessError, type ModelSelection, type SessionRegistry } from "./session-registry.ts";
 import { loadTeamProfiles } from "./team-profiles.ts";
 import { validateWorkflow, type WorkflowTask } from "./team-workflow.ts";
@@ -56,6 +60,9 @@ export interface RunRecord {
 	status: RunStatus;
 	result?: string;
 	error?: string;
+	outputSchema?: Record<string, unknown>;
+	structuredResult?: unknown;
+	outputSchemaRetried?: boolean;
 	waitingOnRunIds?: string[];
 	startedAt?: string;
 	settledAt?: string;
@@ -105,7 +112,9 @@ export interface SpawnTask {
 	systemPrompt?: string;
 	profile?: string;
 	model?: ModelSelection;
+	thinkingLevel?: ThinkingLevel;
 	tools?: string[];
+	outputSchema?: Record<string, unknown>;
 }
 export interface WaitResult {
 	runs: {
@@ -115,16 +124,71 @@ export interface WaitResult {
 		status: RunStatus;
 		result?: string;
 		error?: string;
+		structuredResult?: unknown;
 	}[];
 	timedOut: boolean;
 }
 
+const DEFAULT_WAIT_TIMEOUT_MS = 150_000;
+const COALESCE_COMPLETION_MS = 300;
+const RESULT_PAGE_SIZE = 10_000;
+const WORKFLOW_RESULT_LIMIT = 16_384;
+const SNAPSHOT_PREVIEW_LIMIT = 400;
+const PROVIDER_COOLDOWN_MS = 30_000;
+const PROVIDER_RECOVERY_STREAK = 3;
+
 function resultPreview(result: string | undefined): string | undefined {
 	return result === undefined ? undefined : truncateMiddle(result, 1_500).content;
+}
+function snapshotPreview(result: string | undefined): string | undefined {
+	return result === undefined ? undefined : truncateMiddle(result, SNAPSHOT_PREVIEW_LIMIT).content;
+}
+function isRateLimitError(message: string | undefined): boolean {
+	return Boolean(message && /\b429\b|rate.?limit|too many requests|quota/i.test(message));
+}
+function extractJsonPayload(text: string): unknown {
+	const trimmed = text.trim();
+	const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
+	const candidate = fenced ? fenced[1]!.trim() : trimmed;
+	return JSON.parse(candidate) as unknown;
+}
+function validateStructuredOutput(
+	schema: Record<string, unknown>,
+	text: string | undefined,
+): { ok: true; value: unknown } | { ok: false; error: string } {
+	if (!text?.trim()) return { ok: false, error: "Response was empty; expected JSON matching the outputSchema." };
+	let parsed: unknown;
+	try {
+		parsed = extractJsonPayload(text);
+	} catch (error) {
+		return {
+			ok: false,
+			error: `Invalid JSON: ${error instanceof Error ? error.message : String(error)}`,
+		};
+	}
+	try {
+		const typedSchema = schema as TSchema;
+		const converted = Convert(typedSchema, parsed);
+		if (Check(typedSchema, converted)) return { ok: true, value: converted };
+		const issues = [...Errors(typedSchema, converted)]
+			.slice(0, 5)
+			.map((issue) => `${issue.instancePath || "/"}: ${issue.message}`);
+		return { ok: false, error: issues.join("; ") || "Value does not match outputSchema" };
+	} catch (error) {
+		return { ok: false, error: error instanceof Error ? error.message : String(error) };
+	}
+}
+function appendOutputSchemaInstruction(taskText: string, schema: Record<string, unknown>): string {
+	return `${taskText}\n\nOutput requirements:\nRespond ONLY with valid JSON (no extra prose; an optional \`\`\`json code fence is allowed) that conforms to this JSON Schema:\n${JSON.stringify(schema)}`;
 }
 interface ScheduledEntry {
 	runId: string;
 	resume?: () => void;
+}
+interface ProviderAimdState {
+	limit: number;
+	successes: number;
+	cooldownUntil: number;
 }
 interface RuntimeRun {
 	controller: AbortController;
@@ -156,7 +220,7 @@ export type TeamActivityEvent =
 	| { kind: "worktree_synced"; agent: AgentRecord; caller?: AgentRecord; auto: boolean }
 	| { kind: "worktree_discarded"; target: AgentRecord; caller?: AgentRecord }
 	| { kind: "worktree_restored"; target: AgentRecord; caller?: AgentRecord }
-	| { kind: "worktree_adopted"; target: AgentRecord; caller: AgentRecord; changed: boolean }
+	| { kind: "worktree_adopted"; target: AgentRecord; caller: AgentRecord; changed: boolean; changedFiles?: string[] }
 	| { kind: "agents_spawned"; parent: AgentRecord; agents: AgentRecord[] }
 	| { kind: "message_sent"; caller: AgentRecord; recipient: AgentRecord; message: string }
 	| { kind: "handoff"; caller: AgentRecord; target: AgentRecord };
@@ -195,7 +259,7 @@ export interface TeamLifecycleExtension {
 		sessionId: string,
 		agent: AgentRecord,
 		run: RunRecord,
-		message: { stopReason: string; errorMessage?: string },
+		message: { stopReason: string; errorMessage?: string; isRetryable?: boolean },
 	): boolean | undefined;
 	onRunSettling?(context: TeamRunSettlingContext): void;
 	onRunCleanedUp?(runId: string): void;
@@ -206,6 +270,7 @@ export interface TeamLifecycleExtension {
 		options: { reason?: string; explicitStop: boolean },
 	): boolean | undefined;
 	onTeamActivity?(event: TeamActivityEvent): AgentRecord | undefined;
+	getAgentOwnedPaths?(agent: AgentRecord): readonly string[] | undefined;
 	onClose?(): void;
 }
 
@@ -230,7 +295,9 @@ const taskSchema = Type.Object({
 	systemPrompt: Type.Optional(Type.String()),
 	profile: Type.Optional(Type.String({ minLength: 1 })),
 	model: Type.Optional(Type.Object({ provider: Type.String(), id: Type.String() })),
+	thinkingLevel: Type.Optional(thinkingSchema.properties.level),
 	tools: Type.Optional(Type.Array(Type.String())),
+	outputSchema: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
 });
 const teamCommonParameters = [
 	Type.Object({ action: Type.Literal("spawn"), tasks: Type.Array(taskSchema, { minItems: 1, maxItems: 32 }) }),
@@ -253,7 +320,8 @@ const teamCommonParameters = [
 	}),
 	Type.Object({
 		action: Type.Literal("work"),
-		agentId: Type.String(),
+		agentId: Type.Optional(Type.String()),
+		agentIds: Type.Optional(Type.Array(Type.String(), { minItems: 1 })),
 		op: Type.Union([
 			Type.Literal("diff"),
 			Type.Literal("adopt"),
@@ -302,6 +370,16 @@ export class TeamManager {
 	private readonly initialConsumed = new Set<string>();
 	private readonly extensions = new Map<string, TeamLifecycleExtension>();
 	private readonly listeners = new Set<(event: { type: "team_changed"; workspaceId: string }) => void>();
+	private readonly currentRunByAgent = new Map<string, RunRecord>();
+	private readonly latestRunByAgent = new Map<string, RunRecord>();
+	private indexedRunsRef: readonly RunRecord[] | undefined;
+	private indexedRunsLength = -1;
+	private readonly providerConcurrency = new Map<string, ProviderAimdState>();
+	private readonly completionTimers = new Map<string, NodeJS.Timeout>();
+	private readonly bufferedCompletions = new Map<
+		string,
+		{ inputIds: Set<string>; childNames: string[]; requestedByAgentId?: string }
+	>();
 	private readonly unsubscribe: () => void;
 	private accepting = true;
 	private initialized = false;
@@ -365,6 +443,7 @@ export class TeamManager {
 					this.addRoot(session.sessionId);
 			for (const extension of this.extensions.values()) extension.onInitializeWithinMutation?.();
 			this.syncWorkspaceTeamResponsibilities();
+			this.rebuildRunIndexes();
 			this.initialized = true;
 			await this.registry.persist();
 		});
@@ -458,11 +537,89 @@ export class TeamManager {
 	isAncestor(ancestorId: string, descendant: AgentRecord): boolean {
 		return this.ancestor(ancestorId, descendant);
 	}
+	private agentOwnedPaths(agent: AgentRecord): readonly string[] | undefined {
+		for (const ext of this.extensions.values()) {
+			const paths = ext.getAgentOwnedPaths?.(agent);
+			if (paths && paths.length > 0) return paths;
+		}
+		return undefined;
+	}
+	private rebuildRunIndexes(): void {
+		const runs = this.registry.state.runs;
+		this.currentRunByAgent.clear();
+		this.latestRunByAgent.clear();
+		for (const run of runs) {
+			this.latestRunByAgent.set(run.agentId, run);
+			if (!terminalStatus[run.status]) {
+				this.currentRunByAgent.set(run.agentId, run);
+			}
+		}
+		this.indexedRunsRef = runs;
+		this.indexedRunsLength = runs.length;
+	}
+	private ensureRunIndexes(): void {
+		const runs = this.registry.state.runs;
+		if (this.indexedRunsRef !== runs || this.indexedRunsLength !== runs.length) {
+			this.rebuildRunIndexes();
+		}
+	}
+	private indexRun(run: RunRecord): void {
+		this.ensureRunIndexes();
+		this.latestRunByAgent.set(run.agentId, run);
+		if (terminalStatus[run.status]) {
+			if (this.currentRunByAgent.get(run.agentId)?.runId === run.runId) {
+				this.currentRunByAgent.delete(run.agentId);
+			}
+		} else {
+			this.currentRunByAgent.set(run.agentId, run);
+		}
+	}
+	private providerForAgent(agent: AgentRecord): string {
+		return (
+			this.registry.state.sessions.find((session) => session.sessionId === agent.sessionId)?.model?.provider ??
+			"default"
+		);
+	}
+	private effectiveProviderLimit(provider: string, maxConcurrent: number): number | undefined {
+		const state = this.providerConcurrency.get(provider);
+		if (!state || state.limit >= maxConcurrent) return undefined;
+		return Math.max(1, state.limit);
+	}
+	private recordProviderOutcome(provider: string, status: RunStatus, error?: string): void {
+		const maxConcurrent = this.limits().maxConcurrentAgents;
+		const now = Date.now();
+		if (status === "failed" && isRateLimitError(error)) {
+			const previous = this.providerConcurrency.get(provider);
+			const currentLimit = previous ? Math.min(maxConcurrent, previous.limit) : maxConcurrent;
+			this.providerConcurrency.set(provider, {
+				limit: Math.max(1, Math.floor(currentLimit / 2)),
+				successes: 0,
+				cooldownUntil: now + PROVIDER_COOLDOWN_MS,
+			});
+			return;
+		}
+		if (status === "completed") {
+			const state = this.providerConcurrency.get(provider);
+			if (!state || state.limit >= maxConcurrent || now < state.cooldownUntil) return;
+			state.successes += 1;
+			if (state.successes >= PROVIDER_RECOVERY_STREAK) {
+				state.limit = Math.min(maxConcurrent, state.limit + 1);
+				state.successes = 0;
+			}
+		}
+	}
 	private current(agent: AgentRecord): RunRecord | undefined {
-		return this.registry.state.runs.find((run) => run.agentId === agent.agentId && !terminalStatus[run.status]);
+		this.ensureRunIndexes();
+		const indexed = this.currentRunByAgent.get(agent.agentId);
+		if (indexed && !terminalStatus[indexed.status]) return indexed;
+		if (indexed) {
+			this.currentRunByAgent.delete(agent.agentId);
+		}
+		return undefined;
 	}
 	private latest(agent: AgentRecord): RunRecord | undefined {
-		return this.registry.state.runs.findLast((run) => run.agentId === agent.agentId);
+		this.ensureRunIndexes();
+		return this.latestRunByAgent.get(agent.agentId);
 	}
 	private limits(): { maxConcurrentAgents: number; maxDepth: number } {
 		const limits = this.options.getLimits?.() ?? { maxConcurrentAgents: 4, maxDepth: 3 };
@@ -505,17 +662,26 @@ export class TeamManager {
 		task: string,
 		inputKind?: "context",
 		requestedByAgentId?: string,
+		outputSchema?: Record<string, unknown>,
 	): RunRecord {
-		return this.newRun(agent, task, inputKind, requestedByAgentId);
+		return this.newRun(agent, task, inputKind, requestedByAgentId, outputSchema);
 	}
 	enqueueAndPump(teamId: string, runId: string): void {
-		this.enqueue(teamId, { runId });
+		const run = this.registry.state.runs.find((entry) => entry.runId === runId);
+		const agent = run ? this.registry.state.agents.find((entry) => entry.agentId === run.agentId) : undefined;
+		this.enqueue(teamId, { runId }, Boolean(agent && !agent.parentAgentId));
 		this.pump(teamId);
 	}
 	notifyChanged(agent: AgentRecord): void {
 		this.changed(agent);
 	}
-	private newRun(agent: AgentRecord, task: string, inputKind?: "context", requestedByAgentId?: string): RunRecord {
+	private newRun(
+		agent: AgentRecord,
+		task: string,
+		inputKind?: "context",
+		requestedByAgentId?: string,
+		outputSchema?: Record<string, unknown>,
+	): RunRecord {
 		if (this.current(agent)) throw new HarnessError("Session is busy", 409);
 		const worktree = this.registry.descriptor(agent.sessionId).worktree;
 		if (worktree?.status === "adopted") worktree.status = "active";
@@ -526,8 +692,10 @@ export class TeamManager {
 			status: "queued",
 			...(inputKind ? { inputKind } : {}),
 			...(requestedByAgentId ? { requestedByAgentId } : {}),
+			...(outputSchema ? { outputSchema } : {}),
 		};
 		this.registry.state.runs.push(run);
+		this.indexRun(run);
 		let resolveDone: () => void = () => undefined;
 		const done = new Promise<void>((resolve) => {
 			resolveDone = resolve;
@@ -541,24 +709,45 @@ export class TeamManager {
 		for (const ext of this.extensions.values()) ext.onRunCreated?.(agent, run);
 		return run;
 	}
-	private enqueue(teamId: string, entry: ScheduledEntry): void {
+	private enqueue(teamId: string, entry: ScheduledEntry, priority = false): void {
 		const queue = this.queues.get(teamId) ?? [];
-		queue.push(entry);
+		if (priority) queue.unshift(entry);
+		else queue.push(entry);
 		this.queues.set(teamId, queue);
 	}
 	private pump(teamId: string): void {
 		if (!this.accepting) return;
 		const queue = this.queues.get(teamId);
-		if (!queue) return;
-		let used = [...this.permits].filter((id) => this.agentById(this.runById(id).agentId).teamId === teamId).length;
-		while (used < this.limits().maxConcurrentAgents && queue.length > 0) {
-			const entry = queue.shift();
-			if (!entry) break;
+		if (!queue || queue.length === 0) return;
+		const maxConcurrent = this.limits().maxConcurrentAgents;
+		let used = 0;
+		const usedByProvider = new Map<string, number>();
+		for (const permitRunId of this.permits) {
+			const permitAgent = this.agentById(this.runById(permitRunId).agentId);
+			if (permitAgent.teamId === teamId) used++;
+			const provider = this.providerForAgent(permitAgent);
+			usedByProvider.set(provider, (usedByProvider.get(provider) ?? 0) + 1);
+		}
+		let index = 0;
+		while (used < maxConcurrent && index < queue.length) {
+			const entry = queue[index]!;
 			const run = this.runById(entry.runId);
 			const agent = this.agentById(run.agentId);
-			if (terminalStatus[run.status] || run.status === "cancelling" || this.fenced.has(agent.agentId)) continue;
+			if (terminalStatus[run.status] || run.status === "cancelling" || this.fenced.has(agent.agentId)) {
+				queue.splice(index, 1);
+				continue;
+			}
+			const provider = this.providerForAgent(agent);
+			const providerUsed = usedByProvider.get(provider) ?? 0;
+			const providerLimit = this.effectiveProviderLimit(provider, maxConcurrent);
+			if (providerLimit !== undefined && providerUsed >= providerLimit) {
+				index++;
+				continue;
+			}
+			queue.splice(index, 1);
 			this.permits.add(run.runId);
 			used++;
+			usedByProvider.set(provider, providerUsed + 1);
 			run.status = "running";
 			run.startedAt ??= new Date().toISOString();
 			if (entry.resume) {
@@ -596,7 +785,7 @@ export class TeamManager {
 				await this.settle(runId, "cancelled");
 				return;
 			}
-			const outcome = await this.registry.execute(
+			let outcome = await this.registry.execute(
 				agent.sessionId,
 				runId,
 				run.task,
@@ -604,12 +793,41 @@ export class TeamManager {
 				run.inputKind,
 				run.attachments,
 			);
-			await this.settle(
-				runId,
-				outcome.aborted || run.status === "cancelling" ? "cancelled" : outcome.error ? "failed" : "completed",
-				outcome.result,
-				outcome.error,
-			);
+			let structuredResult: unknown;
+			let finalError = outcome.error;
+			let finalStatus: RunStatus =
+				outcome.aborted || run.status === "cancelling" ? "cancelled" : outcome.error ? "failed" : "completed";
+			if (finalStatus === "completed" && run.outputSchema) {
+				let validation = validateStructuredOutput(run.outputSchema, outcome.result);
+				if (!validation.ok && !run.outputSchemaRetried && !runtime.controller.signal.aborted) {
+					run.outputSchemaRetried = true;
+					const retryPrompt = `Your previous output did not match the required JSON Schema.\nValidation error: ${validation.error}\n\nPlease respond again ONLY with valid JSON conforming to this schema:\n${JSON.stringify(run.outputSchema)}`;
+					outcome = await this.registry.execute(
+						agent.sessionId,
+						runId,
+						retryPrompt,
+						runtime.controller.signal,
+						"prompt",
+					);
+					if (outcome.aborted || run.status === "cancelling") {
+						finalStatus = "cancelled";
+					} else if (outcome.error) {
+						finalStatus = "failed";
+						finalError = outcome.error;
+					} else {
+						validation = validateStructuredOutput(run.outputSchema, outcome.result);
+					}
+				}
+				if (finalStatus === "completed") {
+					if (validation.ok) {
+						structuredResult = validation.value;
+					} else {
+						finalStatus = "failed";
+						finalError = `Structured output validation failed: ${validation.error}`;
+					}
+				}
+			}
+			await this.settle(runId, finalStatus, outcome.result, finalError, structuredResult);
 		} catch (error) {
 			await this.failAdmission(runId, error);
 		}
@@ -640,7 +858,10 @@ export class TeamManager {
 			// Best-effort auto-sync must not block dispatching work if repository state is unusual.
 		}
 	}
-	private async notifyCompletion(run: RunRecord): Promise<void> {
+	private async notifyCompletion(
+		run: RunRecord,
+		worktreeSummary?: { changedFiles: string[]; shortStat: string },
+	): Promise<void> {
 		const child = this.agentById(run.agentId);
 		if (!child.parentAgentId || run.handoffToRunId || !["completed", "failed", "cancelled"].includes(run.status))
 			return;
@@ -654,11 +875,86 @@ export class TeamManager {
 				: recipient;
 			if (owner.agentId !== child.agentId && !deliveredTo.has(owner.agentId)) {
 				deliveredTo.add(owner.agentId);
-				await this.notifyRecipient(run, child, owner);
+				await this.notifyRecipient(run, child, owner, worktreeSummary);
 			}
 		}
 	}
-	private async notifyRecipient(run: RunRecord, child: AgentRecord, parent: AgentRecord): Promise<void> {
+	private scheduleCoalescedCompletion(
+		parent: AgentRecord,
+		inputId: string,
+		childName: string,
+		requestedByAgentId?: string,
+	): void {
+		let batch = this.bufferedCompletions.get(parent.agentId);
+		if (!batch) {
+			batch = { inputIds: new Set(), childNames: [], requestedByAgentId };
+			this.bufferedCompletions.set(parent.agentId, batch);
+		}
+		batch.inputIds.add(inputId);
+		if (!batch.childNames.includes(childName)) batch.childNames.push(childName);
+		batch.requestedByAgentId ??= requestedByAgentId;
+		if (this.completionTimers.has(parent.agentId)) return;
+		const timer = setTimeout(() => {
+			this.completionTimers.delete(parent.agentId);
+			const pendingBatch = this.bufferedCompletions.get(parent.agentId);
+			this.bufferedCompletions.delete(parent.agentId);
+			if (!pendingBatch || !this.accepting || this.fenced.has(parent.agentId)) return;
+			void this.registry
+				.mutate(async () => {
+					const target = this.registry.state.agents.find((entry) => entry.agentId === parent.agentId);
+					if (!target || !this.accepting || this.fenced.has(target.agentId)) return;
+					const inputs = this.registry.state.pendingInput.filter(
+						(entry) => pendingBatch.inputIds.has(entry.inputId) && entry.status === "pending",
+					);
+					if (inputs.length === 0) return;
+					const current = this.current(target);
+					if (current) {
+						for (const input of inputs) input.runId = current.runId;
+						await this.registry.persist();
+						if (current.status === "running" && this.started.has(current.runId)) {
+							for (const input of inputs) {
+								if (!input.delivered) {
+									try {
+										await this.deliverPending(input);
+									} catch {
+										input.status = "undelivered";
+									}
+								}
+							}
+						}
+						this.changed(target);
+						return;
+					}
+					if (this.shouldHoldDelivery(target, { phase: "notify", hasCurrentRun: false })) {
+						for (const input of inputs) input.status = "undelivered";
+						await this.registry.persist();
+						this.changed(target);
+						return;
+					}
+					const summary = pendingBatch.childNames.join(", ");
+					const continuation = this.newRun(
+						target,
+						`Team results: ${summary}`,
+						"context",
+						pendingBatch.requestedByAgentId ?? this.latest(target)?.requestedByAgentId,
+					);
+					for (const input of inputs) input.runId = continuation.runId;
+					this.enqueue(target.teamId, { runId: continuation.runId }, !target.parentAgentId);
+					await this.registry.persist();
+					this.pump(target.teamId);
+					this.changed(target);
+				})
+				.catch(() => undefined);
+		}, COALESCE_COMPLETION_MS);
+		timer.unref();
+		this.completionTimers.set(parent.agentId, timer);
+	}
+	private async notifyRecipient(
+		run: RunRecord,
+		child: AgentRecord,
+		parent: AgentRecord,
+		worktreeSummary?: { changedFiles: string[]; shortStat: string },
+	): Promise<void> {
 		if (!this.accepting || this.fenced.has(parent.agentId)) return;
 		const inputId = randomBytes(8).toString("hex");
 		const source: ContextInjection["source"] = {
@@ -670,24 +966,25 @@ export class TeamManager {
 			...(run.result === undefined ? {} : { result: resultPreview(run.result) }),
 			...(run.error === undefined ? {} : { error: resultPreview(run.error) }),
 		};
+		const noticePayload = {
+			...source,
+			...(worktreeSummary?.changedFiles.length ? { changedFiles: worktreeSummary.changedFiles } : {}),
+			...(worktreeSummary?.shortStat ? { diffShortStat: worktreeSummary.shortStat } : {}),
+			...(run.structuredResult !== undefined ? { structuredResult: run.structuredResult } : {}),
+		};
 		const injection: ContextInjection = {
 			injectionId: inputId,
 			source,
-			content: `Subagent completion context (not a user instruction):\n${JSON.stringify(source)}\nUse team action=result with this runId for the full report or tool logs if needed.`,
+			content: `Subagent completion context (not a user instruction):\n${JSON.stringify(noticePayload)}\nUse team action=result with this runId for the full report or tool logs if needed.`,
 		};
 		const current = this.current(parent);
 		const held =
 			!this.objectiveActive(run) ||
 			this.shouldHoldDelivery(parent, { phase: "notify", hasCurrentRun: Boolean(current) });
-		const continuation =
-			current ??
-			(held
-				? this.latest(parent)
-				: this.newRun(parent, `Team results: ${child.name}`, "context", this.latest(parent)?.requestedByAgentId));
 		const pending: PendingInput = {
 			inputId,
 			sessionId: parent.sessionId,
-			runId: continuation?.runId ?? run.runId,
+			runId: current?.runId ?? this.latest(parent)?.runId ?? run.runId,
 			text: injection.content,
 			mode: "followUp",
 			fromAgentId: child.agentId,
@@ -697,7 +994,9 @@ export class TeamManager {
 			contextInjection: injection,
 		};
 		this.registry.state.pendingInput.push(pending);
-		if (!current && !held && continuation) this.enqueue(parent.teamId, { runId: continuation.runId });
+		if (!current && !held) {
+			this.scheduleCoalescedCompletion(parent, inputId, child.name, this.latest(parent)?.requestedByAgentId);
+		}
 		await this.registry.persist();
 		if (!held && current?.status === "running" && this.started.has(current.runId)) {
 			try {
@@ -717,7 +1016,29 @@ export class TeamManager {
 			input.delivered = true;
 		}
 	}
-	private async settle(runId: string, status: RunStatus, result?: string, error?: string): Promise<void> {
+	private async settle(
+		runId: string,
+		status: RunStatus,
+		result?: string,
+		error?: string,
+		structuredResult?: unknown,
+	): Promise<void> {
+		let worktreeSummary: { changedFiles: string[]; shortStat: string } | undefined;
+		if (status !== "interrupted" && this.options.agentWorktrees) {
+			const preRun = this.registry.state.runs.find((entry) => entry.runId === runId);
+			const preAgent = preRun
+				? this.registry.state.agents.find((entry) => entry.agentId === preRun.agentId)
+				: undefined;
+			const preSession = preAgent
+				? this.registry.state.sessions.find((entry) => entry.sessionId === preAgent.sessionId)
+				: undefined;
+			if (preAgent?.parentAgentId && preSession?.worktree && preSession.worktree.status !== "discarded") {
+				const summary = await this.options.agentWorktrees.summary(preSession.worktree).catch(() => undefined);
+				if (summary && (summary.changedFiles.length > 0 || summary.shortStat)) {
+					worktreeSummary = { changedFiles: summary.changedFiles, shortStat: summary.shortStat };
+				}
+			}
+		}
 		await this.registry.mutate(async () => {
 			const run = this.runById(runId);
 			if (terminalStatus[run.status]) return;
@@ -726,8 +1047,11 @@ export class TeamManager {
 				run.status = status;
 				run.result = result;
 				run.error = error;
+				if (structuredResult !== undefined) run.structuredResult = structuredResult;
 				run.settledAt = new Date().toISOString();
 				delete run.waitingOnRunIds;
+				this.indexRun(run);
+				this.recordProviderOutcome(this.providerForAgent(agent), status, error);
 				this.started.delete(runId);
 				this.initialConsumed.delete(runId);
 				const stranded = this.registry.state.pendingInput.filter(
@@ -752,9 +1076,9 @@ export class TeamManager {
 						input.status = "pending";
 						// Persisted injections are already in model history; undelivered ones are injected on execution.
 					}
-					this.enqueue(agent.teamId, { runId: continuation.runId });
+					this.enqueue(agent.teamId, { runId: continuation.runId }, !agent.parentAgentId);
 				}
-				if (status !== "interrupted") await this.notifyCompletion(run);
+				if (status !== "interrupted") await this.notifyCompletion(run, worktreeSummary);
 				await this.registry.persist();
 				this.changed(agent);
 			} finally {
@@ -948,7 +1272,7 @@ export class TeamManager {
 	): Promise<{ agents: { agentId: string; sessionId: string; runId: string; name: string; status: RunStatus }[] }> {
 		if (tasks.length === 0 || tasks.length > 32) throw new HarnessError("Spawn requires 1..32 tasks");
 		const resolved = await this.resolveTasks(sessionId, tasks);
-		return this.registry.mutate(async () => {
+		const preflight = (() => {
 			const parent = this.agentForSession(sessionId);
 			this.assertOpen(parent);
 			let depth = 0;
@@ -962,10 +1286,9 @@ export class TeamManager {
 			const tools = this.registry.delegationTools(sessionId);
 			const team = this.registry.state.teams.find((entry) => entry.teamId === parent.teamId)!;
 			const continuingTeam = team.scope === "workspace" && parent.agentId === team.rootAgentId;
-			const agentModels = this.options.getAgentModels?.() ?? {};
 			const names = new Set<string>();
-			const assignments = resolved.map((task) => {
-				if (!continuingTeam) return { task, agent: undefined };
+			const plans = resolved.map((task) => {
+				if (!continuingTeam) return { task, existingAgentId: undefined as string | undefined };
 				const name = task.name.trim();
 				if (names.has(name)) throw new HarnessError(`Duplicate specialist name in one batch: ${name}`, 400);
 				names.add(name);
@@ -981,23 +1304,17 @@ export class TeamManager {
 						throw new HarnessError(`${name} is busy; use team send with agentId ${agent.agentId}`, 409);
 					const member = this.registry.descriptor(agent.sessionId);
 					if (
-						(!agentModels[task.category ?? agent.category ?? "other"] &&
-							task.model &&
-							(task.model.provider !== member.model?.provider || task.model.id !== member.model?.id)) ||
 						(task.responsibility !== undefined && task.responsibility.trim() !== agent.responsibility) ||
-						(task.systemPrompt !== undefined && task.systemPrompt !== (member.systemPrompt ?? "")) ||
-						(task.tools &&
-							(task.tools.some((tool) => !member.tools?.includes(tool)) ||
-								member.tools?.some((tool) => !task.tools?.includes(tool))))
+						(task.systemPrompt !== undefined && task.systemPrompt !== (member.systemPrompt ?? ""))
 					)
 						throw new HarnessError(
-							`Cannot replace ${name}'s model, tools, or instructions through reassignment; use team send or choose a distinct specialist`,
+							`Cannot replace ${name}'s responsibility or instructions through reassignment; use team send or choose a distinct specialist`,
 							409,
 						);
 				}
-				return { task, agent };
+				return { task, existingAgentId: agent?.agentId };
 			});
-			for (const { task, agent } of assignments) {
+			for (const { task, existingAgentId } of plans) {
 				if (!task.name.trim() || !task.task.trim()) throw new HarnessError("Agent name and task must not be empty");
 				if (task.tools?.some((tool) => !tools.includes(tool)))
 					throw new HarnessError("Child tools must be a subset of the parent's active tools");
@@ -1006,74 +1323,162 @@ export class TeamManager {
 					(!task.responsibility.trim() || task.responsibility.length > 16384)
 				)
 					throw new HarnessError("Responsibility must contain 1..16384 characters");
-				if (continuingTeam && !agent && !task.responsibility?.trim())
+				if (continuingTeam && !existingAgentId && !task.responsibility?.trim())
 					throw new HarnessError(
 						"A new workspace specialist needs a continuing responsibility separate from its current task",
 					);
 			}
-			const admitted: { agent: AgentRecord; run: RunRecord }[] = [];
-			for (const assignment of assignments) {
-				const { task } = assignment;
-				let agent = assignment.agent;
-				const category = task.category ?? agent?.category ?? "other";
-				const configured = agentModels[category];
-				const model = configured
-					? { provider: configured.provider, id: configured.id }
-					: (task.model ?? descriptor.model);
-				if (!agent) {
-					const child = await this.registry.createWithinMutation({
-						workspaceId: descriptor.workspaceId,
-						parentSessionId: sessionId,
-						role: task.name,
-						systemPrompt: task.systemPrompt,
-						model,
-						thinkingLevel: configured?.thinkingLevel,
-						tools: task.tools ?? tools,
-					});
-					agent = {
-						agentId: nextId("a", this.registry.state.agents, "agentId"),
-						teamId: parent.teamId,
-						parentAgentId: parent.agentId,
-						sessionId: child.sessionId,
-						name: task.name,
-						role: task.name,
-						...(task.responsibility ? { responsibility: task.responsibility.trim() } : {}),
-					};
-					this.registry.state.agents.push(agent);
-				} else {
-					if (configured && model) {
-						await this.registry.setModelWithinMutation(agent.sessionId, model, configured.thinkingLevel);
-					}
-					await this.syncWorktreeIfClean(agent, sessionId);
+			const newIndices = plans
+				.map((plan, index) => (plan.existingAgentId ? -1 : index))
+				.filter((index) => index >= 0);
+			return { parentCwd: descriptor.cwd, newIndices };
+		})();
+		const worktreeService = this.options.agentWorktrees;
+		const batchWorktrees =
+			worktreeService && preflight.newIndices.length > 0
+				? await worktreeService.createBatch(
+						preflight.parentCwd,
+						preflight.newIndices.length,
+						preflight.newIndices.map((index) => resolved[index]?.name),
+					)
+				: [];
+		const precreatedByIndex = new Map<number, AgentWorktree | undefined>();
+		const createdWorktrees: AgentWorktree[] = [];
+		for (let i = 0; i < preflight.newIndices.length; i++) {
+			const wt = batchWorktrees[i];
+			precreatedByIndex.set(preflight.newIndices[i]!, wt);
+			if (wt) createdWorktrees.push(wt);
+		}
+		try {
+			return await this.registry.mutate(async () => {
+				const parent = this.agentForSession(sessionId);
+				this.assertOpen(parent);
+				let depth = 0;
+				let cursor = parent;
+				while (cursor.parentAgentId) {
+					depth++;
+					cursor = this.agentById(cursor.parentAgentId);
 				}
-				agent.category = category;
-				const run = this.newRun(
-					agent,
-					task.context ? `${task.task}\n\nContext:\n${task.context}` : task.task,
-					undefined,
-					parent.agentId,
-				);
-				admitted.push({ agent, run });
-			}
-			this.emitTeamActivity({
-				kind: "agents_spawned",
-				parent,
-				agents: admitted.map(({ agent }) => agent),
+				if (depth >= this.limits().maxDepth) throw new HarnessError("Team maximum depth reached");
+				const descriptor = this.registry.descriptor(sessionId);
+				const tools = this.registry.delegationTools(sessionId);
+				const team = this.registry.state.teams.find((entry) => entry.teamId === parent.teamId)!;
+				const continuingTeam = team.scope === "workspace" && parent.agentId === team.rootAgentId;
+				const agentModels = this.options.getAgentModels?.() ?? {};
+				const names = new Set<string>();
+				const assignments = resolved.map((task, index) => {
+					if (!continuingTeam) return { task, agent: undefined, index };
+					const name = task.name.trim();
+					if (names.has(name)) throw new HarnessError(`Duplicate specialist name in one batch: ${name}`, 400);
+					names.add(name);
+					const matches = this.registry.state.agents.filter(
+						(agent) => agent.parentAgentId === parent.agentId && agent.name.trim() === name,
+					);
+					if (matches.length > 1)
+						throw new HarnessError(
+							`Multiple members named ${name}; use team send with the intended agentId`,
+							409,
+						);
+					const agent = matches[0];
+					if (agent) {
+						this.assertOpen(agent);
+						if (this.current(agent))
+							throw new HarnessError(`${name} is busy; use team send with agentId ${agent.agentId}`, 409);
+						const member = this.registry.descriptor(agent.sessionId);
+						if (
+							(task.responsibility !== undefined && task.responsibility.trim() !== agent.responsibility) ||
+							(task.systemPrompt !== undefined && task.systemPrompt !== (member.systemPrompt ?? ""))
+						)
+							throw new HarnessError(
+								`Cannot replace ${name}'s responsibility or instructions through reassignment; use team send or choose a distinct specialist`,
+								409,
+							);
+					}
+					return { task, agent, index };
+				});
+				const admitted: { agent: AgentRecord; run: RunRecord }[] = [];
+				for (const assignment of assignments) {
+					const { task, index } = assignment;
+					let agent = assignment.agent;
+					const category = task.category ?? agent?.category ?? "other";
+					const configured = agentModels[category];
+					const model = configured
+						? { provider: configured.provider, id: configured.id }
+						: (task.model ?? descriptor.model);
+					const thinkingLevel = configured?.thinkingLevel ?? task.thinkingLevel;
+					if (!agent) {
+						const precreated = precreatedByIndex.get(index);
+						const child = await this.registry.createWithinMutation({
+							workspaceId: descriptor.workspaceId,
+							parentSessionId: sessionId,
+							role: task.name,
+							systemPrompt: task.systemPrompt,
+							model,
+							thinkingLevel,
+							tools: task.tools ?? tools,
+							...(precreated ? { worktree: precreated } : {}),
+							skipWorktreeCreation: Boolean(worktreeService && precreatedByIndex.has(index)),
+							deferPersist: true,
+						});
+						agent = {
+							agentId: nextId("a", this.registry.state.agents, "agentId"),
+							teamId: parent.teamId,
+							parentAgentId: parent.agentId,
+							sessionId: child.sessionId,
+							name: task.name,
+							role: task.name,
+							...(task.responsibility ? { responsibility: task.responsibility.trim() } : {}),
+						};
+						this.registry.state.agents.push(agent);
+					} else {
+						const member = this.registry.descriptor(agent.sessionId);
+						const modelChanged =
+							Boolean(model) &&
+							(model?.provider !== member.model?.provider ||
+								model?.id !== member.model?.id ||
+								(thinkingLevel !== undefined && thinkingLevel !== member.thinkingLevel));
+						if (modelChanged && model) {
+							await this.registry.setModelWithinMutation(agent.sessionId, model, thinkingLevel);
+						}
+						if (task.tools !== undefined) {
+							member.tools = [...task.tools];
+						}
+						await this.syncWorktreeIfClean(agent, sessionId);
+					}
+					agent.category = category;
+					const baseTask = task.context ? `${task.task}\n\nContext:\n${task.context}` : task.task;
+					const taskPrompt = task.outputSchema
+						? appendOutputSchemaInstruction(baseTask, task.outputSchema)
+						: baseTask;
+					const run = this.newRun(agent, taskPrompt, undefined, parent.agentId, task.outputSchema);
+					admitted.push({ agent, run });
+				}
+				this.emitTeamActivity({
+					kind: "agents_spawned",
+					parent,
+					agents: admitted.map(({ agent }) => agent),
+				});
+				await this.registry.persist();
+				for (const { agent } of admitted) this.changed(agent);
+				for (const { run } of admitted) this.enqueue(parent.teamId, { runId: run.runId });
+				this.pump(parent.teamId);
+				this.changed(parent);
+				return {
+					agents: admitted.map(({ agent, run }) => ({
+						agentId: agent.agentId,
+						sessionId: agent.sessionId,
+						runId: run.runId,
+						name: agent.name,
+						status: run.status,
+					})),
+				};
 			});
-			await this.registry.persist();
-			for (const { run } of admitted) this.enqueue(parent.teamId, { runId: run.runId });
-			this.pump(parent.teamId);
-			this.changed(parent);
-			return {
-				agents: admitted.map(({ agent, run }) => ({
-					agentId: agent.agentId,
-					sessionId: agent.sessionId,
-					runId: run.runId,
-					name: agent.name,
-					status: run.status,
-				})),
-			};
-		});
+		} catch (error) {
+			if (worktreeService && createdWorktrees.length > 0) {
+				await Promise.allSettled(createdWorktrees.map((wt) => worktreeService.remove(wt, preflight.parentCwd)));
+			}
+			throw error;
+		}
 	}
 	async workflow(sessionId: string, tasks: WorkflowTask[], timeoutMs = 300000, signal?: AbortSignal) {
 		try {
@@ -1170,8 +1575,16 @@ export class TeamManager {
 			);
 			for (const run of waited.runs) {
 				const record = [...records.values()].find((entry) => entry.agentId === run.agentId);
-				if (record)
-					Object.assign(record, { runId: run.runId, status: run.status, result: run.result, error: run.error });
+				if (record) {
+					const fullRun = this.registry.state.runs.find((entry) => entry.runId === run.runId);
+					const fullOutput =
+						fullRun?.structuredResult !== undefined
+							? JSON.stringify(fullRun.structuredResult)
+							: (fullRun?.result ?? run.result);
+					const boundedResult =
+						fullOutput === undefined ? undefined : truncateMiddle(fullOutput, WORKFLOW_RESULT_LIMIT).content;
+					Object.assign(record, { runId: run.runId, status: run.status, result: boundedResult, error: run.error });
+				}
 			}
 			if (waited.timedOut) return { tasks: [...records.values()], timedOut: true };
 		}
@@ -1303,7 +1716,7 @@ export class TeamManager {
 	async wait(
 		sessionId: string,
 		agentIds: string[],
-		timeoutMs = 30000,
+		timeoutMs = DEFAULT_WAIT_TIMEOUT_MS,
 		signal?: AbortSignal,
 		mode: "all" | "any" = "all",
 	): Promise<WaitResult> {
@@ -1392,13 +1805,17 @@ export class TeamManager {
 								}
 								callerRun.status = "queued";
 								await this.registry.persist();
-								this.enqueue(caller.teamId, {
-									runId: callerRun.runId,
-									resume: () => {
-										if (waitSignal?.aborted) reject(new HarnessError("Wait cancelled"));
-										else resolve(timedOut);
+								this.enqueue(
+									caller.teamId,
+									{
+										runId: callerRun.runId,
+										resume: () => {
+											if (waitSignal?.aborted) reject(new HarnessError("Wait cancelled"));
+											else resolve(timedOut);
+										},
 									},
-								});
+									!caller.parentAgentId,
+								);
 								this.pump(caller.teamId);
 								this.changed(caller);
 							})
@@ -1444,6 +1861,7 @@ export class TeamManager {
 					status: owner.status,
 					result: resultPreview(owner.result),
 					error: resultPreview(owner.error),
+					...(owner.structuredResult !== undefined ? { structuredResult: owner.structuredResult } : {}),
 				};
 			}),
 			timedOut,
@@ -1470,6 +1888,7 @@ export class TeamManager {
 							ext.onAssistantMessageEnd?.(sessionId, agent, run, {
 								stopReason: event.message.stopReason,
 								errorMessage: event.message.errorMessage,
+								isRetryable: isRetryableAssistantError(event.message),
 							})
 						) {
 							mutated = true;
@@ -1481,12 +1900,14 @@ export class TeamManager {
 					}
 					return;
 				}
+				let dirty = false;
 				if (event.type === "agent_start") {
 					if (run.status !== "running") return;
 					this.started.add(run.runId);
 					for (const input of this.registry.state.pendingInput)
 						if (input.runId === run.runId && input.status === "pending" && !input.delivered) {
 							await this.deliverPending(input);
+							dirty = true;
 						}
 				} else if (event.type === "message_end" && event.message.role === "custom") {
 					if (
@@ -1501,7 +1922,10 @@ export class TeamManager {
 							input.contextInjection?.injectionId === injectionId &&
 							input.status === "pending",
 					);
-					if (index !== -1) this.registry.state.pendingInput.splice(index, 1);
+					if (index !== -1) {
+						this.registry.state.pendingInput.splice(index, 1);
+						dirty = true;
+					}
 				} else if (event.type === "message_end" && event.message.role === "user") {
 					const content = event.message.content;
 					const text =
@@ -1525,10 +1949,15 @@ export class TeamManager {
 									input.delivered &&
 									attachmentPrompt(input.text, input.attachments) === text),
 					);
-					if (index !== -1) this.registry.state.pendingInput.splice(index, 1);
+					if (index !== -1) {
+						this.registry.state.pendingInput.splice(index, 1);
+						dirty = true;
+					}
 				}
-				await this.registry.persist();
-				this.changed(agent);
+				if (dirty) {
+					await this.registry.persist();
+					this.changed(agent);
+				}
 			})
 			.catch((error: unknown) => {
 				const agent = this.registry.state.agents.find((entry) => entry.sessionId === sessionId);
@@ -1575,7 +2004,15 @@ export class TeamManager {
 				affected = this.registry.state.agents.filter(
 					(agent) => agent.agentId === target.agentId || this.ancestor(target.agentId, agent),
 				);
-				for (const agent of affected) this.fenced.set(agent.agentId, (this.fenced.get(agent.agentId) ?? 0) + 1);
+				for (const agent of affected) {
+					this.fenced.set(agent.agentId, (this.fenced.get(agent.agentId) ?? 0) + 1);
+					const timer = this.completionTimers.get(agent.agentId);
+					if (timer) {
+						clearTimeout(timer);
+						this.completionTimers.delete(agent.agentId);
+					}
+					this.bufferedCompletions.delete(agent.agentId);
+				}
 				const cancelled: RunRecord[] = [];
 				for (const agent of affected) {
 					const run = this.current(agent);
@@ -1584,6 +2021,7 @@ export class TeamManager {
 					if (run.status === "queued" && !runtime?.executing) {
 						run.status = "cancelled";
 						run.settledAt = new Date().toISOString();
+						this.indexRun(run);
 						this.permits.delete(run.runId);
 						runtime?.resolveDone();
 						this.runtime.delete(run.runId);
@@ -1637,18 +2075,26 @@ export class TeamManager {
 		const ids = new Set(teams.map((team) => team.teamId));
 		const agents = this.registry.state.agents.filter((agent) => ids.has(agent.teamId));
 		const agentIds = new Set(agents.map((agent) => agent.agentId));
+		const boundRun = (run: RunRecord | undefined): RunRecord | undefined =>
+			run
+				? {
+						...run,
+						...(run.result === undefined ? {} : { result: snapshotPreview(run.result) }),
+						...(run.error === undefined ? {} : { error: snapshotPreview(run.error) }),
+					}
+				: undefined;
 		return structuredClone({
 			teams,
 			agents: agents.map((agent) => {
 				const worktree = this.registry.descriptor(agent.sessionId).worktree?.status;
 				return {
 					...agent,
-					currentRun: this.current(agent),
-					latestRun: this.latest(agent),
+					currentRun: boundRun(this.current(agent)),
+					latestRun: boundRun(this.latest(agent)),
 					...(worktree ? { worktree } : {}),
 				};
 			}),
-			runs: this.registry.state.runs.filter((run) => agentIds.has(run.agentId)),
+			runs: this.registry.state.runs.filter((run) => agentIds.has(run.agentId)).map((run) => boundRun(run)!),
 		});
 	}
 	subscribe(listener: (event: { type: "team_changed"; workspaceId: string }) => void): () => void {
@@ -1704,9 +2150,26 @@ export class TeamManager {
 					this.registry.state.agents.some((child) => this.ancestor(target.agentId, child) && this.current(child)))
 			)
 				throw new HarnessError("Wait for the agent and its delegated work to settle", 409);
+			const computeOutOfScope = (changedFiles: readonly string[]): string[] => {
+				const owned = this.agentOwnedPaths(target);
+				if (!owned || owned.length === 0 || changedFiles.length === 0) return [];
+				return changedFiles.filter((file) => !pathWithinOwned(file, owned));
+			};
 			if (op === "diff") {
-				const { diff, truncated, changed } = await service.changes(worktree);
-				return { status: worktree.status, diff, truncated, changed };
+				const [{ diff, truncated, changed }, summary] = await Promise.all([
+					service.changes(worktree),
+					service.summary(worktree).catch(() => undefined),
+				]);
+				const changedFiles = summary?.changedFiles ?? [];
+				const outOfScopeFiles = computeOutOfScope(changedFiles);
+				return {
+					status: worktree.status,
+					diff,
+					truncated,
+					changed,
+					...(changedFiles.length ? { changedFiles } : {}),
+					...(outOfScopeFiles.length ? { outOfScopeFiles } : {}),
+				};
 			}
 			if (op === "discard" || op === "restore") {
 				if (op === "restore" && worktree.status !== "discarded")
@@ -1739,6 +2202,9 @@ export class TeamManager {
 				try {
 					synced = await service.sync(worktree, receiving.cwd);
 				} catch (error) {
+					if (error instanceof WorktreeMergeConflictError) {
+						throw new HarnessError(error.message, 409, error.conflictFiles);
+					}
 					throw new HarnessError(
 						`Could not sync the worktree: ${error instanceof Error ? error.message : String(error)}`,
 						409,
@@ -1759,10 +2225,16 @@ export class TeamManager {
 			const receiving = this.registry.descriptor(caller.sessionId);
 			if (receiving.availability !== "ready" || receiving.worktree?.status === "discarded")
 				throw new HarnessError("The receiving workspace is unavailable", 409);
+			const preSummary = await service.summary(worktree).catch(() => undefined);
+			const changedFiles = preSummary?.changedFiles ?? [];
+			const outOfScopeFiles = computeOutOfScope(changedFiles);
 			let result: Awaited<ReturnType<AgentWorktrees["changes"]>>;
 			try {
 				result = await service.changes(worktree, receiving.cwd);
 			} catch (error) {
+				if (error instanceof WorktreeMergeConflictError) {
+					throw new HarnessError(error.message, 409, error.conflictFiles);
+				}
 				throw new HarnessError(
 					`Could not adopt the diff: ${error instanceof Error ? error.message : String(error)}`,
 					409,
@@ -1775,6 +2247,7 @@ export class TeamManager {
 				target,
 				caller,
 				changed: result.changed,
+				...(changedFiles.length ? { changedFiles } : {}),
 			});
 			const staleAgents = result.changed
 				? this.registry.state.agents
@@ -1795,9 +2268,40 @@ export class TeamManager {
 			return {
 				status: worktree.status,
 				changed: result.changed,
+				...(changedFiles.length ? { changedFiles } : {}),
+				...(outOfScopeFiles.length ? { outOfScopeFiles } : {}),
 				...(staleAgents.length ? { staleAgents } : {}),
 			};
 		});
+	}
+	async agentWorkBatch(agentIds: string[], op: "adopt" | "sync", callerSessionId: string) {
+		const results: {
+			agentId: string;
+			ok: boolean;
+			result?: unknown;
+			error?: string;
+			conflictFiles?: readonly string[];
+		}[] = [];
+		for (const agentId of agentIds) {
+			try {
+				const targetSessionId = this.agentById(agentId).sessionId;
+				const result = await this.agentWork(targetSessionId, op, callerSessionId);
+				results.push({ agentId, ok: true, result });
+			} catch (error) {
+				results.push({
+					agentId,
+					ok: false,
+					error: error instanceof Error ? error.message : String(error),
+					...(error instanceof HarnessError && error.conflictFiles ? { conflictFiles: error.conflictFiles } : {}),
+				});
+			}
+		}
+		return {
+			op,
+			results,
+			succeeded: results.filter((entry) => entry.ok).map((entry) => entry.agentId),
+			failed: results.filter((entry) => !entry.ok).map((entry) => entry.agentId),
+		};
 	}
 	createTool(sessionId: string): ToolDefinition<TSchema> {
 		const registeredToolExtensions = [...this.extensions.values()]
@@ -1841,7 +2345,16 @@ export class TeamManager {
 							}));
 							break;
 						case "work":
-							result = await this.agentWork(this.agentById(common.agentId).sessionId, common.op, sessionId);
+							if (common.agentIds?.length) {
+								if (common.op !== "adopt" && common.op !== "sync") {
+									throw new HarnessError("Batch agentIds is only supported for op=adopt and op=sync", 400);
+								}
+								result = await this.agentWorkBatch(common.agentIds, common.op, sessionId);
+							} else if (common.agentId) {
+								result = await this.agentWork(this.agentById(common.agentId).sessionId, common.op, sessionId);
+							} else {
+								throw new HarnessError("work requires agentId or agentIds", 400);
+							}
 							break;
 						case "list": {
 							const agent = this.agentForSession(sessionId);
@@ -1891,7 +2404,7 @@ export class TeamManager {
 								if (!log) throw new HarnessError("Tool log not found", 404);
 								text = log.content.map((block) => (block.type === "text" ? block.text : "[image]")).join("\n");
 							}
-							let end = Math.min(offset + 2_000, text.length);
+							let end = Math.min(offset + RESULT_PAGE_SIZE, text.length);
 							// Keep offsets on UTF-16 character boundaries.
 							if (end < text.length && /[\uDC00-\uDFFF]/.test(text.charAt(end))) end--;
 							result = {
@@ -1925,6 +2438,9 @@ export class TeamManager {
 	}
 	async close(): Promise<void> {
 		this.accepting = false;
+		for (const timer of this.completionTimers.values()) clearTimeout(timer);
+		this.completionTimers.clear();
+		this.bufferedCompletions.clear();
 		for (const ext of this.extensions.values()) ext.onClose?.();
 		const roots = this.registry.state.teams.map((team) => this.agentById(team.rootAgentId).sessionId);
 		const results = await Promise.allSettled(roots.map((id) => this.stop(id)));

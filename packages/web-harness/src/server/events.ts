@@ -112,6 +112,7 @@ export function coalesceLiveEvents<T extends CoalescibleEvent>(events: readonly 
 }
 
 const PROJECTION_COALESCE_MS = 50;
+const WORKSPACE_COALESCE_MS = 250;
 const MAX_SUBSCRIPTIONS = 64;
 
 export class EventHub {
@@ -331,12 +332,13 @@ export class EventHub {
 			return;
 		}
 		if (this.pending.has(key)) return;
+		const delayMs = channel === "workspace" ? WORKSPACE_COALESCE_MS : PROJECTION_COALESCE_MS;
 		this.pending.set(
 			key,
 			setTimeout(() => {
 				this.pending.delete(key);
 				this.broadcast(channel, id);
-			}, PROJECTION_COALESCE_MS),
+			}, delayMs),
 		);
 	}
 

@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
 	Swarm,
 	SwarmBoardNote,
 	SwarmCheck,
+	SwarmCheckScope,
 	SwarmCheckStatus,
 	SwarmEventKind,
 	SwarmNoteKind,
@@ -116,6 +117,148 @@ function compactPath(path: string): string {
 	return segments.length <= 2 ? normalized : segments.slice(-2).join("/");
 }
 
+class HyakkiRequestError extends Error {
+	readonly conflictFiles: string[];
+	constructor(message: string, conflictFiles: string[]) {
+		super(message);
+		this.conflictFiles = conflictFiles;
+	}
+}
+
+interface HyakkiWorktreeResult {
+	changedFiles?: string[];
+	outOfScopeFiles?: string[];
+}
+
+function stringList(value: unknown): string[] {
+	return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
+}
+
+/** Hyakki control routes return structured 409 bodies (`conflictFiles`) that the shared `api()` helper would drop. */
+async function hyakkiRequest<T>(sessionId: string, path: string, method: "POST" | "PATCH", body: unknown): Promise<T> {
+	const response = await fetch(`/api/hyakki/${encodeURIComponent(sessionId)}${path}`, {
+		method,
+		credentials: "same-origin",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify(body),
+	});
+	// Wire input: shape is unknown until validated below.
+	const payload: unknown = await response.json().catch(() => undefined);
+	const fields = typeof payload === "object" && payload !== null ? payload : undefined;
+	if (!response.ok) {
+		const message = fields && "error" in fields && typeof fields.error === "string" ? fields.error : `HTTP ${response.status}`;
+		throw new HyakkiRequestError(message, fields && "conflictFiles" in fields ? stringList(fields.conflictFiles) : []);
+	}
+	return payload as T;
+}
+
+interface TaskAction {
+	label: string;
+	status: SwarmTaskStatus;
+	primary?: boolean;
+}
+
+const TASK_ACTIONS: Record<SwarmTaskStatus, readonly TaskAction[]> = {
+	todo: [{ label: "中止", status: "cancelled" }],
+	in_progress: [{ label: "中止", status: "cancelled" }],
+	in_review: [
+		{ label: "完了にする", status: "done", primary: true },
+		{ label: "中止", status: "cancelled" },
+	],
+	blocked: [
+		{ label: "ブロック解除・再開", status: "todo", primary: true },
+		{ label: "中止", status: "cancelled" },
+	],
+	done: [{ label: "未着手に戻す", status: "todo" }],
+	cancelled: [{ label: "再開", status: "todo", primary: true }],
+};
+
+function TaskActions({ sessionId, task }: { sessionId: string; task: SwarmTask }) {
+	const [pendingStatus, setPendingStatus] = useState<SwarmTaskStatus>();
+	const [error, setError] = useState<string>();
+	const actions = TASK_ACTIONS[task.status];
+
+	async function apply(status: SwarmTaskStatus) {
+		if (pendingStatus) return;
+		setPendingStatus(status);
+		setError(undefined);
+		try {
+			await hyakkiRequest(sessionId, `/tasks/${encodeURIComponent(task.id)}`, "PATCH", { status });
+		} catch (reason) {
+			setError(errorMessage(reason));
+		} finally {
+			setPendingStatus(undefined);
+		}
+	}
+
+	return (
+		<div className="swarm-human-actions" role="group" aria-label={`タスク ${task.id} の手動操作`}>
+			{actions.map((action) => (
+				<button
+					key={action.status}
+					type="button"
+					className={`swarm-action-btn${action.primary ? " is-primary" : ""}`}
+					disabled={pendingStatus !== undefined}
+					onClick={() => {
+						void apply(action.status);
+					}}
+				>
+					{pendingStatus === action.status ? "更新中…" : action.label}
+				</button>
+			))}
+			{error && (
+				<p className="swarm-action-error" role="alert">
+					{error}
+				</p>
+			)}
+		</div>
+	);
+}
+
+const CHECK_SCOPE_LABELS: Record<SwarmCheckScope, string> = {
+	workspace: "ワークスペース",
+	worktree: "ワークツリー",
+};
+
+function CheckRerun({ sessionId, check }: { sessionId: string; check: SwarmCheck }) {
+	const [pending, setPending] = useState(false);
+	const [error, setError] = useState<string>();
+
+	async function rerun() {
+		if (pending) return;
+		setPending(true);
+		setError(undefined);
+		try {
+			await hyakkiRequest(sessionId, `/checks/${encodeURIComponent(check.id)}/run`, "POST", { force: true });
+		} catch (reason) {
+			setError(errorMessage(reason));
+		} finally {
+			setPending(false);
+		}
+	}
+
+	return (
+		<div className="swarm-human-actions">
+			<button
+				type="button"
+				className="swarm-action-btn"
+				disabled={pending}
+				aria-label={`${check.name} を再実行`}
+				onClick={() => {
+					void rerun();
+				}}
+			>
+				{pending ? "実行中…" : "再実行"}
+			</button>
+			{error && (
+				<p className="swarm-action-error" role="alert">
+					{error}
+				</p>
+			)}
+		</div>
+	);
+}
+
 function groupTasks(tasks: readonly SwarmTask[]): TaskGroup[] {
 	const attention: SwarmTask[] = [];
 	const todo: SwarmTask[] = [];
@@ -148,11 +291,13 @@ function sortNotes(notes: readonly SwarmBoardNote[]): SwarmBoardNote[] {
 
 function TaskCard({
 	task,
+	sessionId,
 	agentIds,
 	onFocusAgent,
 	onFile,
 }: {
 	task: SwarmTask;
+	sessionId?: string;
 	agentIds: ReadonlySet<string>;
 	onFocusAgent: (agentId: string) => void;
 	onFile: (path: string, line?: number) => void;
@@ -282,12 +427,15 @@ function TaskCard({
 					})}
 				</div>
 			)}
+
+			{sessionId && <TaskActions sessionId={sessionId} task={task} />}
 		</li>
 	);
 }
 
 export function SwarmBoard({
 	swarm,
+	sessionId,
 	agents,
 	timings,
 	busy,
@@ -297,6 +445,8 @@ export function SwarmBoard({
 	onContinueSwarm,
 }: {
 	swarm: Swarm;
+	/** Swarm root (manager) session id; enables direct human controls when provided. */
+	sessionId?: string;
 	agents: TeamAgent[];
 	timings?: TurnTimingsSummary;
 	busy: boolean;
@@ -308,26 +458,55 @@ export function SwarmBoard({
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState<string>();
 	const [filter, setFilter] = useState<BoardFilter>("all");
-	const tasks = swarm.tasks ?? [];
-	const checks = swarm.checks ?? [];
-	const notes = swarm.notes ?? [];
-	const events = swarm.events ?? [];
-	const activeTasks = tasks.filter((task) => task.status !== "cancelled");
-	const doneTasks = activeTasks.filter((task) => task.status === "done").length;
-	const inProgressTasks = activeTasks.filter((task) => task.status === "in_progress").length;
-	const reviewTasks = activeTasks.filter((task) => task.status === "in_review").length;
-	const blockedTasks = activeTasks.filter((task) => task.status === "blocked").length;
+	const tasks = useMemo(() => swarm.tasks ?? [], [swarm.tasks]);
+	const checks = useMemo(() => swarm.checks ?? [], [swarm.checks]);
+	const notes = useMemo(() => swarm.notes ?? [], [swarm.notes]);
+	const events = useMemo(() => swarm.events ?? [], [swarm.events]);
+	const taskStats = useMemo(() => {
+		let total = 0;
+		let done = 0;
+		let inProgress = 0;
+		let review = 0;
+		let blocked = 0;
+		for (const task of tasks) {
+			if (task.status === "cancelled") continue;
+			total += 1;
+			if (task.status === "done") done += 1;
+			else if (task.status === "in_progress") inProgress += 1;
+			else if (task.status === "in_review") review += 1;
+			else if (task.status === "blocked") blocked += 1;
+		}
+		return { total, done, inProgress, review, blocked };
+	}, [tasks]);
+	const checkStats = useMemo(() => {
+		let passed = 0;
+		let failed = 0;
+		for (const check of checks) {
+			if (check.status === "passed") passed += 1;
+			else if (check.status === "failed") failed += 1;
+		}
+		return { passed, failed };
+	}, [checks]);
+	const blockerNotes = useMemo(() => notes.filter((note) => note.kind === "blocker").length, [notes]);
+	const taskGroups = useMemo(() => groupTasks(tasks), [tasks]);
+	const orderedChecks = useMemo(() => sortChecks(checks), [checks]);
+	const orderedNotes = useMemo(() => sortNotes(notes), [notes]);
+	const recentEvents = useMemo(() => [...events].reverse().slice(0, 40), [events]);
+	const agentIds = useMemo(() => new Set(agents.map((agent) => agent.agentId)), [agents]);
+	const {
+		total: totalActive,
+		done: doneTasks,
+		inProgress: inProgressTasks,
+		review: reviewTasks,
+		blocked: blockedTasks,
+	} = taskStats;
+	const { passed: passedChecks, failed: failedChecks } = checkStats;
 	const attentionTasks = reviewTasks + blockedTasks;
-	const passedChecks = checks.filter((check) => check.status === "passed").length;
-	const failedChecks = checks.filter((check) => check.status === "failed").length;
-	const blockerNotes = notes.filter((note) => note.kind === "blocker").length;
-	const totalActive = activeTasks.length;
 	const taskPercent = totalActive > 0 ? Math.round((doneTasks / totalActive) * 100) : 0;
 	const donePercent = totalActive > 0 ? (doneTasks / totalActive) * 100 : 0;
 	const progressPercent = totalActive > 0 ? (inProgressTasks / totalActive) * 100 : 0;
 	const reviewPercent = totalActive > 0 ? (reviewTasks / totalActive) * 100 : 0;
 	const blockedPercent = totalActive > 0 ? (blockedTasks / totalActive) * 100 : 0;
-	const agentIds = new Set(agents.map((agent) => agent.agentId));
 	const swarmTone = swarm.status === "active" ? "is-active" : swarm.status === "complete" ? "is-ok" : "is-warn";
 
 	async function trigger(action?: () => Promise<void>) {
@@ -343,9 +522,6 @@ export function SwarmBoard({
 		}
 	}
 
-	const taskGroups = groupTasks(tasks);
-	const orderedChecks = sortChecks(checks);
-	const orderedNotes = sortNotes(notes);
 	const showTasks = filter === "all" || filter === "tasks";
 	const showChecks = filter === "all" || filter === "checks";
 	const showNotes = filter === "all" || filter === "notes";
@@ -521,6 +697,7 @@ export function SwarmBoard({
 									<TaskCard
 										key={task.id}
 										task={task}
+										sessionId={sessionId}
 										agentIds={agentIds}
 										onFocusAgent={onFocusAgent}
 										onFile={onFile}
@@ -541,6 +718,7 @@ export function SwarmBoard({
 												<TaskCard
 													key={task.id}
 													task={task}
+													sessionId={sessionId}
 													agentIds={agentIds}
 													onFocusAgent={onFocusAgent}
 													onFile={onFile}
@@ -598,20 +776,41 @@ export function SwarmBoard({
 												<code>{check.command}</code>
 											</div>
 
-											{(check.runByName || check.summary) && (
-												<div className="swarm-check-footer">
-													{check.runByName && (
-														<span className="swarm-check-meta">
-															<span>実行 {check.runByName}</span>
-															{formatClock(check.updatedAt) && (
-																<>
-																	<span aria-hidden="true">·</span>
-																	<span className="swarm-meta-time">{formatClock(check.updatedAt)}</span>
-																</>
-															)}
+											{(check.cwdScope || (check.verifiedTreeHash && check.status === "passed")) && (
+												<div className="swarm-context-row">
+													{check.cwdScope && (
+														<span
+															className="swarm-tag"
+															title={check.watchPaths?.length ? `監視パス: ${check.watchPaths.join(", ")}` : undefined}
+														>
+															実行場所: {CHECK_SCOPE_LABELS[check.cwdScope]}
+														</span>
+													)}
+													{check.verifiedTreeHash && check.status === "passed" && (
+														<span className="swarm-tag is-ok" title={`ツリーハッシュ: ${check.verifiedTreeHash.slice(0, 12)}`}>
+															検証済みツリー一致
 														</span>
 													)}
 												</div>
+											)}
+
+											{(check.runByName || sessionId) && (
+											<div className="swarm-check-footer">
+												{check.runByName ? (
+													<span className="swarm-check-meta">
+														<span>実行 {check.runByName}</span>
+														{formatClock(check.updatedAt) && (
+															<>
+																<span aria-hidden="true">·</span>
+																<span className="swarm-meta-time">{formatClock(check.updatedAt)}</span>
+															</>
+														)}
+													</span>
+												) : (
+													<span />
+												)}
+												{sessionId && <CheckRerun sessionId={sessionId} check={check} />}
+											</div>
 											)}
 
 											{check.summary && (
@@ -698,9 +897,7 @@ export function SwarmBoard({
 							<span className="swarm-section-count">{events.length}</span>
 						</div>
 						<ul className="swarm-timeline">
-							{[...events]
-								.reverse()
-								.slice(0, 40)
+							{recentEvents
 								.map((event) => {
 									const tone = eventTone(event.kind, event.summary);
 									return (
@@ -729,18 +926,57 @@ interface AgentWorktreeInspectorProps {
 	sessionId: string;
 	worktree: "active" | "adopted" | "discarded";
 	busy: boolean;
+	/** Swarm root (manager) session id and this agent's id; enable 採用/同期/破棄 when both are provided. */
+	rootSessionId?: string;
+	agentId?: string;
 }
+
+type WorktreeActionKind = "adopt" | "sync" | "discard";
+
+const WORKTREE_ACTIONS: Record<WorktreeActionKind, { label: string; pending: string; done: string }> = {
+	adopt: { label: "採用", pending: "採用中…", done: "変更を採用しました。" },
+	sync: { label: "同期", pending: "同期中…", done: "最新の状態に同期しました。" },
+	discard: { label: "破棄", pending: "破棄中…", done: "ワークツリーを破棄しました。" },
+};
 
 export function AgentWorktreeInspector(props: AgentWorktreeInspectorProps) {
-	return <WorktreeDiff key={`${props.sessionId}:${props.worktree}`} {...props} />;
+	// Keep adoption warnings visible when the worktree status flips from "active" to "adopted".
+	const [scopeWarning, setScopeWarning] = useState<{ sessionId: string; files: string[] }>();
+	const outOfScopeFiles = scopeWarning?.sessionId === props.sessionId ? scopeWarning.files : [];
+	const onOutOfScope = useCallback(
+		(files: string[]) => {
+			setScopeWarning(files.length > 0 ? { sessionId: props.sessionId, files } : undefined);
+		},
+		[props.sessionId],
+	);
+	return (
+		<WorktreeDiff
+			key={`${props.sessionId}:${props.worktree}`}
+			{...props}
+			outOfScopeFiles={outOfScopeFiles}
+			onOutOfScope={onOutOfScope}
+		/>
+	);
 }
 
-function WorktreeDiff({ sessionId, worktree, busy }: AgentWorktreeInspectorProps) {
+function WorktreeDiff({
+	sessionId,
+	worktree,
+	busy,
+	rootSessionId,
+	agentId,
+	outOfScopeFiles,
+	onOutOfScope,
+}: AgentWorktreeInspectorProps & { outOfScopeFiles: string[]; onOutOfScope: (files: string[]) => void }) {
 	const [open, setOpen] = useState(false);
 	const [loading, setLoading] = useState(false);
 	const [diffResult, setDiffResult] = useState<{ diff: string; changed: boolean; truncated: boolean }>();
 	const [error, setError] = useState<string>();
 	const request = useRef<AbortController | undefined>(undefined);
+	const [action, setAction] = useState<WorktreeActionKind>();
+	const [actionError, setActionError] = useState<string>();
+	const [actionNotice, setActionNotice] = useState<string>();
+	const [conflictFiles, setConflictFiles] = useState<string[]>([]);
 
 	const loadDiff = useCallback(async () => {
 		if (busy) return;
@@ -767,6 +1003,38 @@ function WorktreeDiff({ sessionId, worktree, busy }: AgentWorktreeInspectorProps
 	}, [sessionId, busy]);
 
 	useEffect(() => () => request.current?.abort(), []);
+
+	const runAction = useCallback(
+		async (kind: WorktreeActionKind) => {
+			if (!rootSessionId || !agentId || action) return;
+			if (kind === "discard" && !window.confirm("このワークツリーの未採用の変更を破棄します。元に戻せません。続行しますか？")) return;
+			setAction(kind);
+			setActionError(undefined);
+			setActionNotice(undefined);
+			setConflictFiles([]);
+			onOutOfScope([]);
+			try {
+				const result = await hyakkiRequest<HyakkiWorktreeResult>(
+					rootSessionId,
+					`/worktrees/${encodeURIComponent(agentId)}/${kind}`,
+					"POST",
+					{},
+				);
+				setActionNotice(WORKTREE_ACTIONS[kind].done);
+				onOutOfScope(stringList(result.outOfScopeFiles));
+				if (kind === "sync") {
+					setDiffResult(undefined);
+					setError(undefined);
+				}
+			} catch (reason) {
+				setActionError(errorMessage(reason));
+				if (reason instanceof HyakkiRequestError) setConflictFiles(reason.conflictFiles);
+			} finally {
+				setAction(undefined);
+			}
+		},
+		[rootSessionId, agentId, action, onOutOfScope],
+	);
 
 	useEffect(() => {
 		if (open && !busy && !diffResult && !loading && !error) {
@@ -796,6 +1064,57 @@ function WorktreeDiff({ sessionId, worktree, busy }: AgentWorktreeInspectorProps
 					</button>
 				)}
 			</div>
+			{rootSessionId && agentId && worktree === "active" && (
+				<div className="swarm-human-actions" role="group" aria-label="ワークツリーの手動操作">
+					{(["adopt", "sync", "discard"] as const).map((kind) => (
+						<button
+							key={kind}
+							type="button"
+							className={`swarm-action-btn${kind === "adopt" ? " is-primary" : kind === "discard" ? " is-danger" : ""}`}
+							disabled={busy || action !== undefined}
+							onClick={() => {
+								void runAction(kind);
+							}}
+						>
+							{action === kind ? WORKTREE_ACTIONS[kind].pending : WORKTREE_ACTIONS[kind].label}
+						</button>
+					))}
+				</div>
+			)}
+			{actionNotice && (
+				<p className="swarm-action-notice" role="status">
+					{actionNotice}
+				</p>
+			)}
+			{actionError && (
+				<div className="swarm-action-error" role="alert">
+					<p>{actionError}</p>
+					{conflictFiles.length > 0 && (
+						<>
+							<p>競合ファイル ({conflictFiles.length})</p>
+							<ul className="swarm-file-list">
+								{conflictFiles.map((file) => (
+									<li key={file}>
+										<code>{file}</code>
+									</li>
+								))}
+							</ul>
+						</>
+					)}
+				</div>
+			)}
+			{outOfScopeFiles.length > 0 && (
+				<div className="swarm-action-warning" role="status">
+					<span className="swarm-badge is-warn">担当範囲外の変更 {outOfScopeFiles.length}件</span>
+					<ul className="swarm-file-list">
+						{outOfScopeFiles.map((file) => (
+							<li key={file}>
+								<code>{file}</code>
+							</li>
+						))}
+					</ul>
+				</div>
+			)}
 			<details
 				className="team-worktree-diff"
 				open={open}

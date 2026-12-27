@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { type AssistantMessage, isRetryableAssistantError } from "@hasilan-code/pi-ai";
 import type { ToolDefinition } from "@hasilan-code/pi-coding-agent";
 import { type Static, Type } from "typebox";
 import { isExternalProvider } from "../../shared/external-agents.ts";
@@ -68,12 +69,22 @@ export class GoalEngine {
 			onAssistantMessageEnd: (sessionId, _agent, run, message) => {
 				const goal = this.registry.runtimeGoal(this.registry.descriptor(sessionId));
 				if (!goal || this.runGoalIds.get(run.runId) !== goal.id || goal.status !== "active") return false;
-				if (message.stopReason === "error" || message.stopReason === "aborted") {
+				if (message.stopReason === "error") {
+					// Let agent-session finish bounded auto-retry on transient 429/5xx/overloaded errors;
+					// retry exhaustion still pauses the goal in onRunSettling.
+					if (isRetryableAssistantError(message as AssistantMessage)) return false;
 					this.updateGoal(sessionId, "paused", message.errorMessage ?? "Model request failed or was aborted");
-				} else if (message.stopReason === "length") {
-					this.updateGoal(sessionId, "paused", "Model output limit reached; resume explicitly to continue");
+					return true;
 				}
-				return true;
+				if (message.stopReason === "aborted") {
+					this.updateGoal(sessionId, "paused", message.errorMessage ?? "Model request failed or was aborted");
+					return true;
+				}
+				if (message.stopReason === "length") {
+					this.updateGoal(sessionId, "paused", "Model output limit reached; resume explicitly to continue");
+					return true;
+				}
+				return false;
 			},
 			onRunSettling: ({ agent, run, status, result, error }) => {
 				const descriptor = this.registry.descriptor(agent.sessionId);

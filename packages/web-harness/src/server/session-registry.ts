@@ -242,9 +242,11 @@ export interface RegistryEvent {
 }
 export class HarnessError extends Error {
 	readonly statusCode: number;
-	constructor(message: string, statusCode = 400) {
+	readonly conflictFiles?: readonly string[];
+	constructor(message: string, statusCode = 400, conflictFiles?: readonly string[]) {
 		super(message);
 		this.statusCode = statusCode;
+		this.conflictFiles = conflictFiles;
 	}
 }
 interface LiveSession {
@@ -415,7 +417,10 @@ function validateSwarmBoard(swarm: Swarm): boolean {
 				(check.exitCode !== undefined && typeof check.exitCode !== "number") ||
 				(check.summary !== undefined && typeof check.summary !== "string") ||
 				(check.runByAgentId !== undefined && typeof check.runByAgentId !== "string") ||
-				(check.runByName !== undefined && typeof check.runByName !== "string")
+				(check.runByName !== undefined && typeof check.runByName !== "string") ||
+				(check.watchPaths !== undefined && !isStringArray(check.watchPaths)) ||
+				(check.verifiedTreeHash !== undefined && typeof check.verifiedTreeHash !== "string") ||
+				(check.cwdScope !== undefined && check.cwdScope !== "workspace" && check.cwdScope !== "worktree")
 			)
 				return false;
 		}
@@ -1236,6 +1241,9 @@ export class SessionRegistry {
 		serviceTier?: string | null;
 		harnessMode?: HarnessMode;
 		tools?: string[];
+		worktree?: AgentWorktree;
+		skipWorktreeCreation?: boolean;
+		deferPersist?: boolean;
 	}): Promise<SessionDescriptor> {
 		if (!this.accepting) throw new HarnessError("Host is shutting down", 503);
 		const cwd = this.getWorkspaceRoot(options.workspaceId);
@@ -1254,8 +1262,9 @@ export class SessionRegistry {
 					: options.serviceTier?.trim() || runtime.getDefaultServiceTier?.(model)
 				: undefined;
 		const resolvedHarnessMode = model && isExt ? undefined : (options.harnessMode ?? undefined);
+		const { worktree: providedWorktree, skipWorktreeCreation, deferPersist, ...sessionOptions } = options;
 		const descriptor: SessionDescriptor = {
-			...options,
+			...sessionOptions,
 			sessionId: options.parentSessionId ? nextId("s", this.state.sessions, "sessionId") : randomUUID(),
 			cwd,
 			materialized: false,
@@ -1289,19 +1298,26 @@ export class SessionRegistry {
 			if (selected) descriptor.thinkingLevel = clampThinkingLevel(selected, descriptor.thinkingLevel);
 		}
 		if (options.parentSessionId && this.options.agentWorktrees) {
-			const parent = this.descriptor(options.parentSessionId);
-			const worktree = await this.options.agentWorktrees.create(parent.cwd);
-			if (worktree) {
-				descriptor.worktree = worktree;
+			if (providedWorktree) {
+				descriptor.worktree = providedWorktree;
 				await this.registerWorktree(descriptor);
+			} else if (!skipWorktreeCreation) {
+				const parent = this.descriptor(options.parentSessionId);
+				const worktree = await this.options.agentWorktrees.create(parent.cwd);
+				if (worktree) {
+					descriptor.worktree = worktree;
+					await this.registerWorktree(descriptor);
+				}
 			}
 		}
 		const manager = this.newManager(descriptor);
 		descriptor.path = manager.getSessionFile();
 		this.state.sessions.push(descriptor);
 		this.addLive(descriptor, manager);
-		await this.persist();
-		this.changed(descriptor.sessionId);
+		if (!deferPersist) {
+			await this.persist();
+			this.changed(descriptor.sessionId);
+		}
 		void this.options.pluginHooks?.onSessionCreate?.(pluginSession(descriptor)).catch(() => undefined);
 		return structuredClone(descriptor);
 	}
@@ -1362,7 +1378,8 @@ export class SessionRegistry {
 	}
 	/** Remove the app's conversation tree, retaining the underlying SDK history files. */
 	async deleteSession(id: string): Promise<string[]> {
-		return this.mutate(async () => {
+		const worktreesToRemove: { worktree: AgentWorktree; sourceRepository?: string }[] = [];
+		const removedIds = await this.mutate(async () => {
 			if (!this.accepting) throw new HarnessError("Host is shutting down", 503);
 			const descriptor = this.descriptor(id);
 			const root = this.state.agents.find((agent) => agent.sessionId === id);
@@ -1406,7 +1423,12 @@ export class SessionRegistry {
 			};
 			this.state.archiveMetadata = { ...previous.archiveMetadata };
 			for (const session of previous.sessions) {
-				if (!ids.has(session.sessionId) || !session.path || !session.materialized) continue;
+				if (!ids.has(session.sessionId)) continue;
+				if (session.worktree) {
+					const sourceRepository = this.state.workspaces.find((ws) => ws.id === session.workspaceId)?.path;
+					worktreesToRemove.push({ worktree: session.worktree, sourceRepository });
+				}
+				if (!session.path || !session.materialized) continue;
 				this.state.archiveMetadata[basename(session.path)] = {
 					title: session.title,
 					model: session.model,
@@ -1449,6 +1471,19 @@ export class SessionRegistry {
 			this.emit({ type: "workspace_changed", workspaceId: descriptor.workspaceId });
 			return [...ids];
 		});
+		if (this.options.agentWorktrees && worktreesToRemove.length > 0) {
+			const service = this.options.agentWorktrees;
+			await Promise.allSettled(
+				worktreesToRemove.map(({ worktree, sourceRepository }) => service.remove(worktree, sourceRepository)),
+			);
+		}
+		return removedIds;
+	}
+	/** Lightweight read of projected tool calls for a specific run without cloning the full session snapshot. */
+	toolCallsForRun(sessionId: string, runId: string): readonly ProjectedTool[] {
+		const live = this.live.get(sessionId);
+		if (!live) return [];
+		return live.projection.toolCalls.filter((tool) => tool.runId === runId);
 	}
 	get(id: string): SessionSnapshot {
 		return structuredClone(this.projection(id));
@@ -1736,7 +1771,7 @@ export class SessionRegistry {
 			const workspaces = this.options.workspaceFiles
 				.getWorkspaces()
 				.filter((workspace) => workspace.id !== removeWorkspaceId);
-			if (this.storage) await this.storage.writeState(JSON.stringify({ ...this.state, workspaces }, null, 2));
+			if (this.storage) await this.storage.writeState(JSON.stringify({ ...this.state, workspaces }));
 			if (removeWorkspaceId !== undefined) this.options.workspaceFiles.unregisterWorkspace?.(removeWorkspaceId);
 			this.state.workspaces = workspaces;
 		});

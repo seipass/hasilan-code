@@ -3,7 +3,11 @@ import { StringDecoder } from "node:string_decoder";
 import { getShellConfig, SHELL_COMMAND_ENV_VAR } from "@hasilan-code/pi-coding-agent";
 import { createHarnessSettings } from "./config.ts";
 
-const OUTPUT_LIMIT = 16_384;
+const HEAD_LIMIT = 4_096;
+const TAIL_LIMIT = 12_288;
+const OUTPUT_LIMIT = HEAD_LIMIT + TAIL_LIMIT;
+const TRUNCATION_MARKER = "\n...[output truncated]...\n";
+const FORCE_KILL_DELAY_MS = 5_000;
 
 export interface VerificationRunResult {
 	exitCode: number;
@@ -12,17 +16,17 @@ export interface VerificationRunResult {
 	timedOut: boolean;
 }
 
-function terminateChild(pid: number | undefined, kill: () => void): void {
+function terminateChild(pid: number | undefined, kill: (signal: NodeJS.Signals) => void, signal: NodeJS.Signals): void {
 	if (pid && process.platform !== "win32") {
 		try {
-			process.kill(-pid, "SIGTERM");
+			process.kill(-pid, signal);
 			return;
 		} catch {
 			// Fall back to direct child kill if the process group already exited.
 		}
 	}
 	try {
-		kill();
+		kill(signal);
 	} catch {
 		// Process already exited.
 	}
@@ -56,24 +60,46 @@ export async function runSwarmVerification(
 	return new Promise<VerificationRunResult>((resolve, reject) => {
 		const stdoutDecoder = new StringDecoder("utf8");
 		const stderrDecoder = new StringDecoder("utf8");
-		let output = "";
+		let head = "";
+		let tail = "";
 		let truncated = false;
 		let timedOut = false;
 		let settled = false;
+		let forceKillTimer: NodeJS.Timeout | undefined;
 		const append = (chunk: string) => {
 			if (!chunk) return;
-			output += chunk;
-			if (output.length > OUTPUT_LIMIT) {
-				output = output.slice(-OUTPUT_LIMIT);
+			if (!truncated) {
+				const combined = head + chunk;
+				if (combined.length <= OUTPUT_LIMIT) {
+					head = combined;
+					return;
+				}
 				truncated = true;
+				tail = combined.slice(-TAIL_LIMIT);
+				head = combined.slice(0, HEAD_LIMIT);
+				return;
 			}
+			tail += chunk;
+			if (tail.length > TAIL_LIMIT) {
+				tail = tail.slice(-TAIL_LIMIT);
+			}
+		};
+		const formatOutput = () => (truncated ? `${head}${TRUNCATION_MARKER}${tail}` : head).trim();
+		const scheduleForceKill = () => {
+			if (forceKillTimer) return;
+			forceKillTimer = setTimeout(() => {
+				if (!settled) terminateChild(child.pid, (sig) => child.kill(sig), "SIGKILL");
+			}, FORCE_KILL_DELAY_MS);
+			forceKillTimer.unref();
 		};
 		const cleanup = () => {
 			clearTimeout(timer);
+			if (forceKillTimer) clearTimeout(forceKillTimer);
 			options.signal?.removeEventListener("abort", onAbort);
 		};
 		const onAbort = () => {
-			terminateChild(child.pid, () => child.kill("SIGTERM"));
+			terminateChild(child.pid, (sig) => child.kill(sig), "SIGTERM");
+			scheduleForceKill();
 			if (!settled) {
 				settled = true;
 				cleanup();
@@ -82,7 +108,8 @@ export async function runSwarmVerification(
 		};
 		const timer = setTimeout(() => {
 			timedOut = true;
-			terminateChild(child.pid, () => child.kill("SIGTERM"));
+			terminateChild(child.pid, (sig) => child.kill(sig), "SIGTERM");
+			scheduleForceKill();
 		}, options.timeoutMs);
 		options.signal?.addEventListener("abort", onAbort, { once: true });
 		child.stdout?.on("data", (chunk: Buffer) => append(stdoutDecoder.write(chunk)));
@@ -100,7 +127,7 @@ export async function runSwarmVerification(
 			append(stdoutDecoder.end());
 			append(stderrDecoder.end());
 			const exitCode = timedOut ? 124 : (code ?? (signal ? 1 : 0));
-			resolve({ exitCode, output: output.trim(), truncated, timedOut });
+			resolve({ exitCode, output: formatOutput(), truncated, timedOut });
 		});
 	});
 }

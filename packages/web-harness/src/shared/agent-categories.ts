@@ -9,6 +9,8 @@ export const AGENT_CATEGORIES = {
 	research: "調査",
 	strategy: "ストラテジー",
 	advisor: "アドバイザー",
+	review: "レビュー",
+	verify: "検証",
 	other: "その他",
 } as const;
 

@@ -17,12 +17,27 @@ export class StaleCaptureIndexError extends Error {
 	}
 }
 
+export interface CaptureWorktreeOptions {
+	readonly excludePaths?: readonly string[];
+}
+
 interface CaptureIndexMeta {
 	readonly scope: string;
 	readonly cwd: string;
 	readonly tree: string;
 	readonly fingerprint: string;
 	readonly updatedAt: number;
+}
+
+function cleanGitEnv(indexFile?: string): NodeJS.ProcessEnv {
+	const env: NodeJS.ProcessEnv = { ...process.env };
+	for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_PREFIX", "LC_ALL"]) {
+		delete env[key];
+	}
+	env.LC_MESSAGES = "C";
+	env.LANGUAGE = "C";
+	if (indexFile) env.GIT_INDEX_FILE = indexFile;
+	return env;
 }
 
 function scopeHash(scope: string): string {
@@ -33,7 +48,7 @@ export function checkpointIndexRoot(gitCommonDir: string): string {
 	return join(gitCommonDir, INDEX_DIR_NAME);
 }
 
-async function computeGitFingerprint(cwd: string): Promise<string> {
+async function computeGitFingerprint(cwd: string, excludePaths?: readonly string[]): Promise<string> {
 	const targets = [join(cwd, ".gitignore"), join(cwd, ".gitattributes")];
 	const parts: string[] = [];
 	for (const file of targets) {
@@ -44,12 +59,16 @@ async function computeGitFingerprint(cwd: string): Promise<string> {
 			parts.push(`${file}:missing`);
 		}
 	}
+	if (excludePaths && excludePaths.length > 0) {
+		parts.push(`exclude:${[...excludePaths].sort().join("\0")}`);
+	}
 	return createHash("sha256").update(parts.join("|")).digest("hex");
 }
 
 async function resolveGitCommonDir(cwd: string): Promise<string> {
 	const { stdout } = await execFileAsync("git", ["rev-parse", "--git-common-dir"], {
 		cwd,
+		env: cleanGitEnv(),
 		timeout: 5000,
 	});
 	const raw = stdout.trim();
@@ -96,6 +115,7 @@ export async function pruneCheckpointCaptureIndexes(gitCommonDir: string): Promi
 export async function captureWorktreeTreeWithScratchIndex(
 	cwd: string,
 	scope: string,
+	options?: CaptureWorktreeOptions,
 ): Promise<{ tree: string; reusedIndex: boolean }> {
 	const gitCommonDir = await resolveGitCommonDir(cwd);
 	const root = checkpointIndexRoot(gitCommonDir);
@@ -104,7 +124,8 @@ export async function captureWorktreeTreeWithScratchIndex(
 	const metaFile = join(scopeDir, "meta.json");
 	await mkdir(scopeDir, { recursive: true });
 
-	const fingerprint = await computeGitFingerprint(cwd);
+	const excludePaths = options?.excludePaths?.filter((entry) => entry.length > 0) ?? [];
+	const fingerprint = await computeGitFingerprint(cwd, excludePaths);
 	let reusedIndex = false;
 	try {
 		const meta = JSON.parse(await readFile(metaFile, "utf8")) as Partial<CaptureIndexMeta>;
@@ -118,9 +139,25 @@ export async function captureWorktreeTreeWithScratchIndex(
 		await rm(indexFile, { force: true }).catch(() => {});
 	}
 
-	const env = { ...process.env, GIT_INDEX_FILE: indexFile };
-	await execFileAsync("git", ["add", "-A"], { cwd, env, timeout: 30_000 });
-	const { stdout } = await execFileAsync("git", ["write-tree"], { cwd, env, timeout: 10_000 });
+	const env = cleanGitEnv(indexFile);
+	const addArgs =
+		excludePaths.length > 0
+			? [
+					"-c",
+					"core.fsmonitor=false",
+					"add",
+					"-A",
+					"--",
+					".",
+					...excludePaths.map((entry) => `:(exclude,top,literal)${entry}`),
+				]
+			: ["-c", "core.fsmonitor=false", "add", "-A"];
+	await execFileAsync("git", addArgs, { cwd, env, timeout: 30_000 });
+	const { stdout } = await execFileAsync("git", ["-c", "core.fsmonitor=false", "write-tree"], {
+		cwd,
+		env,
+		timeout: 10_000,
+	});
 	const tree = stdout.trim();
 	const meta: CaptureIndexMeta = {
 		scope,

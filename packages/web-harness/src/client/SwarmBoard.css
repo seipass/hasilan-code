@@ -88,6 +88,77 @@
 		background: var(--primary-hover);
 		color: var(--on-primary);
 	}
+	.swarm-action-btn.is-danger {
+		border-color: color-mix(in srgb, var(--danger) 35%, var(--stroke-secondary, var(--border)));
+		color: var(--danger);
+	}
+	.swarm-action-btn.is-danger:hover:not(:disabled) {
+		background: color-mix(in srgb, var(--danger) 10%, transparent);
+		border-color: color-mix(in srgb, var(--danger) 55%, transparent);
+		color: var(--danger);
+	}
+	.swarm-action-btn:disabled {
+		opacity: 0.55;
+		cursor: not-allowed;
+	}
+	:is(.team-board-layout, .team-worktree-section) :is(button, summary):focus-visible {
+		outline: 2px solid var(--focus-ring);
+		outline-offset: 2px;
+	}
+	.swarm-human-actions {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+	.swarm-action-notice {
+		margin: 0;
+		font-size: var(--text-xs);
+		line-height: 1.45;
+		color: var(--success);
+	}
+	.swarm-action-error {
+		margin: 0;
+		padding: 6px 8px;
+		border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
+		border-radius: var(--radius-sm);
+		background: color-mix(in srgb, var(--danger) 8%, transparent);
+		color: var(--danger);
+		font-size: var(--text-xs);
+		line-height: 1.48;
+		overflow-wrap: anywhere;
+	}
+	.swarm-action-error p {
+		margin: 0;
+	}
+	.swarm-action-warning {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 4px;
+		padding: 6px 8px;
+		border: 1px solid color-mix(in srgb, var(--warning) 30%, transparent);
+		border-radius: var(--radius-sm);
+		background: color-mix(in srgb, var(--warning) 8%, transparent);
+		font-size: var(--text-xs);
+		line-height: 1.48;
+	}
+	.swarm-file-list {
+		margin: 4px 0 0;
+		padding-left: 16px;
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		font-family: var(--font-code);
+		font-size: var(--text-xs);
+		color: var(--on-surface-secondary);
+		overflow-wrap: anywhere;
+	}
+	.swarm-tag.is-ok {
+		background: color-mix(in srgb, var(--success) 11%, transparent);
+		border-color: color-mix(in srgb, var(--success) 26%, transparent);
+		color: var(--success);
+	}
 	.swarm-hero-objective {
 		margin: 0;
 		font-size: var(--text-md);

@@ -1,6 +1,15 @@
 import { isExternalProvider } from "../../shared/external-agents.ts";
 import type { HarnessState, SessionDescriptor } from "../session-registry.ts";
-import { MANAGER_WORK_GUIDANCE, swarmBoardContext, swarmContext } from "../swarm.ts";
+import {
+	HELPER_ROLE_GUIDANCE,
+	MANAGER_ROLE_GUIDANCE,
+	MANAGER_WORK_GUIDANCE,
+	SPECIALIST_ROLE_GUIDANCE,
+	SWARM_WORKFLOW_GUIDANCE,
+	swarmBoardContext,
+	swarmContext,
+} from "../swarm.ts";
+import { CORE_SERVICES } from "./core-services.ts";
 import { defineServerPlugin, type ServerPlugin } from "./server-profile.ts";
 
 export const RUNTIME_CONTEXT_META = {
@@ -9,6 +18,15 @@ export const RUNTIME_CONTEXT_META = {
 	category: "core",
 } as const;
 
+const MAX_RESPONSIBILITY_CHARS = 160;
+
+function compactResponsibility(raw: string): string {
+	const singleLine = raw.replace(/\s+/g, " ").trim();
+	return singleLine.length > MAX_RESPONSIBILITY_CHARS
+		? `${singleLine.slice(0, MAX_RESPONSIBILITY_CHARS - 1)}…`
+		: singleLine;
+}
+
 export function teamContextSections(
 	descriptor: SessionDescriptor,
 	state?: Pick<HarnessState, "agents" | "runs" | "teams" | "sessions">,
@@ -16,7 +34,6 @@ export function teamContextSections(
 ): string[] {
 	const sections: string[] = [];
 	if (descriptor.harnessMode === "minimal") return sections;
-	const swarm = swarmEnabled ? descriptor.swarm : undefined;
 	const member = state?.agents.find((agent) => agent.sessionId === descriptor.sessionId);
 	const team = state?.teams.find((entry) => entry.teamId === member?.teamId && entry.scope === "workspace");
 	if (!member || !team || !state) return sections;
@@ -25,21 +42,27 @@ export function teamContextSections(
 	const objective = swarmEnabled
 		? state.sessions.find((session) => session.sessionId === manager.sessionId)?.swarm
 		: undefined;
+	const isManager = member === manager;
 	const specialist = member.parentAgentId === manager.agentId;
-	const boardSummary = objective ? swarmBoardContext(objective) : undefined;
+	const boardSummary = objective ? swarmBoardContext(objective, { agentId: member.agentId, isManager }) : undefined;
 	sections.push(
-		`Workspace team identity: ${JSON.stringify({ teamId: team.teamId, agentId: member.agentId, name: member.name, kind: member === manager ? "manager" : specialist ? "specialist" : "helper", responsibility: member.responsibility ?? member.role, managerAgentId: manager.agentId })}`,
-		"This identity and role belong to the workspace, not to a single task or chat. Preserve role knowledge in this conversation; shared project files, the shared board, and handoff context are visible to teammates. Recheck current source facts instead of treating memory as authoritative.",
-		member === manager
-			? `You are the workspace manager even outside active Hyakki-Yako. ${swarm?.status === "active" ? "Follow the active swarm instructions below." : MANAGER_WORK_GUIDANCE}`
-			: specialist
-				? "Own your continuing responsibility and choose how to deliver it. Use team action=board to read/update your task status, post decisions/contracts/findings/blockers for teammates, and record independent review verdicts (you cannot approve your own task). Stay within your task's ownedPaths to avoid parallel merge conflicts. Consult existing specialists directly with team send and wait for their results when necessary. Use team handoff to transfer this assignment's ownership to an idle specialist; include facts, artifact paths, deliverable, and acceptance criteria, then end your turn without duplicating their work. You may spawn bounded helpers for focused work. Escalate conflicting priorities, changed responsibility boundaries, blockers, and important decisions to the manager. Report evidence and uncertainty, not invented success."
-				: "You are a bounded helper, not a new permanent specialist. Complete your assigned work and report to its requester; do not take over the manager's role or a specialist's continuing responsibility.",
+		`Workspace team identity: ${JSON.stringify({
+			teamId: team.teamId,
+			agentId: member.agentId,
+			name: member.name,
+			kind: isManager ? "manager" : specialist ? "specialist" : "helper",
+			responsibility: compactResponsibility(member.responsibility ?? member.role),
+			managerAgentId: manager.agentId,
+		})}`,
 		...(objective
 			? [
-					`Shared objective: ${JSON.stringify({ id: objective.id, objective: objective.objective, status: objective.status, reason: objective.reason })}`,
+					`Shared objective: ${JSON.stringify({
+						id: objective.id,
+						objective: objective.objective,
+						status: objective.status,
+						...(objective.reason ? { reason: objective.reason } : {}),
+					})}`,
 					...(boardSummary ? [boardSummary] : []),
-					"A paused, blocked, or completed objective is not an instruction to resume it. Honor explicit new requests; never wake idle teammates merely to keep them busy.",
 				]
 			: []),
 		`Workspace roster (contact existing agentId directly): ${JSON.stringify(
@@ -54,7 +77,7 @@ export function teamContextSections(
 					return {
 						agentId: agent.agentId,
 						name: agent.name,
-						responsibility: agent.responsibility ?? agent.role,
+						responsibility: compactResponsibility(agent.responsibility ?? agent.role),
 						state: !run || run.status === "completed" ? "awaiting_assignment" : run.status,
 						...(run ? { runId: run.runId } : {}),
 					};
@@ -94,7 +117,11 @@ export function swarmContextSections(
 	const team = state?.teams.find((entry) => entry.teamId === member?.teamId && entry.scope === "workspace");
 	if (!team && member && state) {
 		sections.push(
-			`Current direct reports: ${JSON.stringify(state.agents.filter((agent) => agent.parentAgentId === member.agentId).map((agent) => ({ agentId: agent.agentId, name: agent.name, role: agent.role })))}`,
+			`Current direct reports: ${JSON.stringify(
+				state.agents
+					.filter((agent) => agent.parentAgentId === member.agentId)
+					.map((agent) => ({ agentId: agent.agentId, name: agent.name, role: compactResponsibility(agent.role) })),
+			)}`,
 		);
 	}
 	return sections;
@@ -117,9 +144,38 @@ export function runtimeContextPlugin(): ServerPlugin {
 		apiVersion: 2,
 		meta: RUNTIME_CONTEXT_META,
 		hotReloadable: true,
-		activate() {
-			// Domain plugins (team-tools, goal, hyakki, and external plugins) each register
-			// their own runtime context via ctx.registerContext(...).
+		activate(ctx) {
+			// Place static team/Hyakki-Yako role and workflow guidelines once in the cached system
+			// prompt instead of repeating them inside every per-turn dynamic runtime context snapshot.
+			ctx.registerHooks({
+				systemPromptGuidelines: ({ session }) => {
+					if (session.harnessMode === "minimal") return [];
+					const registry = ctx.getService(CORE_SERVICES.registry);
+					const member = registry?.state.agents.find((agent) => agent.sessionId === session.sessionId);
+					const team = registry?.state.teams.find(
+						(entry) => entry.teamId === member?.teamId && entry.scope === "workspace",
+					);
+					if (team && member) {
+						if (member.agentId === team.rootAgentId) {
+							return [
+								MANAGER_ROLE_GUIDANCE,
+								MANAGER_WORK_GUIDANCE,
+								...(registry?.swarmEnabled ? [SWARM_WORKFLOW_GUIDANCE] : []),
+							];
+						}
+						const isSpecialist = member.parentAgentId === team.rootAgentId;
+						return [isSpecialist ? SPECIALIST_ROLE_GUIDANCE : HELPER_ROLE_GUIDANCE];
+					}
+					if (!session.parentSessionId) {
+						return [
+							MANAGER_ROLE_GUIDANCE,
+							MANAGER_WORK_GUIDANCE,
+							...(registry?.swarmEnabled !== false ? [SWARM_WORKFLOW_GUIDANCE] : []),
+						];
+					}
+					return [SPECIALIST_ROLE_GUIDANCE];
+				},
+			});
 		},
 	});
 }

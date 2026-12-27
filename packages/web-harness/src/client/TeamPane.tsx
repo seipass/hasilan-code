@@ -360,7 +360,7 @@ export function TeamPane({ snapshot, sessions, selectedSessionId, visible = true
 				<MotionSize><MotionSwap identity={detailId} enabled={visible}><div key={detailId} className="team-focus-content">
 				<Presence show={!!focused.responsibility}><section className="team-responsibility"><h4>担当範囲</h4><MotionSwap identity={focused.responsibility ?? ""}><p>{focused.responsibility}</p></MotionSwap></section></Presence>
 				{run ? <RunDetail run={run} snapshot={snapshot} focus={focusAgent} onFile={onFile} now={now} onOpen={() => { setDetailsOpen(false); onSelect(focused.sessionId); }} /> : <p className="team-inline-note">まだ作業はありません。<button type="button" className="text-link" onClick={() => { setDetailsOpen(false); onSelect(focused.sessionId); }}>会話を開く <Icon name="external" size="inline" /></button></p>}
-				{focused.worktree && <AgentWorktreeInspector sessionId={focused.sessionId} worktree={focused.worktree} busy={!!focused.currentRun} />}
+				{focused.worktree && <AgentWorktreeInspector sessionId={focused.sessionId} worktree={focused.worktree} busy={!!focused.currentRun} rootSessionId={rootSessionId} agentId={focused.agentId} />}
 				<Presence show={!!focused.currentRun}><div className="team-focus-actions"><button className="danger" type="button" onClick={() => onStop(focused.sessionId)}>{focused.parentAgentId ? "この担当と子を停止" : "チームを停止"}</button></div></Presence>
 				</div></MotionSwap></MotionSize>
 			</section>;
@@ -375,7 +375,7 @@ export function TeamPane({ snapshot, sessions, selectedSessionId, visible = true
 					{swarm && <button type="button" aria-pressed={graphView === "board"} onClick={() => setGraphView("board")}>ボード{swarm.tasks?.length ? ` (${swarm.tasks.filter((task) => task.status === "done").length}/${swarm.tasks.filter((task) => task.status !== "cancelled").length})` : ""}</button>}
 				</div>
 				{graphView === "board" && swarm
-					? <SwarmBoard swarm={swarm} agents={agents} timings={runTimings} busy={anyRunning} onFocusAgent={focusAgent} onFile={onFile} onPauseSwarm={rootSessionId && onPauseSwarm ? () => onPauseSwarm(rootSessionId) : undefined} onContinueSwarm={rootSessionId && onContinueSwarm ? () => onContinueSwarm(rootSessionId) : undefined} />
+					? <SwarmBoard swarm={swarm} sessionId={rootSessionId} agents={agents} timings={runTimings} busy={anyRunning} onFocusAgent={focusAgent} onFile={onFile} onPauseSwarm={rootSessionId && onPauseSwarm ? () => onPauseSwarm(rootSessionId) : undefined} onContinueSwarm={rootSessionId && onContinueSwarm ? () => onContinueSwarm(rootSessionId) : undefined} />
 					: graphView === "graph"
 					? <MotionSwap identity={roots[0]?.teamId ?? "none"} className="team-graph-swap" enabled={visible}>{snapshot && <TeamGraph key={roots[0]?.teamId} agents={agents} snapshot={snapshot} focusedId={focused?.agentId ?? ""} focus={focusAgent} overview={overview} inspector={inspector} swarm={swarm} visible={visible} />}</MotionSwap>
 					: <div className="team-list-layout"><div className="team-list">{mobile && overview}{agents.map((agent) => {

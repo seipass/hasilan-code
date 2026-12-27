@@ -1,4 +1,10 @@
-import { clampThinkingLevel, getSupportedThinkingLevels, type ImageContent } from "@hasilan-code/pi-ai";
+import {
+	clampThinkingLevel,
+	getSupportedThinkingLevels,
+	type ImageContent,
+	isContextOverflow,
+	isRetryableAssistantError,
+} from "@hasilan-code/pi-ai";
 import {
 	createAgentSession,
 	DEFAULT_COMPACTION_SETTINGS,
@@ -44,6 +50,22 @@ const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls", "glob", "web_sear
 const FILE_MUTATION_TOOLS = new Set(["edit", "write", "hashline_edit", "ast_edit"]);
 const COMMAND_TOOLS = new Set(["bash", "shell_process"]);
 const LSP_MUTATING_ACTIONS = new Set(["rename", "rename_file", "format"]);
+const MANAGER_ALLOWED_TOOLS = new Set([
+	"read",
+	"grep",
+	"glob",
+	"find",
+	"ls",
+	"lsp",
+	"ast_grep",
+	"webfetch",
+	"web_search",
+	"codemode",
+	"tool_search",
+	"edit",
+	"bash",
+	"shell_process",
+]);
 
 function classifyNativeToolKind(toolName: string, input?: unknown): "read" | "file_change" | "command" | "permission" {
 	if (toolName === "lsp") {
@@ -308,17 +330,30 @@ export async function createNativePiAdapter(
 	if (descriptor.thinkingLevel) session.setThinkingLevel(descriptor.thinkingLevel);
 	await session.bindExtensions({});
 
+	let pendingContinuation: string | undefined;
+	const setActiveToolsIfChanged = (next: readonly string[]) => {
+		const current = [...session.getActiveToolNames()].sort();
+		const sortedNext = [...new Set(next)].sort();
+		if (current.length === sortedNext.length && current.every((name, index) => name === sortedNext[index])) {
+			return;
+		}
+		session.setActiveToolsByName(sortedNext);
+	};
+
 	const prepareRequest = session.agent.prepareRequest;
 	session.agent.prepareRequest = async (request, signal) => {
 		const prepared = (await prepareRequest?.(request, signal)) ?? undefined;
 		await ctx.flushMutations();
 		if (signal?.aborted) return prepared;
 		const context = prepared?.context ?? request.context;
-		const sections = ctx.getRuntimeSections(descriptor);
+		const baseSections = ctx.getRuntimeSections(descriptor);
+		const continuation = pendingContinuation;
+		pendingContinuation = undefined;
+		const sections = continuation ? [...baseSections, continuation] : baseSections;
 		const messages = appendRuntimeContext(manager, context.messages, sections);
 		return messages === context.messages ? prepared : { ...prepared, context: { ...context, messages } };
 	};
-	if (reserved.length) session.setActiveToolsByName(selectedTools!);
+	if (reserved.length) setActiveToolsIfChanged(selectedTools!);
 	if (ctx.consumeResetStandardTools(descriptor.sessionId) && !minimalMode && !selectedTools) {
 		const defaultBuiltins = settingsManager.getDefaultTools() ?? ["read", "bash", "edit", "write"];
 		const standardTools = [
@@ -327,7 +362,7 @@ export async function createNativePiAdapter(
 				...customTools.map((tool) => tool.name),
 			]),
 		].sort();
-		session.setActiveToolsByName(standardTools);
+		setActiveToolsIfChanged(standardTools);
 	}
 
 	const managedSession = session as unknown as {
@@ -353,7 +388,7 @@ export async function createNativePiAdapter(
 		const isManager = ctx.isWorkspaceManager(descriptor.sessionId);
 		const isSpecialist = ctx.isWorkspaceSpecialist(descriptor.sessionId);
 		settingsManager.applyOverrides({
-			retry: { enabled: activeGoal || activeSwarm ? false : retryEnabled },
+			retry: { enabled: retryEnabled },
 		});
 		if (minimalMode && !activeSwarm) {
 			return;
@@ -364,26 +399,22 @@ export async function createNativePiAdapter(
 				delegated = session.getAllTools().map((tool) => tool.name);
 				ctx.setDelegatedTools(descriptor.sessionId, delegated);
 			}
-			session.setActiveToolsByName(
-				[
-					...delegated.filter((name) =>
-						["read", "grep", "glob", "web_search", "edit", "bash", "shell_process"].includes(name),
-					),
-					"team",
-					...(activeGoal ? ["goal"] : []),
-				].sort(),
-			);
+			setActiveToolsIfChanged([
+				...delegated.filter((name) => MANAGER_ALLOWED_TOOLS.has(name)),
+				"team",
+				...(activeGoal ? ["goal"] : []),
+			]);
 		} else {
 			const delegated = ctx.getDelegatedTools(descriptor.sessionId);
 			if (delegated) {
-				session.setActiveToolsByName([...delegated].sort());
+				setActiveToolsIfChanged(delegated);
 				ctx.setDelegatedTools(descriptor.sessionId, undefined);
 			}
 			if (activeGoal && !session.getActiveToolNames().includes("goal"))
-				session.setActiveToolsByName([...session.getActiveToolNames(), "goal"].sort());
+				setActiveToolsIfChanged([...session.getActiveToolNames(), "goal"]);
 		}
 		if (isSpecialist && !session.getActiveToolNames().includes("team"))
-			session.setActiveToolsByName([...session.getActiveToolNames(), "team"].sort());
+			setActiveToolsIfChanged([...session.getActiveToolNames(), "team"]);
 	};
 
 	return {
@@ -394,10 +425,22 @@ export async function createNativePiAdapter(
 					(ctx.runtimeGoal(descriptor)?.status === "active" ||
 						ctx.runtimeSwarm(descriptor)?.status === "active") &&
 					event.type === "message_end" &&
-					event.message.role === "assistant" &&
-					["error", "aborted", "length"].includes(event.message.stopReason)
+					event.message.role === "assistant"
 				) {
-					void session.abort().catch(() => undefined);
+					const { stopReason } = event.message;
+					if (stopReason === "aborted" || stopReason === "length") {
+						void session.abort().catch(() => undefined);
+					} else if (stopReason === "error") {
+						const retrySettings = settingsManager.getRetrySettings();
+						const willRetry =
+							retrySettings.enabled &&
+							session.retryAttempt < retrySettings.maxRetries &&
+							!isContextOverflow(event.message, session.model?.contextWindow ?? 0) &&
+							isRetryableAssistantError(event.message);
+						if (!willRetry) {
+							void session.abort().catch(() => undefined);
+						}
+					}
 				}
 			}),
 		prompt: async (text) => {
@@ -433,30 +476,42 @@ export async function createNativePiAdapter(
 		},
 		resumeContext: async () => {
 			configureExecution();
+			const parts: string[] = [];
 			const goal = ctx.runtimeGoal(descriptor);
-			if (goal?.status === "active")
-				await session.sendCustomMessage(
-					{
-						customType: "harness-goal-continuation",
-						content:
-							"Continue the active goal from existing context. Handle queued user input and child results first.",
-						display: false,
-						details: { goalId: goal.id },
-					},
-					{ triggerTurn: false },
+			if (goal?.status === "active") {
+				parts.push(
+					"Continue the active goal from existing context. Handle queued user input and child results first.",
 				);
+			}
 			const swarm = ctx.runtimeSwarm(descriptor);
-			if (swarm?.status === "active")
-				await session.sendCustomMessage(
-					{
-						customType: "harness-swarm-continuation",
-						content:
-							"Continue managing the unfinished objective. Handle queued user input and member results first. Update planning records and integrate accepted changes directly when appropriate. Reuse existing members for substantial corrections and next assignments with team send. Explicitly complete or block with the team tool.",
-						display: false,
-						details: { swarmId: swarm.id },
-					},
-					{ triggerTurn: false },
+			if (swarm?.status === "active") {
+				parts.push(
+					"Continue managing the unfinished objective. Handle queued user input and member results first. Update planning records and integrate accepted changes directly when appropriate. Reuse existing members for substantial corrections and next assignments with team send. Explicitly complete or block with the team tool.",
 				);
+			}
+			if (parts.length > 0) {
+				const messages = session.agent.state.messages;
+				const lastRole = messages.at(-1)?.role;
+				const hasNonSystem = messages.some((message) => message.role !== "system");
+				const needsWakeMessage = (!hasNonSystem || lastRole === "assistant") && !session.agent.hasQueuedMessages();
+				if (needsWakeMessage) {
+					// agent-session.ts `_shouldResumeContext()` refuses to continue from an empty/system-only
+					// transcript or an assistant tail without a queued message; fall back only in those cases
+					// until an ephemeral wake API exists.
+					await session.sendCustomMessage(
+						{
+							customType:
+								swarm?.status === "active" ? "harness-swarm-continuation" : "harness-goal-continuation",
+							content: parts.join("\n\n"),
+							display: false,
+							details: swarm?.status === "active" ? { swarmId: swarm.id } : { goalId: goal!.id },
+						},
+						{ triggerTurn: false },
+					);
+				} else {
+					pendingContinuation = parts.join("\n\n");
+				}
+			}
 			await managedSession.resumeContext();
 		},
 		hasQueuedInput: (inputId) => managedSession.hasQueuedInput(inputId),
@@ -473,14 +528,7 @@ export async function createNativePiAdapter(
 		},
 		clearQueue: () => session.clearQueue(),
 		getActiveToolNames: () => session.getActiveToolNames(),
-		setActiveTools: (tools) => {
-			const current = session.getActiveToolNames();
-			const nextSet = new Set(tools);
-			if (current.length === nextSet.size && current.every((name) => nextSet.has(name))) {
-				return;
-			}
-			session.setActiveToolsByName([...nextSet]);
-		},
+		setActiveTools: (tools) => setActiveToolsIfChanged(tools),
 		getActiveToolSchemas: () => {
 			const active = new Set(session.getActiveToolNames());
 			return session

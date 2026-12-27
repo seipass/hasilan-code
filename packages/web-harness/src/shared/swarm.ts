@@ -113,7 +113,20 @@ export interface SwarmCheck {
 	summary?: string;
 	runByAgentId?: string;
 	runByName?: string;
+	/** Workspace-relative path prefixes; when set, adopting changes outside these paths keeps a passed result. */
+	watchPaths?: string[];
+	/** Git tree hash of the directory the last passing run verified (cache key for unchanged trees). */
+	verifiedTreeHash?: string;
+	/** Where the last run executed: the shared workspace (manager) or an agent worktree. */
+	cwdScope?: SwarmCheckScope;
 	updatedAt: string;
+}
+
+export type SwarmCheckScope = "workspace" | "worktree";
+
+/** True when `path` falls within one of the normalized ownership prefixes. */
+export function pathWithinOwned(path: string, ownedPaths: readonly string[]): boolean {
+	return ownedPaths.some((owned) => path === owned || path.startsWith(`${owned}/`));
 }
 
 export interface SwarmEvent {

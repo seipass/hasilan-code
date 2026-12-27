@@ -1051,7 +1051,7 @@ describe("team run boundaries", () => {
 			undefined,
 			context,
 		);
-		expect(first.details).toMatchObject({ text: report.slice(0, 2000), nextOffset: 2000 });
+		expect(first.details).toMatchObject({ text: report, nextOffset: undefined });
 		const logs = await tool.execute(
 			"logs",
 			{ action: "result", runId: child.runId, view: "logs" },

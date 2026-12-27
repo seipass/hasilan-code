@@ -466,16 +466,16 @@ describe("Hyakki-Yako real SDK orchestration", () => {
 	});
 
 	it.each(["error", "aborted", "length"] as const)(
-		"pauses after model %s without retry or continuation",
+		"pauses after terminal non-retryable model %s without retry or continuation",
 		async (stopReason) => {
 			const f = await fixture();
 			f.faux.setResponses([
 				fauxAssistantMessage("Interrupted", {
 					stopReason,
-					errorMessage: stopReason === "error" ? "overloaded_error" : undefined,
+					errorMessage: stopReason === "error" ? "invalid_api_key" : undefined,
 				}),
 			]);
-			await f.hyakki.startSwarm(f.session.sessionId, { objective: "Do not retry model failures" });
+			await f.hyakki.startSwarm(f.session.sessionId, { objective: "Do not retry terminal model failures" });
 			await expect.poll(() => f.registry.get(f.session.sessionId).swarm?.status).toBe("paused");
 			await idle(f.registry, f.session.sessionId);
 			expect(f.faux.state.callCount).toBe(1);

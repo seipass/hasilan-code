@@ -169,7 +169,7 @@ describe("Goal mode production SDK boundaries", () => {
 		expect(f.registry.get(f.session.sessionId).goal).toBeUndefined();
 	});
 
-	it("keeps an unchanged runtime snapshot in the actual request prefix and persists completion for reload", async () => {
+	it("keeps a single ephemeral runtime snapshot at the request tail with a stable prefix and persists completion for reload", async () => {
 		const requests: string[][] = [];
 		const f = await fixture([
 			(context) => {
@@ -188,10 +188,11 @@ describe("Goal mode production SDK boundaries", () => {
 		await f.goalEngine.goal(f.session.sessionId, { op: "create", objective: "Cache-stable work" });
 		await idle(f.registry, f.session.sessionId);
 		expect(requests).toHaveLength(3);
-		expect(requests[1].slice(0, requests[0].length)).toEqual(requests[0]);
-		expect(requests[1].filter((message) => message.includes("Current runtime context."))).toHaveLength(1);
-		const snapshots = requests[2].filter((message) => message.includes("Current runtime context."));
-		expect(snapshots).toHaveLength(2);
+		expect(requests[1].slice(0, requests[0].length - 1)).toEqual(requests[0].slice(0, -1));
+		expect(requests[0].filter((message) => message.includes("Goal mode: "))).toHaveLength(1);
+		expect(requests[1].filter((message) => message.includes("Goal mode: "))).toHaveLength(1);
+		const snapshots = requests[2].filter((message) => message.includes("Goal mode: "));
+		expect(snapshots).toHaveLength(1);
 		expect(snapshots.at(-1)).toContain('\\"status\\":\\"complete\\"');
 		expect(f.registry.get(f.session.sessionId).goal?.status).toBe("complete");
 		expect(f.registry.get(f.session.sessionId).usage?.reduce((sum, row) => sum + row.responses, 0)).toBe(3);
@@ -306,17 +307,32 @@ describe("Goal mode production SDK boundaries", () => {
 		expect(requests[0]).not.toContain("tokensUsed");
 	});
 
-	it.each(["error", "aborted", "length"] as const)("pauses on model %s without retrying", async (stopReason) => {
+	it.each(["error", "aborted", "length"] as const)(
+		"pauses on terminal non-retryable model %s without retrying",
+		async (stopReason) => {
+			const f = await fixture([
+				fauxAssistantMessage("interrupted", {
+					stopReason,
+					errorMessage: stopReason === "error" ? "invalid_api_key" : undefined,
+				}),
+			]);
+			await f.goalEngine.goal(f.session.sessionId, { op: "create", objective: "Do not retry terminal failures" });
+			await expect.poll(() => f.registry.get(f.session.sessionId).goal?.status).toBe("paused");
+			await idle(f.registry, f.session.sessionId);
+			expect(f.faux.state.callCount).toBe(1);
+		},
+	);
+
+	it("retries transient overloaded_error during an active goal without pausing", async () => {
 		const f = await fixture([
-			fauxAssistantMessage("interrupted", {
-				stopReason,
-				errorMessage: stopReason === "error" ? "overloaded_error" : undefined,
-			}),
+			fauxAssistantMessage("transient failure", { stopReason: "error", errorMessage: "overloaded_error" }),
+			complete(),
+			fauxAssistantMessage("Recovered and completed"),
 		]);
-		await f.goalEngine.goal(f.session.sessionId, { op: "create", objective: "Do not retry failures" });
-		await expect.poll(() => f.registry.get(f.session.sessionId).goal?.status).toBe("paused");
+		await f.goalEngine.goal(f.session.sessionId, { op: "create", objective: "Recover from transient error" });
+		await expect.poll(() => f.registry.get(f.session.sessionId).goal?.status, { timeout: 15000 }).toBe("complete");
 		await idle(f.registry, f.session.sessionId);
-		expect(f.faux.state.callCount).toBe(1);
+		expect(f.faux.state.callCount).toBe(3);
 	});
 
 	it("blocks with a tool reason and resumes only by user command", async () => {

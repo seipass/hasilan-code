@@ -48,39 +48,57 @@ it("shares the entire common prompt prefix between different agent roles", () =>
 	expect(writer.slice(shared.length)).toContain("Agent role: writer");
 });
 
-it("retains unchanged runtime context across responses and restart, and appends changed or cleared state", () => {
+it("emits a single ephemeral runtime context at the tail without persisting entries or mutating the prefix", () => {
 	const directory = mkdtempSync(join(tmpdir(), "hasilan-cache-context-"));
 	directories.push(directory);
 	const manager = SessionManager.create(directory, directory);
 	manager.appendMessage({ role: "user", content: "task", timestamp: 0 });
 	const initial = appendRuntimeContext(manager, manager.buildSessionContext().messages, descriptor);
+	expect(initial.at(-1)).toMatchObject({
+		role: "custom",
+		customType: "harness-runtime-context",
+		display: false,
+		timestamp: 0,
+	});
+	expect(
+		manager
+			.getEntries()
+			.filter((entry) => entry.type === "custom_message" && entry.customType === "harness-runtime-context"),
+	).toHaveLength(0);
 	manager.appendMessage(fauxAssistantMessage("Saved response"));
 	const restored = SessionManager.open(manager.getSessionFile()!);
 	const messages = restored.buildSessionContext().messages;
-	const unchanged = appendRuntimeContext(restored, messages, {
+	const updated = appendRuntimeContext(restored, messages, {
 		...descriptor,
 		goal: { ...descriptor.goal!, updatedAt: "later" },
 	});
-	expect(unchanged).toBe(messages);
-	expect(unchanged.slice(0, initial.length)).toEqual(initial);
-	const paused = appendRuntimeContext(restored, unchanged, {
+	expect(updated.slice(0, -1)).toEqual(messages);
+	expect(updated.at(-1)).toEqual(initial.at(-1));
+	const paused = appendRuntimeContext(restored, updated, {
 		...descriptor,
 		goal: { ...descriptor.goal!, status: "paused" },
 	});
-	expect(paused.slice(0, unchanged.length)).toEqual(unchanged);
+	expect(paused.slice(0, -1)).toEqual(messages);
+	expect(
+		paused.filter((entry) => entry.role === "custom" && entry.customType === "harness-runtime-context"),
+	).toHaveLength(1);
 	expect(paused.at(-1)).toMatchObject({
 		role: "custom",
 		display: false,
+		timestamp: 0,
 		content: expect.stringContaining('"status":"paused"'),
 	});
 	const cleared = appendRuntimeContext(restored, paused, { ...descriptor, goal: undefined });
-	expect(cleared.at(-1)).toMatchObject({
-		content: expect.stringContaining("Earlier mode instructions no longer apply"),
-	});
+	expect(cleared).toEqual(messages);
 	expect(appendRuntimeContext(restored, cleared, { ...descriptor, goal: undefined })).toBe(cleared);
+	expect(
+		restored
+			.getEntries()
+			.filter((entry) => entry.type === "custom_message" && entry.customType === "harness-runtime-context"),
+	).toHaveLength(0);
 });
 
-it("restores active context after compaction removes it and does not retain active swarm authority after completion", () => {
+it("recomputes active context ephemerally after compaction and strips stale persisted snapshots", () => {
 	const manager = SessionManager.inMemory();
 	const state: SessionDescriptor = {
 		...descriptor,
@@ -94,16 +112,19 @@ it("restores active context after compaction removes it and does not retain acti
 			updatedAt: "start",
 		},
 	};
-	appendRuntimeContext(manager, [], state);
+	manager.appendCustomMessageEntry("harness-runtime-context", "legacy stale snapshot", false);
 	manager.appendCompaction("Previous work", null, 100);
 	const compacted = manager.buildSessionContext().messages;
 	const restored = appendRuntimeContext(manager, compacted, state);
-	expect(restored.slice(0, compacted.length)).toEqual(compacted);
+	expect(restored.slice(0, -1)).toEqual(compacted);
 	expect(restored.at(-1)).toMatchObject({ content: expect.stringContaining('"status":"active"') });
 	const complete = appendRuntimeContext(manager, restored, {
 		...state,
 		swarm: { ...state.swarm!, status: "complete" },
 	});
+	expect(
+		complete.filter((entry) => entry.role === "custom" && entry.customType === "harness-runtime-context"),
+	).toHaveLength(1);
 	expect(complete.at(-1)).toMatchObject({ content: expect.stringContaining('"status":"complete"') });
 	expect(complete.at(-1)).toMatchObject({ content: expect.stringContaining("Only while this swarm is active") });
 });
