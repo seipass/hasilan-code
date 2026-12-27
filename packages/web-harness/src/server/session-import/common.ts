@@ -1,6 +1,11 @@
 import { realpath } from "node:fs/promises";
 import { isAbsolute } from "node:path";
-import type { ImportedTranscript, SessionImportMessage, SessionImportSource } from "../../shared/session-import.ts";
+import type {
+	ImportedTranscript,
+	SessionImportMessage,
+	SessionImportSource,
+	SessionImportWorkspaceMatch,
+} from "../../shared/session-import.ts";
 
 export type JsonRecord = Record<string, unknown>;
 /** Parser-local associations disappear once the completed transcript is released. */
@@ -14,33 +19,60 @@ export function record(value: unknown): JsonRecord {
 export function string(value: unknown): string | undefined {
 	return typeof value === "string" && value.trim() ? value : undefined;
 }
+function normalizeFsPath(path: string): string {
+	return process.platform === "win32"
+		? path
+				.replace(/^\\\\\?\\UNC\\/i, "\\\\")
+				.replace(/^\\\\\?\\/, "")
+				.toLowerCase()
+		: path;
+}
+/** Classifies whether a session's cwd matches, differs from, or no longer exists relative to a workspace. */
+export async function workspaceMatch(
+	cwd: string | undefined,
+	workspacePath: string,
+	resolvedWorkspace?: string,
+): Promise<SessionImportWorkspaceMatch> {
+	if (!cwd || !isAbsolute(cwd)) return "missing";
+	let resolvedCwd: string;
+	try {
+		resolvedCwd = await realpath(cwd);
+	} catch {
+		return "missing";
+	}
+	let resolvedTarget: string;
+	try {
+		resolvedTarget = resolvedWorkspace ?? (await realpath(workspacePath));
+	} catch {
+		return "mismatch";
+	}
+	return normalizeFsPath(resolvedCwd) === normalizeFsPath(resolvedTarget) ? "exact" : "mismatch";
+}
 /** realpath is expensive per candidate; discovery reuses one resolved workspace path. */
 export async function sameWorkspace(
 	cwd: string | undefined,
 	workspacePath: string,
 	resolvedWorkspace?: string,
 ): Promise<boolean> {
-	if (!cwd || !isAbsolute(cwd)) return false;
-	try {
-		const paths = await Promise.all([realpath(cwd), resolvedWorkspace ?? realpath(workspacePath)]);
-		const normalized = paths.map((path) =>
-			process.platform === "win32"
-				? path
-						.replace(/^\\\\\?\\UNC\\/i, "\\\\")
-						.replace(/^\\\\\?\\/, "")
-						.toLowerCase()
-				: path,
-		);
-		return normalized[0] === normalized[1];
-	} catch {
-		return false;
-	}
+	return (await workspaceMatch(cwd, workspacePath, resolvedWorkspace)) === "exact";
 }
 export function timestamp(value: unknown): number | undefined {
-	if (typeof value === "number" && Number.isFinite(value)) return value < 100000000000 ? value * 1000 : value;
+	if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
+		const ms =
+			value < 1e11
+				? value * 1000
+				: value < 1e14
+					? value
+					: value < 1e17
+						? Math.floor(value / 1000)
+						: value < 1e20
+							? Math.floor(value / 1_000_000)
+							: Number.NaN;
+		return Number.isFinite(ms) && ms <= 8_640_000_000_000_000 ? ms : undefined;
+	}
 	if (typeof value !== "string") return undefined;
 	const parsed = Date.parse(value);
-	return Number.isFinite(parsed) ? parsed : undefined;
+	return Number.isFinite(parsed) && Math.abs(parsed) <= 8_640_000_000_000_000 ? parsed : undefined;
 }
 /** Codex writes harness setup in user-role records separately from the user's request. */
 export function codexUserText(text: string): string | undefined {

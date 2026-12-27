@@ -10,12 +10,19 @@ import { fauxAssistantMessage } from "@hasilan-code/pi-ai/compat";
 import type { AgentSessionEvent, SessionManager } from "@hasilan-code/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHttpHost } from "../src/server/http-host.ts";
+import { changeArchivedSessionForRegistry } from "../src/server/plugins/session-history.ts";
 import { importSessionForRegistry } from "../src/server/session-import/registry-ops.ts";
 import { handleSessionImport } from "../src/server/session-import/routes.ts";
 import { readSessionDatabase, SessionImportService, sessionImportPaths } from "../src/server/session-import/service.ts";
 import { type ExecutionAdapter, SessionRegistry } from "../src/server/session-registry.ts";
+import { readStorageUsage } from "../src/server/storage-usage.ts";
 import { WorkspaceFiles } from "../src/server/workspace-files.ts";
-import type { SessionDiscovery, SessionImportPreview, SessionImportSource } from "../src/shared/session-import.ts";
+import type {
+	SessionDiscovery,
+	SessionImportPreview,
+	SessionImportResult,
+	SessionImportSource,
+} from "../src/shared/session-import.ts";
 
 const executeFile = promisify(execFile);
 const roots: string[] = [];
@@ -362,7 +369,7 @@ describe("session import discovery and persistence", () => {
 					headers: { Cookie: cookie, Origin: launch.origin, "Content-Type": "application/json" },
 					body: JSON.stringify({ candidateId: preview.candidateId, workspaceId: workspace.id }),
 				});
-				expect(foreignPreview.status, source).toBe(400);
+				expect(foreignPreview.status, source).toBe(409);
 				const response = await fetch(`${launch.origin}/api/session-imports`, {
 					method: "POST",
 					headers: { Cookie: cookie, Origin: launch.origin, "Content-Type": "application/json" },
@@ -372,7 +379,7 @@ describe("session import discovery and persistence", () => {
 						workspaceId: workspace.id,
 					}),
 				});
-				expect(response.status, source).toBe(400);
+				expect(response.status, source).toBe(409);
 				const { data, revision } = await service.read(preview.candidateId);
 				await expect(importSessionForRegistry(registry, workspace.id, data, revision), source).rejects.toThrow(
 					"現在のワークスペース",
@@ -692,6 +699,289 @@ describe("session import discovery and persistence", () => {
 		await importSessionForRegistry(registry, workspace.id, data, revision);
 		expect(registry.list()).toHaveLength(1);
 		await registry.close();
+	});
+	it("supports source=all discovery, sourceCounts, roots, and rejects custom path with source=all", async () => {
+		const { home, cwd, service } = await fixture();
+		await sources(home, cwd);
+		const all = await service.discover({ source: "all" }, cwd);
+		expect(all.candidates).toHaveLength(7);
+		expect(all.roots?.length).toBeGreaterThanOrEqual(7);
+		for (const source of Object.keys(all.sourceCounts ?? {})) {
+			expect(all.sourceCounts?.[source as SessionImportSource]).toBe(1);
+		}
+		await expect(service.discover({ source: "all", path: cwd }, cwd)).rejects.toThrow("保存先パス");
+	});
+	it("reports workspaceMatch, allows explicit mismatch/missing override, annotates existingImport, deduplicates with 200, and supports forceReimport", async () => {
+		const { home, cwd, service } = await fixture();
+		await sources(home, cwd);
+		const other = join(home, "other-ws");
+		await mkdir(other);
+		const missingPath = join(home, "deleted-ws");
+		await jsonl(join(home, ".omp/agent/sessions/project/omp-missing.jsonl"), [
+			{ type: "session", id: "omp-missing", version: 3, cwd: missingPath },
+			{ type: "message", id: "u", parentId: null, message: { role: "user", content: "missing ws user" } },
+			{ type: "message", id: "a", parentId: "u", message: { role: "assistant", content: "missing ws reply" } },
+		]);
+		const registry = new SessionRegistry({ agentDir: join(home, "target"), workspaceFiles: new WorkspaceFiles() });
+		await registry.initialize();
+		const workspace = await registry.addWorkspace(other);
+		const host = createHttpHost({
+			port: 0,
+			handleApi: (request, response, url) =>
+				handleSessionImport(request, response, url, service, registry, async () => {}),
+		});
+		const launch = await host.listen();
+		try {
+			const login = await fetch(launch.launchUrl, { redirect: "manual" });
+			const cookie = login.headers.get("set-cookie")!.split(";")[0];
+			const post = (path: string, body: unknown) =>
+				fetch(`${launch.origin}${path}`, {
+					method: "POST",
+					headers: { Cookie: cookie, Origin: launch.origin, "Content-Type": "application/json" },
+					body: JSON.stringify(body),
+				});
+			const discovery = (await (
+				await post("/api/session-imports/discover", {
+					source: "oh-my-pi",
+					workspaceId: workspace.id,
+					includeAllWorkspaces: true,
+				})
+			).json()) as SessionDiscovery;
+			const mismatchCandidate = discovery.candidates.find((c) => c.sourceSessionId === "omp-example")!;
+			const missingCandidate = discovery.candidates.find((c) => c.sourceSessionId === "omp-missing")!;
+			expect(mismatchCandidate.workspaceMatch).toBe("mismatch");
+			expect(missingCandidate.workspaceMatch).toBe("missing");
+
+			// Without override -> 409
+			expect(
+				(
+					await post("/api/session-imports/preview", {
+						candidateId: missingCandidate.candidateId,
+						workspaceId: workspace.id,
+					})
+				).status,
+			).toBe(409);
+
+			// With override -> 200 and summary populated
+			const previewRes = await post("/api/session-imports/preview", {
+				candidateId: missingCandidate.candidateId,
+				workspaceId: workspace.id,
+				allowWorkspaceMismatch: true,
+			});
+			expect(previewRes.status).toBe(200);
+			const preview = (await previewRes.json()) as SessionImportPreview;
+			expect(preview.workspaceMatch).toBe("missing");
+			expect(preview.summary).toMatchObject({
+				activeMessageCount: 2,
+				archivedMessageCount: 2,
+				userMessageCount: 1,
+				assistantMessageCount: 1,
+				previewTruncated: false,
+			});
+
+			// First import -> 201 deduplicated: false
+			const firstRes = await post("/api/session-imports", {
+				candidateId: preview.candidateId,
+				revision: preview.revision,
+				workspaceId: workspace.id,
+				allowWorkspaceMismatch: true,
+			});
+			expect(firstRes.status).toBe(201);
+			const first = (await firstRes.json()) as SessionImportResult<{ sessionId: string }>;
+			expect(first.deduplicated).toBe(false);
+
+			// Discovery & preview now annotate existingImport
+			const afterDiscover = (await (
+				await post("/api/session-imports/discover", {
+					source: "oh-my-pi",
+					workspaceId: workspace.id,
+					includeAllWorkspaces: true,
+				})
+			).json()) as SessionDiscovery;
+			const existingOnDiscover = afterDiscover.candidates.find(
+				(c) => c.sourceSessionId === "omp-missing",
+			)?.existingImport;
+			expect(existingOnDiscover).toMatchObject({
+				sessionId: first.session.sessionId,
+				workspaceId: workspace.id,
+			});
+			expect(existingOnDiscover?.sameRevision).toBeUndefined();
+			const afterPreview = (await (
+				await post("/api/session-imports/preview", {
+					candidateId: preview.candidateId,
+					workspaceId: workspace.id,
+					allowWorkspaceMismatch: true,
+				})
+			).json()) as SessionImportPreview;
+			expect(afterPreview.existingImport?.sameRevision).toBe(true);
+
+			// Second import same revision -> 200 deduplicated: true
+			const dedupRes = await post("/api/session-imports", {
+				candidateId: preview.candidateId,
+				revision: preview.revision,
+				workspaceId: workspace.id,
+				allowWorkspaceMismatch: true,
+			});
+			expect(dedupRes.status).toBe(200);
+			const dedup = (await dedupRes.json()) as SessionImportResult<{ sessionId: string }>;
+			expect(dedup.deduplicated).toBe(true);
+			expect(dedup.session.sessionId).toBe(first.session.sessionId);
+
+			// forceReimport -> 201 new session
+			const forceRes = await post("/api/session-imports", {
+				candidateId: preview.candidateId,
+				revision: preview.revision,
+				workspaceId: workspace.id,
+				allowWorkspaceMismatch: true,
+				forceReimport: true,
+			});
+			expect(forceRes.status).toBe(201);
+			const forced = (await forceRes.json()) as SessionImportResult<{ sessionId: string }>;
+			expect(forced.deduplicated).toBe(false);
+			expect(forced.session.sessionId).not.toBe(first.session.sessionId);
+			expect(registry.list()).toHaveLength(2);
+		} finally {
+			await host.close();
+			await registry.close();
+		}
+	});
+	it("streams past 64 KiB first line during discovery instead of dropping large-header sessions", async () => {
+		const { home, cwd, service } = await fixture();
+		await jsonl(join(home, ".codex/sessions/rollout-huge-first.jsonl"), [
+			{ type: "padding", data: "x".repeat(80_000) },
+			{ type: "session_meta", payload: { id: "huge-first", cwd } },
+			{ type: "response_item", payload: { type: "message", role: "user", content: "found past 64k" } },
+		]);
+		const discovery = await service.discover({ source: "codex" }, cwd);
+		expect(discovery.candidates.map((c) => c.sourceSessionId)).toEqual(["huge-first"]);
+	});
+	it("reports symlinked source roots as unreadable in roots and warnings", async () => {
+		const { home, cwd, service } = await fixture();
+		const target = join(home, "real-codex-sessions");
+		await mkdir(target, { recursive: true });
+		await mkdir(join(home, ".codex"), { recursive: true });
+		await symlink(target, join(home, ".codex/sessions"), process.platform === "win32" ? "junction" : "dir");
+		const discovery = await service.discover({ source: "codex" }, cwd);
+		expect(
+			discovery.roots?.some((root) => root.readable === false && root.error?.includes("シンボリックリンク")),
+		).toBe(true);
+		expect(discovery.warnings.join(" ")).toContain("シンボリックリンク");
+	});
+	it("skips corrupt JSON rows in OpenCode SQLite DB with warnings and rejects path-traversal Antigravity IDs", async () => {
+		const { home, cwd } = await fixture();
+		const dbPath = join(home, "opencode-corrupt.db");
+		await executeFile(process.execPath, [
+			"--disable-warning=ExperimentalWarning",
+			fileURLToPath(new URL("./session-import-sqlite-fixture.ts", import.meta.url)),
+			dbPath,
+			"modern",
+			cwd,
+		]);
+		const db = new DatabaseSync(dbPath);
+		try {
+			db.prepare("INSERT INTO session_message (id, session_id, seq, type, data) VALUES (?, ?, ?, ?, ?)").run(
+				"bad-row",
+				"oc-synthetic",
+				99,
+				"user",
+				"{not valid json",
+			);
+		} finally {
+			db.close();
+		}
+		const snapshot = (await readSessionDatabase(dbPath, "opencode", "oc-synthetic")) as {
+			messages: unknown[];
+			warnings?: string[];
+		};
+		expect(snapshot.messages.length).toBe(2);
+		expect(snapshot.warnings?.join(" ")).toContain("bad-row");
+
+		const agyDbPath = (await sources(home, cwd)).antigravity;
+		await expect(readSessionDatabase(agyDbPath, "antigravity", "../escape")).rejects.toThrow("セッションIDが不正");
+	});
+	it("deletes imported asset directories when permanently deleting an archived session and counts orphan asset dirs", async () => {
+		const { home, cwd, service } = await fixture();
+		const image = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j5r8AAAAASUVORK5CYII=";
+		await jsonl(join(home, ".claude/projects/p/img.jsonl"), [
+			{
+				type: "user",
+				uuid: "u1",
+				parentUuid: null,
+				sessionId: "img-session",
+				cwd,
+				message: {
+					content: [
+						{ type: "text", text: "with image" },
+						{ type: "image", source: { type: "base64", media_type: "image/png", data: image } },
+					],
+				},
+			},
+		]);
+		const discovery = await service.discover({ source: "claude-code" }, cwd);
+		const { data, revision } = await service.read(discovery.candidates[0].candidateId);
+		const agentDir = join(home, "target");
+		const registry = new SessionRegistry({ agentDir, workspaceFiles: new WorkspaceFiles() });
+		await registry.initialize();
+		const workspace = await registry.addWorkspace(cwd);
+		const imported = await importSessionForRegistry(registry, workspace.id, data, revision);
+		const assetDir = join(registry.sessionStorage!.importAssetsDirectory, imported.sessionId);
+		expect((await readdir(assetDir)).length).toBe(1);
+
+		const usageActive = await readStorageUsage(
+			agentDir,
+			new Set(registry.sessionPaths()),
+			registry.sessionStorage,
+			new Set(registry.state.sessions.map((s) => s.sessionId)),
+		);
+		expect(usageActive.orphans).toBe(0);
+
+		await registry.deleteSession(imported.sessionId);
+		const usageArchived = await readStorageUsage(
+			agentDir,
+			new Set(registry.sessionPaths()),
+			registry.sessionStorage,
+			new Set(registry.state.sessions.map((s) => s.sessionId)),
+		);
+		expect(usageArchived.orphans).toBeGreaterThanOrEqual(2);
+
+		const archiveFile = imported.path!.split(/[/\\]/).pop()!;
+		await changeArchivedSessionForRegistry(registry, archiveFile, "delete");
+		await expect(readdir(assetDir)).rejects.toThrow();
+		await registry.close();
+	});
+	it("counts data: URL attachments as available in preview summary", async () => {
+		const { home, cwd, service } = await fixture();
+		const dataUrl =
+			"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j5r8AAAAASUVORK5CYII=";
+		await jsonl(join(home, ".claude/projects/p/data-url.jsonl"), [
+			{
+				type: "user",
+				uuid: "u1",
+				parentUuid: null,
+				sessionId: "data-url-session",
+				cwd,
+				message: {
+					content: [
+						{ type: "text", text: "inline url image" },
+						{ type: "image_url", image_url: { url: dataUrl } },
+					],
+				},
+			},
+		]);
+		const discovery = await service.discover({ source: "claude-code" }, cwd);
+		const preview = await service.preview(discovery.candidates[0].candidateId);
+		expect(preview.summary?.attachmentCount).toBe(1);
+		expect(preview.summary?.unavailableAttachmentCount).toBe(0);
+	});
+	it("isolates unexpected per-source failures during source=all discovery", async () => {
+		const { home, cwd } = await fixture();
+		await sources(home, cwd);
+		const faulty = new SessionImportService({ home, env: { OMP_PROFILE: "../invalid!" } });
+		const result = await faulty.discover({ source: "all" }, cwd);
+		expect(result.candidates.length).toBe(6);
+		expect(result.sourceCounts?.["oh-my-pi"]).toBeUndefined();
+		expect(result.warnings.some((warning) => warning.includes("oh-my-pi"))).toBe(true);
+		expect(result.roots?.some((root) => root.source === "oh-my-pi" && !root.readable)).toBe(true);
 	});
 });
 

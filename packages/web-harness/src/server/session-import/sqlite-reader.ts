@@ -1,7 +1,23 @@
 import { existsSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { record } from "./common.ts";
+
+function isSafeSessionId(sessionId: string): boolean {
+	if (!sessionId || sessionId === "." || sessionId === ".." || sessionId.includes("\0")) return false;
+	if (sessionId.includes("/") || sessionId.includes("\\")) return false;
+	return basename(sessionId) === sessionId;
+}
+
+function parseRowJson(value: unknown, label: string, warnings: string[]): Record<string, unknown> | undefined {
+	if (typeof value !== "string") return undefined;
+	try {
+		return record(JSON.parse(value.replace(/^\uFEFF/, "")));
+	} catch {
+		warnings.push(`${label} の JSON が破損しているため読み飛ばしました。`);
+		return undefined;
+	}
+}
 
 /** Runs in a short-lived child process so database work never blocks the HTTP event loop. */
 process.once("message", (raw: unknown) => {
@@ -30,13 +46,20 @@ process.once("message", (raw: unknown) => {
 					)
 					.all();
 			} else if (request.op === "read" && typeof request.sessionId === "string") {
+				if (!isSafeSessionId(request.sessionId)) {
+					throw new Error("Antigravity のセッションIDが不正です。");
+				}
 				const summary = db
 					.prepare(
 						"SELECT conversation_id, title, preview, workspace_uris, last_modified_time, step_count FROM conversation_summaries WHERE conversation_id = ?",
 					)
 					.get(request.sessionId);
 				if (!summary) throw new Error("Antigravity のセッションが見つかりません。");
-				const convDbPath = join(dirname(request.path), "conversations", `${request.sessionId}.db`);
+				const conversationsDir = resolve(dirname(request.path), "conversations");
+				const convDbPath = resolve(conversationsDir, `${request.sessionId}.db`);
+				if (dirname(convDbPath) !== conversationsDir) {
+					throw new Error("Antigravity の会話データベースパスが不正です。");
+				}
 				let steps: Array<{
 					idx: number;
 					step_type: number;
@@ -44,6 +67,8 @@ process.once("message", (raw: unknown) => {
 					metadataBase64?: string;
 					payloadBase64?: string;
 				}> = [];
+				let missingConversationDb = false;
+				let skippedStepCount = 0;
 				if (existsSync(convDbPath)) {
 					let convDb: DatabaseSync | undefined;
 					try {
@@ -54,6 +79,12 @@ process.once("message", (raw: unknown) => {
 								"SELECT idx, step_type, status, metadata, step_payload FROM steps WHERE step_type IN (14, 15) ORDER BY idx",
 							)
 							.all();
+						const totalRow = convDb.prepare("SELECT COUNT(*) AS total FROM steps").get();
+						const totalSteps =
+							typeof totalRow?.total === "number" ? totalRow.total : Number(totalRow?.total ?? 0);
+						if (Number.isFinite(totalSteps) && totalSteps > rows.length) {
+							skippedStepCount = totalSteps - rows.length;
+						}
 						steps = rows.map((row) => ({
 							idx: Number(row.idx),
 							step_type: Number(row.step_type),
@@ -68,8 +99,15 @@ process.once("message", (raw: unknown) => {
 					} finally {
 						convDb?.close();
 					}
+				} else {
+					missingConversationDb = true;
 				}
-				result = { summary, steps };
+				result = {
+					summary,
+					steps,
+					...(missingConversationDb ? { missingConversationDb: true } : {}),
+					...(skippedStepCount > 0 ? { skippedStepCount } : {}),
+				};
 			} else {
 				throw new Error("Unknown Antigravity database request");
 			}
@@ -111,39 +149,50 @@ process.once("message", (raw: unknown) => {
 					if (info) break;
 				}
 				if (!info) throw new Error("OpenCode のセッションが見つかりません。");
-				if (typeof info.revert === "string") info.revert = JSON.parse(info.revert);
+				const rowWarnings: string[] = [];
+				if (typeof info.revert === "string") {
+					const parsedRevert = parseRowJson(info.revert, "OpenCode revert", rowWarnings);
+					info.revert = parsedRevert ?? undefined;
+				}
 				const modern = tables.has("session_message")
 					? db
 							.prepare("SELECT id, type, data FROM session_message WHERE session_id = ? ORDER BY seq")
 							.all(request.sessionId)
 					: [];
 				let messages: unknown[];
-				if (modern.length)
-					messages = modern.map((row) => ({
-						...record(JSON.parse(String(row.data))),
-						id: row.id,
-						type: row.type,
-					}));
-				else if (tables.has("message") && tables.has("part")) {
+				if (modern.length) {
+					messages = [];
+					for (const row of modern) {
+						const parsed = parseRowJson(row.data, `OpenCode message ${String(row.id)}`, rowWarnings);
+						if (!parsed) continue;
+						messages.push({ ...parsed, id: row.id, type: row.type });
+					}
+				} else if (tables.has("message") && tables.has("part")) {
 					const parts = db
 						.prepare("SELECT id, message_id, data FROM part WHERE session_id = ? ORDER BY id")
 						.all(request.sessionId);
 					const byMessage = new Map<string, unknown[]>();
 					for (const part of parts) {
+						const parsed = parseRowJson(part.data, `OpenCode part ${String(part.id)}`, rowWarnings);
+						if (!parsed) continue;
 						const key = String(part.message_id);
 						const items = byMessage.get(key) ?? [];
-						items.push({ ...record(JSON.parse(String(part.data))), id: part.id });
+						items.push({ ...parsed, id: part.id });
 						byMessage.set(key, items);
 					}
-					messages = db
+					messages = [];
+					for (const row of db
 						.prepare("SELECT id, data FROM message WHERE session_id = ? ORDER BY time_created, id")
-						.all(request.sessionId)
-						.map((row) => ({
-							info: { ...record(JSON.parse(String(row.data))), id: row.id },
+						.all(request.sessionId)) {
+						const parsed = parseRowJson(row.data, `OpenCode message ${String(row.id)}`, rowWarnings);
+						if (!parsed) continue;
+						messages.push({
+							info: { ...parsed, id: row.id },
 							parts: byMessage.get(String(row.id)) ?? [],
-						}));
+						});
+					}
 				} else messages = [];
-				result = { info, messages };
+				result = { info, messages, ...(rowWarnings.length ? { warnings: rowWarnings } : {}) };
 			} else throw new Error("Unknown database request");
 		}
 		reply = { result };

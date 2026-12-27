@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { type JsonRecord, jsonLines } from "../src/server/session-import/common.ts";
+import { parseAntigravityTranscript } from "../src/server/session-import/antigravity.ts";
+import { type JsonRecord, jsonLines, timestamp } from "../src/server/session-import/common.ts";
 import { parseClaude, parseCodex, parseDeepSeek, parseOhMyPi } from "../src/server/session-import/jsonl-formats.ts";
 import { parseGrok, parseOpenCode } from "../src/server/session-import/other-formats.ts";
 
@@ -430,5 +431,79 @@ describe("independent session import parsers", () => {
 			expect.objectContaining({ type: "attachment", data: "synthetic" }),
 		);
 		expect(result.messages[0].text).not.toContain("synthetic");
+	});
+	it("normalizes second/millisecond/microsecond/nanosecond timestamps and rejects out-of-range epochs", () => {
+		const sec = 1_700_000_000;
+		expect(timestamp(sec)).toBe(sec * 1000);
+		expect(timestamp(sec * 1000)).toBe(sec * 1000);
+		expect(timestamp(sec * 1_000_000)).toBe(sec * 1000);
+		expect(timestamp(sec * 1_000_000_000)).toBe(sec * 1000);
+		expect(timestamp(1e25)).toBeUndefined();
+		expect(timestamp(-100)).toBeUndefined();
+	});
+	it("assigns step-scoped Antigravity fallback tool IDs, warns on missing DB/skipped steps, and aligns fallback title", () => {
+		const encodeVarint = (n: number): Buffer => {
+			const out: number[] = [];
+			let v = n;
+			while (v >= 0x80) {
+				out.push((v & 0x7f) | 0x80);
+				v >>>= 7;
+			}
+			out.push(v);
+			return Buffer.from(out);
+		};
+		const encodeLenField = (field: number, data: Buffer | string): Buffer => {
+			const buf = typeof data === "string" ? Buffer.from(data, "utf8") : data;
+			return Buffer.concat([encodeVarint((field << 3) | 2), encodeVarint(buf.length), buf]);
+		};
+		const plannerWithUnnamedCall = encodeLenField(20, encodeLenField(7, encodeLenField(2, "read_file")));
+		const warnings: string[] = [];
+		const parsed = parseAntigravityTranscript(
+			{
+				summary: { conversation_id: "agy-1234567890" },
+				skippedStepCount: 3,
+				steps: [
+					{ idx: 1, step_type: 15, status: 3, payloadBase64: plannerWithUnnamedCall.toString("base64") },
+					{ idx: 2, step_type: 15, status: 3, payloadBase64: plannerWithUnnamedCall.toString("base64") },
+				],
+			},
+			"agy-1234567890",
+			warnings,
+		);
+		const ids = parsed.messages.flatMap((message) =>
+			(message.content ?? []).filter((part) => part.type === "toolCall").map((part) => part.id),
+		);
+		expect(ids).toEqual(["agy-call-1-1", "agy-call-2-1"]);
+		expect(parsed.title).toBe("agy-1234567890");
+		expect(parsed.warnings.join(" ")).toContain("3 件");
+
+		const missingWarnings: string[] = [];
+		parseAntigravityTranscript(
+			{ summary: { conversation_id: "missing" }, missingConversationDb: true, steps: [] },
+			"missing",
+			missingWarnings,
+		);
+		expect(missingWarnings.join(" ")).toContain("データベース本体が見つかりません");
+	});
+	it("matches OpenCode keepID against legacy row.info.id", () => {
+		const result = parseOpenCode(
+			{
+				info: { id: "oc-legacy-keep", directory: "/project" },
+				messages: [
+					{ info: { id: "old", role: "user" }, parts: [{ type: "text", text: "old prompt" }] },
+					{ info: { id: "keep", role: "user" }, parts: [{ type: "text", text: "kept prompt" }] },
+					{
+						id: "compact",
+						type: "compaction",
+						status: "completed",
+						summary: "summary",
+						metadata: { keepID: "keep" },
+					},
+				],
+			},
+			"oc-legacy-keep",
+			[],
+		);
+		expect(result.messages.map((message) => message.text)).toEqual(["[会話の要約]\nsummary", "kept prompt"]);
 	});
 });

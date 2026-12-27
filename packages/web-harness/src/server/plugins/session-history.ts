@@ -1,5 +1,5 @@
-import { unlink } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { rm, unlink } from "node:fs/promises";
+import { basename, isAbsolute, join } from "node:path";
 import type { ArchivedSession } from "../../shared/session-archive.ts";
 import { HttpError, sendJson } from "../http-host.ts";
 import { listArchivedSessions, readArchivedSession, transcriptPathKey } from "../session-archive.ts";
@@ -109,6 +109,18 @@ export async function changeArchivedSessionForRegistry(
 			throw new HarnessError("使用中の会話です。", 409);
 		if (action === "delete") {
 			await unlink(path);
+			if (
+				entry.sessionId &&
+				entry.sessionId !== "." &&
+				entry.sessionId !== ".." &&
+				!entry.sessionId.includes("/") &&
+				!entry.sessionId.includes("\\") &&
+				basename(entry.sessionId) === entry.sessionId
+			) {
+				await rm(join(storage.importAssetsDirectory, entry.sessionId), { recursive: true, force: true }).catch(
+					() => undefined,
+				);
+			}
 			if (registry.state.archiveMetadata?.[file]) {
 				delete registry.state.archiveMetadata[file];
 				await registry.persist();
@@ -224,7 +236,12 @@ export function storageUsagePlugin(): ServerPlugin {
 				sendJson(
 					response,
 					200,
-					await readStorageUsage(ctx.agentDir, new Set(registry.sessionPaths()), registry.sessionStorage),
+					await readStorageUsage(
+						ctx.agentDir,
+						new Set(registry.sessionPaths()),
+						registry.sessionStorage,
+						new Set(registry.state.sessions.map((session) => session.sessionId)),
+					),
 				);
 				return true;
 			});

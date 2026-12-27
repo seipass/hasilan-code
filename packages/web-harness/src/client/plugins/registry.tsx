@@ -64,7 +64,7 @@ import { Presence } from "../Motion.tsx";
 import { MultiSessionTray } from "../MultiSessionTray.tsx";
 import { PlanImplementationBar } from "../PlanImplementationBar.tsx";
 import { SessionArchivePanel } from "../SessionArchivePanel.tsx";
-import { SessionImportDialog } from "../SessionImportDialog.tsx";
+import { SessionImportDialog, SessionImportNoticeBanner } from "../SessionImportDialog.tsx";
 import type {
 	ComposerCommandEntry,
 	ComposerCommandPlugin,
@@ -772,6 +772,8 @@ export const BUILTIN_CLIENT_PLUGINS: readonly ClientPlugin[] = [
 						</button>
 					</Tooltip>
 				) : null,
+			conversationHeader: (ctx) =>
+				ctx.persistentSessions ? <SessionImportNoticeBanner sessionId={ctx.sessionId} /> : null,
 			overlays: (ctx) =>
 				ctx.persistentSessions ? (
 					<Presence show={ctx.overlays.isOpen(SESSION_IMPORT_ID) && !!ctx.workspace}>
@@ -782,7 +784,11 @@ export const BUILTIN_CLIENT_PLUGINS: readonly ClientPlugin[] = [
 									workspace={ctx.workspace}
 									model={ctx.model}
 									thinkingLevel={ctx.thinkingLevel}
+									open={ctx.overlays.isOpen(SESSION_IMPORT_ID) && !!ctx.workspace}
 									onFile={ctx.onFile}
+									onSelectExisting={(id, folder) => {
+										ctx.onSelectSession(id, folder);
+									}}
 									onClose={() => ctx.overlays.close(SESSION_IMPORT_ID)}
 									onImported={(imported, folder) => {
 										ctx.overlays.close(SESSION_IMPORT_ID);

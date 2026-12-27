@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
-import { mkdir, readFile, realpath, rename, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { Transform, type TransformCallback } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -18,12 +18,41 @@ import {
 } from "../../shared/session-import.ts";
 import { record } from "./common.ts";
 
+const MAX_ASSET_BYTES = 50 * 1024 * 1024;
+
 export async function storeImport(
 	manager: SessionManager,
 	source: ImportedTranscript,
 	assetDirectory: string,
 ): Promise<void> {
 	const materialized = new WeakMap<ImportContent, ImportContent>();
+	const materializedByKey = new Map<string, ImportContent>();
+	const writtenAssets = new Set<string>();
+	const attachmentKey = (block: Extract<ImportContent, { type: "attachment" }>): string | undefined => {
+		if (block.referenceId) return `ref:${block.referenceId}`;
+		if (block.path) return `path:${block.path}:${block.mimeType}:${block.name}`;
+		if (block.url && !block.url.startsWith("data:")) return `url:${block.url}:${block.mimeType}:${block.name}`;
+		if (block.data) {
+			const h = createHash("sha256").update(block.data).digest("hex");
+			return `data:${h}:${block.mimeType}:${block.name}`;
+		}
+		if (block.text !== undefined) {
+			const h = createHash("sha256").update(block.text).digest("hex");
+			return `text:${h}:${block.mimeType}:${block.name}`;
+		}
+		return undefined;
+	};
+	const writeAtomic = async (target: string, bytes: Buffer): Promise<void> => {
+		const temporary = join(assetDirectory, `${randomUUID()}.tmp`);
+		try {
+			await writeFile(temporary, bytes, { flag: "wx", mode: 0o600 });
+			await rename(temporary, target);
+		} finally {
+			await unlink(temporary).catch((error: NodeJS.ErrnoException) => {
+				if (error.code !== "ENOENT") throw error;
+			});
+		}
+	};
 	const prepare = async (blocks: ImportContent[]): Promise<ImportContent[]> => {
 		const result: ImportContent[] = [];
 		for (const block of blocks) {
@@ -35,6 +64,13 @@ export async function storeImport(
 			let value: ImportContent = block;
 			if (block.type === "toolResult") value = { ...block, content: await prepare(block.content) };
 			if (block.type === "attachment") {
+				const key = attachmentKey(block);
+				const cachedByKey = key ? materializedByKey.get(key) : undefined;
+				if (cachedByKey) {
+					materialized.set(block, cachedByKey);
+					result.push(cachedByKey);
+					continue;
+				}
 				value = { ...block };
 				try {
 					let bytes: Buffer | undefined;
@@ -63,20 +99,39 @@ export async function storeImport(
 								? "外部URLの添付は参照を保存しました。本体は元のサービスへの接続が必要です。"
 								: "元の履歴に添付本体または読み取り可能な保存先がありません。",
 						);
+					if (bytes && bytes.byteLength > MAX_ASSET_BYTES) {
+						throw new Error("添付ファイルが上限サイズ（50 MiB）を超えています。");
+					}
+					if (path) {
+						const info = await stat(path);
+						if (!info.isFile()) throw new Error("添付の保存先が通常のファイルではありません。");
+						if (info.size > MAX_ASSET_BYTES) {
+							throw new Error("添付ファイルが上限サイズ（50 MiB）を超えています。");
+						}
+					}
 					await mkdir(assetDirectory, { recursive: true, mode: 0o700 });
 					if (bytes) {
 						hash.update(bytes);
 						value.assetId = hash.digest("hex");
 						if (reference && value.assetId !== reference[1])
 							throw new Error("添付ファイルのハッシュが元の記録と一致しません。");
-						await writeFile(join(assetDirectory, value.assetId), bytes, { mode: 0o600 });
+						if (!writtenAssets.has(value.assetId)) {
+							await writeAtomic(join(assetDirectory, value.assetId), bytes);
+							writtenAssets.add(value.assetId);
+						}
 					} else if (path) {
 						const temporary = join(assetDirectory, `${randomUUID()}.tmp`);
+						let copiedBytes = 0;
 						try {
 							await pipeline(
 								createReadStream(path),
 								new Transform({
 									transform(chunk: Buffer, _encoding: BufferEncoding, callback: TransformCallback) {
+										copiedBytes += chunk.byteLength;
+										if (copiedBytes > MAX_ASSET_BYTES) {
+											callback(new Error("添付ファイルが上限サイズ（50 MiB）を超えています。"));
+											return;
+										}
 										hash.update(chunk);
 										callback(null, chunk);
 									},
@@ -86,7 +141,10 @@ export async function storeImport(
 							value.assetId = hash.digest("hex");
 							if (reference && value.assetId !== reference[1])
 								throw new Error("添付ファイルのハッシュが元の記録と一致しません。");
-							await rename(temporary, join(assetDirectory, value.assetId));
+							if (!writtenAssets.has(value.assetId)) {
+								await rename(temporary, join(assetDirectory, value.assetId));
+								writtenAssets.add(value.assetId);
+							}
 						} finally {
 							await unlink(temporary).catch((error: NodeJS.ErrnoException) => {
 								if (error.code !== "ENOENT") throw error;
@@ -102,6 +160,7 @@ export async function storeImport(
 					value.unavailable = error instanceof Error ? error.message : String(error);
 					source.warnings.push(`${block.name}: ${value.unavailable}`);
 				}
+				if (key) materializedByKey.set(key, value);
 			}
 			materialized.set(block, value);
 			result.push(value);
@@ -201,10 +260,23 @@ export async function storeImport(
 					});
 			}
 		}
-		if (
+		const isAssistantTurn =
 			message.role === "assistant" ||
-			assistant.some((block) => block.type === "toolCall" || block.type === "thinking")
-		) {
+			assistant.some((block) => block.type === "toolCall" || block.type === "thinking");
+		const toolResults = blocks.filter(
+			(block): block is Extract<ImportContent, { type: "toolResult" }> => block.type === "toolResult",
+		);
+		const appendOrphanResult = async (block: Extract<ImportContent, { type: "toolResult" }>) => {
+			manager.appendCustomMessageEntry(
+				SESSION_IMPORT_CONTEXT_TYPE,
+				[
+					{ type: "text", text: `[対応する呼び出しが現在の文脈にないツール結果: ${block.id}]` },
+					...(await plain(block.content)),
+				],
+				true,
+			);
+		};
+		if (isAssistantTurn) {
 			if (assistant.length) {
 				if (!buffered && pending.size) finishTools();
 				if (buffered) {
@@ -234,21 +306,7 @@ export async function storeImport(
 						pending.add(block.id);
 					}
 			}
-		} else if (message.role === "user") {
-			const content = await plain(blocks);
-			if (content.length) {
-				finishTools();
-				manager.appendMessage({ role: "user", content, timestamp });
-			}
-		} else if (blocks.some((block) => block.type !== "toolResult")) {
-			const content = await plain(blocks);
-			if (content.length) {
-				finishTools();
-				manager.appendCustomMessageEntry(SESSION_IMPORT_CONTEXT_TYPE, content, true);
-			}
-		}
-		for (const block of blocks)
-			if (block.type === "toolResult") {
+			for (const block of toolResults) {
 				flushAssistant();
 				if (pending.has(block.id)) {
 					manager.appendMessage({
@@ -260,16 +318,40 @@ export async function storeImport(
 						timestamp,
 					});
 					pending.delete(block.id);
-				} else
-					manager.appendCustomMessageEntry(
-						SESSION_IMPORT_CONTEXT_TYPE,
-						[
-							{ type: "text", text: `[対応する呼び出しが現在の文脈にないツール結果: ${block.id}]` },
-							...(await plain(block.content)),
-						],
-						true,
-					);
+				} else await appendOrphanResult(block);
 			}
+		} else {
+			// Pair matching toolResult blocks BEFORE calling finishTools() for trailing user/context text.
+			const orphans: Extract<ImportContent, { type: "toolResult" }>[] = [];
+			for (const block of toolResults) {
+				flushAssistant();
+				if (pending.has(block.id)) {
+					manager.appendMessage({
+						role: "toolResult",
+						toolCallId: block.id,
+						toolName: block.name ?? calls.get(block.id) ?? "tool",
+						content: await plain(block.content),
+						isError: block.isError,
+						timestamp,
+					});
+					pending.delete(block.id);
+				} else orphans.push(block);
+			}
+			if (message.role === "user") {
+				const content = await plain(blocks);
+				if (content.length) {
+					finishTools();
+					manager.appendMessage({ role: "user", content, timestamp });
+				}
+			} else if (blocks.some((block) => block.type !== "toolResult")) {
+				const content = await plain(blocks);
+				if (content.length) {
+					finishTools();
+					manager.appendCustomMessageEntry(SESSION_IMPORT_CONTEXT_TYPE, content, true);
+				}
+			}
+			for (const block of orphans) await appendOrphanResult(block);
+		}
 	}
 	finishTools();
 	manager.appendCustomEntry(SESSION_IMPORT_BOUNDARY_TYPE, { version: 1, warnings: [...new Set(source.warnings)] });

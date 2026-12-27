@@ -62,7 +62,7 @@ export function parseOpenCode(value: unknown, fallbackId: string, warnings: stri
 				record(compact.time).created,
 				compact,
 			);
-			const keep = rows.findIndex((row) => row.id === metadata.keepID);
+			const keep = rows.findIndex((row) => (row.id ?? record(row.info).id) === metadata.keepID);
 			if (string(metadata.keepID) && keep < 0)
 				throw new Error("OpenCode の要約後に残すメッセージが見つかりません。");
 			if (keep >= 0 && keep < compactIndex) {

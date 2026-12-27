@@ -23,6 +23,8 @@
 	.command-picker,
 	.model-picker-results,
 	.quick-open-results { overscroll-behavior: contain; }
+	.session-import-candidates,
+	.session-import-preview { overscroll-behavior: contain; }
 
 	/* Taps should feel immediate: no 300 ms double-tap wait, no grey flash, and a
 	   visible press state instead of a hover state that a finger can never produce. */
@@ -87,7 +89,8 @@
 		.quick-open-input,
 		.model-compact-search input,
 		.session-import-dialog input,
-		.session-import-dialog select { min-height: 44px; }
+		.session-import-dialog .select-control .select-trigger,
+		.session-import-dialog .session-import-refresh { min-height: 44px; }
 
 		.sidebar-toggle,
 		.quiet-button,

@@ -27,39 +27,61 @@ function readVarint(buf: Uint8Array, pos: number): [bigint, number] | undefined 
 	return undefined;
 }
 
-export function decodeProtoFields(buf: Uint8Array): ProtoField[] {
+export function decodeProtoFields(buf: Uint8Array, onTruncate?: (reason: string) => void): ProtoField[] {
 	const fields: ProtoField[] = [];
 	let pos = 0;
 	while (pos < buf.length) {
 		const tagRes = readVarint(buf, pos);
-		if (!tagRes) break;
+		if (!tagRes) {
+			onTruncate?.("varint tag truncated");
+			break;
+		}
 		const [tag, p1] = tagRes;
 		pos = p1;
 		const fieldNumber = Number(tag >> 3n);
 		const wireType = Number(tag & 7n);
-		if (fieldNumber <= 0) break;
+		if (fieldNumber <= 0) {
+			onTruncate?.(`invalid field number ${fieldNumber}`);
+			break;
+		}
 		if (wireType === 0) {
 			const valRes = readVarint(buf, pos);
-			if (!valRes) break;
+			if (!valRes) {
+				onTruncate?.(`varint value truncated (field ${fieldNumber})`);
+				break;
+			}
 			fields.push({ fieldNumber, wireType, varint: valRes[0] });
 			pos = valRes[1];
 		} else if (wireType === 1) {
-			if (pos + 8 > buf.length) break;
+			if (pos + 8 > buf.length) {
+				onTruncate?.(`fixed64 truncated (field ${fieldNumber})`);
+				break;
+			}
 			fields.push({ fieldNumber, wireType, bytes: buf.subarray(pos, pos + 8) });
 			pos += 8;
 		} else if (wireType === 2) {
 			const lenRes = readVarint(buf, pos);
-			if (!lenRes) break;
+			if (!lenRes) {
+				onTruncate?.(`length varint truncated (field ${fieldNumber})`);
+				break;
+			}
 			const len = Number(lenRes[0]);
 			pos = lenRes[1];
-			if (len < 0 || pos + len > buf.length) break;
+			if (len < 0 || pos + len > buf.length) {
+				onTruncate?.(`length-delimited value truncated (field ${fieldNumber})`);
+				break;
+			}
 			fields.push({ fieldNumber, wireType, bytes: buf.subarray(pos, pos + len) });
 			pos += len;
 		} else if (wireType === 5) {
-			if (pos + 4 > buf.length) break;
+			if (pos + 4 > buf.length) {
+				onTruncate?.(`fixed32 truncated (field ${fieldNumber})`);
+				break;
+			}
 			fields.push({ fieldNumber, wireType, bytes: buf.subarray(pos, pos + 4) });
 			pos += 4;
 		} else {
+			onTruncate?.(`unsupported wire type ${wireType} (field ${fieldNumber})`);
 			break;
 		}
 	}
@@ -130,7 +152,11 @@ function decodeUserStep(payloadFields: ProtoField[]): string | undefined {
 	return itemTexts.length > 0 ? itemTexts.join("\n") : undefined;
 }
 
-function decodePlannerStep(payloadFields: ProtoField[]):
+function decodePlannerStep(
+	payloadFields: ProtoField[],
+	stepIdx: number,
+	onTruncate?: (reason: string) => void,
+):
 	| {
 			text: string;
 			thinking?: string;
@@ -139,7 +165,7 @@ function decodePlannerStep(payloadFields: ProtoField[]):
 	| undefined {
 	const plannerField = payloadFields.find((f) => f.fieldNumber === 20 && f.wireType === 2 && f.bytes);
 	if (!plannerField?.bytes) return undefined;
-	const fields = decodeProtoFields(plannerField.bytes);
+	const fields = decodeProtoFields(plannerField.bytes, onTruncate);
 
 	const modifiedResponse = bytesToUtf8(fields.find((f) => f.fieldNumber === 8 && f.wireType === 2)?.bytes)?.trim();
 	const rawResponse = bytesToUtf8(fields.find((f) => f.fieldNumber === 1 && f.wireType === 2)?.bytes)?.trim();
@@ -149,7 +175,7 @@ function decodePlannerStep(payloadFields: ProtoField[]):
 	const toolCalls: Array<{ id: string; name: string; arguments: unknown }> = [];
 	for (const tcField of fields) {
 		if (tcField.fieldNumber !== 7 || tcField.wireType !== 2 || !tcField.bytes) continue;
-		const sub = decodeProtoFields(tcField.bytes);
+		const sub = decodeProtoFields(tcField.bytes, onTruncate);
 		const id = bytesToUtf8(sub.find((f) => f.fieldNumber === 1 && f.wireType === 2)?.bytes)?.trim();
 		const name = bytesToUtf8(sub.find((f) => f.fieldNumber === 2 && f.wireType === 2)?.bytes)?.trim();
 		const argsRaw = bytesToUtf8(sub.find((f) => f.fieldNumber === 3 && f.wireType === 2)?.bytes)?.trim();
@@ -163,7 +189,7 @@ function decodePlannerStep(payloadFields: ProtoField[]):
 			}
 		}
 		toolCalls.push({
-			id: id || `agy-call-${toolCalls.length + 1}`,
+			id: id || `agy-call-${stepIdx}-${toolCalls.length + 1}`,
 			name,
 			arguments: parsedArgs,
 		});
@@ -175,6 +201,8 @@ function decodePlannerStep(payloadFields: ProtoField[]):
 
 export interface AntigravityDbSnapshot {
 	summary?: Record<string, unknown>;
+	missingConversationDb?: boolean;
+	skippedStepCount?: number;
 	steps: Array<{
 		idx: number;
 		step_type: number;
@@ -194,10 +222,21 @@ export function parseAntigravityTranscript(
 	const rawSteps = Array.isArray(snap.steps) ? snap.steps : [];
 	const workspacePaths = parseAntigravityWorkspacePaths(summary.workspace_uris);
 	const cwd = workspacePaths[0];
-	const title = string(summary.title) || string(summary.preview) || `Antigravity (${sourceSessionId.slice(0, 8)})`;
+	const title = string(summary.title) || string(summary.preview) || sourceSessionId;
+	if (snap.missingConversationDb === true) {
+		warnings.push("Antigravity の会話データベース本体が見つかりません。");
+	}
+	const skippedStepCount = typeof snap.skippedStepCount === "number" ? snap.skippedStepCount : 0;
+	if (skippedStepCount > 0) {
+		warnings.push(`Antigravity の未対応ステップ（ツール実行結果など ${skippedStepCount} 件）は取り込み対象外です。`);
+	}
 
 	const messages: SessionImportMessage[] = [];
 	const records: ImportedRecord[] = [];
+	let truncatedCount = 0;
+	const onTruncate = () => {
+		truncatedCount++;
+	};
 
 	for (const rawStep of rawSteps) {
 		const step = record(rawStep);
@@ -207,7 +246,7 @@ export function parseAntigravityTranscript(
 		if (!payloadB64) continue;
 
 		const payloadBuf = Buffer.from(payloadB64, "base64");
-		const payloadFields = decodeProtoFields(payloadBuf);
+		const payloadFields = decodeProtoFields(payloadBuf, onTruncate);
 		const metadataB64 = typeof step.metadataBase64 === "string" ? step.metadataBase64 : "";
 		const metaBuf = metadataB64
 			? Buffer.from(metadataB64, "base64")
@@ -228,7 +267,7 @@ export function parseAntigravityTranscript(
 			messages.push(msg);
 			records.push({ id: recordId, raw: { idx, stepType, role: "user", text }, messages: [msg] });
 		} else if (stepType === 15) {
-			const decoded = decodePlannerStep(payloadFields);
+			const decoded = decodePlannerStep(payloadFields, idx, onTruncate);
 			if (!decoded) continue;
 			const content: ImportContent[] = [];
 			if (decoded.thinking) {
@@ -259,6 +298,10 @@ export function parseAntigravityTranscript(
 				messages: [msg],
 			});
 		}
+	}
+
+	if (truncatedCount > 0) {
+		warnings.push(`Antigravity の会話データの一部（${truncatedCount} 箇所）を完全には解析できませんでした。`);
 	}
 
 	if (messages.length === 0) {

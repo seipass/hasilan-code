@@ -47,6 +47,7 @@ export async function readStorageUsage(
 	agentDir: string,
 	referencedPaths: Set<string>,
 	storage?: Pick<SessionStorage, "sessionsDirectory" | "importAssetsDirectory">,
+	referencedSessionIds?: Set<string>,
 ): Promise<StorageUsage> {
 	const directory = storage?.sessionsDirectory;
 	const sessions = directory ? await directoryUsage(directory) : { bytes: 0, files: 0 };
@@ -63,6 +64,16 @@ export async function readStorageUsage(
 			if (!info) continue;
 			orphans++;
 			orphanBytes += info.size;
+		}
+	}
+	if (storage && referencedSessionIds) {
+		for (const entry of await readdir(storage.importAssetsDirectory, { withFileTypes: true }).catch(
+			() => [] as Dirent[],
+		)) {
+			if (!entry.isDirectory() || referencedSessionIds.has(entry.name)) continue;
+			const usage = await directoryUsage(join(storage.importAssetsDirectory, entry.name));
+			orphans++;
+			orphanBytes += usage.bytes;
 		}
 	}
 	return {

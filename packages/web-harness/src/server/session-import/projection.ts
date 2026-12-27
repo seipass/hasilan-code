@@ -137,7 +137,7 @@ export function projectImport(
 					tool = node?.tools.get(block.id);
 					parent = node?.parent;
 				}
-				tool ??= calls.get(block.id)?.at(-1);
+				if (origin?.parentId === undefined) tool ??= calls.get(block.id)?.at(-1);
 				if (tool) {
 					tool.result = { content: block.content, isError: block.isError, sourceRecord: origin?.url };
 					tool.sourceStatus = block.status ?? tool.sourceStatus;
@@ -150,12 +150,19 @@ export function projectImport(
 			}
 			if (!visible.length) continue;
 			const hasCalls = visible.some((block) => block.type === "toolCall");
+			const messageTimestamp =
+				typeof source.timestamp === "number" &&
+				Number.isFinite(source.timestamp) &&
+				Math.abs(source.timestamp) <= 8_640_000_000_000_000
+					? new Date(source.timestamp).toISOString()
+					: undefined;
 			messages.push({
 				messageId,
 				role: hasCalls || visible.some((block) => block.type === "thinking") ? "assistant" : source.role,
 				content: visible,
 				partial: false,
 				runId: messageId,
+				...(messageTimestamp ? { timestamp: messageTimestamp } : {}),
 				...(source.role === "context" && !hasCalls && !visible.some((block) => block.type === "thinking")
 					? { importedContext: true }
 					: {}),

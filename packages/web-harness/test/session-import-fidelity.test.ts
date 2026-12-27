@@ -596,3 +596,53 @@ it("serves copied attachment bodies and original records only through authentica
 		await registry.close();
 	}
 });
+
+it("pairs mixed Claude tool_result + text user messages without fabricating missing-result errors and preserves timestamps", async () => {
+	const root = await mkdtemp(join(tmpdir(), "hasilan-fidelity-"));
+	roots.push(root);
+	const ts = "2026-12-20T10:15:30.000Z";
+	const source = parseClaude(
+		[
+			{
+				type: "assistant",
+				uuid: "a1",
+				parentUuid: null,
+				cwd: root,
+				timestamp: ts,
+				message: {
+					content: [{ type: "tool_use", id: "call-mix", name: "read", input: { path: "index.ts" } }],
+				},
+			},
+			{
+				type: "user",
+				uuid: "u-mix",
+				parentUuid: "a1",
+				cwd: root,
+				timestamp: "2026-12-20T10:15:35.000Z",
+				message: {
+					content: [
+						{ type: "tool_result", tool_use_id: "call-mix", content: "real file body" },
+						{ type: "text", text: "now summarize it" },
+					],
+				},
+			},
+		],
+		"claude-mix",
+		[],
+	);
+	const registry = new SessionRegistry({ agentDir: join(root, "target"), workspaceFiles: new WorkspaceFiles() });
+	await registry.initialize();
+	const workspace = await registry.addWorkspace(root);
+	const imported = await importSessionForRegistry(registry, workspace.id, source, "rev-mix");
+	const projected = registry.get(imported.sessionId);
+	expect(projected.messages[0].timestamp).toBe(ts);
+	expect(projected.messages[1].timestamp).toBe("2026-12-20T10:15:35.000Z");
+	const context = SessionManager.open(imported.path!).buildSessionContext().messages;
+	expect(JSON.stringify(context)).not.toContain("引き継ぎ元に完了結果がありません");
+	const toolResultMsg = context.find((message) => message.role === "toolResult");
+	expect(toolResultMsg).toMatchObject({ toolCallId: "call-mix", isError: false });
+	expect(JSON.stringify(toolResultMsg)).toContain("real file body");
+	const userMsg = context.find((message) => message.role === "user");
+	expect(JSON.stringify(userMsg)).toContain("now summarize it");
+	await registry.close();
+});

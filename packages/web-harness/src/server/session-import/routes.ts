@@ -12,8 +12,14 @@ import {
 import { HttpError, readJson, sendJson } from "../http-host.ts";
 import type { SessionRegistry } from "../session-registry.ts";
 import { HarnessError } from "../session-registry.ts";
-import { sameWorkspace } from "./common.ts";
-import { getImportedAsset, getImportedRecord, getImportedRecords, importSessionForRegistry } from "./registry-ops.ts";
+import { workspaceMatch } from "./common.ts";
+import {
+	findExistingImport,
+	getImportedAsset,
+	getImportedRecord,
+	getImportedRecords,
+	importSessionDetailed,
+} from "./registry-ops.ts";
 import type { SessionImportService } from "./service.ts";
 
 export async function handleSessionImport(
@@ -30,6 +36,11 @@ export async function handleSessionImport(
 		if (!workspace) throw new HarnessError("現在のワークスペースが見つかりません。", 404);
 		return workspace;
 	};
+	const abortController = new AbortController();
+	const onClose = () => {
+		if (!response.writableEnded) abortController.abort();
+	};
+	response.on("close", onClose);
 	try {
 		const archive = /^\/api\/session-imports\/([^/]+)\/records$/.exec(url.pathname);
 		const saved = /^\/api\/session-imports\/([^/]+)\/(records|assets)\/([^/]+)$/.exec(url.pathname);
@@ -54,7 +65,14 @@ export async function handleSessionImport(
 			if (saved[2] === "records") sendJson(response, 200, getImportedRecord(registry, sessionId, id));
 			else {
 				const asset = getImportedAsset(registry, sessionId, id);
-				const info = await stat(asset.path);
+				let info: Awaited<ReturnType<typeof stat>>;
+				try {
+					info = await stat(asset.path);
+				} catch (error) {
+					const code = error instanceof Error && "code" in error ? error.code : undefined;
+					if (code === "ENOENT") throw new HarnessError("添付ファイルが見つかりません。", 404);
+					throw error;
+				}
 				const inline =
 					/^(image\/(png|jpeg|gif|webp)|audio\/(mpeg|mp3|wav|ogg|webm|mp4)|video\/(mp4|webm|ogg))$/.test(
 						asset.mimeType,
@@ -76,32 +94,71 @@ export async function handleSessionImport(
 			);
 		} else if (url.pathname === "/api/session-imports/discover" && request.method === "POST") {
 			const options = await readJson(request, sessionDiscoverySchema);
-			sendJson(response, 200, await service.discover(options, currentWorkspace(options.workspaceId).path));
+			const workspace = currentWorkspace(options.workspaceId);
+			const discovery = await service.discover(options, workspace.path, { signal: abortController.signal });
+			sendJson(response, 200, {
+				...discovery,
+				candidates: discovery.candidates.map((candidate) => {
+					const existingImport = findExistingImport(
+						registry,
+						candidate.source,
+						candidate.sourceSessionId,
+						workspace.id,
+					);
+					return existingImport ? { ...candidate, existingImport } : candidate;
+				}),
+			});
 		} else if (url.pathname === "/api/session-imports/preview" && request.method === "POST") {
-			const { candidateId, workspaceId } = await readJson(request, sessionPreviewSchema);
+			const { candidateId, workspaceId, allowWorkspaceMismatch } = await readJson(request, sessionPreviewSchema);
 			const workspace = currentWorkspace(workspaceId);
-			const preview = await service.preview(candidateId);
-			if (!(await sameWorkspace(preview.cwd, workspace.path)))
-				throw new HarnessError("このセッションは現在のワークスペースの履歴ではありません。");
-			sendJson(response, 200, preview);
+			const preview = await service.preview(candidateId, { signal: abortController.signal });
+			const wsMatch = await workspaceMatch(preview.cwd, workspace.path);
+			if (!allowWorkspaceMismatch && wsMatch !== "exact")
+				throw new HarnessError("このセッションは現在のワークスペースの履歴ではありません。", 409);
+			const existingImport = findExistingImport(
+				registry,
+				preview.source,
+				preview.sourceSessionId,
+				workspace.id,
+				preview.revision,
+			);
+			sendJson(response, 200, {
+				...preview,
+				workspaceMatch: wsMatch,
+				...(existingImport ? { existingImport } : {}),
+			});
 		} else if (url.pathname === "/api/session-imports" && request.method === "POST") {
 			const options = await readJson(request, sessionImportSchema);
 			const workspace = currentWorkspace(options.workspaceId);
-			const { data, revision } = await service.read(options.candidateId, options.revision);
-			if (!(await sameWorkspace(data.cwd, workspace.path)))
-				throw new HarnessError("このセッションは現在のワークスペースの履歴ではありません。");
-			const session = await importSessionForRegistry(
+			const { data, revision } = await service.read(options.candidateId, options.revision, abortController.signal);
+			const wsMatch = await workspaceMatch(data.cwd, workspace.path);
+			if (!options.allowWorkspaceMismatch && wsMatch !== "exact")
+				throw new HarnessError("このセッションは現在のワークスペースの履歴ではありません。", 409);
+			const outcome = await importSessionDetailed(
 				registry,
 				workspace.id,
 				data,
 				revision,
 				options.model,
 				options.thinkingLevel,
+				{
+					allowWorkspaceMismatch: options.allowWorkspaceMismatch,
+					forceReimport: options.forceReimport,
+				},
 			);
-			await ensureRoot(session.sessionId);
-			sendJson(response, 201, {
-				session: registry.page(session.sessionId),
+			const warnings = [...outcome.warnings];
+			try {
+				await ensureRoot(outcome.descriptor.sessionId);
+			} catch (error) {
+				warnings.push(
+					`会話は引き継ぎ済みですが、実行ルートの初期化に失敗しました: ${error instanceof Error ? error.message : String(error)}`,
+				);
+			}
+			sendJson(response, outcome.deduplicated ? 200 : 201, {
+				session: registry.page(outcome.descriptor.sessionId),
 				workspace: { workspaceId: workspace.id, path: workspace.path },
+				deduplicated: outcome.deduplicated,
+				warnings,
 			});
 		} else return false;
 		return true;
@@ -111,5 +168,7 @@ export async function handleSessionImport(
 			error instanceof HarnessError ? error.statusCode : 400,
 			error instanceof Error ? error.message : "履歴を読み込めませんでした。",
 		);
+	} finally {
+		response.off("close", onClose);
 	}
 }
