@@ -344,6 +344,16 @@ export interface CompactOptions {
 	onError?: (error: Error) => void;
 }
 
+export interface RewindStreamOptions {
+	reason: string;
+	injectMessage?: {
+		customType: string;
+		content: string | (TextContent | ImageContent)[];
+		display?: boolean;
+		details?: unknown;
+	};
+}
+
 /**
  * Context passed to extension event handlers.
  */
@@ -379,6 +389,8 @@ export interface ExtensionContext {
 	signal: AbortSignal | undefined;
 	/** Abort the current agent operation */
 	abort(): void;
+	/** Abort only the current streaming LLM attempt, discard partial output, optionally inject a reminder message, and retry in the same turn. */
+	rewindStream?(options: RewindStreamOptions): boolean;
 	/** Whether there are queued messages waiting */
 	hasPendingMessages(): boolean;
 	/** Gracefully shutdown pi and exit. Available in all contexts. */
@@ -2290,6 +2302,8 @@ export interface ExtensionContextActions {
 	isProjectTrusted: () => boolean;
 	getSignal: () => AbortSignal | undefined;
 	abort: () => void;
+	/** Backs `ExtensionContext.rewindStream()`. Without it, rewind requests return false. */
+	rewindStream?: (options: RewindStreamOptions) => boolean;
 	hasPendingMessages: () => boolean;
 	shutdown: () => void;
 	getContextUsage: () => ContextUsage | undefined;

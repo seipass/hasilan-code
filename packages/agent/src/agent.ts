@@ -12,7 +12,7 @@ import {
 	type Transport,
 	toToolDeclaration,
 } from "@hasilan-code/pi-ai";
-import { runAgentLoop, runAgentLoopContinue } from "./agent-loop.ts";
+import { runAgentLoop, runAgentLoopContinue, type StreamRewindController } from "./agent-loop.ts";
 import { getDefaultStreamFn } from "./stream-fn.ts";
 import type {
 	AfterToolCallContext,
@@ -31,6 +31,7 @@ import type {
 	PrepareRequest,
 	QueueMode,
 	StreamFn,
+	StreamRewindRequest,
 	ToolExecutionMode,
 } from "./types.ts";
 
@@ -198,6 +199,7 @@ type ActiveRun = {
 	promise: Promise<void>;
 	resolve: () => void;
 	abortController: AbortController;
+	rewindController?: StreamRewindController;
 };
 
 /**
@@ -386,6 +388,14 @@ export class Agent {
 	}
 
 	/**
+	 * Request a mid-stream rewind of the active LLM response attempt.
+	 * Returns false if no stream is active, the run is already aborting, or the per-turn limit is exceeded.
+	 */
+	requestStreamRewind(request: StreamRewindRequest): boolean {
+		return this.activeRun?.rewindController?.requestRewind(request) ?? false;
+	}
+
+	/**
 	 * Resolve when the current run and all awaited event listeners have finished.
 	 *
 	 * This resolves after `agent_end` listeners settle.
@@ -484,6 +494,9 @@ export class Agent {
 				(event) => this.processEvents(event),
 				signal,
 				this.streamFunction,
+				(controller) => {
+					if (this.activeRun) this.activeRun.rewindController = controller;
+				},
 			);
 		});
 	}
@@ -496,6 +509,9 @@ export class Agent {
 				(event) => this.processEvents(event),
 				signal,
 				this.streamFunction,
+				(controller) => {
+					if (this.activeRun) this.activeRun.rewindController = controller;
+				},
 			);
 		});
 	}
@@ -614,6 +630,10 @@ export class Agent {
 
 			case "message_update":
 				this._state.streamingMessage = event.message;
+				break;
+
+			case "stream_rewound":
+				this._state.streamingMessage = undefined;
 				break;
 
 			case "message_end":

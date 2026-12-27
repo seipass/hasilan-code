@@ -117,6 +117,8 @@ export const WORK_OVERVIEW_ID = "work-overview";
 export const LAYOUT_SWITCHER_ID = "layout-switcher";
 export const MULTI_SESSION_TRAY_ID = "multi-session-tray";
 export const UPDATES_ID = "updates";
+export const TTSR_ID = "ttsr";
+export const SESSION_CHECKPOINTS_ID = "session-checkpoints";
 
 export const DEFAULT_THEME_ID = "theme-default";
 export const themePluginSchema = Type.Object(

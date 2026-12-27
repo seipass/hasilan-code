@@ -30,9 +30,19 @@ import type {
 	AgentToolResult,
 	PrepareNextTurnContext,
 	StreamFn,
+	StreamRewindRequest,
 } from "./types.ts";
 
 export type AgentEventSink = (event: AgentEvent) => Promise<void> | void;
+
+/** Hard cap on mid-stream rewinds per user turn to prevent infinite retry loops. */
+export const MAX_STREAM_REWINDS_PER_TURN = 3;
+
+export interface StreamRewindController {
+	requestRewind: (request: StreamRewindRequest) => boolean;
+}
+
+export type StreamRewindControllerSink = (controller: StreamRewindController | undefined) => void;
 
 /**
  * Request identity of agent loops: pi-ai's defaults with provider attribution to pi. `AgentLoopConfig.identity`
@@ -50,6 +60,7 @@ export function agentLoop(
 	config: AgentLoopConfig,
 	signal: AbortSignal | undefined,
 	streamFn: StreamFn,
+	onRewindController?: StreamRewindControllerSink,
 ): EventStream<AgentEvent, AgentMessage[]> {
 	const stream = createAgentStream();
 
@@ -62,6 +73,7 @@ export function agentLoop(
 		},
 		signal,
 		streamFn,
+		onRewindController,
 	).then((messages) => {
 		stream.end(messages);
 	});
@@ -82,6 +94,7 @@ export function agentLoopContinue(
 	config: AgentLoopConfig,
 	signal: AbortSignal | undefined,
 	streamFn: StreamFn,
+	onRewindController?: StreamRewindControllerSink,
 ): EventStream<AgentEvent, AgentMessage[]> {
 	if (context.messages.length === 0) {
 		throw new Error("Cannot continue: no messages in context");
@@ -101,6 +114,7 @@ export function agentLoopContinue(
 		},
 		signal,
 		streamFn,
+		onRewindController,
 	).then((messages) => {
 		stream.end(messages);
 	});
@@ -115,6 +129,7 @@ export async function runAgentLoop(
 	emit: AgentEventSink,
 	signal: AbortSignal | undefined,
 	streamFn: StreamFn,
+	onRewindController?: StreamRewindControllerSink,
 ): Promise<AgentMessage[]> {
 	const initialMessages = declareToolChanges(context, prompts);
 	const newMessages: AgentMessage[] = [...initialMessages];
@@ -130,7 +145,15 @@ export async function runAgentLoop(
 		await emit({ type: "message_end", message });
 	}
 
-	await runLoop(currentContext, newMessages, config, signal, emit, streamFn ?? getDefaultStreamFn());
+	await runLoop(
+		currentContext,
+		newMessages,
+		config,
+		signal,
+		emit,
+		streamFn ?? getDefaultStreamFn(),
+		onRewindController,
+	);
 	return newMessages;
 }
 
@@ -140,6 +163,7 @@ export async function runAgentLoopContinue(
 	emit: AgentEventSink,
 	signal: AbortSignal | undefined,
 	streamFn: StreamFn,
+	onRewindController?: StreamRewindControllerSink,
 ): Promise<AgentMessage[]> {
 	if (context.messages.length === 0) {
 		throw new Error("Cannot continue: no messages in context");
@@ -155,7 +179,15 @@ export async function runAgentLoopContinue(
 	await emit({ type: "agent_start" });
 	await emit({ type: "turn_start" });
 
-	await runLoop(currentContext, newMessages, config, signal, emit, streamFn ?? getDefaultStreamFn());
+	await runLoop(
+		currentContext,
+		newMessages,
+		config,
+		signal,
+		emit,
+		streamFn ?? getDefaultStreamFn(),
+		onRewindController,
+	);
 	return newMessages;
 }
 
@@ -176,6 +208,7 @@ async function runLoop(
 	signal: AbortSignal | undefined,
 	emit: AgentEventSink,
 	streamFunction: StreamFn,
+	onRewindController?: StreamRewindControllerSink,
 ): Promise<void> {
 	let currentContext = initialContext;
 	let config = initialConfig;
@@ -187,6 +220,7 @@ async function runLoop(
 	// Outer loop: continues when queued follow-up messages arrive after agent would stop
 	while (true) {
 		let hasMoreToolCalls = true;
+		let rewindsThisUserTurn = 0;
 
 		// Inner loop: process tool calls and steering messages
 		while (hasMoreToolCalls || pendingMessages.length > 0) {
@@ -247,8 +281,70 @@ async function runLoop(
 				};
 			}
 
-			// Stream assistant response
-			const message = await streamAssistantResponse(currentContext, config, signal, emit, streamFunction);
+			// Stream assistant response (retrying within the same turn if a mid-stream rewind is requested)
+			let message: AssistantMessage;
+			while (true) {
+				const turnAbort = new AbortController();
+				const onExternalAbort = () => {
+					turnAbort.abort(signal?.reason);
+				};
+				if (signal) {
+					if (signal.aborted) {
+						turnAbort.abort(signal.reason);
+					} else {
+						signal.addEventListener("abort", onExternalAbort, { once: true });
+					}
+				}
+
+				let pendingRewind: StreamRewindRequest | undefined;
+				const rewindController: StreamRewindController = {
+					requestRewind(request) {
+						if (signal?.aborted) return false;
+						if (pendingRewind) return false;
+						if (rewindsThisUserTurn >= MAX_STREAM_REWINDS_PER_TURN) return false;
+						pendingRewind = request;
+						rewindsThisUserTurn++;
+						turnAbort.abort(new Error(`Stream rewound: ${request.reason}`));
+						return true;
+					},
+				};
+				onRewindController?.(rewindController);
+
+				let attemptResult: StreamAttemptResult;
+				try {
+					attemptResult = await streamAssistantResponse(
+						currentContext,
+						config,
+						turnAbort.signal,
+						emit,
+						streamFunction,
+						() => pendingRewind !== undefined && !signal?.aborted,
+					);
+				} finally {
+					onRewindController?.(undefined);
+					signal?.removeEventListener("abort", onExternalAbort);
+				}
+
+				if (attemptResult.kind === "rewound" && pendingRewind && !signal?.aborted) {
+					await emit({
+						type: "stream_rewound",
+						reason: pendingRewind.reason,
+						attempt: rewindsThisUserTurn,
+					});
+					if (pendingRewind.injectMessages && pendingRewind.injectMessages.length > 0) {
+						for (const injected of pendingRewind.injectMessages) {
+							await emit({ type: "message_start", message: injected });
+							await emit({ type: "message_end", message: injected });
+							currentContext.messages.push(injected);
+							newMessages.push(injected);
+						}
+					}
+					continue;
+				}
+
+				message = attemptResult.kind === "completed" ? attemptResult.message : createAbortedFallbackMessage(config);
+				break;
+			}
 			newMessages.push(message);
 
 			if (message.stopReason === "error" || message.stopReason === "aborted") {
@@ -383,6 +479,29 @@ function withToolChanges(message: SystemMessage, { toolsAdded, toolsRemoved }: T
 	};
 }
 
+type StreamAttemptResult = { kind: "completed"; message: AssistantMessage } | { kind: "rewound" };
+
+function createAbortedFallbackMessage(config: AgentLoopConfig): AssistantMessage {
+	return {
+		role: "assistant",
+		content: [],
+		api: config.model.api,
+		provider: config.model.provider,
+		model: config.model.id,
+		usage: {
+			input: 0,
+			output: 0,
+			cacheRead: 0,
+			cacheWrite: 0,
+			totalTokens: 0,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+		},
+		stopReason: "aborted",
+		errorMessage: "Operation aborted",
+		timestamp: Date.now(),
+	};
+}
+
 /**
  * Stream an assistant response from the LLM.
  * This is where AgentMessage[] gets transformed to Message[] for the LLM.
@@ -393,7 +512,8 @@ async function streamAssistantResponse(
 	signal: AbortSignal | undefined,
 	emit: AgentEventSink,
 	streamFunction: StreamFn,
-): Promise<AssistantMessage> {
+	isRewound: () => boolean,
+): Promise<StreamAttemptResult> {
 	// Apply context transform if configured (AgentMessage[] → AgentMessage[])
 	let messages = context.messages;
 	if (config.transformContext) {
@@ -421,61 +541,80 @@ async function streamAssistantResponse(
 	let partialMessage: AssistantMessage | null = null;
 	let addedPartial = false;
 
-	for await (const event of response) {
-		switch (event.type) {
-			case "start":
-				partialMessage = event.partial;
-				context.messages.push(partialMessage);
-				addedPartial = true;
-				await emit({ type: "message_start", message: { ...partialMessage } });
-				break;
+	const discardPartial = (): StreamAttemptResult => {
+		if (addedPartial) {
+			context.messages.pop();
+			addedPartial = false;
+		}
+		return { kind: "rewound" };
+	};
 
-			case "text_start":
-			case "text_delta":
-			case "text_end":
-			case "thinking_start":
-			case "thinking_delta":
-			case "thinking_end":
-			case "toolcall_start":
-			case "toolcall_delta":
-			case "toolcall_end":
-				if (partialMessage) {
+	try {
+		for await (const event of response) {
+			switch (event.type) {
+				case "start":
 					partialMessage = event.partial;
-					context.messages[context.messages.length - 1] = partialMessage;
-					await emit({
-						type: "message_update",
-						assistantMessageEvent: event,
-						message: { ...partialMessage },
-					});
-				}
-				break;
+					context.messages.push(partialMessage);
+					addedPartial = true;
+					await emit({ type: "message_start", message: { ...partialMessage } });
+					if (isRewound()) return discardPartial();
+					break;
 
-			case "done":
-			case "error": {
-				const finalMessage = await result();
-				if (addedPartial) {
-					context.messages[context.messages.length - 1] = finalMessage;
-				} else {
-					context.messages.push(finalMessage);
+				case "text_start":
+				case "text_delta":
+				case "text_end":
+				case "thinking_start":
+				case "thinking_delta":
+				case "thinking_end":
+				case "toolcall_start":
+				case "toolcall_delta":
+				case "toolcall_end":
+					if (partialMessage) {
+						partialMessage = event.partial;
+						context.messages[context.messages.length - 1] = partialMessage;
+						await emit({
+							type: "message_update",
+							assistantMessageEvent: event,
+							message: { ...partialMessage },
+						});
+						if (isRewound()) return discardPartial();
+					}
+					break;
+
+				case "done":
+				case "error": {
+					if (isRewound()) return discardPartial();
+					const finalMessage = await result();
+					if (isRewound()) return discardPartial();
+					if (addedPartial) {
+						context.messages[context.messages.length - 1] = finalMessage;
+					} else {
+						context.messages.push(finalMessage);
+					}
+					if (!addedPartial) {
+						await emit({ type: "message_start", message: { ...finalMessage } });
+					}
+					await emit({ type: "message_end", message: finalMessage });
+					return { kind: "completed", message: finalMessage };
 				}
-				if (!addedPartial) {
-					await emit({ type: "message_start", message: { ...finalMessage } });
-				}
-				await emit({ type: "message_end", message: finalMessage });
-				return finalMessage;
 			}
 		}
-	}
 
-	const finalMessage = await result();
-	if (addedPartial) {
-		context.messages[context.messages.length - 1] = finalMessage;
-	} else {
-		context.messages.push(finalMessage);
-		await emit({ type: "message_start", message: { ...finalMessage } });
+		if (isRewound()) return discardPartial();
+		const finalMessage = await result();
+		if (isRewound()) return discardPartial();
+		if (addedPartial) {
+			context.messages[context.messages.length - 1] = finalMessage;
+		} else {
+			context.messages.push(finalMessage);
+			await emit({ type: "message_start", message: { ...finalMessage } });
+		}
+		await emit({ type: "message_end", message: finalMessage });
+		return { kind: "completed", message: finalMessage };
+	} catch (error) {
+		if (isRewound()) return discardPartial();
+		throw error;
 	}
-	await emit({ type: "message_end", message: finalMessage });
-	return finalMessage;
 }
 
 /**

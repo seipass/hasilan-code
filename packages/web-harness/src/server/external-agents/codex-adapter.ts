@@ -29,7 +29,7 @@ import {
 	extractCodexMcpToolSurfaceSummary,
 	toCodexMcpElicitationResponse,
 } from "./codex-compat.ts";
-import { type CodexRevertResult, revertCodexThreadAfterTurn } from "./codex-revert.ts";
+import { revertCodexThreadAfterTurn } from "./codex-revert.ts";
 import {
 	type CodexRateLimitSnapshotInput,
 	type NormalizedCodexUsageLimits,
@@ -760,12 +760,13 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 		return this.latestUsageLimits;
 	}
 
-	async revertAfterTurn(keptTurnId: string): Promise<CodexRevertResult> {
+	async revertAfterTurn(keptTurnId: string): Promise<boolean> {
 		await this.ensureReady();
 		if (!this.transport || !this.threadId) {
 			throw new Error("Codex App Server セッションが初期化されていません。");
 		}
-		return revertCodexThreadAfterTurn(this.transport, this.threadId, keptTurnId);
+		await revertCodexThreadAfterTurn(this.transport, this.threadId, keptTurnId);
+		return true;
 	}
 
 	dispose(): void {

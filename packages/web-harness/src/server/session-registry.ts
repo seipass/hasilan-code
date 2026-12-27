@@ -186,6 +186,7 @@ export interface ExecutionAdapter {
 	setApprovalMode?(mode: ExternalApprovalMode): void;
 	forkExternalThread?(targetCwd?: string): Promise<string | undefined>;
 	deleteExternalThread?(): Promise<void>;
+	revertAfterTurn?(turnId: string): Promise<boolean>;
 	setModel(selection: ModelSelection): Promise<void>;
 	dispose(): void;
 }
@@ -725,6 +726,163 @@ export class SessionRegistry {
 
 	getSessionEntry(sessionId: string, entryId: string): ReturnType<SessionManager["getEntry"]> {
 		return this.ensureLive(sessionId)?.manager.getEntry(entryId);
+	}
+
+	getLeafId(sessionId: string): string | undefined {
+		return this.ensureLive(sessionId)?.manager.getLeafId() ?? undefined;
+	}
+
+	recordCustomEntry(sessionId: string, customType: string, data: unknown): string | undefined {
+		const live = this.ensureLive(sessionId);
+		if (!live) return undefined;
+		const id = live.manager.appendCustomEntry(customType, data);
+		const descriptor = this.descriptor(sessionId);
+		descriptor.materialized = !!descriptor.path && existsSync(descriptor.path);
+		return id;
+	}
+
+	recordCustomMessage(
+		sessionId: string,
+		customType: string,
+		content: string,
+		display: boolean,
+		details?: unknown,
+	): string | undefined {
+		const live = this.ensureLive(sessionId);
+		if (!live) return undefined;
+		const id = live.manager.appendCustomMessageEntry(customType, content, display, details);
+		const descriptor = this.descriptor(sessionId);
+		descriptor.materialized = !!descriptor.path && existsSync(descriptor.path);
+		if (!live.adapter) this.addLive(descriptor, live.manager);
+		return id;
+	}
+
+	listCustomEntries<T>(
+		sessionId: string,
+		customType: string,
+	): Array<{ id: string; parentId?: string; timestamp: string; data: T }> {
+		const entries = this.ensureLive(sessionId)?.manager.getEntries() ?? [];
+		const matched: Array<{ id: string; parentId?: string; timestamp: string; data: T }> = [];
+		for (const entry of entries) {
+			if (entry.type === "custom" && entry.customType === customType) {
+				matched.push({
+					id: entry.id,
+					...(entry.parentId ? { parentId: entry.parentId } : {}),
+					timestamp: entry.timestamp,
+					data: entry.data as T,
+				});
+			}
+		}
+		return matched;
+	}
+
+	async navigateConversationTree(sessionId: string, targetLeafId?: string): Promise<void> {
+		await this.mutate(async () => {
+			if (!this.accepting) throw new HarnessError("Host is shutting down", 503);
+			if (this.get(sessionId).currentRun) {
+				throw new HarnessError("実行中は会話の位置を変更できません。", 409);
+			}
+			const descriptor = this.descriptor(sessionId);
+			const live = this.ensureLive(sessionId);
+			if (!live) throw new HarnessError("Conversation file is missing", 409);
+			if (targetLeafId !== undefined && !live.manager.getEntry(targetLeafId)) {
+				throw new HarnessError("指定されたチェックポイントの会話位置が見つかりません。", 404);
+			}
+			if (live.adapter && !live.runId) {
+				live.unsubscribe?.();
+				live.adapter.dispose();
+				live.adapter = undefined;
+				live.unsubscribe = undefined;
+			}
+			live.loading = undefined;
+			live.idleContextUsage = undefined;
+			live.cachedBreakdown = undefined;
+			live.delegatedTools = undefined;
+			if (this.isExternalModelProvider(descriptor.model?.provider)) {
+				descriptor.externalThreadId = undefined;
+			}
+			if (targetLeafId === undefined) {
+				live.manager.resetLeaf();
+			} else {
+				live.manager.branch(targetLeafId);
+			}
+			this.addLive(descriptor, live.manager);
+			await this.persist();
+			this.changed(sessionId);
+		});
+	}
+
+	async forkConversationFromEntry(
+		sessionId: string,
+		entryId: string,
+		options?: { title?: string },
+	): Promise<SessionDescriptor> {
+		return this.mutate(async () => {
+			if (!this.accepting) throw new HarnessError("Host is shutting down", 503);
+			const parent = this.descriptor(sessionId);
+			const parentLive = this.ensureLive(sessionId);
+			if (!parentLive) throw new HarnessError("Conversation file is missing", 409);
+			if (!parentLive.manager.getEntry(entryId)) {
+				throw new HarnessError("分岐元のメッセージが見つかりません。", 404);
+			}
+			let forkedManager: SessionManager;
+			const storage = this.storage;
+			if (storage && parent.materialized && parent.path && existsSync(parent.path)) {
+				const temp = SessionManager.open(parent.path, storage.sessionsDirectory);
+				if (temp.getEntry(entryId)) {
+					const branchedFile = temp.createBranchedSession(entryId);
+					forkedManager =
+						branchedFile && existsSync(branchedFile)
+							? SessionManager.open(branchedFile, storage.sessionsDirectory)
+							: temp;
+				} else {
+					const header = parentLive.manager.getHeader();
+					const entries = parentLive.manager.getEntries();
+					const inMemory = SessionManager.inMemory(
+						parent.cwd,
+						{ id: parent.sessionId, parentSession: parent.path },
+						header ? [header, ...entries] : entries,
+					);
+					inMemory.createBranchedSession(entryId);
+					forkedManager = inMemory;
+				}
+			} else {
+				const header = parentLive.manager.getHeader();
+				const entries = parentLive.manager.getEntries();
+				const inMemory = SessionManager.inMemory(
+					parent.cwd,
+					{ id: parent.sessionId, parentSession: parent.path },
+					header ? [header, ...entries] : entries,
+				);
+				inMemory.createBranchedSession(entryId);
+				forkedManager = inMemory;
+			}
+			const forkedFile = forkedManager.getSessionFile();
+			const defaultTitle = parent.title ? `${parent.title} (分岐)` : "分岐した会話";
+			const descriptor: SessionDescriptor = {
+				sessionId: forkedManager.getSessionId(),
+				workspaceId: parent.workspaceId,
+				cwd: parent.cwd,
+				path: forkedFile,
+				materialized: !!forkedFile && existsSync(forkedFile),
+				splitFromSessionId: parent.sessionId,
+				availability: "ready",
+				title: options?.title?.trim().slice(0, 200) || defaultTitle,
+				model: parent.model ? { ...parent.model } : undefined,
+				thinkingLevel: parent.thinkingLevel,
+				...(parent.approvalMode ? { approvalMode: parent.approvalMode } : {}),
+				...(parent.externalMode ? { externalMode: parent.externalMode } : {}),
+				...(parent.serviceTier !== undefined ? { serviceTier: parent.serviceTier } : {}),
+				...(parent.harnessMode ? { harnessMode: parent.harnessMode } : {}),
+			};
+			this.state.sessions.push(descriptor);
+			this.addLive(descriptor, forkedManager);
+			await this.persist();
+			this.changed(descriptor.sessionId);
+			this.notifyWorkspaceChanged(descriptor.workspaceId);
+			void this.options.pluginHooks?.onSessionCreate?.(pluginSession(descriptor)).catch(() => undefined);
+			return structuredClone(descriptor);
+		});
 	}
 
 	getLiveImportAsset(sessionId: string, assetId: string): ImportAsset | undefined {
@@ -1924,6 +2082,14 @@ export class SessionRegistry {
 							? (event.message.errorMessage ?? "Model request failed")
 							: undefined;
 				}
+			}
+		} else if (event.type === "stream_rewound") {
+			if (live.liveMessageId !== undefined) {
+				const index = projection.messages.findIndex(
+					(entry) => entry.messageId === live.liveMessageId && entry.role === "assistant" && entry.partial,
+				);
+				if (index !== -1) projection.messages.splice(index, 1);
+				live.liveMessageId = undefined;
 			}
 		} else if (event.type === "tool_execution_start") {
 			projection.toolCalls.push({

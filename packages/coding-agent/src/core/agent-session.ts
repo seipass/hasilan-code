@@ -3819,6 +3819,24 @@ export class AgentSession {
 					}
 					void this.abort();
 				},
+				rewindStream: (options) => {
+					const injectMessages = options.injectMessage
+						? [
+								{
+									role: "custom" as const,
+									customType: options.injectMessage.customType,
+									content: options.injectMessage.content,
+									display: options.injectMessage.display ?? false,
+									details: options.injectMessage.details,
+									timestamp: Date.now(),
+								},
+							]
+						: undefined;
+					return this.agent.requestStreamRewind({
+						reason: options.reason,
+						injectMessages,
+					});
+				},
 				hasPendingMessages: () => this.pendingMessageCount > 0,
 				shutdown: () => {
 					this._extensionShutdownHandler?.();

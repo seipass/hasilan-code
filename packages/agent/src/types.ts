@@ -518,6 +518,12 @@ export interface AgentContext {
 	tools?: AgentTool<any>[];
 }
 
+/** Request to rewind the current streaming LLM attempt and retry within the same turn. */
+export interface StreamRewindRequest {
+	reason: string;
+	injectMessages?: AgentMessage[];
+}
+
 /**
  * Events emitted by the Agent for UI updates.
  *
@@ -532,6 +538,7 @@ export type AgentEvent =
 	// Turn lifecycle - a turn is one assistant response + any tool calls/results
 	| { type: "turn_start" }
 	| { type: "turn_end"; message: AgentMessage; toolResults: ToolResultMessage[] }
+	| { type: "stream_rewound"; reason: string; attempt: number }
 	// Message lifecycle - emitted for system, user, assistant, and toolResult messages
 	| { type: "message_start"; message: AgentMessage }
 	// Only emitted for assistant messages during streaming

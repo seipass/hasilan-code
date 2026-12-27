@@ -38,6 +38,7 @@ import {
 	type PluginProfile,
 	PR_LIFECYCLE_ID,
 	SESSION_ARCHIVE_ID,
+	SESSION_CHECKPOINTS_ID,
 	SESSION_IMPORT_ID,
 	SESSION_SEARCH_ID,
 	SESSION_SPLIT_ID,
@@ -59,6 +60,12 @@ import {
 	matchesAppKeybinding,
 	registerAppKeybindingDefaults,
 } from "../app-keybindings.ts";
+import {
+	CheckpointBar,
+	CHECKPOINTS_TOGGLE_EVENT,
+	ForkMessageButton,
+	runHandoffCommand,
+} from "../CheckpointControls.tsx";
 import { ExternalAgentSettings } from "../ExternalAgentSettings.tsx";
 import { record } from "../Content.tsx";
 import { Icon, type IconName } from "../Icon.tsx";
@@ -312,6 +319,8 @@ export interface PluginSlotContext {
 	// Session import
 	model?: Model;
 	thinkingLevel?: ThinkingLevel;
+	// Message-level slot target (when rendered per message)
+	messageEntryId?: string;
 	onFile: (path: string, line?: number) => void;
 	onImported: (imported: SessionSummary, folder: Workspace) => void;
 }
@@ -933,6 +942,50 @@ export const BUILTIN_CLIENT_PLUGINS: readonly ClientPlugin[] = [
 						onPause={() => ctx.onPauseSwarm(ctx.session!.sessionId)}
 						onContinue={() => ctx.onContinueSwarm(ctx.session!.sessionId)}
 						onOpenBoard={ctx.onOpenTeamBoard}
+					/>
+				) : null,
+		},
+	},
+	{
+		id: SESSION_CHECKPOINTS_ID,
+		order: 40,
+		slashCommands: [
+			{
+				command: "/handoff",
+				syntax: "/handoff [次の目標]",
+				description: "現在の会話を要約し、変更ファイル一覧付きの新しい会話へ引き継ぎ",
+				icon: "gitBranch",
+				requiresArg: false,
+				execute: async (args, context) => runHandoffCommand(context.sessionId, args, clientEventBus),
+			},
+			{
+				command: "/checkpoints",
+				syntax: "/checkpoints",
+				description: "チェックポイント一覧バーを開閉",
+				icon: "clock",
+				requiresArg: false,
+				execute: (_args, context) => {
+					clientEventBus.emit(CHECKPOINTS_TOGGLE_EVENT, { sessionId: context.sessionId });
+					return undefined;
+				},
+			},
+		],
+		slots: {
+			conversationHeader: (ctx) =>
+				ctx.sessionId ? (
+					<CheckpointBar
+						sessionId={ctx.sessionId}
+						sessionRunning={!!ctx.session?.currentRun}
+						events={ctx.events}
+						onSelectSession={ctx.onSelectSession}
+					/>
+				) : null,
+			messageActions: (ctx) =>
+				ctx.sessionId && ctx.messageEntryId ? (
+					<ForkMessageButton
+						sessionId={ctx.sessionId}
+						entryId={ctx.messageEntryId}
+						onSelectSession={ctx.onSelectSession}
 					/>
 				) : null,
 		},

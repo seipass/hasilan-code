@@ -174,6 +174,8 @@
 | **ステアリング（実行中の指示）** | `steer` | AI が応答を実行している最中に割り込んで方針修正を送ること | `ChatPane.tsx`, `App.tsx` |
 | **フォローアップ（完了後に指示）** | `followUp` | 実行中の応答が終わってから自動で届ける予約メッセージ | `ChatPane.tsx`, `App.tsx` |
 | **コンテキスト圧縮** | `/compact` | 長くなった会話履歴を要約してトークン枠を空ける処理 | `App.tsx`, `routes/sessions.ts` |
+| **チェックポイント・分岐** | `/checkpoints`、メッセージの「ここから分岐」 | ターン実行前に会話位置と Git 作業ツリーを保存し、復元（復元前の安全バックアップ付き）・別会話への分岐を行う仕組み | `CheckpointControls.tsx`, `server/plugins/session-checkpoints.ts` |
+| **セッション引き継ぎ（ハンドオフ）** | `/handoff` | 現在の会話タイトル・変更ファイル一覧・直近の決定事項を構造化して新しい子会話へ引き継ぐ操作 | `CheckpointControls.tsx`, `server/plugins/session-checkpoints.ts` |
 | **ワークツリー分割** | `/split` | Git worktree を切って別ブランチ・別会話として並列作業を開始すること | `agent-worktrees.ts`, `SplitProposalCard.tsx` |
 | **Goal モード** | `/goal` | 目標達成まで自律的に反復実行するモード | `shared/goals.ts`, `GoalPanel.tsx` |
 | **百鬼夜行（スウォーム）** | `/hyakki`、Hyakki-Yako | マネージャー＋複数ワーカーが掲示板で協調して並列作業するモード | `shared/swarm.ts`, `HyakkiPanel.tsx`, `SwarmBoard.tsx` |

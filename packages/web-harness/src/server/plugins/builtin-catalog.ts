@@ -32,6 +32,7 @@ import {
 	RECOVERY_MODE_ID,
 	RUNTIME_CONTEXT_ID,
 	SESSION_ARCHIVE_ID,
+	SESSION_CHECKPOINTS_ID,
 	SESSION_IMPORT_ID,
 	SESSION_SEARCH_ID,
 	SESSION_SPLIT_ID,
@@ -43,6 +44,7 @@ import {
 	TERMINAL_ID,
 	TEXT_TRANSFORM_ID,
 	TOOL_SEARCH_ID,
+	TTSR_ID,
 	UPDATES_ID,
 	USAGE_ANALYTICS_ID,
 	WEB_SEARCH_ID,
@@ -633,6 +635,26 @@ export function createBuiltinPluginCatalog(
 			},
 			hotReloadable: true,
 			load: lazyFactory("updates", "updatesPlugin"),
+		}),
+		defineBuiltinPlugin({
+			id: TTSR_ID,
+			meta: {
+				label: "TTSR（ストリーム途中ルール介入）",
+				description: "ストリーミング出力中に正規表現ルールへ一致した際、途中中断とルール再注入を行います。",
+				category: "tools",
+			},
+			hotReloadable: true,
+			load: lazyFactory("ttsr", "ttsrPlugin"),
+		}),
+		defineBuiltinPlugin({
+			id: SESSION_CHECKPOINTS_ID,
+			meta: {
+				label: "チェックポイント・分岐・引き継ぎ",
+				description: "会話状態のチェックポイント保存・巻き戻し・分岐・引き継ぎを提供します。",
+				category: "sessions",
+			},
+			hotReloadable: true,
+			load: lazyFactory("session-checkpoints", "sessionCheckpointsPlugin"),
 		}),
 	];
 

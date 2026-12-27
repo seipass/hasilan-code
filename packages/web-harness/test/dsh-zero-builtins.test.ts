@@ -62,6 +62,8 @@ const ALL_BUILTIN_IDS = [
 	"layout-switcher",
 	"multi-session-tray",
 	"updates",
+	"ttsr",
+	"session-checkpoints",
 ] as const;
 
 let browser: Browser;
