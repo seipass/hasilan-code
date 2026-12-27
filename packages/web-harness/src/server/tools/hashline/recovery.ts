@@ -1,4 +1,5 @@
 import path from "node:path";
+import type { AstBlockResolver } from "../../plugins/core-services.ts";
 import { type LineRange, resolveBlock } from "./blocks.ts";
 import type { PatchFile } from "./parser.ts";
 import type { HashlineSnapshot } from "./snapshots.ts";
@@ -18,12 +19,16 @@ const STRUCTURAL_EXTENSIONS = new Set([
 	".cjs",
 ]);
 
-function enclosingConstructs(snapshot: HashlineSnapshot, target: LineRange): LineRange[] {
+function enclosingConstructs(
+	snapshot: HashlineSnapshot,
+	target: LineRange,
+	astResolver?: AstBlockResolver,
+): LineRange[] {
 	const ancestors: LineRange[] = [];
 	for (let line = 1; line <= target.start; line++) {
 		let block: LineRange;
 		try {
-			block = resolveBlock(snapshot.path, snapshot.lines, line);
+			block = resolveBlock(snapshot.path, snapshot.lines, line, astResolver);
 		} catch {
 			// A non-opener is normal. No provable enclosing construct fails closed below.
 			continue;
@@ -55,7 +60,12 @@ function validateRecoveredOrder(sourceRanges: LineRange[], mappedRanges: LineRan
 }
 
 /** Recover only exact, unique target spans with unchanged adjacent context, never fuzzy text. */
-export function recoverPatch(file: PatchFile, source: HashlineSnapshot, current: HashlineSnapshot): PatchFile {
+export function recoverPatch(
+	file: PatchFile,
+	source: HashlineSnapshot,
+	current: HashlineSnapshot,
+	astResolver?: AstBlockResolver,
+): PatchFile {
 	if (
 		source.tag === current.tag ||
 		source.bom !== current.bom ||
@@ -73,7 +83,7 @@ export function recoverPatch(file: PatchFile, source: HashlineSnapshot, current:
 		let range: LineRange;
 		if (locator.kind === "range") range = { start: locator.start, end: locator.end };
 		else if (locator.kind === "block" || (locator.kind === "gap" && locator.block))
-			range = resolveBlock(source.path, source.lines, locator.line);
+			range = resolveBlock(source.path, source.lines, locator.line, astResolver);
 		else if (locator.kind === "gap") range = { start: locator.line, end: locator.line };
 		else {
 			if (!source.lines.length)
@@ -116,23 +126,25 @@ export function recoverPatch(file: PatchFile, source: HashlineSnapshot, current:
 					return { ok: false, kind: "inconsistent", reason: "inconsistent target shifts" };
 				uniformOffset = offset;
 			}
-			if (structural) {
-				const before = enclosingConstructs(source, range);
-				const after = enclosingConstructs(current, { start, end });
-				if (
-					!before.length ||
-					before.length !== after.length ||
-					before.some((block, index) => {
-						const shifted = after[index];
-						if (block.start + offset !== shifted.start) return true;
-						// Keep the enclosing header, including decorators/doc comments, and its prefix exact.
-						// This intentionally rejects changes within the prefix instead of guessing identity.
-						for (let line = block.start; line <= range.start; line++)
-							if (source.lines[line - 1] !== current.lines[line + offset - 1]) return true;
-						return false;
-					})
-				)
-					return { ok: false, kind: "error", reason: "enclosing construct changed or unproven" };
+			if (structural || astResolver) {
+				const before = enclosingConstructs(source, range, astResolver);
+				if (structural || before.length > 0) {
+					const after = enclosingConstructs(current, { start, end }, astResolver);
+					if (
+						!before.length ||
+						before.length !== after.length ||
+						before.some((block, index) => {
+							const shifted = after[index];
+							if (block.start + offset !== shifted.start) return true;
+							// Keep the enclosing header, including decorators/doc comments, and its prefix exact.
+							// This intentionally rejects changes within the prefix instead of guessing identity.
+							for (let line = block.start; line <= range.start; line++)
+								if (source.lines[line - 1] !== current.lines[line + offset - 1]) return true;
+							return false;
+						})
+					)
+						return { ok: false, kind: "error", reason: "enclosing construct changed or unproven" };
+				}
 			}
 			mapped.push({ start, end });
 		}

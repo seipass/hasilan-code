@@ -2,6 +2,7 @@ import path from "node:path";
 import * as ts from "typescript/unstable/ast";
 import { createVirtualFileSystem } from "typescript/unstable/fs";
 import { API } from "typescript/unstable/sync";
+import type { AstBlockResolver } from "../../plugins/core-services.ts";
 
 const UNSUPPORTED = "Block locator unsupported; use an explicit line range";
 export interface LineRange {
@@ -9,7 +10,12 @@ export interface LineRange {
 	end: number;
 }
 const syntaxRanges = new WeakMap<string[], { extension: string; ranges: LineRange[] }>();
-export function resolveBlock(filePath: string, lines: string[], line: number): LineRange {
+export function resolveBlock(
+	filePath: string,
+	lines: string[],
+	line: number,
+	astResolver?: AstBlockResolver,
+): LineRange {
 	if (line < 1 || line > lines.length) throw new Error("Line is outside snapshot");
 	const extension = path.extname(filePath).toLowerCase();
 	if (extension === ".md" || extension === ".markdown") {
@@ -41,8 +47,11 @@ export function resolveBlock(filePath: string, lines: string[], line: number): L
 		if (end === line) throw new Error(UNSUPPORTED);
 		return { start: line, end };
 	}
-	if (![".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs"].includes(extension))
+	if (![".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs"].includes(extension)) {
+		const resolved = astResolver?.resolveBlock(filePath, lines, line);
+		if (resolved) return resolved;
 		throw new Error(UNSUPPORTED);
+	}
 	let cached = syntaxRanges.get(lines);
 	if (!cached || cached.extension !== extension) {
 		// TS 7 exposes native parsing via its API, not the removed createSourceFile API.

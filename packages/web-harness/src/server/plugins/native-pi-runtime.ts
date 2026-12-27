@@ -40,11 +40,19 @@ export const NATIVE_PI_RUNTIME_META = {
 	category: "core",
 } as const;
 
-const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls", "glob", "web_search"]);
-const FILE_MUTATION_TOOLS = new Set(["edit", "write", "hashline_edit"]);
+const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls", "glob", "web_search", "ast_grep"]);
+const FILE_MUTATION_TOOLS = new Set(["edit", "write", "hashline_edit", "ast_edit"]);
 const COMMAND_TOOLS = new Set(["bash", "shell_process"]);
+const LSP_MUTATING_ACTIONS = new Set(["rename", "rename_file", "format"]);
 
-function classifyNativeToolKind(toolName: string): "read" | "file_change" | "command" | "permission" {
+function classifyNativeToolKind(toolName: string, input?: unknown): "read" | "file_change" | "command" | "permission" {
+	if (toolName === "lsp") {
+		const rec = input && typeof input === "object" ? (input as Record<string, unknown>) : undefined;
+		const action = typeof rec?.action === "string" ? rec.action : undefined;
+		if (action && LSP_MUTATING_ACTIONS.has(action)) return "file_change";
+		if (action === "code_actions" && rec?.apply === true) return "file_change";
+		return "read";
+	}
 	if (READ_ONLY_TOOLS.has(toolName)) return "read";
 	if (FILE_MUTATION_TOOLS.has(toolName)) return "file_change";
 	if (COMMAND_TOOLS.has(toolName)) return "command";
@@ -63,7 +71,10 @@ function summarizeNativeToolInput(
 			...(cmd ? { command: cmd } : {}),
 		};
 	}
-	if (FILE_MUTATION_TOOLS.has(toolName)) {
+	if (
+		FILE_MUTATION_TOOLS.has(toolName) ||
+		(toolName === "lsp" && classifyNativeToolKind(toolName, input) === "file_change")
+	) {
 		const paths = extractToolTargetPaths(toolName, input);
 		return {
 			title: `ファイル変更の承認 (${toolName})`,
@@ -150,7 +161,7 @@ export async function createNativePiAdapter(
 							};
 						}
 					}
-					const kind = classifyNativeToolKind(event.toolName);
+					const kind = classifyNativeToolKind(event.toolName, event.input);
 					let policyAllowed = false;
 					if (!bare) {
 						const policy = await loadProjectPolicy(descriptor.cwd);

@@ -6,6 +6,7 @@ import {
 	type ToolDefinition,
 } from "@hasilan-code/pi-coding-agent";
 import { Type } from "typebox";
+import type { AstBlockResolver } from "../../plugins/core-services.ts";
 import { type CommitResult, type FileSnapshot, imageMime, type WorkspaceFiles } from "../../workspace-files.ts";
 import { patchDiff, preparePatch } from "./applier.ts";
 import { parsePatch } from "./parser.ts";
@@ -43,10 +44,12 @@ export class HashlineSession {
 	private registers = new Map<string, string[]>();
 	private readonly files: WorkspaceFiles;
 	private readonly workspaceId: string;
+	private readonly getAstBlockResolver?: () => AstBlockResolver | undefined;
 	private tail: Promise<void> = Promise.resolve();
-	constructor(files: WorkspaceFiles, workspaceId: string) {
+	constructor(files: WorkspaceFiles, workspaceId: string, getAstBlockResolver?: () => AstBlockResolver | undefined) {
 		this.files = files;
 		this.workspaceId = workspaceId;
+		this.getAstBlockResolver = getAstBlockResolver;
 	}
 	private async exclusive<T>(action: () => Promise<T>): Promise<T> {
 		const prior = this.tail;
@@ -146,6 +149,7 @@ export class HashlineSession {
 			const nextRegisters = new Map(this.registers);
 			const prepared = [];
 			const paths = new Set<string>();
+			const astResolver = this.getAstBlockResolver?.();
 			for (const entry of patch) {
 				const relative = this.files.normalizePath(entry.path);
 				if (paths.has(relative)) throw new Error("Duplicate file header");
@@ -153,16 +157,16 @@ export class HashlineSession {
 				const snapshot = this.snapshots.resolve(relative, entry.tag);
 				const current = await this.files.read(this.workspaceId, relative);
 				if (snapshot.revision === current.revision && snapshot.bytes.equals(current.bytes))
-					prepared.push(preparePatch(entry, snapshot, nextRegisters));
+					prepared.push(preparePatch(entry, snapshot, nextRegisters, astResolver));
 				else {
 					// Validate original coverage and overlap semantics before attempting a remap.
-					preparePatch(entry, snapshot, new Map(nextRegisters));
+					preparePatch(entry, snapshot, new Map(nextRegisters), astResolver);
 					const normalized = snapshotOf(current);
 					const observed = this.snapshots.get(relative);
 					if (observed?.revision === current.revision && observed.bytes.equals(current.bytes))
 						for (const line of observed.seenLines) normalized.seenLines.add(line);
-					const recovered = recoverPatch(entry, snapshot, normalized);
-					prepared.push(preparePatch(recovered, normalized, nextRegisters));
+					const recovered = recoverPatch(entry, snapshot, normalized, astResolver);
+					prepared.push(preparePatch(recovered, normalized, nextRegisters, astResolver));
 				}
 			}
 			if (signal?.aborted) throw new Error("Operation aborted");
@@ -246,8 +250,12 @@ export class HashlineSession {
 	}
 }
 
-export function createHashlineTools(files: WorkspaceFiles, workspaceId: string): ToolDefinition[] {
-	const session = new HashlineSession(files, workspaceId);
+export function createHashlineTools(
+	files: WorkspaceFiles,
+	workspaceId: string,
+	getAstBlockResolver?: () => AstBlockResolver | undefined,
+): ToolDefinition[] {
+	const session = new HashlineSession(files, workspaceId, getAstBlockResolver);
 	const read: ToolDefinition<typeof readSchema, HashlineReadDetails> = {
 		name: "read",
 		label: "read",

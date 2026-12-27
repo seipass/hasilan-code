@@ -1,7 +1,10 @@
+import type { AstBlockResolver } from "../../plugins/core-services.ts";
 import type { FileChange } from "../../workspace-files.ts";
 import { type LineRange, resolveBlock } from "./blocks.ts";
 import type { Locator, PatchFile } from "./parser.ts";
 import { encodeLines, type HashlineSnapshot } from "./snapshots.ts";
+
+export type { LineRange } from "./blocks.ts";
 
 export interface PreparedPatch {
 	change: FileChange;
@@ -15,9 +18,9 @@ function requireSeen(snapshot: HashlineSnapshot, start: number, end: number): vo
 	for (let line = start; line <= end; line++)
 		if (!snapshot.seenLines.has(line)) throw new Error(`Unread line ${line}; read the file again`);
 }
-function rangeOf(snapshot: HashlineSnapshot, locator: Locator): LineRange {
+function rangeOf(snapshot: HashlineSnapshot, locator: Locator, astResolver?: AstBlockResolver): LineRange {
 	if (locator.kind === "range") return { start: locator.start, end: locator.end };
-	if (locator.kind === "block") return resolveBlock(snapshot.path, snapshot.lines, locator.line);
+	if (locator.kind === "block") return resolveBlock(snapshot.path, snapshot.lines, locator.line, astResolver);
 	throw new Error("Expected destructive range or block");
 }
 /** Resolve all operations against original line positions, without touching the filesystem. */
@@ -25,6 +28,7 @@ export function preparePatch(
 	file: PatchFile,
 	snapshot: HashlineSnapshot,
 	registers: Map<string, string[]>,
+	astResolver?: AstBlockResolver,
 ): PreparedPatch {
 	if (file.tag !== snapshot.tag) throw new Error("Stale snapshot; read the file again");
 	if (snapshot.mixedEol) throw new Error("Mixed line endings; normalize the file before editing");
@@ -53,7 +57,7 @@ export function preparePatch(
 		}
 		const target = hunk.locator;
 		if (hunk.kind === "cut" || target.kind === "range" || target.kind === "block") {
-			const range = rangeOf(snapshot, target);
+			const range = rangeOf(snapshot, target, astResolver);
 			requireSeen(snapshot, range.start, range.end);
 			if (removals.some((entry) => range.start <= entry.end && entry.start <= range.end))
 				throw new Error("Overlapping destructive hunks");
@@ -75,7 +79,7 @@ export function preparePatch(
 		} else if (target.kind === "gap") {
 			let anchor = target.line;
 			if (target.block) {
-				const block = resolveBlock(snapshot.path, snapshot.lines, target.line);
+				const block = resolveBlock(snapshot.path, snapshot.lines, target.line, astResolver);
 				requireSeen(snapshot, block.start, block.end);
 				anchor = block.end;
 			} else requireSeen(snapshot, anchor, anchor);

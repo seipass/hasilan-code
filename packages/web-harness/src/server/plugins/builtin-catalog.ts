@@ -1,6 +1,7 @@
 import {
 	ACCOUNT_USAGE_ID,
 	ACTION_PLAN_ID,
+	AST_TOOLS_ID,
 	ATTACHMENTS_ID,
 	AUTH_PROVIDERS_ID,
 	BROWSER_ADJUSTMENTS_ID,
@@ -18,6 +19,7 @@ import {
 	HYAKKI_ID,
 	JEV_COMPUTER_ID,
 	LAYOUT_SWITCHER_ID,
+	LSP_TOOLS_ID,
 	MCP_TOOLS_ID,
 	MODEL_PROVIDERS_ID,
 	MULTI_SESSION_TRAY_ID,
@@ -194,6 +196,27 @@ export function createBuiltinPluginCatalog(
 			},
 			hotReloadable: true,
 			load: lazyFactory("codemode-tools", "toolSearchPlugin"),
+		}),
+		defineBuiltinPlugin({
+			id: LSP_TOOLS_ID,
+			meta: {
+				label: "LSP コード知能",
+				description:
+					"Language Server Protocol 経由で診断・定義ジャンプ・型情報・リネーム・フォーマットを提供します。",
+				category: "tools",
+			},
+			hotReloadable: true,
+			load: lazyFactory("lsp", "lspPlugin"),
+		}),
+		defineBuiltinPlugin({
+			id: AST_TOOLS_ID,
+			meta: {
+				label: "AST 構造検索・リライト",
+				description: "ast-grep ベースの構文木検索・構造置換ツールと多言語ブロック解決を提供します。",
+				category: "tools",
+			},
+			hotReloadable: true,
+			load: lazyFactory("ast-tools", "astToolsPlugin"),
 		}),
 		defineBuiltinPlugin({
 			id: TEAM_TOOLS_ID,

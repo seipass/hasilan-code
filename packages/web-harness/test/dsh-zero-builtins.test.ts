@@ -23,6 +23,8 @@ const ALL_BUILTIN_IDS = [
 	"mcp-tools",
 	"codemode-tools",
 	"tool-search",
+	"lsp-tools",
+	"ast-tools",
 	"team-tools",
 	"action-plan",
 	"pr-lifecycle",

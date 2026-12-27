@@ -7,6 +7,7 @@ import type { CustomProviders } from "../custom-providers.ts";
 import type { EventHub } from "../events.ts";
 import type { AcpRegistryService } from "../external-agents/registry.ts";
 import type { ExternalAgentsService } from "../external-agents/store.ts";
+import type { LspManager } from "../lsp/manager.ts";
 import type { ModelCatalogService } from "../model-catalog.ts";
 import type { PrLifecycleManager } from "../pr-lifecycle.ts";
 import type { SessionRegistry } from "../session-registry.ts";
@@ -46,6 +47,10 @@ export interface EnvironmentStatusRegistry {
 	collect(): Promise<Record<string, EnvironmentStatusItem>>;
 }
 
+export interface AstBlockResolver {
+	resolveBlock(path: string, lines: readonly string[], startLine: number): { start: number; end: number } | undefined;
+}
+
 export const CORE_SERVICES = {
 	cwd: createServiceKey<string>("core:cwd"),
 	agentDir: createServiceKey<string>("core:agent-dir"),
@@ -80,6 +85,8 @@ export const CORE_SERVICES = {
 	computerManager: createServiceKey<ComputerManager>("plugin:computer-tools:manager"),
 	goalEngine: createServiceKey<GoalEngine>("plugin:goal:engine"),
 	hyakkiEngine: createServiceKey<HyakkiEngine>("plugin:hyakki:engine"),
+	lspManager: createServiceKey<LspManager>("plugin:lsp:manager"),
+	astBlockResolver: createServiceKey<AstBlockResolver>("plugin:ast-tools:block-resolver"),
 } as const;
 
 export function createEnvironmentStatusRegistry(): EnvironmentStatusRegistry {

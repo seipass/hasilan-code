@@ -27,7 +27,9 @@ export function hashlinePlugin(filesOverride?: WorkspaceFiles, isolatedFilesOver
 			ctx.registerTools(({ isolated, sessionId, workspaceId }) => {
 				const files = filesOverride ?? ctx.requireService(CORE_SERVICES.files);
 				const isolatedFiles = isolatedFilesOverride ?? ctx.requireService(CORE_SERVICES.isolatedFiles);
-				return createHashlineTools(isolated ? isolatedFiles : files, isolated ? sessionId : workspaceId);
+				return createHashlineTools(isolated ? isolatedFiles : files, isolated ? sessionId : workspaceId, () =>
+					ctx.getService(CORE_SERVICES.astBlockResolver),
+				);
 			});
 		},
 	});
