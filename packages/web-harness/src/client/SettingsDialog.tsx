@@ -17,6 +17,7 @@ import { usePreferenceState } from "./preferences.ts";
 import "./SettingsMotion.css";
 import "./SettingsDialog.css";
 import type { UpdateController } from "./updates.ts";
+import type { Workspace } from "./types.ts";
 
 export type SettingsTab =
 	| "providers"
@@ -28,6 +29,8 @@ export type SettingsTab =
 	| "translation"
 	| "appearance"
 	| "environment"
+	| "policy"
+	| "remote"
 	| "updates"
 	| "beta"
 	| (string & {});
@@ -70,6 +73,8 @@ export function SettingsDialog({
 	onSessionRestored,
 	initialTab,
 	updater,
+	workspaceId,
+	workspaces,
 }: {
 	onClose: () => void;
 	onSessionRestored?: () => Promise<void>;
@@ -78,6 +83,8 @@ export function SettingsDialog({
 	onHomeBackgroundChange: (next: HomeBackground | undefined) => void;
 	initialTab?: SettingsTab;
 	updater?: UpdateController;
+	workspaceId?: string;
+	workspaces?: readonly Workspace[];
 }) {
 	const profile = usePluginProfile();
 	const registeredPlugins = useRegisteredClientPlugins();
@@ -242,6 +249,8 @@ export function SettingsDialog({
 		selectProvider: setSelectedProviderId,
 		onSessionRestored,
 		updater,
+		workspaceId,
+		workspaces,
 	};
 
 	const showLoading = !settings && !error && Boolean(activeTabEntry?.requiresSettings);

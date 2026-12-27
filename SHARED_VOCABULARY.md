@@ -160,6 +160,8 @@
 | **翻訳・要約設定** | 設定 > `翻訳・要約` | テキスト選択・タブ右クリックの翻訳/要約で使う母国語とモデル | `SettingsDialog.tsx` |
 | **外観設定** | 設定 > `外観` | テーマ配色、フォント・文字サイズ、ホーム画面（ウィジェット・背景画像）、完了通知、キー割り当て | `ThemeAppearance.tsx`, `FontAppearance.tsx`, `HomeAppearance.tsx`, `NotificationPreference.tsx`, `KeybindingSettings.tsx` |
 | **実行環境設定** | 設定 > `環境` | Playwright（ブラウザ操作）と Computer Use（デスクトップ操作）の準備状態確認 | `SettingsDialog.tsx` |
+| **プロジェクトポリシー設定** | 設定 > `ポリシー` | ワークスペースごとの `.hasilan-code/policy.json`（拒否コマンド・拒否パス・読み取り専用パス・許可コマンド）の閲覧・編集 | `ProjectPolicySettings.tsx`, `ProjectPolicySettings.module.css`, `server/plugins/workspace-policy.ts` |
+| **リモート・端末設定** | 設定 > `リモート・端末` | LAN ペアリング用 QR コードとデバイストークン（読み取り専用 / 承認のみ / フルアクセス）の発行・一覧・無効化 | `DeviceTokensSettings.tsx`, `DeviceTokensSettings.module.css`, `server/device-tokens.ts` |
 | **アップデート設定** | 設定 > `アップデート` | アプリ更新チェック・ダウンロード・再起動適用 | `UpdateSettings.tsx` |
 | **ベータ設定** | 設定 > `ベータ` | 実験的表示機能（作業状況の折りたたみ表示など）の ON/OFF | `SettingsDialog.tsx` |
 

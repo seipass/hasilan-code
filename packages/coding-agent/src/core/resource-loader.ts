@@ -1,9 +1,11 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { detectCapabilities, getTerminalColorMode, type TerminalColorMode } from "@hasilan-code/pi-tui";
 import chalk from "chalk";
 import { APP_NAME, CONFIG_DIR_NAME } from "../config.ts";
 import { loadThemeFromPath, type Theme } from "../modes/interactive/theme/theme.ts";
+import { parseFrontmatter } from "../utils/frontmatter.ts";
 import type { ResourceDiagnostic } from "./diagnostics.ts";
 
 export type { ResourceCollision, ResourceDiagnostic } from "./diagnostics.ts";
@@ -211,9 +213,10 @@ function resolvePromptInput(input: string | undefined, description: string): str
 	return input;
 }
 
-function loadContextFileFromDir(dir: string): { path: string; content: string } | null {
-	const candidates = ["AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"];
-	for (const filename of candidates) {
+const MAX_RULE_FILE_BYTES = 64 * 1024;
+
+function readFirstContextFile(dir: string, filenames: readonly string[]): { path: string; content: string } | null {
+	for (const filename of filenames) {
 		const filePath = join(dir, filename);
 		if (existsSync(filePath)) {
 			try {
@@ -232,36 +235,150 @@ function loadContextFileFromDir(dir: string): { path: string; content: string } 
 	return null;
 }
 
+function loadContextFilesFromDir(dir: string): Array<{ path: string; content: string }> {
+	const overrideFile = readFirstContextFile(dir, ["AGENTS.override.md"]);
+	if (overrideFile) {
+		return [overrideFile];
+	}
+
+	const files: Array<{ path: string; content: string }> = [];
+	const seenCanonical = new Set<string>();
+	for (const group of [
+		["AGENTS.md", "AGENTS.MD"],
+		["CLAUDE.md", "CLAUDE.MD"],
+	]) {
+		const file = readFirstContextFile(dir, group);
+		if (!file) continue;
+		const key = getResourcePathKey(file.path);
+		if (seenCanonical.has(key)) continue;
+		seenCanonical.add(key);
+		files.push(file);
+	}
+	return files;
+}
+
+function hasTtsrCondition(content: string): boolean {
+	const normalized = stripBom(content).replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+	if (!normalized.startsWith("---\n")) return false;
+	const endIndex = normalized.indexOf("\n---", 4);
+	if (endIndex === -1) return false;
+	const afterClosing = endIndex + 4;
+	if (afterClosing < normalized.length && normalized[afterClosing] !== "\n") return false;
+	const header = normalized.slice(4, endIndex);
+	try {
+		const { frontmatter } = parseFrontmatter(normalized);
+		const condition = frontmatter.condition;
+		if (condition === undefined || condition === null) return false;
+		if (typeof condition === "string") return condition.trim().length > 0;
+		return true;
+	} catch {
+		return /^condition\s*:\s*\S/m.test(header);
+	}
+}
+
+function loadProjectRuleFiles(cwd: string, seenPaths: Set<string>): Array<{ path: string; content: string }> {
+	const ruleFiles: Array<{ path: string; content: string }> = [];
+	const configDirs = [join(cwd, ".hasilan-code"), join(cwd, ".claude")];
+
+	for (const configDir of configDirs) {
+		if (!existsSync(configDir)) continue;
+		let configStat: ReturnType<typeof lstatSync>;
+		try {
+			configStat = lstatSync(configDir);
+		} catch {
+			continue;
+		}
+		if (configStat.isSymbolicLink() || !configStat.isDirectory()) continue;
+
+		const rulesDir = join(configDir, "rules");
+		if (!existsSync(rulesDir)) continue;
+		let rulesStat: ReturnType<typeof lstatSync>;
+		let realRulesDir: string;
+		try {
+			rulesStat = lstatSync(rulesDir);
+			if (rulesStat.isSymbolicLink() || !rulesStat.isDirectory()) continue;
+			realRulesDir = realpathSync(rulesDir);
+		} catch {
+			continue;
+		}
+
+		let entries: string[];
+		try {
+			entries = readdirSync(rulesDir).sort();
+		} catch {
+			continue;
+		}
+
+		for (const entry of entries) {
+			if (!entry.endsWith(".md")) continue;
+			const candidatePath = join(rulesDir, entry);
+			let entryStat: ReturnType<typeof lstatSync>;
+			let realFilePath: string;
+			try {
+				entryStat = lstatSync(candidatePath);
+				if (entryStat.isSymbolicLink() || !entryStat.isFile()) continue;
+				if (entryStat.size > MAX_RULE_FILE_BYTES) continue;
+				realFilePath = realpathSync(candidatePath);
+				if (!isPathWithin(realRulesDir, realFilePath)) continue;
+			} catch {
+				continue;
+			}
+
+			const canonicalKey = getResourcePathKey(realFilePath);
+			if (seenPaths.has(canonicalKey)) continue;
+
+			let content: string;
+			try {
+				content = stripBom(readFileSync(realFilePath, "utf-8"));
+			} catch (error) {
+				console.error(chalk.yellow(`Warning: Could not read ${candidatePath}: ${error}`));
+				continue;
+			}
+
+			if (hasTtsrCondition(content)) continue;
+
+			seenPaths.add(canonicalKey);
+			ruleFiles.push({ path: candidatePath, content });
+		}
+	}
+
+	return ruleFiles;
+}
+
 /**
- * The main repo's context file that a nested linked worktree's own copy shadows: both
+ * The main repo's context files that a nested linked worktree's own copies shadow: both
  * occupy the same logical repository scope, so loading both applies that context twice. Returns
- * undefined when nothing is shadowed, leaving normal ancestor inheritance alone.
+ * an empty set when nothing is shadowed, leaving normal ancestor inheritance alone.
  *
  * Returned canonicalized (realpath), because `git worktree add` writes the `.git`
  * file's `gitdir:` target in realpath form while cwd may still be symlinked
  * (macOS `/tmp` -> `/private/tmp`).
  */
-function findShadowedContextFile(cwd: string): string | undefined {
+function findShadowedContextFiles(cwd: string): Set<string> {
+	const shadowed = new Set<string>();
 	const gitPaths = findGitPaths(cwd);
-	if (!gitPaths) return undefined;
+	if (!gitPaths) return shadowed;
 	const commonGitDir = canonicalizePath(gitPaths.commonGitDir);
 	const worktreeRoot = canonicalizePath(gitPaths.repoDir);
 	const mainRepoRoot = dirname(commonGitDir);
 	// False for an ordinary repo, where the two are the same dir, and for a sibling
 	// worktree (`git worktree add ../feat`), whose main repo is not an ancestor.
-	if (!isPathWithin(mainRepoRoot, worktreeRoot) || pathsEqual(worktreeRoot, mainRepoRoot)) return undefined;
+	if (!isPathWithin(mainRepoRoot, worktreeRoot) || pathsEqual(worktreeRoot, mainRepoRoot)) return shadowed;
 	// dirname of the common git dir is the main worktree root only when that dir is
 	// itself checked out from the same repo. In a bare layout (`proj/.bare` +
 	// `proj/main`) it is just the directory holding `.bare`, which tracks nothing; a
 	// submodule's gitdir has no `commondir`, so it lands under `.git/modules`.
-	if (!pathsEqual(canonicalizePath(join(mainRepoRoot, ".git")), commonGitDir)) return undefined;
-	const worktreeContextFile = loadContextFileFromDir(worktreeRoot);
-	return worktreeContextFile ? join(mainRepoRoot, basename(worktreeContextFile.path)) : undefined;
+	if (!pathsEqual(canonicalizePath(join(mainRepoRoot, ".git")), commonGitDir)) return shadowed;
+	for (const worktreeContextFile of loadContextFilesFromDir(worktreeRoot)) {
+		shadowed.add(join(mainRepoRoot, basename(worktreeContextFile.path)));
+	}
+	return shadowed;
 }
 
 export function loadProjectContextFiles(options: {
 	cwd: string;
 	agentDir: string;
+	projectTrusted?: boolean;
 }): Array<{ path: string; content: string }> {
 	const resolvedCwd = resolvePath(options.cwd);
 	const resolvedAgentDir = resolvePath(options.agentDir);
@@ -269,28 +386,38 @@ export function loadProjectContextFiles(options: {
 	const contextFiles: Array<{ path: string; content: string }> = [];
 	const seenPaths = new Set<string>();
 
-	const globalContext = loadContextFileFromDir(resolvedAgentDir);
-	if (globalContext) {
-		contextFiles.push(globalContext);
-		seenPaths.add(globalContext.path);
+	for (const globalContext of loadContextFilesFromDir(resolvedAgentDir)) {
+		const canonicalKey = getResourcePathKey(globalContext.path);
+		if (!seenPaths.has(canonicalKey)) {
+			contextFiles.push(globalContext);
+			seenPaths.add(canonicalKey);
+		}
 	}
 
 	const ancestorContextFiles: Array<{ path: string; content: string }> = [];
 
-	const shadowedContextFile = findShadowedContextFile(resolvedCwd);
+	const shadowedContextFiles = findShadowedContextFiles(resolvedCwd);
 	let currentDir = resolvedCwd;
 
 	while (true) {
-		const contextFile = loadContextFileFromDir(currentDir);
-		// Compare the directory's real path, not the file's: a worktree AGENTS.md that
-		// symlinks to the main repo's file resolves to the shadowed path itself.
-		const isShadowed =
-			shadowedContextFile !== undefined &&
-			contextFile !== null &&
-			pathsEqual(join(canonicalizePath(currentDir), basename(contextFile.path)), shadowedContextFile);
-		if (contextFile && !isShadowed && !seenPaths.has(contextFile.path)) {
-			ancestorContextFiles.unshift(contextFile);
-			seenPaths.add(contextFile.path);
+		const dirContextFiles = loadContextFilesFromDir(currentDir);
+		const keptForDir: Array<{ path: string; content: string }> = [];
+		const canonicalCurrentDir = canonicalizePath(currentDir);
+		for (const contextFile of dirContextFiles) {
+			// Compare the directory's real path, not the file's: a worktree AGENTS.md that
+			// symlinks to the main repo's file resolves to the shadowed path itself.
+			const candidateLogicalPath = join(canonicalCurrentDir, basename(contextFile.path));
+			const isShadowed = [...shadowedContextFiles].some((shadowedPath) =>
+				pathsEqual(candidateLogicalPath, shadowedPath),
+			);
+			const canonicalKey = getResourcePathKey(contextFile.path);
+			if (!isShadowed && !seenPaths.has(canonicalKey)) {
+				keptForDir.push(contextFile);
+				seenPaths.add(canonicalKey);
+			}
+		}
+		if (keptForDir.length > 0) {
+			ancestorContextFiles.unshift(...keptForDir);
 		}
 
 		const parentDir = dirname(currentDir);
@@ -299,6 +426,10 @@ export function loadProjectContextFiles(options: {
 	}
 
 	contextFiles.push(...ancestorContextFiles);
+
+	if (options.projectTrusted === true) {
+		contextFiles.push(...loadProjectRuleFiles(resolvedCwd, seenPaths));
+	}
 
 	return contextFiles;
 }
@@ -599,10 +730,7 @@ export class DefaultResourceLoader implements ResourceLoader {
 			getEnabledResources(resources).map((r) => r.path);
 		const enabledExtensions = getEnabledPaths(resolvedPaths.extensions);
 		const enabledSkillResources = getEnabledResources(resolvedPaths.skills);
-		const enabledPrompts = getEnabledPaths(resolvedPaths.prompts);
 		const enabledThemes = getEnabledPaths(resolvedPaths.themes);
-
-		const enabledSkills = enabledSkillResources.map((resource) => this.mapSkillPath(resource, metadataByPath));
 
 		// Add CLI paths metadata
 		for (const r of cliExtensionPaths.extensions) {
@@ -643,9 +771,59 @@ export class DefaultResourceLoader implements ResourceLoader {
 		this.extensionsResult = this.extensionsOverride ? this.extensionsOverride(extensionsResult) : extensionsResult;
 		this.applyExtensionSourceInfo(this.extensionsResult.extensions, metadataByPath);
 
+		const projectTrusted = this.settingsManager.isProjectTrusted();
+		const enabledPromptResources = getEnabledResources(resolvedPaths.prompts);
+
+		const registerAutoDir = (dir: string, scope: "project" | "user"): boolean => {
+			if (!existsSync(dir)) return false;
+			if (!metadataByPath.has(dir)) {
+				metadataByPath.set(dir, {
+					source: "auto",
+					scope,
+					origin: "top-level",
+					baseDir: dirname(dir),
+				});
+			}
+			return true;
+		};
+
+		const projectHigherSkillDirs =
+			!this.noSkills && projectTrusted && this.projectConfigDirName !== ".hasilan-code"
+				? [join(this.cwd, ".hasilan-code", "skills")].filter((dir) => registerAutoDir(dir, "project"))
+				: [];
+		const projectLowerSkillDirs =
+			!this.noSkills && projectTrusted
+				? [join(this.cwd, ".claude", "skills"), join(this.cwd, ".codex", "skills")].filter((dir) =>
+						registerAutoDir(dir, "project"),
+					)
+				: [];
+		const userHome = homedir();
+		const globalLowerSkillDirs = !this.noSkills
+			? [join(userHome, ".claude", "skills"), join(userHome, ".codex", "skills")].filter((dir) =>
+					registerAutoDir(dir, "user"),
+				)
+			: [];
+
+		const projectEnabledSkills = enabledSkillResources
+			.filter((resource) => resource.metadata.scope === "project")
+			.map((resource) => this.mapSkillPath(resource, metadataByPath));
+		const nonProjectEnabledSkills = enabledSkillResources
+			.filter((resource) => resource.metadata.scope !== "project")
+			.map((resource) => this.mapSkillPath(resource, metadataByPath));
+
 		const skillPaths = this.noSkills
 			? this.mergePaths(cliEnabledSkills, this.additionalSkillPaths)
-			: this.mergePaths([...cliEnabledSkills, ...enabledSkills], this.additionalSkillPaths);
+			: this.mergePaths(
+					[
+						...cliEnabledSkills,
+						...projectHigherSkillDirs,
+						...projectEnabledSkills,
+						...projectLowerSkillDirs,
+						...nonProjectEnabledSkills,
+						...globalLowerSkillDirs,
+					],
+					this.additionalSkillPaths,
+				);
 
 		this.lastSkillPaths = skillPaths;
 		this.updateSkillsFromPaths(skillPaths, metadataByPath);
@@ -658,9 +836,33 @@ export class DefaultResourceLoader implements ResourceLoader {
 			}
 		}
 
+		const projectHigherCommandDirs =
+			!this.noPromptTemplates && projectTrusted
+				? [join(this.cwd, ".hasilan-code", "commands")].filter((dir) => registerAutoDir(dir, "project"))
+				: [];
+		const projectLowerCommandDirs =
+			!this.noPromptTemplates && projectTrusted
+				? [join(this.cwd, ".claude", "commands")].filter((dir) => registerAutoDir(dir, "project"))
+				: [];
+		const projectEnabledPrompts = enabledPromptResources
+			.filter((resource) => resource.metadata.scope === "project")
+			.map((resource) => resource.path);
+		const nonProjectEnabledPrompts = enabledPromptResources
+			.filter((resource) => resource.metadata.scope !== "project")
+			.map((resource) => resource.path);
+
 		const promptPaths = this.noPromptTemplates
 			? this.mergePaths(cliEnabledPrompts, this.additionalPromptTemplatePaths)
-			: this.mergePaths([...cliEnabledPrompts, ...enabledPrompts], this.additionalPromptTemplatePaths);
+			: this.mergePaths(
+					[
+						...cliEnabledPrompts,
+						...projectHigherCommandDirs,
+						...projectEnabledPrompts,
+						...projectLowerCommandDirs,
+						...nonProjectEnabledPrompts,
+					],
+					this.additionalPromptTemplatePaths,
+				);
 
 		this.lastPromptPaths = promptPaths;
 		this.updatePromptsFromPaths(promptPaths, metadataByPath);
@@ -696,6 +898,7 @@ export class DefaultResourceLoader implements ResourceLoader {
 				: loadProjectContextFiles({
 						cwd: this.cwd,
 						agentDir: this.agentDir,
+						projectTrusted,
 					}),
 		};
 		const resolvedAgentsFiles = this.agentsFilesOverride ? this.agentsFilesOverride(agentsFiles) : agentsFiles;
@@ -901,6 +1104,7 @@ export class DefaultResourceLoader implements ResourceLoader {
 				cwd: this.cwd,
 				agentDir: this.agentDir,
 				projectConfigDirName: this.projectConfigDirName,
+				projectTrusted: this.settingsManager.isProjectTrusted(),
 				skillPaths,
 				includeDefaults: false,
 			});
@@ -925,6 +1129,7 @@ export class DefaultResourceLoader implements ResourceLoader {
 				cwd: this.cwd,
 				agentDir: this.agentDir,
 				projectConfigDirName: this.projectConfigDirName,
+				projectTrusted: this.settingsManager.isProjectTrusted(),
 				promptPaths,
 				includeDefaults: false,
 			});
@@ -1036,17 +1241,25 @@ export class DefaultResourceLoader implements ResourceLoader {
 		}
 
 		const normalizedPath = resolve(filePath);
+		const userHome = homedir();
 		const agentRoots = [
 			join(this.agentDir, "skills"),
 			join(this.agentDir, "prompts"),
 			join(this.agentDir, "themes"),
 			join(this.agentDir, "extensions"),
+			join(userHome, ".claude", "skills"),
+			join(userHome, ".codex", "skills"),
 		];
 		const projectRoots = [
 			join(this.cwd, this.projectConfigDirName, "skills"),
 			join(this.cwd, this.projectConfigDirName, "prompts"),
 			join(this.cwd, this.projectConfigDirName, "themes"),
 			join(this.cwd, this.projectConfigDirName, "extensions"),
+			join(this.cwd, ".hasilan-code", "skills"),
+			join(this.cwd, ".claude", "skills"),
+			join(this.cwd, ".codex", "skills"),
+			join(this.cwd, ".hasilan-code", "commands"),
+			join(this.cwd, ".claude", "commands"),
 		];
 
 		for (const root of agentRoots) {

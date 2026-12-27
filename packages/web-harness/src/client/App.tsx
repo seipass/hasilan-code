@@ -1184,7 +1184,7 @@ export function App() {
 			</div>
 		</div>
 		</div>
-		{settingsOpen && <SettingsDialog initialTab={settingsTab} updater={updater} homeBackground={background} onHomeBackgroundChange={changeBackground} onClose={() => setSettingsOpen(false)} onSaved={() => { setCatalogVersion((value) => value + 1); }} onSessionRestored={async () => {
+		{settingsOpen && <SettingsDialog initialTab={settingsTab} updater={updater} workspaceId={workspaceId} workspaces={workspaces} homeBackground={background} onHomeBackgroundChange={changeBackground} onClose={() => setSettingsOpen(false)} onSaved={() => { setCatalogVersion((value) => value + 1); }} onSessionRestored={async () => {
 			const [folders, sessions] = await Promise.all([api<Workspace[]>("/api/workspaces"), api<SessionSummary[]>("/api/sessions")]);
 			setWorkspaces(folders);
 			setInitialSessions(sessions);

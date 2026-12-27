@@ -225,6 +225,8 @@ export interface LoadPromptTemplatesOptions {
 	agentDir: string;
 	/** Project config directory name; defaults to CONFIG_DIR_NAME. */
 	projectConfigDirName?: string;
+	/** Whether project-local prompt/command directories are trusted. Defaults to true. */
+	projectTrusted?: boolean;
 	/** Explicit prompt template paths (files or directories). */
 	promptPaths: string[];
 	/** Include default prompt directories. */
@@ -238,14 +240,15 @@ export interface LoadPromptTemplatesResult {
 
 /**
  * Load all prompt templates from:
- * 1. Global: agentDir/prompts/
- * 2. Project: cwd/{projectConfigDirName}/prompts/ (defaults to CONFIG_DIR_NAME)
+ * 1. Project: cwd/.hasilan-code/commands/, cwd/{projectConfigDirName}/prompts/, cwd/.claude/commands/ (when projectTrusted !== false)
+ * 2. Global: agentDir/prompts/
  * 3. Explicit prompt paths
  */
 export function loadPromptTemplates(options: LoadPromptTemplatesOptions): LoadPromptTemplatesResult {
 	const resolvedCwd = resolvePath(options.cwd);
 	const resolvedAgentDir = resolvePath(options.agentDir);
 	const projectConfigDirName = options.projectConfigDirName ?? CONFIG_DIR_NAME;
+	const projectTrusted = options.projectTrusted ?? true;
 	const promptPaths = options.promptPaths;
 	const includeDefaults = options.includeDefaults;
 
@@ -257,7 +260,11 @@ export function loadPromptTemplates(options: LoadPromptTemplatesOptions): LoadPr
 	};
 
 	const globalPromptsDir = join(resolvedAgentDir, "prompts");
-	const projectPromptsDir = resolve(resolvedCwd, projectConfigDirName, "prompts");
+	const projectPromptDirs = [
+		resolve(resolvedCwd, ".hasilan-code", "commands"),
+		resolve(resolvedCwd, projectConfigDirName, "prompts"),
+		resolve(resolvedCwd, ".claude", "commands"),
+	];
 
 	const isUnderPath = (target: string, root: string): boolean => {
 		const normalizedRoot = resolve(root);
@@ -276,12 +283,14 @@ export function loadPromptTemplates(options: LoadPromptTemplatesOptions): LoadPr
 				baseDir: globalPromptsDir,
 			});
 		}
-		if (isUnderPath(resolvedPath, projectPromptsDir)) {
-			return createSyntheticSourceInfo(resolvedPath, {
-				source: "local",
-				scope: "project",
-				baseDir: projectPromptsDir,
-			});
+		for (const projectDir of projectPromptDirs) {
+			if (isUnderPath(resolvedPath, projectDir)) {
+				return createSyntheticSourceInfo(resolvedPath, {
+					source: "local",
+					scope: "project",
+					baseDir: projectDir,
+				});
+			}
 		}
 		return createSyntheticSourceInfo(resolvedPath, {
 			source: "local",
@@ -290,8 +299,12 @@ export function loadPromptTemplates(options: LoadPromptTemplatesOptions): LoadPr
 	};
 
 	if (includeDefaults) {
+		if (projectTrusted) {
+			for (const projectDir of projectPromptDirs) {
+				addResult(loadTemplatesFromDir(projectDir, getSourceInfo));
+			}
+		}
 		addResult(loadTemplatesFromDir(globalPromptsDir, getSourceInfo));
-		addResult(loadTemplatesFromDir(projectPromptsDir, getSourceInfo));
 	}
 
 	// 3. Load explicit prompt paths

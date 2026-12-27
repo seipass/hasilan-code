@@ -32,6 +32,7 @@ import {
 	PR_LIFECYCLE_ID,
 	PYTHON_KERNEL_ID,
 	RECOVERY_MODE_ID,
+	REMOTE_ACCESS_UI_ID,
 	RUNTIME_CONTEXT_ID,
 	SANDBOX_ID,
 	SESSION_ARCHIVE_ID,
@@ -45,6 +46,7 @@ import {
 	STORAGE_USAGE_ID,
 	standardTheme,
 	TEAM_TOOLS_ID,
+	TELEMETRY_ID,
 	TERMINAL_ID,
 	TEXT_TRANSFORM_ID,
 	TOOL_SEARCH_ID,
@@ -54,6 +56,7 @@ import {
 	WEB_SEARCH_ID,
 	WORK_OVERVIEW_ID,
 	WORKSPACE_FILES_ID,
+	WORKSPACE_POLICY_ID,
 	WORKSPACE_ROUTER_ID,
 	WORKSPACE_UI_ID,
 } from "../../shared/plugin-profile.ts";
@@ -699,6 +702,31 @@ export function createBuiltinPluginCatalog(
 			},
 			hotReloadable: true,
 			load: lazyFactory("sandbox", "sandboxPlugin"),
+		}),
+		defineBuiltinPlugin({
+			id: TELEMETRY_ID,
+			meta: {
+				label: "テレメトリ・性能計測",
+				description: "ツール実行時間・エラー率・LSP 診断回数・ターン所要時間を SQLite に記録・集計します。",
+				category: "sessions",
+			},
+			hotReloadable: true,
+			load: lazyFactory("telemetry", "telemetryPlugin"),
+		}),
+		defineBuiltinPlugin({
+			id: WORKSPACE_POLICY_ID,
+			meta: {
+				label: "プロジェクトポリシー設定",
+				description: "ワークスペースごとの許可・確認・拒否ポリシーを閲覧・更新します。",
+				category: "workspace",
+			},
+			hotReloadable: true,
+			load: lazyFactory("workspace-policy", "workspacePolicyPlugin"),
+		}),
+		clientFeatureSpec(REMOTE_ACCESS_UI_ID, {
+			label: "リモート・端末管理",
+			description: "設定画面から LAN ペアリング QR とデバイストークンを管理します。",
+			category: "workspace",
 		}),
 	];
 

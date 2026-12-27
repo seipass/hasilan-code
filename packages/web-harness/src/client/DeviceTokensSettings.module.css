@@ -1,0 +1,236 @@
+@layer base, components, theme, motion-reset, motion-allow, overrides;
+
+@layer components {
+	.root {
+		display: flex;
+		flex-direction: column;
+		gap: 14px;
+	}
+
+	.headerRow {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		flex-wrap: wrap;
+	}
+
+	.noticeBox {
+		margin: 0;
+		padding: 10px 12px;
+		border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+		border-radius: var(--radius-md);
+		background: color-mix(in srgb, var(--danger-container) 72%, var(--surface-panel));
+		color: var(--danger);
+		font-size: var(--text-xs);
+		line-height: 1.5;
+	}
+
+	.issuedPanel {
+		display: grid;
+		gap: 12px;
+		padding: 14px;
+		border: 1px solid color-mix(in srgb, var(--primary) 35%, transparent);
+		border-radius: var(--radius-md);
+		background: color-mix(in srgb, var(--primary) 8%, var(--surface-panel));
+	}
+
+	.issuedHeader {
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: 12px;
+		flex-wrap: wrap;
+	}
+
+	.issuedTitle {
+		margin: 0;
+		font-size: var(--text-sm);
+		font-weight: 600;
+		color: var(--on-surface);
+	}
+
+	.issuedWarning {
+		margin: 4px 0 0;
+		font-size: var(--text-xs);
+		color: var(--on-surface-secondary);
+		line-height: 1.45;
+	}
+
+	.secretRow {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		flex-wrap: wrap;
+	}
+
+	.secretValue {
+		flex: 1 1 240px;
+		min-width: 0;
+		padding: 6px 8px;
+		border: 1px solid var(--stroke-tertiary);
+		border-radius: var(--radius-sm);
+		background: var(--settings-input-bg);
+		font-family: var(--font-code);
+		font-size: var(--text-xs);
+		word-break: break-all;
+		color: var(--on-surface);
+	}
+
+	.pairingList {
+		display: grid;
+		gap: 10px;
+	}
+
+	.pairingCard {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		padding: 10px 12px;
+		border: 1px solid var(--stroke-tertiary);
+		border-radius: var(--radius-md);
+		background: var(--settings-input-bg);
+		flex-wrap: wrap;
+	}
+
+	.pairingMeta {
+		display: grid;
+		gap: 6px;
+		flex: 1 1 220px;
+		min-width: 0;
+	}
+
+	.pairingLabelRow {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		flex-wrap: wrap;
+	}
+
+	.pairingUrl {
+		font-family: var(--font-code);
+		font-size: var(--text-xs);
+		color: var(--on-surface-secondary);
+		word-break: break-all;
+	}
+
+	.qrImage {
+		width: 156px;
+		height: 156px;
+		border-radius: var(--radius-sm);
+		border: 1px solid var(--stroke-tertiary);
+		background: #ffffff;
+		padding: 4px;
+		box-sizing: border-box;
+		flex-shrink: 0;
+	}
+
+	.tokenList {
+		display: grid;
+		gap: 10px;
+	}
+
+	.tokenCard {
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: 12px;
+		padding: 12px 14px;
+		border: 1px solid var(--stroke-tertiary);
+		border-radius: var(--radius-md);
+		background: var(--settings-input-bg);
+		flex-wrap: wrap;
+	}
+
+	.tokenIdentity {
+		display: grid;
+		gap: 4px;
+		min-width: 0;
+		flex: 1 1 220px;
+	}
+
+	.tokenTitleRow {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		flex-wrap: wrap;
+	}
+
+	.tokenName {
+		font-size: var(--text-sm);
+		font-weight: 600;
+		color: var(--on-surface);
+	}
+
+	.tokenMeta {
+		display: flex;
+		gap: 12px;
+		flex-wrap: wrap;
+		font-size: var(--text-xs);
+		color: var(--on-surface-muted);
+	}
+
+	.badge {
+		display: inline-flex;
+		align-items: center;
+		padding: 1px 6px;
+		border: 1px solid var(--stroke-tertiary);
+		border-radius: var(--radius-xs);
+		background: var(--cursor-bg-secondary);
+		color: var(--on-surface-secondary);
+		font-size: var(--text-2xs);
+		line-height: 1.4;
+	}
+
+	.badgeReadOnly {
+		border-color: color-mix(in srgb, var(--on-surface-muted) 40%, transparent);
+	}
+
+	.badgeApprove {
+		border-color: color-mix(in srgb, var(--primary) 34%, transparent);
+		background: color-mix(in srgb, var(--primary) 12%, transparent);
+		color: var(--primary);
+	}
+
+	.badgeFull {
+		border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+		background: color-mix(in srgb, var(--danger) 12%, transparent);
+		color: var(--danger);
+	}
+
+	.emptyState {
+		margin: 0;
+		font-size: var(--text-xs);
+		color: var(--on-surface-muted);
+	}
+
+	.formGrid {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 10px;
+	}
+
+	.formError {
+		margin: 0;
+		padding: 8px 10px;
+		border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+		border-radius: var(--radius-sm);
+		background: color-mix(in srgb, var(--danger-container) 72%, var(--surface-panel));
+		color: var(--danger);
+		font-size: var(--text-xs);
+	}
+
+	.formActions {
+		display: flex;
+		align-items: center;
+		justify-content: flex-end;
+		gap: 8px;
+	}
+
+	@media (max-width: 640px) {
+		.formGrid {
+			grid-template-columns: minmax(0, 1fr);
+		}
+	}
+}

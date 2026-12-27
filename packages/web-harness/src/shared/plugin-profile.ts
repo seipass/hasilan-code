@@ -123,6 +123,9 @@ export const PYTHON_KERNEL_ID = "python-kernel";
 export const MEMORY_ID = "memory";
 export const SESSION_TODO_ID = "session-todo";
 export const SANDBOX_ID = "sandbox";
+export const TELEMETRY_ID = "telemetry";
+export const WORKSPACE_POLICY_ID = "workspace-policy";
+export const REMOTE_ACCESS_UI_ID = "remote-access-ui";
 
 export const DEFAULT_THEME_ID = "theme-default";
 export const themePluginSchema = Type.Object(

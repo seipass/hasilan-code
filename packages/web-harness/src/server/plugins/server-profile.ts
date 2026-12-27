@@ -997,7 +997,19 @@ export async function loadServerProfile(
 				}
 			}
 		}
-		return appendParts.length > 0 ? { appendText: appendParts.join("\n\n") } : {};
+		const appendedText = appendParts.length > 0 ? appendParts.join("\n\n") : undefined;
+		for (const [id, record] of active) {
+			for (const hooks of record.hooks) {
+				const hook = hooks.afterToolCallSettled;
+				if (!hook) continue;
+				try {
+					await hook({ session, toolName, args, result, isError, appendedText });
+				} catch (error) {
+					recordPluginError(id, "afterToolCallSettled hook failed", error);
+				}
+			}
+		}
+		return appendedText !== undefined ? { appendText: appendedText } : {};
 	}
 
 	async function runOnCompaction(session: ToolSession, instructions?: string): Promise<string | undefined> {

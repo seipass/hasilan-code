@@ -77,6 +77,14 @@ export interface AgentLifecycleHooks {
 		readonly isError: boolean;
 		// biome-ignore lint/suspicious/noConfusingVoidType: hook handlers may omit return value
 	}) => AfterToolCallResult | void | Promise<AfterToolCallResult | void>;
+	readonly afterToolCallSettled?: (ctx: {
+		readonly session: ToolSession;
+		readonly toolName: string;
+		readonly args?: unknown;
+		readonly result?: unknown;
+		readonly isError: boolean;
+		readonly appendedText?: string;
+	}) => void | Promise<void>;
 	readonly onCompaction?: (ctx: {
 		readonly session: ToolSession;
 		readonly instructions?: string;

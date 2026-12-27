@@ -118,4 +118,128 @@ describe("team profile loading", () => {
 		}
 		await expect(loadTeamProfiles(project, global)).rejects.toThrow("more than 128 profile files");
 	});
+
+	it("loads Markdown profiles from .claude/agents, .omp/agents, and global agents with frontmatter parsing", async () => {
+		const { project, global } = await fixture();
+		const claudeAgents = join(project, ".claude", "agents");
+		const ompAgents = join(project, ".omp", "agents");
+		const globalAgents = join(global, "agents");
+		await mkdir(claudeAgents, { recursive: true });
+		await mkdir(ompAgents, { recursive: true });
+
+		await writeFile(
+			join(claudeAgents, "reviewer.md"),
+			`---
+name: reviewer
+description: "Reviews pull requests"
+model: anthropic/claude-sonnet-4-5
+tools: read, grep, read
+color: blue
+---
+Focus on correctness and edge cases.
+`,
+		);
+		await writeFile(
+			join(ompAgents, "tester.md"),
+			`---
+description: Runs targeted tests
+model:
+  provider: openai
+  id: gpt-5
+tools:
+  - bash
+  - read
+  - bash
+---
+Run only targeted test files.
+`,
+		);
+		await writeFile(
+			join(globalAgents, "docs.md"),
+			`---
+description: Maintains docs
+model: sonnet
+tools: [read, "edit"]
+---
+Keep documentation concise.
+`,
+		);
+
+		const profiles = await loadTeamProfiles(project, global);
+		expect(profiles).toEqual([
+			{
+				name: "docs",
+				description: "Maintains docs",
+				systemPrompt: "Keep documentation concise.",
+				tools: ["read", "edit"],
+			},
+			{
+				name: "reviewer",
+				description: "Reviews pull requests",
+				systemPrompt: "Focus on correctness and edge cases.",
+				model: { provider: "anthropic", id: "claude-sonnet-4-5" },
+				tools: ["read", "grep"],
+			},
+			{
+				name: "tester",
+				description: "Runs targeted tests",
+				systemPrompt: "Run only targeted test files.",
+				model: { provider: "openai", id: "gpt-5" },
+				tools: ["bash", "read"],
+			},
+		]);
+	});
+
+	it("applies precedence .hasilan-code json > .claude md > .omp md > global json > global md", async () => {
+		const { project, global } = await fixture();
+		const hcodeAgents = join(project, ".hasilan-code", "agents");
+		const claudeAgents = join(project, ".claude", "agents");
+		const ompAgents = join(project, ".omp", "agents");
+		const globalAgents = join(global, "agents");
+		await mkdir(claudeAgents, { recursive: true });
+		await mkdir(ompAgents, { recursive: true });
+
+		await writeFile(join(hcodeAgents, "same.json"), JSON.stringify(definition("same", "from hcode json")));
+		await writeFile(join(claudeAgents, "same.md"), "---\ndescription: claude\n---\nfrom claude md\n");
+		await writeFile(join(claudeAgents, "second.md"), "---\ndescription: claude second\n---\nfrom claude second\n");
+		await writeFile(join(ompAgents, "second.md"), "---\ndescription: omp second\n---\nfrom omp second\n");
+		await writeFile(join(ompAgents, "third.md"), "---\ndescription: omp third\n---\nfrom omp third\n");
+		await writeFile(join(globalAgents, "third.json"), JSON.stringify(definition("third", "from global json")));
+		await writeFile(join(globalAgents, "fourth.json"), JSON.stringify(definition("fourth", "from global json")));
+		await writeFile(
+			join(globalAgents, "fourth.md"),
+			"---\ndescription: global md fourth\n---\nfrom global md fourth\n",
+		);
+
+		const profiles = await loadTeamProfiles(project, global);
+		const byName = new Map(profiles.map((profile) => [profile.name, profile.systemPrompt]));
+		expect(byName.get("same")).toBe("from hcode json");
+		expect(byName.get("second")).toBe("from claude second");
+		expect(byName.get("third")).toBe("from omp third");
+		expect(byName.get("fourth")).toBe("from global json");
+	});
+
+	it("rejects symlinked Markdown profiles and symlinked .claude/.omp agent directories", async () => {
+		const { root, project, global } = await fixture();
+		const outsideDir = join(root, "outside-agents");
+		await mkdir(outsideDir, { recursive: true });
+		const outsideMd = join(outsideDir, "outside.md");
+		await writeFile(outsideMd, "---\ndescription: Outside\n---\nOutside body.\n");
+
+		const claudeAgents = join(project, ".claude", "agents");
+		await mkdir(claudeAgents, { recursive: true });
+		const mdLink = join(claudeAgents, "outside.md");
+		try {
+			await symlink(outsideMd, mdLink, "file");
+			await expect(loadTeamProfiles(project, global)).rejects.toThrow(mdLink);
+			await rm(mdLink);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "EPERM") throw error;
+		}
+
+		const ompAgents = join(project, ".omp", "agents");
+		await mkdir(join(project, ".omp"), { recursive: true });
+		await symlink(outsideDir, ompAgents, process.platform === "win32" ? "junction" : "dir");
+		await expect(loadTeamProfiles(project, global)).rejects.toThrow(ompAgents);
+	});
 });

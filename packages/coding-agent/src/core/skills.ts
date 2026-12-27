@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "fs";
 import ignore from "ignore";
+import { homedir } from "os";
 import { basename, dirname, join, relative, resolve, sep } from "path";
 import { CONFIG_DIR_NAME, getAgentDir } from "../config.ts";
 import { parseFrontmatter } from "../utils/frontmatter.ts";
@@ -407,8 +408,12 @@ export interface LoadSkillsOptions {
 	cwd: string;
 	/** Agent config directory for global skills. */
 	agentDir: string;
+	/** Home directory for cross-harness global skills (~/.claude/skills, ~/.codex/skills). Defaults to os.homedir(). */
+	homeDir?: string;
 	/** Project config directory name; defaults to CONFIG_DIR_NAME. */
 	projectConfigDirName?: string;
+	/** Whether project-local skill directories are trusted. Defaults to true. */
+	projectTrusted?: boolean;
 	/** Explicit skill paths (files or directories) */
 	skillPaths: string[];
 	/** Include default skills directories. */
@@ -418,6 +423,10 @@ export interface LoadSkillsOptions {
 /**
  * Load skills from all configured locations.
  * Returns skills and any validation diagnostics.
+ *
+ * Default precedence (highest first, first-wins with collision diagnostics):
+ * 1. Project: .hasilan-code/skills > {projectConfigDirName}/skills (.pi/skills) > .agents/skills > .claude/skills > .codex/skills (when projectTrusted !== false)
+ * 2. Global: agentDir/skills > ~/.agents/skills > ~/.claude/skills > ~/.codex/skills
  */
 export function loadSkills(options: LoadSkillsOptions): LoadSkillsResult {
 	const { agentDir, skillPaths, includeDefaults } = options;
@@ -425,7 +434,9 @@ export function loadSkills(options: LoadSkillsOptions): LoadSkillsResult {
 	// Resolve agentDir - if not provided, use default from config
 	const resolvedCwd = resolvePath(options.cwd);
 	const resolvedAgentDir = resolvePath(agentDir ?? getAgentDir());
+	const resolvedHomeDir = resolvePath(options.homeDir ?? homedir());
 	const projectConfigDirName = options.projectConfigDirName ?? CONFIG_DIR_NAME;
+	const projectTrusted = options.projectTrusted ?? true;
 
 	const skillMap = new Map<string, Skill>();
 	const realPathSet = new Set<string>();
@@ -463,18 +474,35 @@ export function loadSkills(options: LoadSkillsOptions): LoadSkillsResult {
 		}
 	}
 
-	if (includeDefaults) {
-		addSkills(loadSkillsFromDirInternal(join(resolvedAgentDir, "skills"), "user", true));
-		addSkills(loadSkillsFromDirInternal(resolve(resolvedCwd, projectConfigDirName, "skills"), "project", true));
-	}
+	const projectSkillsDirs = [
+		resolve(resolvedCwd, ".hasilan-code", "skills"),
+		...(projectConfigDirName === ".hasilan-code" ? [] : [resolve(resolvedCwd, projectConfigDirName, "skills")]),
+		resolve(resolvedCwd, ".agents", "skills"),
+		resolve(resolvedCwd, ".claude", "skills"),
+		resolve(resolvedCwd, ".codex", "skills"),
+	];
+	const userSkillsDirs = [
+		join(resolvedAgentDir, "skills"),
+		join(resolvedHomeDir, ".agents", "skills"),
+		join(resolvedHomeDir, ".claude", "skills"),
+		join(resolvedHomeDir, ".codex", "skills"),
+	];
 
-	const userSkillsDir = join(resolvedAgentDir, "skills");
-	const projectSkillsDir = resolve(resolvedCwd, projectConfigDirName, "skills");
+	if (includeDefaults) {
+		if (projectTrusted) {
+			for (const dir of projectSkillsDirs) {
+				addSkills(loadSkillsFromDirInternal(dir, "project", true));
+			}
+		}
+		for (const dir of userSkillsDirs) {
+			addSkills(loadSkillsFromDirInternal(dir, "user", true));
+		}
+	}
 
 	const getSource = (resolvedPath: string): "user" | "project" | "path" => {
 		if (!includeDefaults) {
-			if (isPathWithin(userSkillsDir, resolvedPath)) return "user";
-			if (isPathWithin(projectSkillsDir, resolvedPath)) return "project";
+			if (projectSkillsDirs.some((dir) => isPathWithin(dir, resolvedPath))) return "project";
+			if (userSkillsDirs.some((dir) => isPathWithin(dir, resolvedPath))) return "user";
 		}
 		return "path";
 	};

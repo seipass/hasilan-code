@@ -68,6 +68,9 @@ const ALL_BUILTIN_IDS = [
 	"memory",
 	"session-todo",
 	"sandbox",
+	"telemetry",
+	"workspace-policy",
+	"remote-access-ui",
 ];
 
 async function runSingleMeasurement(mode) {

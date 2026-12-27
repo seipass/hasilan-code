@@ -38,6 +38,7 @@ import {
 	PLUGIN_MANAGER_ID,
 	type PluginProfile,
 	PR_LIFECYCLE_ID,
+	REMOTE_ACCESS_UI_ID,
 	SESSION_ARCHIVE_ID,
 	SESSION_CHECKPOINTS_ID,
 	SESSION_IMPORT_ID,
@@ -51,6 +52,7 @@ import {
 	WEB_SEARCH_ID,
 	WORK_OVERVIEW_ID,
 	WORKSPACE_FILES_ID,
+	WORKSPACE_POLICY_ID,
 	WORKSPACE_ROUTER_ID,
 } from "../../shared/plugin-profile.ts";
 import type { SessionSurface, SurfaceAction } from "../../shared/surfaces.ts";
@@ -70,6 +72,7 @@ import {
 } from "../CheckpointControls.tsx";
 import { ExternalAgentSettings } from "../ExternalAgentSettings.tsx";
 import { record } from "../Content.tsx";
+import { DeviceTokensSettings } from "../DeviceTokensSettings.tsx";
 import { Icon, type IconName } from "../Icon.tsx";
 import { LayoutSwitcherOverlay, type WorkbenchLayoutPreset } from "../LayoutSwitcherOverlay.tsx";
 import { McpSettings } from "../McpSettings.tsx";
@@ -77,6 +80,7 @@ import { MemorySettings } from "../MemorySettings.tsx";
 import { Presence } from "../Motion.tsx";
 import { MultiSessionTray } from "../MultiSessionTray.tsx";
 import { PlanImplementationBar } from "../PlanImplementationBar.tsx";
+import { ProjectPolicySettings } from "../ProjectPolicySettings.tsx";
 import { SessionArchivePanel } from "../SessionArchivePanel.tsx";
 import { SessionImportDialog, SessionImportNoticeBanner } from "../SessionImportDialog.tsx";
 import { SessionTodoBar } from "../SessionTodoBar.tsx";
@@ -162,6 +166,8 @@ export interface PluginSettingsTabContext {
 	readonly selectProvider?: (providerId: string) => void;
 	readonly onSessionRestored?: () => Promise<void>;
 	readonly updater?: UpdateController;
+	readonly workspaceId?: string;
+	readonly workspaces?: readonly Workspace[];
 }
 
 export interface PluginSettingsTabContribution {
@@ -1019,6 +1025,44 @@ export const BUILTIN_CLIENT_PLUGINS: readonly ClientPlugin[] = [
 				return <SessionTodoBar sessionId={ctx.sessionId} refreshKey={refreshKey} />;
 			},
 		},
+	},
+	{
+		id: WORKSPACE_POLICY_ID,
+		order: 48,
+		settingsTab: { tabId: "policy" },
+		settingsTabs: [
+			{
+				id: "policy",
+				label: "ポリシー",
+				icon: "warning",
+				order: 92,
+				render: (ctx) => (
+					<ProjectPolicySettings
+						busy={ctx.busy}
+						workspaceId={ctx.workspaceId}
+						workspaces={ctx.workspaces}
+						onNotice={ctx.onNotice}
+						onError={ctx.onError}
+					/>
+				),
+			},
+		],
+	},
+	{
+		id: REMOTE_ACCESS_UI_ID,
+		order: 49,
+		settingsTab: { tabId: "remote" },
+		settingsTabs: [
+			{
+				id: "remote",
+				label: "リモート・端末",
+				icon: "laptop",
+				order: 94,
+				render: (ctx) => (
+					<DeviceTokensSettings busy={ctx.busy} onNotice={ctx.onNotice} onError={ctx.onError} />
+				),
+			},
+		],
 	},
 ];
 
