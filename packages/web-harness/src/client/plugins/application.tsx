@@ -59,6 +59,16 @@ export function PluginApplication() {
 			const url = new URL(window.location.href);
 			url.searchParams.delete("recovery");
 			if (url.pathname === "/recovery") url.pathname = "/";
+			if (crashReason) {
+				// A failed dynamic import (e.g., transient HMR or chunk load error) is cached
+				// in both React.lazy and the browser's ES module map; reload to fetch fresh modules.
+				if (url.toString() === window.location.href) {
+					window.location.reload();
+				} else {
+					window.location.assign(url.toString());
+				}
+				return;
+			}
 			window.history.replaceState(null, "", url.toString());
 		}
 		setCrashReason(undefined);
