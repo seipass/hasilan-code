@@ -451,8 +451,21 @@ class SessionKernel {
 		this.child = undefined;
 		this.readyPromise = undefined;
 		this.failPending(new Error("Python kernel terminated"));
+		const exitWait =
+			child && child.exitCode === null && child.signalCode === null
+				? new Promise<void>((resolve) => {
+						const timer = setTimeout(resolve, 3000);
+						child.once("close", () => {
+							clearTimeout(timer);
+							resolve();
+						});
+					})
+				: undefined;
 		if (child?.pid) {
 			killProcessTree(child.pid);
+		}
+		if (exitWait) {
+			await exitWait;
 		}
 		const server = this.server;
 		this.server = undefined;

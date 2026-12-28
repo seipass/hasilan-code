@@ -24,7 +24,7 @@ describe.skipIf(!pythonAvailable)("PythonKernelManager", () => {
 
 	afterEach(async () => {
 		await manager.close();
-		await rm(cwd, { recursive: true, force: true });
+		await rm(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 	});
 
 	it("persists variables across calls, isolates sessions, and supports reset", async () => {

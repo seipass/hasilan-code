@@ -390,11 +390,10 @@ export class AgentWorktrees {
 			const head = await this.readHead(cwd);
 			await this.git(cwd, ["read-tree", head || "--empty"], { index });
 			const excludes = excludePaths?.filter((entry) => entry.length > 0) ?? [];
-			const addArgs =
-				excludes.length > 0
-					? ["add", "-A", "--", ".", ...excludes.map((entry) => `:(exclude,top,literal)${entry}`)]
-					: ["add", "-A", "--", "."];
-			await this.git(cwd, addArgs, { index });
+			await this.git(cwd, ["add", "-A", "--", "."], { index });
+			if (excludes.length > 0) {
+				await this.git(cwd, ["rm", "--cached", "--ignore-unmatch", "-r", "--", ...excludes], { index });
+			}
 			return (await this.git(cwd, ["write-tree"], { index })).trim();
 		} finally {
 			await rm(index, { force: true });
