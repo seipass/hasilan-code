@@ -1,0 +1,60 @@
+@layer base, components, theme, motion-reset, motion-allow, overrides;
+
+@layer components {
+	.menu {
+		position: fixed;
+		z-index: calc(var(--z-system, 100) + 10);
+		display: grid;
+		gap: 2px;
+		min-width: 196px;
+		max-width: min(280px, calc(100vw - 16px));
+		padding: 5px;
+		border: 1px solid var(--stroke-tertiary);
+		border-radius: var(--radius-sm);
+		background: var(--surface-panel);
+		box-shadow: var(--cursor-box-shadow-base);
+		user-select: none;
+	}
+
+	.item {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		min-height: 26px;
+		padding: 4px 10px;
+		border: 0;
+		border-radius: var(--radius-sm);
+		background: transparent;
+		color: var(--on-surface-secondary);
+		font-size: var(--text-xs);
+		line-height: 16px;
+		text-align: left;
+		cursor: pointer;
+	}
+
+	.item:hover,
+	.item:focus-visible {
+		background: var(--cursor-bg-secondary, var(--surface-hover));
+		color: var(--on-surface);
+		outline: none;
+	}
+
+	.item:focus-visible {
+		box-shadow: inset 0 0 0 1px var(--focus-ring);
+	}
+
+	.separator {
+		height: 1px;
+		margin: 3px 6px;
+		border: 0;
+		background: var(--stroke-tertiary);
+	}
+
+	@media (pointer: coarse) {
+		.item {
+			min-height: 42px;
+			padding: 9px 12px;
+		}
+	}
+}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
 	CheckpointRestoreMode,
 	CheckpointRestoreResult,
@@ -15,25 +15,61 @@ import type { SessionDetail } from "./types.ts";
 export const CHECKPOINTS_TOGGLE_EVENT = "session-checkpoints:toggle";
 export const CHECKPOINTS_SELECT_SESSION_EVENT = "session-checkpoints:select-session";
 
-interface PendingRestore {
-	readonly checkpointId: string;
-	readonly mode: CheckpointRestoreMode;
-}
+const INITIAL_CHECKPOINTS = 6;
 
 interface RestoreFeedback {
 	readonly message: string;
 	readonly safetyBackupId?: string;
 }
 
-function formatCheckpointTime(iso: string): string {
+function formatCheckpointExactTime(iso: string): string {
 	const parsed = Date.parse(iso);
 	if (!Number.isFinite(parsed)) return iso;
 	return new Date(parsed).toLocaleString("ja-JP", {
+		year: "numeric",
 		month: "numeric",
 		day: "numeric",
 		hour: "2-digit",
 		minute: "2-digit",
 		second: "2-digit",
+	});
+}
+
+function formatCheckpointRelativeTime(iso: string, now = Date.now()): string {
+	const parsed = Date.parse(iso);
+	if (!Number.isFinite(parsed)) return iso;
+	const diffMs = now - parsed;
+	if (diffMs >= 0 && diffMs < 60_000) return "たった今";
+	if (diffMs >= 60_000 && diffMs < 3_600_000) return `${Math.floor(diffMs / 60_000)}分前`;
+	const date = new Date(parsed);
+	const current = new Date(now);
+	const sameDay =
+		date.getFullYear() === current.getFullYear() &&
+		date.getMonth() === current.getMonth() &&
+		date.getDate() === current.getDate();
+	if (sameDay) {
+		return date.toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
+	}
+	return date.toLocaleString("ja-JP", {
+		month: "numeric",
+		day: "numeric",
+		hour: "2-digit",
+		minute: "2-digit",
+	});
+}
+
+function defaultScopeFor(cp: SessionCheckpoint): CheckpointRestoreMode {
+	return cp.gitTree ? "both" : "conversation";
+}
+
+function sortNewestFirst(list: readonly SessionCheckpoint[]): SessionCheckpoint[] {
+	return [...list].sort((left, right) => {
+		const leftMs = Date.parse(left.createdAt);
+		const rightMs = Date.parse(right.createdAt);
+		if (!Number.isFinite(leftMs) && !Number.isFinite(rightMs)) return 0;
+		if (!Number.isFinite(leftMs)) return 1;
+		if (!Number.isFinite(rightMs)) return -1;
+		return rightMs - leftMs;
 	});
 }
 
@@ -113,8 +149,10 @@ export function CheckpointBar({
 }) {
 	const [checkpoints, setCheckpoints] = useState<SessionCheckpoint[]>([]);
 	const [open, setOpen] = useState(false);
+	const [showAll, setShowAll] = useState(false);
+	const [selectedId, setSelectedId] = useState<string | undefined>(undefined);
+	const [selectedScope, setSelectedScope] = useState<CheckpointRestoreMode>("both");
 	const [busy, setBusy] = useState(false);
-	const [pending, setPending] = useState<PendingRestore | undefined>(undefined);
 	const [feedback, setFeedback] = useState<RestoreFeedback | undefined>(undefined);
 	const [error, setError] = useState<string | undefined>(undefined);
 	const wasRunning = useRef(sessionRunning);
@@ -135,7 +173,8 @@ export function CheckpointBar({
 	}, [sessionId]);
 
 	useEffect(() => {
-		setPending(undefined);
+		setSelectedId(undefined);
+		setShowAll(false);
 		setFeedback(undefined);
 		setError(undefined);
 		setOpen(false);
@@ -173,7 +212,6 @@ export function CheckpointBar({
 			if (!sessionId) return;
 			setBusy(true);
 			setError(undefined);
-			setPending(undefined);
 			try {
 				const result = await command<CheckpointRestoreResult>(
 					`/api/sessions/${encodeURIComponent(sessionId)}/checkpoints/${encodeURIComponent(checkpointId)}/restore`,
@@ -181,14 +219,15 @@ export function CheckpointBar({
 				);
 				const label =
 					mode === "both"
-						? `会話とファイルを復元しました（${result.changedPaths.length} 件変更）。`
+						? `会話とファイルを復元（${result.changedPaths.length}件変更）`
 						: mode === "files"
-							? `ファイルを復元しました（${result.changedPaths.length} 件変更）。`
-							: "会話を指定位置まで復元しました。";
+							? `ファイルを復元（${result.changedPaths.length}件変更）`
+							: "会話を復元しました";
 				setFeedback({
 					message: label,
 					...(result.safetyBackupId ? { safetyBackupId: result.safetyBackupId } : {}),
 				});
+				setSelectedId(undefined);
 				await loadCheckpoints();
 			} catch (reason) {
 				setError(errorMessage(reason));
@@ -219,49 +258,60 @@ export function CheckpointBar({
 		[sessionId, onSelectSession],
 	);
 
+	const ordered = useMemo(() => sortNewestFirst(checkpoints), [checkpoints]);
+	const shown = showAll ? ordered : ordered.slice(0, INITIAL_CHECKPOINTS);
+
 	if (!sessionId) return null;
 	if (checkpoints.length === 0 && !open && !feedback && !error) return null;
 
+	const isCardOpen = open || !!feedback || !!error;
+	const restoreDisabled = busy || sessionRunning;
+
 	return (
-		<section className={styles.container} aria-label="チェックポイント">
-			<div className={styles.headerRow}>
-				<button
-					type="button"
-					className={styles.toggle}
-					aria-expanded={open}
-					onClick={() => {
-						const next = !open;
-						setOpen(next);
-						if (next) void loadCheckpoints();
-					}}
-				>
-					<Icon name={open ? "chevronDown" : "chevronRight"} size="inline" />
+		<section
+			className={styles.card}
+			aria-label="チェックポイント"
+			data-checkpoints-card=""
+			data-open={isCardOpen ? "true" : "false"}
+		>
+			<button
+				type="button"
+				className={styles.header}
+				aria-expanded={open}
+				onClick={() => {
+					const next = !open;
+					setOpen(next);
+					if (next) void loadCheckpoints();
+				}}
+			>
+				<span className={styles.headerTitle}>
 					<Icon name="clock" size="inline" />
 					<span>チェックポイント</span>
-					<span className={styles.count}>{checkpoints.length}</span>
-				</button>
-				<span className={styles.headerSpacer} />
-				<button
-					type="button"
-					className={styles.actionButton}
-					disabled={busy}
-					onClick={() => {
-						void loadCheckpoints();
-					}}
-				>
-					<Icon name="refresh" size="inline" />
-					<span>更新</span>
-				</button>
-			</div>
+					<span className={styles.badge}>{checkpoints.length}</span>
+				</span>
+				<Icon name={open ? "chevronDown" : "chevronRight"} size="inline" className={styles.headerChevron} />
+			</button>
 
 			{feedback && (
 				<div className={styles.statusBanner} role="status">
-					<span>{feedback.message}</span>
+					<div className={styles.bannerTop}>
+						<span className={styles.bannerText}>{feedback.message}</span>
+						<button
+							type="button"
+							className={styles.dismissButton}
+							aria-label="通知を閉じる"
+							title="閉じる"
+							onClick={() => setFeedback(undefined)}
+						>
+							<Icon name="close" size="inline" />
+						</button>
+					</div>
 					{feedback.safetyBackupId && (
 						<button
 							type="button"
 							className={styles.undoButton}
-							disabled={busy || sessionRunning}
+							disabled={restoreDisabled}
+							title={sessionRunning ? "実行中は復元できません" : "復元前の状態に戻します"}
 							onClick={() => {
 								if (feedback.safetyBackupId) {
 									void executeRestore(feedback.safetyBackupId, "both");
@@ -269,7 +319,7 @@ export function CheckpointBar({
 							}}
 						>
 							<Icon name="undo" size="inline" />
-							<span>復元を取り消す</span>
+							<span>元に戻す</span>
 						</button>
 					)}
 				</div>
@@ -277,88 +327,142 @@ export function CheckpointBar({
 
 			{error && (
 				<div className={styles.errorBanner} role="alert">
-					<span>{error}</span>
+					<span className={styles.bannerText}>{error}</span>
+					<button
+						type="button"
+						className={styles.dismissButton}
+						aria-label="エラーを閉じる"
+						title="閉じる"
+						onClick={() => setError(undefined)}
+					>
+						<Icon name="close" size="inline" />
+					</button>
 				</div>
 			)}
 
-			{open &&
-				(checkpoints.length === 0 ? (
-					<div className={styles.empty}>保存されたチェックポイントはありません。</div>
-				) : (
-					<ul className={styles.list}>
-						{checkpoints.map((cp) => {
-							const isConfirming = pending?.checkpointId === cp.id;
-							return (
-								<li key={cp.id} className={styles.item}>
-									<div className={styles.itemMeta}>
-										<span className={styles.itemLabel}>{cp.label ?? cp.runId.slice(0, 8)}</span>
-										{cp.safetyBackup && <span className={styles.backupBadge}>安全バックアップ</span>}
-										<time className={styles.itemTime} dateTime={cp.createdAt}>
-											{formatCheckpointTime(cp.createdAt)}
-										</time>
-									</div>
-									<div className={styles.actions}>
-										{isConfirming && pending ? (
-											<>
-												<button
-													type="button"
-													className={`${styles.actionButton} ${styles.dangerButton}`}
-													disabled={busy || sessionRunning}
-													onClick={() => {
-														void executeRestore(pending.checkpointId, pending.mode);
-													}}
-												>
-													復元を実行
-												</button>
-												<button
-													type="button"
-													className={styles.actionButton}
-													disabled={busy}
-													onClick={() => setPending(undefined)}
-												>
-													キャンセル
-												</button>
-											</>
-										) : (
-											<>
-												{cp.gitTree && (
-													<button
-														type="button"
-														className={styles.actionButton}
-														disabled={busy || sessionRunning}
-														onClick={() => setPending({ checkpointId: cp.id, mode: "both" })}
-													>
-														復元（会話＋ファイル）
-													</button>
+			{open && (
+				<div className={styles.body}>
+					{ordered.length === 0 ? (
+						<div className={styles.empty}>保存されたチェックポイントはありません。</div>
+					) : (
+						<>
+							<ul className={styles.list}>
+								{shown.map((cp) => {
+									const isSelected = selectedId === cp.id;
+									const label = cp.label ?? cp.runId.slice(0, 8);
+									const exactTime = formatCheckpointExactTime(cp.createdAt);
+									const relativeTime = formatCheckpointRelativeTime(cp.createdAt);
+									const scopeOptions: { value: CheckpointRestoreMode; label: string }[] = cp.gitTree
+										? [
+												{ value: "both", label: "会話＋ファイル" },
+												{ value: "conversation", label: "会話のみ" },
+												{ value: "files", label: "ファイルのみ" },
+											]
+										: [{ value: "conversation", label: "会話のみ" }];
+									const activeScope = scopeOptions.some((opt) => opt.value === selectedScope)
+										? selectedScope
+										: defaultScopeFor(cp);
+
+									return (
+										<li key={cp.id} className={styles.item}>
+											<button
+												type="button"
+												className={`${styles.row}${isSelected ? ` ${styles.rowSelected}` : ""}`}
+												aria-expanded={isSelected}
+												title={`${label}（${exactTime}）`}
+												onClick={() => {
+													if (isSelected) {
+														setSelectedId(undefined);
+													} else {
+														setSelectedId(cp.id);
+														setSelectedScope(defaultScopeFor(cp));
+													}
+												}}
+											>
+												<time className={styles.time} dateTime={cp.createdAt} title={exactTime}>
+													{relativeTime}
+												</time>
+												<span className={styles.label}>{label}</span>
+												{cp.safetyBackup && (
+													<span className={styles.backupTag} title="安全バックアップ">
+														<span className={styles.backupDot} aria-hidden="true" />
+														<span>安全</span>
+													</span>
 												)}
-												<button
-													type="button"
-													className={styles.actionButton}
-													disabled={busy || sessionRunning}
-													onClick={() => setPending({ checkpointId: cp.id, mode: "conversation" })}
-												>
-													会話のみ復元
-												</button>
-												{cp.leafId && (
-													<button
-														type="button"
-														className={styles.actionButton}
-														disabled={busy}
-														onClick={() => {
-															if (cp.leafId) void executeFork(cp.leafId);
-														}}
-													>
-														ここから分岐
-													</button>
-												)}
-											</>
-										)}
-									</div>
-								</li>
-							);
-						})}
-					</ul>
-				))}
+												<Icon
+													name={isSelected ? "chevronDown" : "chevronRight"}
+													size="inline"
+													className={styles.rowChevron}
+												/>
+											</button>
+
+											{isSelected && (
+												<div className={styles.detail}>
+													<div className={styles.scopeGroup} role="radiogroup" aria-label="復元の範囲">
+														{scopeOptions.map((opt) => {
+															const active = activeScope === opt.value;
+															return (
+																<button
+																	key={opt.value}
+																	type="button"
+																	role="radio"
+																	aria-checked={active}
+																	className={`${styles.scopePill}${active ? ` ${styles.scopePillActive}` : ""}`}
+																	disabled={busy}
+																	onClick={() => setSelectedScope(opt.value)}
+																>
+																	{opt.label}
+																</button>
+															);
+														})}
+													</div>
+													<p className={styles.reassurance}>復元前に現在の状態を安全バックアップします</p>
+													<div className={styles.actions}>
+														<button
+															type="button"
+															className={styles.restoreButton}
+															disabled={restoreDisabled}
+															title={sessionRunning ? "実行中は復元できません" : undefined}
+															onClick={() => {
+																void executeRestore(cp.id, activeScope);
+															}}
+														>
+															この時点へ復元
+														</button>
+														{cp.leafId && (
+															<button
+																type="button"
+																className={styles.secondaryButton}
+																disabled={busy}
+																onClick={() => {
+																	if (cp.leafId) void executeFork(cp.leafId);
+																}}
+															>
+																ここから分岐
+															</button>
+														)}
+													</div>
+												</div>
+											)}
+										</li>
+									);
+								})}
+							</ul>
+							{ordered.length > INITIAL_CHECKPOINTS && (
+								<button
+									type="button"
+									className={styles.moreButton}
+									aria-expanded={showAll}
+									onClick={() => setShowAll((current) => !current)}
+								>
+									<Icon name={showAll ? "chevronDown" : "chevronRight"} size="inline" />
+									<span>{showAll ? "折りたたむ" : `すべて表示（${ordered.length}件）`}</span>
+								</button>
+							)}
+						</>
+					)}
+				</div>
+			)}
 		</section>
 	);
 }

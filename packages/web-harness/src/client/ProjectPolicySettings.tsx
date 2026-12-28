@@ -1,7 +1,8 @@
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
 import { api, command, errorMessage } from "./api.ts";
 import { Icon } from "./Icon.tsx";
 import styles from "./ProjectPolicySettings.module.css";
+import { Select } from "./Select.tsx";
 import type { Workspace } from "./types.ts";
 
 interface ProjectPermissionPolicy {
@@ -18,42 +19,74 @@ interface WorkspacePolicyResponse {
 	policy: ProjectPermissionPolicy;
 }
 
+type PolicyKey = keyof ProjectPermissionPolicy;
+type PolicyTone = "danger" | "warning" | "primary" | "success";
+
 const MAX_ENTRIES = 200;
 const MAX_ENTRY_CHARS = 512;
 
 interface PolicyFieldSpec {
-	readonly key: keyof ProjectPermissionPolicy;
-	readonly label: string;
+	readonly key: PolicyKey;
+	readonly step: number;
+	readonly title: string;
+	readonly shortTitle: string;
+	readonly tone: PolicyTone;
 	readonly hint: string;
 	readonly placeholder: string;
+	readonly presets: readonly string[];
 }
 
 const POLICY_FIELDS: readonly PolicyFieldSpec[] = [
 	{
 		key: "denyCommands",
-		label: "拒否コマンド（denyCommands）",
+		step: 1,
+		title: "拒否コマンド",
+		shortTitle: "拒否コマンド",
+		tone: "danger",
 		hint: "最優先で実行を拒否するコマンドパターン（* と ? が使用可能）。",
 		placeholder: "例:\nrm -rf /*\ngit push --force*",
+		presets: ["rm -rf /*", "git push --force*", "git reset --hard*", "sudo *"],
 	},
 	{
 		key: "denyPaths",
-		label: "拒否パス（denyPaths）",
+		step: 2,
+		title: "拒否パス",
+		shortTitle: "拒否パス",
+		tone: "warning",
 		hint: "読み取り・書き込みの両方を拒否するパス glob パターン。",
 		placeholder: "例:\n.env\n.env.*\nsecrets/**",
+		presets: [".env", ".env.*", "secrets/**", "*.pem"],
 	},
 	{
 		key: "readOnlyPaths",
-		label: "読み取り専用パス（readOnlyPaths）",
+		step: 3,
+		title: "読み取り専用パス",
+		shortTitle: "読み取り専用",
+		tone: "primary",
 		hint: "参照は許可しつつ変更・作成・削除を拒否するパス glob パターン。",
 		placeholder: "例:\npackage-lock.json\ndocs/generated/**",
+		presets: ["package-lock.json", "pnpm-lock.yaml", "docs/generated/**"],
 	},
 	{
 		key: "allowCommands",
-		label: "許可コマンド（allowCommands）",
+		step: 4,
+		title: "許可コマンド",
+		shortTitle: "許可コマンド",
+		tone: "success",
 		hint: "確認プロンプトなしで自動許可するコマンドパターン（拒否ルールが優先）。",
 		placeholder: "例:\nnpm test*\ngit status\ngit diff*",
+		presets: ["git status", "git diff*", "npm test*", "npm run lint*"],
 	},
 ];
+
+function emptyPolicy(): ProjectPermissionPolicy {
+	return {
+		denyCommands: [],
+		denyPaths: [],
+		readOnlyPaths: [],
+		allowCommands: [],
+	};
+}
 
 function parseLines(raw: string): string[] {
 	return raw
@@ -64,6 +97,27 @@ function parseLines(raw: string): string[] {
 
 function formatLines(values: readonly string[]): string {
 	return values.join("\n");
+}
+
+function stringArraysEqual(a: readonly string[], b: readonly string[]): boolean {
+	if (a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i++) {
+		if (a[i] !== b[i]) return false;
+	}
+	return true;
+}
+
+function toneDotClass(tone: PolicyTone): string {
+	switch (tone) {
+		case "danger":
+			return styles.dotDanger;
+		case "warning":
+			return styles.dotWarning;
+		case "primary":
+			return styles.dotPrimary;
+		case "success":
+			return styles.dotSuccess;
+	}
 }
 
 function workspaceLabel(workspace: Workspace): string {
@@ -85,12 +139,14 @@ export function ProjectPolicySettings({
 	onNotice: (message: string) => void;
 	onError: (message: string) => void;
 }) {
+	const baseId = useId();
 	const [workspaces, setWorkspaces] = useState<readonly Workspace[]>(providedWorkspaces ?? []);
 	const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string>(
 		initialWorkspaceId ?? providedWorkspaces?.[0]?.workspaceId ?? "",
 	);
 	const [policyPath, setPolicyPath] = useState<string>();
 	const [exists, setExists] = useState<boolean>(false);
+	const [savedPolicy, setSavedPolicy] = useState<ProjectPermissionPolicy>(emptyPolicy);
 	const [loading, setLoading] = useState(false);
 	const [localBusy, setLocalBusy] = useState(false);
 	const [loadError, setLoadError] = useState<string>();
@@ -124,14 +180,28 @@ export function ProjectPolicySettings({
 		if (nextId) setSelectedWorkspaceId(nextId);
 	}, [initialWorkspaceId, workspaces, selectedWorkspaceId]);
 
-	const applyPolicy = useCallback((response: WorkspacePolicyResponse) => {
-		setPolicyPath(response.path);
-		setExists(response.exists);
-		setDenyCommandsText(formatLines(response.policy.denyCommands));
-		setDenyPathsText(formatLines(response.policy.denyPaths));
-		setReadOnlyPathsText(formatLines(response.policy.readOnlyPaths));
-		setAllowCommandsText(formatLines(response.policy.allowCommands));
+	const applyPolicyTexts = useCallback((policy: ProjectPermissionPolicy) => {
+		setDenyCommandsText(formatLines(policy.denyCommands));
+		setDenyPathsText(formatLines(policy.denyPaths));
+		setReadOnlyPathsText(formatLines(policy.readOnlyPaths));
+		setAllowCommandsText(formatLines(policy.allowCommands));
 	}, []);
+
+	const applyPolicy = useCallback(
+		(response: WorkspacePolicyResponse) => {
+			const normalized: ProjectPermissionPolicy = {
+				denyCommands: [...response.policy.denyCommands],
+				denyPaths: [...response.policy.denyPaths],
+				readOnlyPaths: [...response.policy.readOnlyPaths],
+				allowCommands: [...response.policy.allowCommands],
+			};
+			setPolicyPath(response.path);
+			setExists(response.exists);
+			setSavedPolicy(normalized);
+			applyPolicyTexts(normalized);
+		},
+		[applyPolicyTexts],
+	);
 
 	const loadPolicy = useCallback(
 		async (targetId: string, signal?: AbortSignal) => {
@@ -156,55 +226,79 @@ export function ProjectPolicySettings({
 	);
 
 	useEffect(() => {
+		const empty = emptyPolicy();
 		setPolicyPath(undefined);
 		setExists(false);
-		setDenyCommandsText("");
-		setDenyPathsText("");
-		setReadOnlyPathsText("");
-		setAllowCommandsText("");
+		setSavedPolicy(empty);
+		applyPolicyTexts(empty);
 		if (!selectedWorkspaceId) return;
 		const controller = new AbortController();
 		void loadPolicy(selectedWorkspaceId, controller.signal);
 		return () => controller.abort();
-	}, [selectedWorkspaceId, loadPolicy]);
+	}, [selectedWorkspaceId, loadPolicy, applyPolicyTexts]);
 
-	const textValues: Record<keyof ProjectPermissionPolicy, string> = {
+	const textValues: Record<PolicyKey, string> = {
 		denyCommands: denyCommandsText,
 		denyPaths: denyPathsText,
 		readOnlyPaths: readOnlyPathsText,
 		allowCommands: allowCommandsText,
 	};
 
-	const setters: Record<keyof ProjectPermissionPolicy, (value: string) => void> = {
+	const setters: Record<PolicyKey, (value: string) => void> = {
 		denyCommands: setDenyCommandsText,
 		denyPaths: setDenyPathsText,
 		readOnlyPaths: setReadOnlyPathsText,
 		allowCommands: setAllowCommandsText,
 	};
 
+	const currentPolicy: ProjectPermissionPolicy = {
+		denyCommands: parseLines(denyCommandsText),
+		denyPaths: parseLines(denyPathsText),
+		readOnlyPaths: parseLines(readOnlyPathsText),
+		allowCommands: parseLines(allowCommandsText),
+	};
+
+	const dirty =
+		!stringArraysEqual(currentPolicy.denyCommands, savedPolicy.denyCommands) ||
+		!stringArraysEqual(currentPolicy.denyPaths, savedPolicy.denyPaths) ||
+		!stringArraysEqual(currentPolicy.readOnlyPaths, savedPolicy.readOnlyPaths) ||
+		!stringArraysEqual(currentPolicy.allowCommands, savedPolicy.allowCommands);
+
+	const totalRules =
+		currentPolicy.denyCommands.length +
+		currentPolicy.denyPaths.length +
+		currentPolicy.readOnlyPaths.length +
+		currentPolicy.allowCommands.length;
+
 	const disabled = busy || localBusy;
+
+	function appendPreset(key: PolicyKey, pattern: string) {
+		const existing = currentPolicy[key];
+		if (existing.includes(pattern)) return;
+		const currentText = textValues[key].trimEnd();
+		setters[key](currentText ? `${currentText}\n${pattern}` : pattern);
+		setFormError(undefined);
+	}
+
+	function handleRevert() {
+		applyPolicyTexts(savedPolicy);
+		setFormError(undefined);
+	}
 
 	async function handleSave(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
-		if (!selectedWorkspaceId) return;
+		if (!selectedWorkspaceId || !dirty) return;
 		setFormError(undefined);
 
-		const payload: ProjectPermissionPolicy = {
-			denyCommands: parseLines(denyCommandsText),
-			denyPaths: parseLines(denyPathsText),
-			readOnlyPaths: parseLines(readOnlyPathsText),
-			allowCommands: parseLines(allowCommandsText),
-		};
-
 		for (const spec of POLICY_FIELDS) {
-			const list = payload[spec.key];
+			const list = currentPolicy[spec.key];
 			if (list.length > MAX_ENTRIES) {
-				setFormError(`${spec.label} は最大 ${MAX_ENTRIES} 件まで指定できます。`);
+				setFormError(`${spec.title} は最大 ${MAX_ENTRIES} 件まで指定できます。`);
 				return;
 			}
 			const tooLong = list.find((item) => item.length > MAX_ENTRY_CHARS);
 			if (tooLong) {
-				setFormError(`${spec.label} の各行は ${MAX_ENTRY_CHARS} 文字以内で入力してください。`);
+				setFormError(`${spec.title} の各行は ${MAX_ENTRY_CHARS} 文字以内で入力してください。`);
 				return;
 			}
 		}
@@ -213,7 +307,7 @@ export function ProjectPolicySettings({
 		try {
 			const response = await command<WorkspacePolicyResponse>(
 				`/api/workspaces/${encodeURIComponent(selectedWorkspaceId)}/policy`,
-				payload,
+				currentPolicy,
 				"PUT",
 			);
 			applyPolicy(response);
@@ -228,20 +322,26 @@ export function ProjectPolicySettings({
 	}
 
 	return (
-		<div className={styles.root}>
+		<>
 			<h3>プロジェクトポリシー設定</h3>
 			<p className="settings-description">
 				ワークスペースごとの <code>.hasilan-code/policy.json</code> を編集し、コマンド実行やファイル操作の許可・拒否ルールを管理します。
 			</p>
+			<p className="settings-state">
+				{selectedWorkspaceId
+					? `${exists ? "設定済み" : "未作成（既定）"} · ルール合計 ${totalRules} 件`
+					: "ワークスペース未選択"}
+			</p>
 
 			<section className="settings-section" aria-label="対象ワークスペース">
 				<div className={styles.workspaceRow}>
-					<label className={styles.fieldLabel}>
-						<span className={styles.fieldTitle}>ワークスペース</span>
-						<select
+					<label>
+						ワークスペース
+						<Select
+							aria-label="対象ワークスペース"
 							value={selectedWorkspaceId}
-							onChange={(event) => setSelectedWorkspaceId(event.currentTarget.value)}
 							disabled={disabled || workspaces.length === 0}
+							onChange={(value) => setSelectedWorkspaceId(value)}
 						>
 							{workspaces.length === 0 ? (
 								<option value="">ワークスペースなし</option>
@@ -252,24 +352,25 @@ export function ProjectPolicySettings({
 									</option>
 								))
 							)}
-						</select>
+						</Select>
 					</label>
 					<button
 						type="button"
+						className={styles.iconButton}
 						disabled={disabled || loading || !selectedWorkspaceId}
+						aria-label="ポリシーを再読み込み"
+						title="再読み込み"
 						onClick={() => void loadPolicy(selectedWorkspaceId)}
 					>
-						<Icon name="refresh" size="inline" /> 再読み込み
+						<Icon name="refresh" size="inline" />
 					</button>
 				</div>
 
 				{policyPath && (
-					<div className={styles.metaRow}>
-						<span className={`${styles.badge} ${exists ? styles.badgeSaved : ""}`}>
-							{exists ? "設定済み" : "未作成（既定）"}
-						</span>
-						<code>{policyPath}</code>
-					</div>
+					<details className="settings-reconnect">
+						<summary>ポリシーファイルの場所</summary>
+						<code className={styles.policyPath}>{policyPath}</code>
+					</details>
 				)}
 			</section>
 
@@ -292,10 +393,20 @@ export function ProjectPolicySettings({
 						)}
 					</div>
 
-					<p className={styles.precedenceNote}>
-						評価優先順: <code>denyCommands</code> &gt; <code>denyPaths</code> &gt; <code>readOnlyPaths</code>{" "}
-						&gt; <code>allowCommands</code>
-					</p>
+					<ol className={styles.precedenceStrip} aria-label="ルールの評価優先順">
+						{POLICY_FIELDS.map((spec, index) => (
+							<li key={spec.key} className={styles.precedenceStep}>
+								<span className={styles.precedencePill}>
+									<span className={`${styles.accentDot} ${toneDotClass(spec.tone)}`} aria-hidden="true" />
+									<span className={styles.stepNum}>{spec.step}</span>
+									<span>{spec.shortTitle}</span>
+								</span>
+								{index < POLICY_FIELDS.length - 1 && (
+									<Icon name="chevronRight" size="inline" className={styles.precedenceArrow} />
+								)}
+							</li>
+						))}
+					</ol>
 
 					{formError && (
 						<p className={styles.errorBox} role="alert">
@@ -303,38 +414,75 @@ export function ProjectPolicySettings({
 						</p>
 					)}
 
-					<div className={styles.fieldGrid}>
+					<div className={styles.ruleList}>
 						{POLICY_FIELDS.map((spec) => {
-							const count = parseLines(textValues[spec.key]).length;
+							const lines = currentPolicy[spec.key];
+							const fieldId = `${baseId}-${spec.key}`;
 							return (
-								<label key={spec.key} className={styles.fieldLabel}>
-									<span className={styles.fieldHeader}>
-										<span className={styles.fieldTitle}>{spec.label}</span>
-										<span className={styles.fieldCount}>
-											{count} 件 / 最大 {MAX_ENTRIES} 件
-										</span>
-									</span>
-									<span className={styles.fieldHint}>{spec.hint}</span>
+								<div key={spec.key} className={styles.ruleCard}>
+									<div className={styles.fieldHeader}>
+										<div className={styles.fieldTitleGroup}>
+											<span className={`${styles.accentDot} ${toneDotClass(spec.tone)}`} aria-hidden="true" />
+											<label htmlFor={fieldId} className={styles.fieldTitle}>
+												{spec.title}
+											</label>
+											<code className={styles.fieldKey}>{spec.key}</code>
+										</div>
+										<span className={styles.fieldCount}>{lines.length} 件</span>
+									</div>
+									<p className={styles.fieldHint}>{spec.hint}</p>
+									<div className={styles.presetRow} aria-label={`${spec.title}のプリセット`}>
+										{spec.presets.map((pattern) => {
+											const added = lines.includes(pattern);
+											return (
+												<button
+													key={pattern}
+													type="button"
+													className={`${styles.presetChip} ${added ? styles.presetChipAdded : ""}`}
+													disabled={disabled || loading || added}
+													aria-pressed={added}
+													onClick={() => appendPreset(spec.key, pattern)}
+												>
+													{added ? <Icon name="check" size="inline" /> : <Icon name="plus" size="inline" />}
+													<span>{pattern}</span>
+												</button>
+											);
+										})}
+									</div>
 									<textarea
+										id={fieldId}
 										className={styles.fieldTextarea}
 										rows={3}
 										value={textValues[spec.key]}
-										onChange={(event) => setters[spec.key](event.currentTarget.value)}
+										onChange={(event) => {
+											setters[spec.key](event.currentTarget.value);
+											setFormError(undefined);
+										}}
 										placeholder={spec.placeholder}
 										disabled={disabled || loading}
 									/>
-								</label>
+								</div>
 							);
 						})}
 					</div>
 
-					<div className={styles.formActions}>
-						<button type="submit" disabled={disabled || loading}>
-							ポリシーを保存
-						</button>
+					<div className="settings-form-footer">
+						<p className="settings-inline-status" role="status">
+							{loading ? "読み込み中…" : dirty ? "未保存の変更があります" : "保存済み"}
+						</p>
+						<div className="settings-actions">
+							{dirty && (
+								<button type="button" disabled={disabled || loading} onClick={handleRevert}>
+									変更を戻す
+								</button>
+							)}
+							<button type="submit" disabled={disabled || loading || !dirty}>
+								ポリシーを保存
+							</button>
+						</div>
 					</div>
 				</form>
 			)}
-		</div>
+		</>
 	);
 }

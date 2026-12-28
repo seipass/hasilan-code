@@ -11,6 +11,7 @@ import type {
 	SwarmTaskStatus,
 } from "../shared/swarm.ts";
 import { api, errorMessage } from "./api.ts";
+import { appConfirm } from "./AppDialog.tsx";
 import { FileIcon } from "./files/FileIcon.tsx";
 import { Icon } from "./Icon.tsx";
 import type { TurnTimingsSummary } from "./turn-timings.ts";
@@ -1007,7 +1008,16 @@ function WorktreeDiff({
 	const runAction = useCallback(
 		async (kind: WorktreeActionKind) => {
 			if (!rootSessionId || !agentId || action) return;
-			if (kind === "discard" && !window.confirm("このワークツリーの未採用の変更を破棄します。元に戻せません。続行しますか？")) return;
+			if (
+				kind === "discard" &&
+				!(await appConfirm({
+					title: "ワークツリーの変更を破棄",
+					message: "このワークツリーの未採用の変更を破棄します。元に戻せません。続行しますか？",
+					confirmLabel: "破棄する",
+					tone: "danger",
+				}))
+			)
+				return;
 			setAction(kind);
 			setActionError(undefined);
 			setActionNotice(undefined);

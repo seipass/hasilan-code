@@ -320,7 +320,16 @@ async function start(): Promise<void> {
 		},
 	});
 	window.once("ready-to-show", showWindow);
-	installContextMenu(window.webContents, false);
+	window.webContents.on("before-input-event", (event, input) => {
+		if (
+			input.type === "keyDown" &&
+			(input.control || input.meta) &&
+			!input.alt &&
+			(input.key.toLowerCase() === "r" || input.code === "KeyR")
+		) {
+			event.preventDefault();
+		}
+	});
 	const history = window.webContents.navigationHistory;
 	const trustedWindowRequest = (event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean => {
 		if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) return false;
@@ -530,10 +539,10 @@ async function start(): Promise<void> {
 			void status("画面が終了しました。再読み込みして作業を再開できます。", true, "reload");
 	});
 	const desktopSession = window.webContents.session;
-	const allowsClipboardWrite = (contents: Electron.WebContents | null, permission: string) => {
+	const allowsClipboardAccess = (contents: Electron.WebContents | null, permission: string) => {
 		const origin = activeOrigin();
 		return (
-			permission === "clipboard-sanitized-write" &&
+			(permission === "clipboard-sanitized-write" || permission === "clipboard-read") &&
 			contents === window.webContents &&
 			!contents.isDestroyed() &&
 			!!origin &&
@@ -542,13 +551,13 @@ async function start(): Promise<void> {
 	};
 	desktopSession.setPermissionCheckHandler(
 		(contents, permission, requestingOrigin, details) =>
-			details.isMainFrame && requestingOrigin === activeOrigin() && allowsClipboardWrite(contents, permission),
+			details.isMainFrame && requestingOrigin === activeOrigin() && allowsClipboardAccess(contents, permission),
 	);
 	desktopSession.setPermissionRequestHandler((contents, permission, callback, details) => {
 		const origin = activeOrigin();
 		callback(
 			details.isMainFrame &&
-				allowsClipboardWrite(contents, permission) &&
+				allowsClipboardAccess(contents, permission) &&
 				!!origin &&
 				details.requestingUrl.startsWith(`${origin}/`),
 		);
@@ -586,7 +595,6 @@ async function start(): Promise<void> {
 	const viewSubmenu: Electron.MenuItemConstructorOptions[] = [
 		{
 			label: "再読み込み",
-			accelerator: "CmdOrCtrl+R",
 			click: reloadWorkbench,
 		},
 		{

@@ -17,6 +17,7 @@ import { basicSetup } from "codemirror";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { LspDiagnostic, LspDiagnosticsResponse } from "../../shared/lsp.ts";
 import { ApiError, api, errorMessage } from "../api.ts";
+import { appConfirm } from "../AppDialog.tsx";
 import { usePreferenceState } from "../preferences.ts";
 import {
 	discardDraft,
@@ -530,11 +531,19 @@ export function FileEditor({
 					disabled={!draft || saving || !dirty}
 					title="保存せずにファイルの内容を読み直す"
 					onClick={() => {
-						if (!window.confirm("未保存の変更を破棄して、ファイルの内容を読み直しますか？")) return;
-						discardDraft(key);
-						setDraft(undefined);
-						setDirty(false);
-						setRead((value) => value + 1);
+						void (async () => {
+							const discard = await appConfirm({
+								title: "未保存の変更を破棄",
+								message: "未保存の変更を破棄して、ファイルの内容を読み直しますか？",
+								confirmLabel: "破棄して読み直す",
+								tone: "danger",
+							});
+							if (!discard) return;
+							discardDraft(key);
+							setDraft(undefined);
+							setDirty(false);
+							setRead((value) => value + 1);
+						})();
 					}}
 				>
 					変更を破棄

@@ -1,204 +1,435 @@
+@layer base, components, theme, motion-reset, motion-allow, overrides;
+
 @layer components {
-	.container {
-		margin: 8px 16px 0;
-		border: 1px solid var(--border-subtle);
+	.card {
+		width: 100%;
+		padding: 8px;
+		border: 1px solid var(--stroke-tertiary);
 		border-radius: var(--radius-sm);
-		background: var(--surface-raised);
-		color: var(--on-surface);
+		background: var(--surface-panel);
+		color: var(--on-surface-sidebar, var(--on-surface-secondary));
 		font-size: var(--text-xs);
+		box-shadow: none;
 		overflow: hidden;
 	}
 
-	.headerRow {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		padding: 6px 10px;
+	.card svg {
+		flex: none;
+		width: 14px;
+		height: 14px;
 	}
 
-	.toggle {
-		display: inline-flex;
+	.header {
+		display: flex;
 		align-items: center;
+		justify-content: space-between;
 		gap: 6px;
+		width: 100%;
+		min-height: 22px;
+		padding: 0 4px 0 6px;
 		border: 0;
-		border-radius: var(--radius-xs);
-		padding: 2px 6px;
+		border-radius: var(--radius-sm);
 		background: transparent;
-		color: var(--on-surface);
+		color: var(--on-surface-muted);
 		font-size: var(--text-xs);
 		font-weight: 600;
+		text-align: left;
 		cursor: pointer;
 	}
 
-	.toggle:hover {
-		background: var(--surface-hover);
+	.header:hover {
+		background: var(--list-hover-bg, var(--surface-hover));
+		color: var(--on-surface);
 	}
 
-	.toggle:focus-visible,
-	.actionButton:focus-visible,
+	.header:focus-visible,
+	.row:focus-visible,
+	.scopePill:focus-visible,
+	.restoreButton:focus-visible,
+	.secondaryButton:focus-visible,
 	.undoButton:focus-visible,
+	.dismissButton:focus-visible,
+	.moreButton:focus-visible,
 	.forkButton:focus-visible {
 		outline: 2px solid var(--focus-ring);
-		outline-offset: 2px;
+		outline-offset: 1px;
 	}
 
-	.count {
+	.headerTitle {
 		display: inline-flex;
 		align-items: center;
-		justify-content: center;
-		min-width: 18px;
-		height: 18px;
-		padding: 0 5px;
-		border-radius: var(--radius-pill);
-		background: var(--badge-bg);
-		color: var(--badge-fg);
-		font-size: var(--text-xs);
-		font-weight: 600;
-	}
-
-	.headerSpacer {
+		gap: 5px;
+		min-width: 0;
 		flex: 1;
 	}
 
-	.statusBanner {
-		display: flex;
+	.headerTitle > span:first-of-type {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.badge {
+		display: inline-flex;
 		align-items: center;
-		gap: 8px;
-		padding: 6px 10px;
-		border-top: 1px solid var(--border-subtle);
+		justify-content: center;
+		flex: none;
+		min-width: 16px;
+		height: 15px;
+		padding: 0 4px;
+		border-radius: var(--radius-xs);
+		background: var(--cursor-bg-tertiary, var(--tint-subtle));
+		color: var(--on-surface-muted);
+		font-size: var(--text-xs);
+		font-weight: 600;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.headerChevron {
+		color: var(--on-surface-muted);
+	}
+
+	.statusBanner,
+	.errorBanner {
+		margin-top: 6px;
+		padding: 6px 8px;
+		border-radius: var(--radius-xs);
+		font-size: var(--text-xs);
+		line-height: 1.4;
+		display: grid;
+		gap: 6px;
+	}
+
+	.statusBanner {
 		background: var(--success-container);
 		color: var(--on-success-container);
 	}
 
 	.errorBanner {
 		display: flex;
-		align-items: center;
-		gap: 8px;
-		padding: 6px 10px;
-		border-top: 1px solid var(--border-subtle);
+		align-items: flex-start;
+		gap: 6px;
 		background: var(--danger-container);
 		color: var(--on-danger-container);
+	}
+
+	.bannerTop {
+		display: flex;
+		align-items: flex-start;
+		gap: 6px;
+		min-width: 0;
+	}
+
+	.bannerText {
+		flex: 1;
+		min-width: 0;
+		word-break: break-word;
+	}
+
+	.dismissButton {
+		display: grid;
+		place-items: center;
+		flex: none;
+		width: 18px;
+		height: 18px;
+		min-height: 18px;
+		padding: 0;
+		border: 0;
+		border-radius: var(--radius-xs);
+		background: transparent;
+		color: inherit;
+		opacity: 0.75;
+		cursor: pointer;
+	}
+
+	.dismissButton:hover {
+		opacity: 1;
+		background: rgb(0 0 0 / 0.08);
+	}
+
+	.dismissButton svg {
+		width: 12px;
+		height: 12px;
+	}
+
+	.undoButton {
+		justify-self: start;
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		min-height: 22px;
+		padding: 2px 8px;
+		border: 1px solid currentColor;
+		border-radius: var(--radius-xs);
+		background: transparent;
+		color: inherit;
+		font-size: var(--text-xs);
+		font-weight: 600;
+		cursor: pointer;
+	}
+
+	.undoButton:hover:not(:disabled) {
+		background: rgb(0 0 0 / 0.08);
+	}
+
+	.body {
+		margin-top: 6px;
+		padding-top: 6px;
+		border-top: 1px solid var(--stroke-tertiary);
 	}
 
 	.list {
 		list-style: none;
 		margin: 0;
 		padding: 0;
-		border-top: 1px solid var(--border-subtle);
-		max-height: 240px;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 1px;
+		max-height: 280px;
 		overflow-y: auto;
+		overscroll-behavior: contain;
 	}
 
 	.item {
-		display: flex;
-		align-items: center;
-		flex-wrap: wrap;
-		gap: 8px;
-		padding: 6px 10px;
-		border-bottom: 1px solid var(--border-subtle);
+		min-width: 0;
 	}
 
-	.item:last-child {
-		border-bottom: 0;
-	}
-
-	.itemMeta {
+	.row {
 		display: flex;
 		align-items: center;
 		gap: 6px;
+		width: 100%;
 		min-width: 0;
-		flex: 1;
+		min-height: 26px;
+		padding: 3px 6px;
+		border: 0;
+		border-radius: var(--radius-sm);
+		background: transparent;
+		color: inherit;
+		font-size: var(--text-xs);
+		line-height: 18px;
+		text-align: left;
+		cursor: pointer;
 	}
 
-	.itemLabel {
-		font-weight: 600;
-		color: var(--on-surface);
+	.row:hover,
+	.rowSelected {
+		background: var(--list-hover-bg, var(--surface-hover));
+		color: var(--list-hover-fg, var(--on-surface));
+	}
+
+	.time {
+		flex: none;
+		color: var(--on-surface-muted);
+		font-variant-numeric: tabular-nums;
 		white-space: nowrap;
+	}
+
+	.label {
+		flex: 1;
+		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
-	}
-
-	.itemTime {
-		color: var(--on-surface-muted);
 		white-space: nowrap;
+		color: var(--on-surface-secondary);
 	}
 
-	.backupBadge {
-		padding: 1px 6px;
-		border-radius: var(--radius-pill);
-		background: var(--warning-container);
-		color: var(--on-warning-container);
-		font-size: var(--text-xs);
+	.row:hover .label,
+	.rowSelected .label {
+		color: var(--on-surface);
+	}
+
+	.backupTag {
+		display: inline-flex;
+		align-items: center;
+		gap: 3px;
+		flex: none;
+		color: var(--warning);
+		font-size: var(--text-2xs, var(--text-xs));
 		font-weight: 600;
 		white-space: nowrap;
+	}
+
+	.backupDot {
+		width: 5px;
+		height: 5px;
+		border-radius: 50%;
+		background: var(--warning);
+	}
+
+	.rowChevron {
+		color: var(--on-surface-muted);
+		opacity: 0;
+		transition: opacity 120ms ease;
+	}
+
+	.row:hover .rowChevron,
+	.row:focus-visible .rowChevron,
+	.rowSelected .rowChevron {
+		opacity: 1;
+	}
+
+	.detail {
+		margin: 2px 2px 6px;
+		padding: 7px 8px;
+		border: 1px solid var(--stroke-tertiary);
+		border-radius: var(--radius-xs);
+		background: var(--surface, var(--canvas));
+		display: grid;
+		gap: 6px;
+	}
+
+	.scopeGroup {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 3px;
+	}
+
+	.scopePill {
+		flex: 0 1 auto;
+		min-height: 22px;
+		padding: 1px 6px;
+		border: 1px solid var(--stroke-tertiary);
+		border-radius: var(--radius-xs);
+		background: transparent;
+		color: var(--on-surface-muted);
+		font-size: var(--text-xs);
+		line-height: 16px;
+		cursor: pointer;
+	}
+
+	.scopePill:hover:not(:disabled) {
+		background: var(--list-hover-bg, var(--surface-hover));
+		color: var(--on-surface);
+	}
+
+	.scopePillActive {
+		border-color: var(--stroke-primary);
+		background: var(--cursor-bg-secondary, var(--surface-hover));
+		color: var(--on-surface);
+		font-weight: 600;
+	}
+
+	.reassurance {
+		margin: 0;
+		color: var(--on-surface-muted);
+		font-size: var(--text-2xs, var(--text-xs));
+		line-height: 1.35;
 	}
 
 	.actions {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: 4px;
-		flex-wrap: wrap;
 	}
 
-	.actionButton,
-	.undoButton {
+	.restoreButton,
+	.secondaryButton {
 		display: inline-flex;
 		align-items: center;
-		gap: 4px;
-		padding: 3px 8px;
-		border: 1px solid var(--border);
+		justify-content: center;
+		min-height: 24px;
+		padding: 2px 8px;
 		border-radius: var(--radius-xs);
-		background: var(--button-secondary-bg);
-		color: var(--button-secondary-fg);
 		font-size: var(--text-xs);
+		font-weight: 600;
 		cursor: pointer;
 	}
 
-	.actionButton:hover:not(:disabled),
-	.undoButton:hover:not(:disabled) {
-		background: var(--button-secondary-hover-bg);
-		color: var(--on-surface-strong);
+	.restoreButton {
+		border: 1px solid var(--danger);
+		background: var(--danger-container);
+		color: var(--on-danger-container);
 	}
 
-	.actionButton:disabled,
+	.restoreButton:hover:not(:disabled) {
+		background: var(--danger);
+		color: var(--on-primary);
+	}
+
+	.secondaryButton {
+		border: 1px solid var(--stroke-tertiary);
+		background: transparent;
+		color: var(--on-surface-secondary);
+		font-weight: 500;
+	}
+
+	.secondaryButton:hover:not(:disabled) {
+		background: var(--list-hover-bg, var(--surface-hover));
+		color: var(--on-surface);
+	}
+
+	.restoreButton:disabled,
+	.secondaryButton:disabled,
 	.undoButton:disabled,
+	.scopePill:disabled,
 	.forkButton:disabled {
 		opacity: 0.5;
 		cursor: not-allowed;
 	}
 
-	.dangerButton {
-		border-color: var(--danger);
-		background: var(--danger-container);
-		color: var(--on-danger-container);
+	.moreButton {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		width: 100%;
+		min-height: 24px;
+		margin-top: 2px;
+		padding: 2px 6px;
+		border: 0;
+		border-radius: var(--radius-sm);
+		background: transparent;
+		color: var(--on-surface-muted);
+		font-size: var(--text-xs);
+		text-align: left;
+		cursor: pointer;
 	}
 
-	.dangerButton:hover:not(:disabled) {
-		background: var(--danger);
-		color: var(--on-primary);
+	.moreButton:hover {
+		background: var(--list-hover-bg, var(--surface-hover));
+		color: var(--on-surface);
 	}
 
 	.empty {
-		padding: 10px;
-		border-top: 1px solid var(--border-subtle);
+		padding: 6px;
 		color: var(--on-surface-muted);
+		line-height: 1.4;
 	}
 
 	.forkButton {
 		display: inline-flex;
 		align-items: center;
-		gap: 4px;
+		gap: 5px;
 		padding: 1px 6px;
 		border: 1px solid transparent;
 		border-radius: var(--radius-sm);
 		background: transparent;
 		color: var(--on-surface-muted);
 		font-size: var(--text-xs);
+		line-height: var(--leading-normal);
 		cursor: pointer;
+	}
+
+	.forkButton svg {
+		flex: none;
+		color: var(--icon-secondary);
+		transition: color var(--motion-quick) ease;
 	}
 
 	.forkButton:hover:not(:disabled) {
 		background: var(--surface-hover);
 		color: var(--on-surface);
+	}
+
+	.forkButton:hover:not(:disabled) svg {
+		color: var(--icon-primary);
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.rowChevron,
+		.forkButton svg {
+			transition: none;
+		}
 	}
 }

@@ -2,6 +2,7 @@ import { type ReactNode, useCallback, useEffect, useId, useMemo, useReducer, use
 import { createPortal } from "react-dom";
 import type { TerminalSummary } from "../shared/terminal-protocol.ts";
 import { api, command, errorMessage } from "./api.ts";
+import { appConfirm } from "./AppDialog.tsx";
 import { BrowserPane } from "./BrowserPane.tsx";
 import { type DetailTab, detailTabsReducer, emptyDetailTabs } from "./detail-tabs.ts";
 import { restoreDetailTabs, saveDetailTabs } from "./detail-preferences.ts";
@@ -259,7 +260,12 @@ export function DetailPane({ workspaceId, target, browserTarget, browserModel, r
 	async function closeTab(tab: DetailTab) {
 		if (closingIds.current.has(tab.id) || creatingIds.current.has(tab.id)) return;
 		if (tab.kind === "file" && tab.file && isDraftDirty(draftKey(workspaceId, tab.file.path))) {
-			const discard = window.confirm(`${tab.file.path} の未保存の変更を破棄して閉じますか？`);
+			const discard = await appConfirm({
+				title: "未保存の変更を破棄",
+				message: `${tab.file.path} の未保存の変更を破棄して閉じますか？`,
+				confirmLabel: "破棄して閉じる",
+				tone: "danger",
+			});
 			if (!discard) return;
 			discardDraft(draftKey(workspaceId, tab.file.path));
 		}

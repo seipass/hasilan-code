@@ -18,6 +18,7 @@ import {
 import { nextId } from "../shared/ids.ts";
 import { useAnimatedView } from "./animated-view.ts";
 import { api, command, errorMessage } from "./api.ts";
+import { appConfirm } from "./AppDialog.tsx";
 import {
 	arrowHeadPath,
 	type CanvasTool,
@@ -336,7 +337,17 @@ function CanvasWorkspace({ workspaceId, destinationControl, onComposeDesign, onD
 
 	async function perform(action: "load" | "save" | "use") {
 		if (busyRef.current) return;
-		if (action === "load" && dirty && !window.confirm("未保存の変更を破棄して、保存済みの設計を読み直しますか？")) return;
+		if (
+			action === "load" &&
+			dirty &&
+			!(await appConfirm({
+				title: "未保存の変更を破棄",
+				message: "未保存の変更を破棄して、保存済みの設計を読み直しますか？",
+				confirmLabel: "破棄して読み直す",
+				tone: "danger",
+			}))
+		)
+			return;
 		busyRef.current = true;
 		setBusy(true);
 		setPending(action);

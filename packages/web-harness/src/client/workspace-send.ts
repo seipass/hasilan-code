@@ -28,7 +28,7 @@ export async function sendWorkspacePrompt(input: {
 	externalMode?: string;
 	serviceTier?: string | null;
 	harnessMode?: HarnessMode;
-	beforeStart: (workspace: Workspace, destination: ConversationDestination) => void;
+	beforeStart: (workspace: Workspace, destination: ConversationDestination) => void | Promise<void>;
 }): Promise<
 	| Extract<WorkspaceRouteResult, { kind: "candidates" }>
 	| {
@@ -51,7 +51,7 @@ export async function sendWorkspacePrompt(input: {
 	} else destination = input.destination;
 	const workspace = input.workspaces.find((entry) => entry.workspaceId === destination.workspaceId);
 	if (!workspace) throw new Error("選択したワークスペースが見つかりません。画面を再読み込みしてください。");
-	input.beforeStart(workspace, destination);
+	await input.beforeStart(workspace, destination);
 	let sessionId: string;
 	let title: string | undefined;
 	if (destination.kind === "session") {

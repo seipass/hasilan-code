@@ -1,24 +1,38 @@
 @layer base, components, theme, motion-reset, motion-allow, overrides;
 
 @layer components {
-	.root {
-		display: flex;
-		flex-direction: column;
-		gap: 14px;
-	}
-
 	.headerRow {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: 12px;
+		gap: 10px;
 		flex-wrap: wrap;
+	}
+
+	.headerRow h4 {
+		margin: 0;
+		font-size: var(--text-sm);
+		font-weight: 600;
+		color: var(--on-surface);
+	}
+
+	.headerActions {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+	}
+
+	.iconButton {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 28px;
+		padding: 0;
 	}
 
 	.configPaths {
 		display: grid;
-		gap: 4px;
-		margin: 0;
+		gap: 6px;
 		font-size: var(--text-xs);
 		color: var(--on-surface-muted);
 	}
@@ -37,7 +51,7 @@
 
 	.serverList {
 		display: grid;
-		gap: 10px;
+		gap: 8px;
 	}
 
 	.serverCard {
@@ -47,31 +61,30 @@
 		border: 1px solid var(--stroke-tertiary);
 		border-radius: var(--radius-md);
 		background: var(--settings-input-bg);
+		transition: border-color 120ms ease, opacity 120ms ease;
+	}
+
+	.serverCard:hover {
+		border-color: var(--stroke-secondary);
 	}
 
 	.serverCardDisabled {
 		opacity: 0.72;
 	}
 
-	.serverTop {
+	.serverTopRow {
 		display: flex;
-		align-items: flex-start;
+		align-items: center;
 		justify-content: space-between;
 		gap: 12px;
 		flex-wrap: wrap;
-	}
-
-	.serverIdentity {
-		display: grid;
-		gap: 4px;
-		min-width: 0;
-		flex: 1 1 220px;
 	}
 
 	.serverTitleRow {
 		display: flex;
 		align-items: center;
 		gap: 6px;
+		min-width: 0;
 		flex-wrap: wrap;
 	}
 
@@ -92,12 +105,35 @@
 		color: var(--on-surface-secondary);
 		font-size: var(--text-2xs);
 		line-height: 1.4;
+		white-space: nowrap;
 	}
 
 	.badgeProject {
 		border-color: color-mix(in srgb, var(--primary) 34%, transparent);
 		background: color-mix(in srgb, var(--primary) 12%, transparent);
 		color: var(--primary);
+	}
+
+	.toggleText {
+		font-size: var(--text-xs);
+		color: var(--on-surface-secondary);
+	}
+
+	.serverBottomRow {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 10px 12px;
+		flex-wrap: wrap;
+		padding-top: 8px;
+		border-top: 1px solid var(--stroke-quaternary);
+	}
+
+	.serverTargetBlock {
+		display: grid;
+		gap: 3px;
+		min-width: 0;
+		flex: 1 1 200px;
 	}
 
 	.serverTarget {
@@ -116,26 +152,34 @@
 	.serverControls {
 		display: flex;
 		align-items: center;
-		gap: 8px;
+		gap: 6px;
 		flex-wrap: wrap;
 	}
 
-	.toggleLabel {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		font-size: var(--text-xs);
-		color: var(--on-surface-secondary);
-		cursor: pointer;
+	.exposurePicker {
+		min-width: 146px;
 	}
 
-	.exposureSelect {
-		width: auto;
-		min-width: 132px;
+	.confirmGroup {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+	}
+
+	.confirmDangerButton {
+		border-color: color-mix(in srgb, var(--danger) 42%, transparent);
+		background: var(--danger-container);
+		color: var(--danger);
+		font-weight: 600;
+	}
+
+	.confirmDangerButton:hover:not(:disabled) {
+		background: color-mix(in srgb, var(--danger) 20%, var(--danger-container));
+		color: var(--danger);
 	}
 
 	.errorList {
-		margin: 0;
+		margin: 0 0 14px;
 		padding: 10px 12px 10px 26px;
 		border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
 		border-radius: var(--radius-md);
@@ -147,16 +191,66 @@
 		gap: 4px;
 	}
 
+	.emptyCard {
+		display: grid;
+		justify-items: center;
+		gap: 8px;
+		padding: 20px 16px;
+		border: 1px dashed var(--stroke-tertiary);
+		border-radius: var(--radius-md);
+		background: var(--settings-input-bg);
+		text-align: center;
+	}
+
+	.emptyTitle {
+		margin: 0;
+		font-size: var(--text-sm);
+		font-weight: 600;
+		color: var(--on-surface);
+	}
+
 	.emptyState {
 		margin: 0;
 		font-size: var(--text-xs);
 		color: var(--on-surface-muted);
 	}
 
-	.formGrid {
-		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: 10px;
+	.emptyActions {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		margin-top: 2px;
+	}
+
+	.presetRow {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		flex-wrap: wrap;
+	}
+
+	.presetLabel {
+		font-size: var(--text-xs);
+		color: var(--on-surface-muted);
+	}
+
+	.presetChip {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		padding: 2px 9px;
+		border-radius: var(--radius-pill);
+		border: 1px solid var(--stroke-tertiary);
+		background: var(--surface);
+		color: var(--on-surface-secondary);
+		font-family: var(--font-code);
+		font-size: var(--text-2xs);
+	}
+
+	.presetChip:hover:not(:disabled) {
+		border-color: var(--stroke-secondary);
+		background: var(--cursor-bg-secondary);
+		color: var(--on-surface);
 	}
 
 	.fullSpan {
@@ -171,18 +265,5 @@
 		background: color-mix(in srgb, var(--danger-container) 72%, var(--surface-panel));
 		color: var(--danger);
 		font-size: var(--text-xs);
-	}
-
-	.formActions {
-		display: flex;
-		align-items: center;
-		justify-content: flex-end;
-		gap: 8px;
-	}
-
-	@media (max-width: 640px) {
-		.formGrid {
-			grid-template-columns: minmax(0, 1fr);
-		}
 	}
 }

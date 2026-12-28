@@ -1,45 +1,33 @@
 @layer base, components, theme, motion-reset, motion-allow, overrides;
 
 @layer components {
-	.root {
-		display: flex;
-		flex-direction: column;
-		gap: 14px;
-	}
-
 	.headerRow {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: 12px;
+		gap: 10px;
 		flex-wrap: wrap;
 	}
 
-	.toggleRow {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 12px;
-		padding: 10px 12px;
-		border: 1px solid var(--stroke-tertiary);
-		border-radius: var(--radius-md);
-		background: var(--settings-input-bg);
+	.headerRow h4 {
+		margin: 0;
+		font-size: var(--text-sm);
+		font-weight: 600;
+		color: var(--on-surface);
 	}
 
-	.toggleLabel {
+	.headerActions {
 		display: inline-flex;
 		align-items: center;
-		gap: 8px;
-		font-size: var(--text-sm);
-		font-weight: 500;
-		color: var(--on-surface);
-		cursor: pointer;
+		gap: 6px;
 	}
 
-	.toggleHint {
-		margin: 4px 0 0;
-		font-size: var(--text-xs);
-		color: var(--on-surface-muted);
+	.iconButton {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 28px;
+		padding: 0;
 	}
 
 	.filterRow {
@@ -49,19 +37,55 @@
 		flex-wrap: wrap;
 	}
 
-	.searchInput {
+	.searchBox {
+		position: relative;
+		display: flex;
+		align-items: center;
 		flex: 1 1 200px;
 		min-width: 0;
 	}
 
+	.searchIcon {
+		position: absolute;
+		left: 9px;
+		color: var(--on-surface-muted);
+		pointer-events: none;
+	}
+
+	.searchInput {
+		padding-left: 30px;
+		padding-right: 30px;
+	}
+
+	.clearButton {
+		position: absolute;
+		right: 4px;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 22px;
+		min-height: 22px;
+		height: 22px;
+		padding: 0;
+		border: 0;
+		border-radius: var(--radius-xs);
+		background: transparent;
+		color: var(--on-surface-muted);
+	}
+
+	.clearButton:hover:not(:disabled) {
+		background: var(--cursor-bg-secondary);
+		color: var(--on-surface);
+	}
+
 	.filterSelect {
-		width: auto;
-		min-width: 128px;
+		flex: 0 0 auto;
+		min-width: 146px;
 	}
 
 	.memoryList {
 		display: grid;
-		gap: 10px;
+		gap: 8px;
 	}
 
 	.memoryCard {
@@ -71,6 +95,11 @@
 		border: 1px solid var(--stroke-tertiary);
 		border-radius: var(--radius-md);
 		background: var(--settings-input-bg);
+		transition: border-color 120ms ease;
+	}
+
+	.memoryCard:hover {
+		border-color: var(--stroke-secondary);
 	}
 
 	.memoryTop {
@@ -83,9 +112,9 @@
 
 	.memoryIdentity {
 		display: grid;
-		gap: 4px;
+		gap: 5px;
 		min-width: 0;
-		flex: 1 1 220px;
+		flex: 1 1 240px;
 	}
 
 	.titleRow {
@@ -111,6 +140,7 @@
 		color: var(--on-surface-secondary);
 		font-size: var(--text-2xs);
 		line-height: 1.4;
+		white-space: nowrap;
 	}
 
 	.badgeWorkspace {
@@ -134,6 +164,29 @@
 		line-height: 1.5;
 	}
 
+	.memoryBodyClamped {
+		display: -webkit-box;
+		-webkit-line-clamp: 3;
+		-webkit-box-orient: vertical;
+		overflow: hidden;
+	}
+
+	.expandButton {
+		justify-self: start;
+		min-height: 22px;
+		padding: 1px 6px;
+		border: 0;
+		border-radius: var(--radius-xs);
+		background: transparent;
+		color: var(--primary);
+		font-size: var(--text-xs);
+	}
+
+	.expandButton:hover:not(:disabled) {
+		background: color-mix(in srgb, var(--primary) 10%, transparent);
+		color: var(--primary);
+	}
+
 	.metaRow {
 		display: flex;
 		align-items: center;
@@ -152,8 +205,33 @@
 		word-break: break-all;
 	}
 
+	.cardActions {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		flex-shrink: 0;
+	}
+
+	.confirmGroup {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+	}
+
+	.confirmDangerButton {
+		border-color: color-mix(in srgb, var(--danger) 42%, transparent);
+		background: var(--danger-container);
+		color: var(--danger);
+		font-weight: 600;
+	}
+
+	.confirmDangerButton:hover:not(:disabled) {
+		background: color-mix(in srgb, var(--danger) 20%, var(--danger-container));
+		color: var(--danger);
+	}
+
 	.errorBanner {
-		margin: 0;
+		margin: 0 0 14px;
 		padding: 8px 10px;
 		border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
 		border-radius: var(--radius-sm);
@@ -162,32 +240,31 @@
 		font-size: var(--text-xs);
 	}
 
+	.emptyCard {
+		display: grid;
+		justify-items: center;
+		gap: 8px;
+		padding: 20px 16px;
+		border: 1px dashed var(--stroke-tertiary);
+		border-radius: var(--radius-md);
+		background: var(--settings-input-bg);
+		text-align: center;
+	}
+
+	.emptyTitle {
+		margin: 0;
+		font-size: var(--text-sm);
+		font-weight: 600;
+		color: var(--on-surface);
+	}
+
 	.emptyState {
 		margin: 0;
 		font-size: var(--text-xs);
 		color: var(--on-surface-muted);
 	}
 
-	.formGrid {
-		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: 10px;
-	}
-
 	.fullSpan {
 		grid-column: 1 / -1;
-	}
-
-	.formActions {
-		display: flex;
-		align-items: center;
-		justify-content: flex-end;
-		gap: 8px;
-	}
-
-	@media (max-width: 640px) {
-		.formGrid {
-			grid-template-columns: minmax(0, 1fr);
-		}
 	}
 }

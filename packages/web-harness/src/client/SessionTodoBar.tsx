@@ -114,6 +114,7 @@ export function SessionTodoBar({
 											? styles.itemBlocked
 											: ""
 								}`}
+								title={item.title}
 							>
 								{item.title}
 							</span>

@@ -70,7 +70,7 @@
 | **ホームウィジェット** | ホーム下のカード群 | GitHub コントリビューション、最近の会話、使用量、Pull Request、トークン使用量（日別グラフ） | `HomeDashboard.tsx`, `TokenUsageChart.tsx` |
 | **会話内検索バー** | トップバーの虫眼鏡アイコン | 開いている会話メッセージ内のキーワード検索・前後ジャンプ | `ConversationFindBar.tsx` |
 | **Git レビュー** | 変更レビュー、差分モーダル | ワークスペースの未コミット差分一覧とハンク確認・コメント | `GitReview.tsx` |
-| **セッション概要** | 会話上部の折りたたみ概要 | 会話の現在状態や変更ファイルサマリー | `SessionOverview.tsx`, `FileChanges.tsx` |
+| **セッション概要** | 会話右上の折りたたみカード | ワークスペース・ブランチ・変更ファイル・サブエージェント・ソースの要約（直下に **チェックポイント** カードを配置） | `SessionOverview.tsx`, `SessionOverview.css`, `FileChanges.tsx` |
 | **使用量ポップオーバー** | `モデル別の内訳`、ステータスバーのトークン表示クリック | モデル別の入力・出力・キャッシュ読取・概算費用を表示 | `UsagePanel.tsx` |
 
 ---
@@ -81,7 +81,7 @@
 | --- | --- | --- | --- |
 | **コンポーザー** | 入力欄、チャット入力ボックス | テキスト入力、添付、モデル選択、送信・停止を行う下部フォーム | `ChatPane.tsx`, `ComposerLayout.css` |
 | **ワークスペース選択** | 入力欄上のフォルダー名プルダウン | 送信先の作業フォルダーを切り替え | `App.tsx` (`.composer-workspace`) |
-| **ハーネスモード切替** | ホーム画面の `Standard / Minimal`（およびプラグイン追加の `Freehand` 等）切替と許可ツール設定 | ネイティブプロバイダーの通常ハーネス（Standard）、軽量・指定ツール限定（Minimal、既定 `bash` のみ）、プラグイン提供の拡張モード（Freehand 等）を切り替え | `HarnessModeControl.tsx`, `shared/harness-mode.ts`, `server/plugins/harness-mode.ts` |
+| **ハーネスモード切替** | ホーム画面の `Standard / Minimal`（およびプラグイン追加の `Freehand` 等）セグメント、会話中は入力欄フッターの承認設定ボタン直右のコンパクト切替チップ（AI 待機中のみ変更可） | ネイティブプロバイダーの通常ハーネス（Standard）、軽量・指定ツール限定（Minimal、既定 `bash` のみ）、プラグイン提供の拡張モード（Freehand 等）を切り替え | `HarnessModeControl.tsx`, `HarnessModeControl.css`, `shared/harness-mode.ts`, `server/plugins/harness-mode.ts` |
 | **ファイル添付** | 入力欄左下の `+`、ドラッグ＆ドロップ、画像貼付 | 画像・ファイル添付とプレビューチップ | `ComposerAttachments.tsx`, `ComposerAttachmentImage.tsx` |
 | **モデル選択チップ** | `モデルを選択` / 現在のモデル名＋推論強度 | モデル・Thinking 強度・外部エージェントモード/承認設定を開くトリガー | `ComposerModelControl.tsx` |
 | **モデルメニュー** | モデル選択チップを押すと出るポップオーバー | プロバイダー/モデル検索、Thinking 強度、Service Tier、ACP Config Option 設定 | `ModelMenu.tsx`, `ModelPicker.tsx` |
@@ -178,7 +178,7 @@
 | **ステアリング（実行中の指示）** | `steer` | AI が応答を実行している最中に割り込んで方針修正を送ること | `ChatPane.tsx`, `App.tsx` |
 | **フォローアップ（完了後に指示）** | `followUp` | 実行中の応答が終わってから自動で届ける予約メッセージ | `ChatPane.tsx`, `App.tsx` |
 | **コンテキスト圧縮** | `/compact` | 長くなった会話履歴を要約してトークン枠を空ける処理 | `App.tsx`, `routes/sessions.ts` |
-| **チェックポイント・分岐** | `/checkpoints`、メッセージの「ここから分岐」 | ターン実行前に会話位置と Git 作業ツリーを保存し、復元（復元前の安全バックアップ付き）・別会話への分岐を行う仕組み | `CheckpointControls.tsx`, `server/plugins/session-checkpoints.ts` |
+| **チェックポイント・分岐** | 右上の **セッション概要** カード直下の **チェックポイント** カード、`/checkpoints`、メッセージの「ここから分岐」 | ターン実行前に会話位置と Git 作業ツリーを保存し、折りたたみカードから復元範囲（`会話＋ファイル` / `会話のみ` / `ファイルのみ`）を選んで復元（復元前の安全バックアップ・`元に戻す`付き）・別会話への分岐を行う仕組み。狭幅画面では `/checkpoints` 実行時または復元通知表示時のみフローティング表示 | `CheckpointControls.tsx`, `CheckpointControls.module.css`, `server/plugins/session-checkpoints.ts` |
 | **セッション引き継ぎ（ハンドオフ）** | `/handoff` | 現在の会話タイトル・変更ファイル一覧・直近の決定事項を構造化して新しい子会話へ引き継ぐ操作 | `CheckpointControls.tsx`, `server/plugins/session-checkpoints.ts` |
 | **ワークツリー分割** | `/split` | Git worktree を切って別ブランチ・別会話として並列作業を開始すること | `agent-worktrees.ts`, `SplitProposalCard.tsx` |
 | **Goal モード** | `/goal` | 目標達成まで自律的に反復実行するモード | `shared/goals.ts`, `GoalPanel.tsx` |

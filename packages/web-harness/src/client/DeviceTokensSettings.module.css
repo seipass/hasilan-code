@@ -1,22 +1,37 @@
 @layer base, components, theme, motion-reset, motion-allow, overrides;
 
 @layer components {
-	.root {
-		display: flex;
-		flex-direction: column;
-		gap: 14px;
-	}
-
 	.headerRow {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: 12px;
+		gap: 10px;
 		flex-wrap: wrap;
 	}
 
-	.noticeBox {
+	.headerRow h4 {
 		margin: 0;
+		font-size: var(--text-sm);
+		font-weight: 600;
+		color: var(--on-surface);
+	}
+
+	.headerActions {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+	}
+
+	.iconButton {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 28px;
+		padding: 0;
+	}
+
+	.errorBox {
+		margin: 0 0 14px;
 		padding: 10px 12px;
 		border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
 		border-radius: var(--radius-md);
@@ -29,10 +44,11 @@
 	.issuedPanel {
 		display: grid;
 		gap: 12px;
-		padding: 14px;
-		border: 1px solid color-mix(in srgb, var(--primary) 35%, transparent);
+		margin: 0 0 14px;
+		padding: 16px 18px;
+		border: 1px solid color-mix(in srgb, var(--primary) 38%, transparent);
 		border-radius: var(--radius-md);
-		background: color-mix(in srgb, var(--primary) 8%, var(--surface-panel));
+		background: color-mix(in srgb, var(--primary) 7%, var(--settings-card-bg));
 	}
 
 	.issuedHeader {
@@ -40,7 +56,12 @@
 		align-items: flex-start;
 		justify-content: space-between;
 		gap: 12px;
-		flex-wrap: wrap;
+	}
+
+	.issuedTitleBlock {
+		display: grid;
+		gap: 4px;
+		min-width: 0;
 	}
 
 	.issuedTitle {
@@ -51,7 +72,7 @@
 	}
 
 	.issuedWarning {
-		margin: 4px 0 0;
+		margin: 0;
 		font-size: var(--text-xs);
 		color: var(--on-surface-secondary);
 		line-height: 1.45;
@@ -65,9 +86,9 @@
 	}
 
 	.secretValue {
-		flex: 1 1 240px;
+		flex: 1 1 220px;
 		min-width: 0;
-		padding: 6px 8px;
+		padding: 6px 10px;
 		border: 1px solid var(--stroke-tertiary);
 		border-radius: var(--radius-sm);
 		background: var(--settings-input-bg);
@@ -77,35 +98,88 @@
 		color: var(--on-surface);
 	}
 
-	.pairingList {
-		display: grid;
-		gap: 10px;
+	.copyButton {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		white-space: nowrap;
 	}
 
-	.pairingCard {
+	.pairingPanel {
+		display: grid;
+		gap: 12px;
+		padding-top: 10px;
+		border-top: 1px solid var(--stroke-quaternary);
+	}
+
+	.segmentedTabs {
+		display: inline-flex;
+		flex-wrap: wrap;
+		gap: 3px;
+		padding: 3px;
+		justify-self: start;
+		border: 1px solid var(--stroke-tertiary);
+		border-radius: var(--radius-sm);
+		background: var(--settings-input-bg);
+	}
+
+	.segmentedTab {
+		min-height: 24px;
+		padding: 3px 10px;
+		border: 0;
+		border-radius: var(--radius-xs);
+		background: transparent;
+		color: var(--on-surface-muted);
+		font-size: var(--text-xs);
+	}
+
+	.segmentedTab:hover:not(:disabled) {
+		background: var(--cursor-bg-quaternary);
+		color: var(--on-surface);
+	}
+
+	.segmentedTab[aria-selected="true"] {
+		background: var(--cursor-bg-secondary);
+		color: var(--on-surface);
+		font-weight: 600;
+	}
+
+	.qrStage {
 		display: flex;
 		align-items: center;
-		justify-content: space-between;
-		gap: 12px;
-		padding: 10px 12px;
+		justify-content: center;
+		gap: 18px;
+		flex-wrap: wrap;
+		padding: 14px;
 		border: 1px solid var(--stroke-tertiary);
 		border-radius: var(--radius-md);
 		background: var(--settings-input-bg);
-		flex-wrap: wrap;
 	}
 
-	.pairingMeta {
+	.qrFrame {
 		display: grid;
-		gap: 6px;
-		flex: 1 1 220px;
-		min-width: 0;
+		place-items: center;
+		width: 184px;
+		height: 184px;
+		padding: 4px;
+		border: 1px solid var(--stroke-tertiary);
+		border-radius: var(--radius-sm);
+		background: #ffffff;
+		flex: none;
 	}
 
-	.pairingLabelRow {
-		display: flex;
-		align-items: center;
-		gap: 6px;
-		flex-wrap: wrap;
+	.qrImage {
+		display: block;
+		width: 176px;
+		height: 176px;
+	}
+
+	.pairingDetails {
+		display: grid;
+		justify-items: start;
+		gap: 8px;
+		flex: 1 1 200px;
+		min-width: 0;
 	}
 
 	.pairingUrl {
@@ -115,25 +189,14 @@
 		word-break: break-all;
 	}
 
-	.qrImage {
-		width: 156px;
-		height: 156px;
-		border-radius: var(--radius-sm);
-		border: 1px solid var(--stroke-tertiary);
-		background: #ffffff;
-		padding: 4px;
-		box-sizing: border-box;
-		flex-shrink: 0;
-	}
-
 	.tokenList {
 		display: grid;
-		gap: 10px;
+		gap: 8px;
 	}
 
 	.tokenCard {
 		display: flex;
-		align-items: flex-start;
+		align-items: center;
 		justify-content: space-between;
 		gap: 12px;
 		padding: 12px 14px;
@@ -141,6 +204,11 @@
 		border-radius: var(--radius-md);
 		background: var(--settings-input-bg);
 		flex-wrap: wrap;
+		transition: border-color 120ms ease;
+	}
+
+	.tokenCard:hover {
+		border-color: var(--stroke-secondary);
 	}
 
 	.tokenIdentity {
@@ -171,6 +239,24 @@
 		color: var(--on-surface-muted);
 	}
 
+	.confirmGroup {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+	}
+
+	.confirmDangerButton {
+		border-color: color-mix(in srgb, var(--danger) 42%, transparent);
+		background: var(--danger-container);
+		color: var(--danger);
+		font-weight: 600;
+	}
+
+	.confirmDangerButton:hover:not(:disabled) {
+		background: color-mix(in srgb, var(--danger) 20%, var(--danger-container));
+		color: var(--danger);
+	}
+
 	.badge {
 		display: inline-flex;
 		align-items: center;
@@ -181,6 +267,7 @@
 		color: var(--on-surface-secondary);
 		font-size: var(--text-2xs);
 		line-height: 1.4;
+		white-space: nowrap;
 	}
 
 	.badgeReadOnly {
@@ -199,37 +286,120 @@
 		color: var(--danger);
 	}
 
+	.emptyCard {
+		display: grid;
+		justify-items: center;
+		gap: 8px;
+		padding: 20px 16px;
+		border: 1px dashed var(--stroke-tertiary);
+		border-radius: var(--radius-md);
+		background: var(--settings-input-bg);
+		text-align: center;
+	}
+
+	.emptyTitle {
+		margin: 0;
+		font-size: var(--text-sm);
+		font-weight: 600;
+		color: var(--on-surface);
+	}
+
 	.emptyState {
 		margin: 0;
 		font-size: var(--text-xs);
 		color: var(--on-surface-muted);
 	}
 
-	.formGrid {
+	.scopeSection {
 		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: 10px;
+		gap: 6px;
 	}
 
-	.formError {
-		margin: 0;
-		padding: 8px 10px;
-		border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
-		border-radius: var(--radius-sm);
-		background: color-mix(in srgb, var(--danger-container) 72%, var(--surface-panel));
-		color: var(--danger);
+	.scopeHeading {
 		font-size: var(--text-xs);
+		color: var(--on-surface-secondary);
 	}
 
-	.formActions {
-		display: flex;
-		align-items: center;
-		justify-content: flex-end;
+	.scopeGrid {
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
 		gap: 8px;
 	}
 
+	.scopeCard {
+		display: grid;
+		align-content: start;
+		justify-items: start;
+		gap: 5px;
+		padding: 11px 12px;
+		border: 1px solid var(--stroke-tertiary);
+		border-radius: var(--radius-md);
+		background: var(--settings-input-bg);
+		color: var(--on-surface);
+		text-align: left;
+		transition: border-color 120ms ease, background-color 120ms ease;
+	}
+
+	.scopeCard:hover:not(:disabled) {
+		border-color: var(--stroke-secondary);
+		background: var(--cursor-bg-quaternary);
+	}
+
+	.scopeCardSelected {
+		border-color: var(--primary);
+		background: color-mix(in srgb, var(--primary) 10%, var(--settings-input-bg));
+	}
+
+	.scopeCardTop {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		flex-wrap: wrap;
+	}
+
+	.scopeDot {
+		width: 7px;
+		height: 7px;
+		border-radius: 50%;
+		flex: none;
+	}
+
+	.dotReadOnly {
+		background: var(--on-surface-muted);
+	}
+
+	.dotApprove {
+		background: var(--primary);
+	}
+
+	.dotFull {
+		background: var(--danger);
+	}
+
+	.scopeCardTitle {
+		font-size: var(--text-xs);
+		font-weight: 600;
+		color: var(--on-surface);
+	}
+
+	.recommendedPill {
+		padding: 0 5px;
+		border-radius: var(--radius-xs);
+		background: color-mix(in srgb, var(--primary) 18%, transparent);
+		color: var(--primary);
+		font-size: var(--text-2xs);
+		font-weight: 600;
+		line-height: 1.5;
+	}
+
+	.scopeCardDesc {
+		font-size: var(--text-2xs);
+		color: var(--on-surface-muted);
+		line-height: 1.45;
+	}
+
 	@media (max-width: 640px) {
-		.formGrid {
+		.scopeGrid {
 			grid-template-columns: minmax(0, 1fr);
 		}
 	}

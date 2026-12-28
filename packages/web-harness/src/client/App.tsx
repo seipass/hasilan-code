@@ -16,7 +16,9 @@ import { CANVAS_ID } from "../shared/plugin-profile.ts";
 import { buildActionPlanPrompt, type SurfaceAction } from "../shared/surfaces.ts";
 import type { ComposerDestination, ComposerSendResult } from "../shared/workspace-routing.ts";
 import { api, command, errorMessage } from "./api.ts";
+import { AppDialogHost, appConfirm, appPrompt } from "./AppDialog.tsx";
 import { useAttention } from "./attention.ts";
+import { CustomContextMenu } from "./CustomContextMenu.tsx";
 import { ApplicationFont } from "./FontAppearance.tsx";
 import { ApplicationTheme } from "./ThemeAppearance.tsx";
 import { anyDraftDirty } from "./files/file-drafts.ts";
@@ -114,8 +116,18 @@ export function App() {
 		const beforeUnload = (event: BeforeUnloadEvent) => {
 			if (anyDraftDirty()) event.preventDefault();
 		};
+		const blockReload = (event: KeyboardEvent) => {
+			if (event.isComposing) return;
+			if ((event.ctrlKey || event.metaKey) && !event.altKey && (event.key.toLowerCase() === "r" || event.code === "KeyR")) {
+				event.preventDefault();
+			}
+		};
 		window.addEventListener("beforeunload", beforeUnload);
-		return () => window.removeEventListener("beforeunload", beforeUnload);
+		window.addEventListener("keydown", blockReload, { capture: true });
+		return () => {
+			window.removeEventListener("beforeunload", beforeUnload);
+			window.removeEventListener("keydown", blockReload, { capture: true });
+		};
 	}, []);
 	const [draftInsertion, setDraftInsertion] = useState<{ id: string; text: string }>();
 	const [workspaceId, setWorkspaceId] = useState<string>();
@@ -497,10 +509,15 @@ export function App() {
 			if (window.history.state?.piOverlay) window.history.back();
 		}
 	}, [overlayCount]);
-	function selectSession(id: string, knownWorkspaceId?: string) {
-		const targetWorkspaceId = knownWorkspaceId ?? summaries.find((entry) => entry.sessionId === id)?.workspaceId;
-		const changingWorkspace = targetWorkspaceId && targetWorkspaceId !== workspaceId;
-		if (changingWorkspace && dirtyPanels.length > 0 && !window.confirm("プラグイン画面の未保存の変更を破棄して移動しますか？")) return;
+	function confirmDiscardPanelChanges(): Promise<boolean> {
+		return appConfirm({
+			title: "未保存の変更を破棄",
+			message: "プラグイン画面の未保存の変更を破棄して移動しますか？",
+			confirmLabel: "破棄して移動",
+			tone: "danger",
+		});
+	}
+	function applySelectSession(id: string, targetWorkspaceId?: string, changingWorkspace?: boolean) {
 		navRevision.current++;
 		setDraftInsertion(undefined);
 		if (changingWorkspace) { setDirtyPanels([]); setOpenedPanels([]); }
@@ -510,24 +527,51 @@ export function App() {
 		setMode("chat");
 		setSessionId(id); setError(undefined); setFileTarget(undefined); setModelOpen(false);
 		if (window.innerWidth <= 900) setSidebarOpen(false);
+	}
+	function selectSession(id: string, knownWorkspaceId?: string) {
+		const targetWorkspaceId = knownWorkspaceId ?? summaries.find((entry) => entry.sessionId === id)?.workspaceId;
+		const changingWorkspace = !!(targetWorkspaceId && targetWorkspaceId !== workspaceId);
+		if (changingWorkspace && dirtyPanels.length > 0) {
+			void confirmDiscardPanelChanges().then((discard) => {
+				if (discard) applySelectSession(id, targetWorkspaceId, changingWorkspace);
+			});
+			return;
+		}
+		applySelectSession(id, targetWorkspaceId, changingWorkspace);
 		return true;
 	}
-	function selectWorkspace(id: string) {
-		if (id !== workspaceId && dirtyPanels.length > 0 && !window.confirm("プラグイン画面の未保存の変更を破棄して移動しますか？")) return;
+	function applySelectWorkspace(id: string) {
 		setDraftInsertion(undefined);
 		setExpandedWorkspaces((previous) => ({ ...previous, [id]: true }));
 		if (id === workspaceId) return;
 		navRevision.current++;
 		setWorkspaceId(id); setSessionId(undefined); draftSession.current = undefined; setFileTarget(undefined); setModelOpen(false); setError(undefined); setDirtyPanels([]); setOpenedPanels([]); setMode("chat");
 	}
-	function newConversation(targetWorkspaceId = workspaceId) {
-		if (targetWorkspaceId !== workspaceId && dirtyPanels.length > 0 && !window.confirm("プラグイン画面の未保存の変更を破棄して移動しますか？")) return;
+	function selectWorkspace(id: string) {
+		if (id !== workspaceId && dirtyPanels.length > 0) {
+			void confirmDiscardPanelChanges().then((discard) => {
+				if (discard) applySelectWorkspace(id);
+			});
+			return;
+		}
+		applySelectWorkspace(id);
+	}
+	function applyNewConversation(targetWorkspaceId = workspaceId) {
 		navRevision.current++;
 		if (targetWorkspaceId !== workspaceId) { setDirtyPanels([]); setOpenedPanels([]); }
 		setWorkspaceId(targetWorkspaceId);
 		setExpandedWorkspaces((previous) => Object.fromEntries(workspaces.map((entry) => [entry.workspaceId, previous[entry.workspaceId] ?? entry.workspaceId === workspaceId])));
 		setHistoryQuery(""); setMode("chat"); setSessionId(undefined); draftSession.current = undefined; setDraftInsertion(undefined); setDraftModel(model); setDraftThinking(session?.thinkingLevel ?? draftThinking); setRightOpen(false); setFileTarget(undefined); setError(undefined);
 		if (window.innerWidth <= 900) setSidebarOpen(false);
+	}
+	function newConversation(targetWorkspaceId = workspaceId) {
+		if (targetWorkspaceId !== workspaceId && dirtyPanels.length > 0) {
+			void confirmDiscardPanelChanges().then((discard) => {
+				if (discard) applyNewConversation(targetWorkspaceId);
+			});
+			return;
+		}
+		applyNewConversation(targetWorkspaceId);
 	}
 	async function renameSession(id: string, title: string) {
 		await command(`/api/sessions/${encodeURIComponent(id)}`, { title }, "PATCH");
@@ -541,7 +585,13 @@ export function App() {
 			setError("会話が残っているワークスペースは一覧から外せません。先に会話を削除してください。");
 			return;
 		}
-		if (!window.confirm(`${target.path} を一覧から外しますか？ファイルは削除しません。`)) return;
+		const confirmed = await appConfirm({
+			title: "ワークスペースを一覧から外す",
+			message: `${target.path} を一覧から外しますか？ファイルは削除しません。`,
+			confirmLabel: "一覧から外す",
+			tone: "danger",
+		});
+		if (!confirmed) return;
 		try {
 			await command(`/api/workspaces/${encodeURIComponent(id)}`, {}, "DELETE");
 			const remaining = workspaces.filter((entry) => entry.workspaceId !== id);
@@ -563,7 +613,13 @@ export function App() {
 		try {
 			let added: Workspace;
 			if (window.location.hostname !== "127.0.0.1") {
-				const path = window.prompt("サーバー上の作業フォルダーの絶対パス", workspace?.path ?? "");
+				const path = await appPrompt({
+					title: "ワークスペースを追加",
+					label: "サーバー上の作業フォルダーの絶対パス",
+					defaultValue: workspace?.path ?? "",
+					placeholder: "/path/to/project",
+					confirmLabel: "追加",
+				});
 				if (!path?.trim()) return;
 				added = await command<Workspace>("/api/workspaces", { path });
 			} else {
@@ -666,12 +722,12 @@ export function App() {
 					externalMode: draftExternalMode,
 					serviceTier: draftServiceTier,
 					harnessMode: draftHarnessMode,
-					beforeStart: (folder, target) => {
+					beforeStart: async (folder, target) => {
 						if (target.kind === "new") {
 							if (modelNeedsAuthentication) { openSettings(isExternalProvider(model?.provider) ? "external" : "providers"); throw new Error("プロバイダーの認証を設定してください。"); }
 							if (!model) { setModelOpen(true); throw new Error("送信するモデルを選択してください。"); }
 						}
-						if (folder.workspaceId !== workspaceId && dirtyPanels.length > 0 && !window.confirm("プラグイン画面の未保存の変更を破棄して移動しますか？")) throw new Error("送信をキャンセルしました。");
+						if (folder.workspaceId !== workspaceId && dirtyPanels.length > 0 && !(await confirmDiscardPanelChanges())) throw new Error("送信をキャンセルしました。");
 					},
 				});
 				if (routed.kind === "candidates") return { destinationCandidates: routed.candidates };
@@ -770,7 +826,13 @@ export function App() {
 	async function stopAll(): Promise<void> {
 		const running = summaries.filter((entry) => entry.workspaceId === workspaceId && (entry.currentRun || entry.latestRun?.status === "running"));
 		if (!running.length) return;
-		if (!window.confirm(`実行中の会話 ${running.length}件を停止しますか？`)) return;
+		const confirmed = await appConfirm({
+			title: "実行中の会話をすべて停止",
+			message: `実行中の会話 ${running.length}件を停止しますか？`,
+			confirmLabel: "すべて停止",
+			tone: "danger",
+		});
+		if (!confirmed) return;
 		const results = await Promise.allSettled(running.map((entry) => command(`/api/sessions/${encodeURIComponent(entry.sessionId)}/abort`, {})));
 		const failed = running.filter((_, index) => results[index].status === "rejected");
 		if (failed.length) setError(`停止できなかった会話: ${failed.map((entry) => entry.title?.trim() || entry.sessionId).join("、")}。接続を確認して、もう一度停止してください。`);
@@ -966,6 +1028,19 @@ export function App() {
 			onChangeMinimalTools={(next) => { void changeMinimalTools(next); }}
 		/>
 	);
+	const chatHarnessModeControl = (
+		<HarnessModeControl
+			variant="compact"
+			mode={effectiveHarnessMode}
+			minimalTools={minimalTools}
+			extraModes={extraHarnessModes}
+			isExternal={externalModelSelected}
+			disabled={!!session?.currentRun}
+			savingTools={savingMinimalTools}
+			onChangeMode={(next) => { void changeHarnessMode(next); }}
+			onChangeMinimalTools={(next) => { void changeMinimalTools(next); }}
+		/>
+	);
 	const fallbackMainWidth = viewport.width - (sidebarOpen ? viewport.width <= 1100 ? 230 : 260 : 0);
 	const effectiveMainWidth = mainWidth > 0 ? mainWidth : fallbackMainWidth;
 	const rightMaximum = Math.max(380, effectiveMainWidth - 420);
@@ -1095,6 +1170,7 @@ export function App() {
 	const composerHeaderSlot = usePluginSlot("composerHeader", pluginSlotContext);
 	const composerControlsSlot = usePluginSlot("composerControls", pluginSlotContext);
 	const conversationHeaderSlot = usePluginSlot("conversationHeader", pluginSlotContext);
+	const sessionOverviewBelowSlot = usePluginSlot("sessionOverviewBelow", pluginSlotContext);
 	const goalControlSlot = usePluginSlot("goalControl", pluginSlotContext);
 	const swarmControlSlot = usePluginSlot("swarmControl", pluginSlotContext);
 	const filteredWorkspaces = workspaces.filter((entry) => !historyQuery.trim() || entry.path.toLowerCase().includes(historyQuery.toLowerCase()) || history.some((item) => item.workspaceId === entry.workspaceId));
@@ -1168,7 +1244,7 @@ export function App() {
 				{activePanels?.map(({ id, View }) => <Presence key={id} show={mode === id} keepMounted><div className="mode-page" inert={mode !== id}>
 					<View workspaceId={workspaceId} opened={openedPanels.includes(id)} onDraft={insertPanelDraft} onDirtyChange={(dirty) => setDirtyPanels((previous) => dirty === previous.includes(id) ? previous : dirty ? [...previous, id] : previous.filter((entry) => entry !== id))} />
 				</div></Presence>)}
-				<MotionSwap identity={`${workspaceId}:${sessionId ?? "new"}:${mode}`} ready={!sessionId || !!session} hidden={hideComposer} className={`chat-page-transition${activePanel ? " is-surface" : ""}`}><ChatPane commands={commands} loading={!!sessionId && !session} key={sessionId ?? `new:${workspaceId ?? "loading"}`} draftKey={sessionId ?? `new:${workspaceId ?? "loading"}`} workspaceId={workspaceId} workspacePath={workspace?.path} workspaceControl={workspaceControl} harnessModeControl={harnessModeControl} session={session} parentSessionTitle={session?.parentSessionId ? summaries.find((entry) => entry.sessionId === session.parentSessionId)?.title : undefined} team={team} surface={mode !== "chat"} gitRefreshToken={filesVersion} gitSummary={gitSummary} gitSummaryManaged draftInsertion={draftInsertion} onDraftInserted={clearDraftInsertion} contextWindow={catalog?.models.find((entry) => entry.provider === model?.provider && entry.id === model.id)?.contextWindow} connected={sessionId ? sessionChannel.connection === "connected" : workspaceChannel.connection === "connected"} modelSetup={modelSetup} modelControl={modelControl} composerDock={composerDock} composerHeader={composerHeaderSlot} composerControls={composerControlsSlot} conversationHeader={conversationHeaderSlot} homeDashboard={homeDashboardEnabled && !sessionId && mode === "chat" ? <HomeDashboard sessions={summaries} workspaces={workspaces} onSession={selectSession} onboarding={{ modelReady: !modelSetup, modelLabel: model ? `${model.provider}/${model.id}` : undefined, workspaceLabel: workspace ? workspaceLabel(workspace.path, workspaces.map((entry) => entry.path)) : undefined, hasSession: summaries.length > 0, onOpenProviders: () => openSettings(isExternalProvider(model?.provider) ? "external" : "providers"), onPickWorkspace: () => { void addWorkspace(); }, onInsertStarter: insertPanelDraft }} /> : undefined} goalControl={goalControlSlot} swarmControl={swarmControlSlot} onSend={send} onPendingInputAction={mutatePendingInput} onSurfaceAction={actOnSurface} onCreatePr={createPr} onFile={openFile} onStop={() => { if (sessionId) void stop(sessionId); }} onParent={selectSession} onModelSelect={() => setModelOpen(true)} onProviderSettings={() => openSettings(isExternalProvider(model?.provider) ? "external" : "providers")} onLoadOlder={sessionChannel.loadOlder} historyLoading={sessionChannel.historyLoading} historyError={sessionChannel.historyError} onRetry={() => { void retryLast().catch((reason: unknown) => setError(errorMessage(reason))); }} onCycleMode={() => {
+				<MotionSwap identity={`${workspaceId}:${sessionId ?? "new"}:${mode}`} ready={!sessionId || !!session} hidden={hideComposer} className={`chat-page-transition${activePanel ? " is-surface" : ""}`}><ChatPane commands={commands} loading={!!sessionId && !session} key={sessionId ?? `new:${workspaceId ?? "loading"}`} draftKey={sessionId ?? `new:${workspaceId ?? "loading"}`} workspaceId={workspaceId} workspacePath={workspace?.path} workspaceControl={workspaceControl} harnessModeControl={harnessModeControl} chatHarnessModeControl={chatHarnessModeControl} session={session} parentSessionTitle={session?.parentSessionId ? summaries.find((entry) => entry.sessionId === session.parentSessionId)?.title : undefined} team={team} surface={mode !== "chat"} gitRefreshToken={filesVersion} gitSummary={gitSummary} gitSummaryManaged draftInsertion={draftInsertion} onDraftInserted={clearDraftInsertion} contextWindow={catalog?.models.find((entry) => entry.provider === model?.provider && entry.id === model.id)?.contextWindow} connected={sessionId ? sessionChannel.connection === "connected" : workspaceChannel.connection === "connected"} modelSetup={modelSetup} modelControl={modelControl} composerDock={composerDock} composerHeader={composerHeaderSlot} composerControls={composerControlsSlot} conversationHeader={conversationHeaderSlot} sessionOverviewBelow={sessionOverviewBelowSlot} homeDashboard={homeDashboardEnabled && !sessionId && mode === "chat" ? <HomeDashboard sessions={summaries} workspaces={workspaces} onSession={selectSession} onboarding={{ modelReady: !modelSetup, modelLabel: model ? `${model.provider}/${model.id}` : undefined, workspaceLabel: workspace ? workspaceLabel(workspace.path, workspaces.map((entry) => entry.path)) : undefined, hasSession: summaries.length > 0, onOpenProviders: () => openSettings(isExternalProvider(model?.provider) ? "external" : "providers"), onPickWorkspace: () => { void addWorkspace(); }, onInsertStarter: insertPanelDraft }} /> : undefined} goalControl={goalControlSlot} swarmControl={swarmControlSlot} onSend={send} onPendingInputAction={mutatePendingInput} onSurfaceAction={actOnSurface} onCreatePr={createPr} onFile={openFile} onStop={() => { if (sessionId) void stop(sessionId); }} onParent={selectSession} onModelSelect={() => setModelOpen(true)} onProviderSettings={() => openSettings(isExternalProvider(model?.provider) ? "external" : "providers")} onLoadOlder={sessionChannel.loadOlder} historyLoading={sessionChannel.historyLoading} historyError={sessionChannel.historyError} onRetry={() => { void retryLast().catch((reason: unknown) => setError(errorMessage(reason))); }} onCycleMode={() => {
 		if (session?.currentRun) return;
 		if (selectedRuntime === "acp" && availableExternalModes.length > 1) {
 			const idx = availableExternalModes.findIndex((entry) => entry.id === effectiveExternalMode);
@@ -1214,6 +1290,14 @@ export function App() {
 			setSessionOrder((previous) => ({ ...previous, [actionSession.workspaceId]: nextOrder }));
 			closeSessionAction();
 		}} />}</div></Presence>
+
+		<CustomContextMenu
+			onNewConversation={() => newConversation()}
+			onOpenSettings={() => openSettings()}
+			onFindInConversation={() => window.dispatchEvent(new Event("hasilan:conversation-find"))}
+			canFindInConversation={activeConversationReady}
+		/>
+		<AppDialogHost />
 
 	</div></>;
 }

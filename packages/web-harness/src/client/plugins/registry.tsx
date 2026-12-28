@@ -132,6 +132,7 @@ export type PluginSlotName =
 	| "composerDock"
 	| "composerControls"
 	| "conversationHeader"
+	| "sessionOverviewBelow"
 	| "messageActions"
 	| "homeWidgets"
 	| "goalControl"
@@ -991,7 +992,7 @@ export const BUILTIN_CLIENT_PLUGINS: readonly ClientPlugin[] = [
 			},
 		],
 		slots: {
-			conversationHeader: (ctx) =>
+			sessionOverviewBelow: (ctx) =>
 				ctx.sessionId ? (
 					<CheckpointBar
 						sessionId={ctx.sessionId}
@@ -1020,7 +1021,15 @@ export const BUILTIN_CLIENT_PLUGINS: readonly ClientPlugin[] = [
 				label: "メモリ",
 				icon: "brain",
 				order: 55,
-				render: (ctx) => <MemorySettings busy={ctx.busy} onNotice={ctx.onNotice} onError={ctx.onError} />,
+				render: (ctx) => (
+					<MemorySettings
+						busy={ctx.busy}
+						workspaceId={ctx.workspaceId}
+						workspaces={ctx.workspaces}
+						onNotice={ctx.onNotice}
+						onError={ctx.onError}
+					/>
+				),
 			},
 		],
 	},

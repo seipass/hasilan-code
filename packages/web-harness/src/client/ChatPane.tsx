@@ -39,7 +39,7 @@ function destinationKey(candidate: ConversationCandidate): string {
 
 const annotationDrafts = new Map<string, BrowserAnnotation[]>();
 
-export function ChatPane({ session, parentSessionTitle, team, loading = false, workspaceId, workspacePath, workspaceControl, harnessModeControl, contextWindow, connected, modelSetup, draftKey, modelControl, goalControl, swarmControl, composerDock, composerHeader, composerControls, conversationHeader, homeDashboard, surface, gitRefreshToken = 0, gitSummary: externalGitSummary, gitSummaryManaged = false, commands = COMPOSER_COMMANDS, draftInsertion, onDraftInserted, onSend, onPendingInputAction, onSurfaceAction, onCreatePr, onFile, onStop, onParent, onModelSelect, onProviderSettings, onLoadOlder, historyLoading, historyError, onRetry, onCycleMode }: {
+export function ChatPane({ session, parentSessionTitle, team, loading = false, workspaceId, workspacePath, workspaceControl, harnessModeControl, chatHarnessModeControl, contextWindow, connected, modelSetup, draftKey, modelControl, goalControl, swarmControl, composerDock, composerHeader, composerControls, conversationHeader, sessionOverviewBelow, homeDashboard, surface, gitRefreshToken = 0, gitSummary: externalGitSummary, gitSummaryManaged = false, commands = COMPOSER_COMMANDS, draftInsertion, onDraftInserted, onSend, onPendingInputAction, onSurfaceAction, onCreatePr, onFile, onStop, onParent, onModelSelect, onProviderSettings, onLoadOlder, historyLoading, historyError, onRetry, onCycleMode }: {
 	session?: SessionDetail;
 	parentSessionTitle?: string;
 	team?: TeamSnapshot;
@@ -48,6 +48,7 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 	workspacePath?: string;
 	workspaceControl?: ReactNode;
 	harnessModeControl?: ReactNode;
+	chatHarnessModeControl?: ReactNode;
 	contextWindow?: number;
 	connected: boolean;
 	modelSetup?: "selection" | "authentication";
@@ -59,6 +60,7 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 	composerHeader?: ReactNode;
 	composerControls?: ReactNode;
 	conversationHeader?: ReactNode;
+	sessionOverviewBelow?: ReactNode;
 	homeDashboard?: ReactNode;
 	surface?: boolean;
 	gitRefreshToken?: number;
@@ -461,6 +463,9 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 		</div></Presence>
 		<Presence show={session?.availability === "missing"} collapse><div className="error" role="alert">保存された会話ファイルが見つかりません。新しい会話を開始してください。</div></Presence>
 		{!surface && conversationHeader}
+		{!surface && !empty && (paneWidth < 1100 || overviewWidth < 160) && session?.availability === "ready" && sessionOverviewBelow && (
+			<div className="session-overview-floating-slot">{sessionOverviewBelow}</div>
+		)}
 		{!surface && !empty && session && <Conversation messages={session.messages} tools={session.toolCalls} surfaces={session.surfaces} onSurfaceAction={onSurfaceAction} onSelectSession={onParent} activeRunId={session.currentRun?.runId} history={session.history} loading={historyLoading} error={historyError} onLoadOlder={onLoadOlder} onFile={onFile} followRequest={followRequest} fallback={latestRunFallback?.task} latestError={latestError} onRetry={onRetry ? () => onRetry() : undefined} onEdit={(_, value) => { setText(value); input.current?.focus(); }} findOpen={findOpen} findFocusToken={findFocusToken} onCloseFind={() => setFindOpen(false)} />}
 		<div className="composer-area">
 			<ComposerDock>
@@ -590,6 +595,7 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 					<div className="composer-footer-left">
 						<Tooltip label="ファイルを添付" placement="top"><button type="button" className="composer-attach-button" aria-label={reading ? "添付を読み込み中" : "ファイルを添付"} disabled={sending || reading} onClick={() => fileInput.current?.click()}><Icon name="plus" size="control" /></button></Tooltip>
 						{modelControl}
+						{!canRouteWorkspace && !surface && !loading && chatHarnessModeControl}
 						{composerControls}
 					</div>
 					<div className="composer-footer-right">
@@ -605,7 +611,12 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 			<Presence show={!!(error || attachmentError)} collapse><p className="composer-error" role="alert">{error ?? attachmentError}</p></Presence>
 		</div>
 		{dashboardVisible && homeDashboard}
-		{!surface && !empty && paneWidth >= 1100 && overviewWidth >= 160 && session?.availability === "ready" && <SessionOverview width={overviewWidth} session={session} team={team} gitSummary={gitSummary} onFile={onFile} onSession={onParent} onAttach={() => fileInput.current?.click()} attachDisabled={sending || reading} onReview={gitReviewEnabled ? () => setReviewOpen(true) : undefined} onFind={() => { setFindOpen(true); setFindFocusToken((value) => value + 1); }} />}
+		{!surface && !empty && paneWidth >= 1100 && overviewWidth >= 160 && session?.availability === "ready" && (
+			<div className="session-overview-rail" style={{ width: Math.min(256, overviewWidth) }}>
+				<SessionOverview width={overviewWidth} session={session} team={team} gitSummary={gitSummary} onFile={onFile} onSession={onParent} onAttach={() => fileInput.current?.click()} attachDisabled={sending || reading} onReview={gitReviewEnabled ? () => setReviewOpen(true) : undefined} onFind={() => { setFindOpen(true); setFindFocusToken((value) => value + 1); }} />
+				{sessionOverviewBelow}
+			</div>
+		)}
 		{gitReviewEnabled && reviewOpen && session && <GitReview sessionId={session.sessionId} turn={session.latestRun ? fileChanges(session.toolCalls, session.latestRun.runId) : []} onClose={() => setReviewOpen(false)} onDraft={(value) => { setText((current) => [current.trimEnd(), value].filter(Boolean).join("\n\n")); setReviewOpen(false); requestAnimationFrame(() => input.current?.focus()); }} />}
 	</section>;
 }

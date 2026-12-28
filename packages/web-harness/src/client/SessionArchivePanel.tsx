@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ArchivedSession } from "../shared/session-archive.ts";
 import { api, errorMessage } from "./api.ts";
+import { appConfirm } from "./AppDialog.tsx";
 import "./SessionArchivePanel.css";
 
 const dates = new Intl.DateTimeFormat("ja-JP", { dateStyle: "medium", timeStyle: "short" });
@@ -22,7 +23,16 @@ export function SessionArchivePanel({ onRestored }: { onRestored?: () => Promise
 
 	async function change(targets: ArchivedSession[], method: "POST" | "DELETE") {
 		if (busy || targets.length === 0) return;
-		if (method === "DELETE" && !window.confirm(`${targets.length}件の会話記録を完全に削除しますか？ この操作は取り消せません。`)) return;
+		if (
+			method === "DELETE" &&
+			!(await appConfirm({
+				title: "会話記録を完全に削除",
+				message: `${targets.length}件の会話記録を完全に削除しますか？ この操作は取り消せません。`,
+				confirmLabel: "完全に削除",
+				tone: "danger",
+			}))
+		)
+			return;
 		setBusy(true);
 		setNotice(undefined);
 		setError(undefined);
