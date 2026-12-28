@@ -204,10 +204,11 @@ export async function startHarness(options: CliOptions, hooks: HarnessHooks = {}
 						clearTimeout(stableTimer);
 						stableTimer = undefined;
 					}
+					const endpointRemoval = removeDaemonEndpoint(agentDir).catch(() => {});
 					try {
-						await removeDaemonEndpoint(agentDir);
 						await harness.shutdown();
 					} finally {
+						await endpointRemoval;
 						if (recordedBootStart) {
 							await markBootCleanShutdown(agentDir).catch(() => {});
 						}
