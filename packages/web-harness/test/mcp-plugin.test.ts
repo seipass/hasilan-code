@@ -130,6 +130,7 @@ function createTestContext(agentDir: string, cwd: string, files?: WorkspaceFiles
 		registerHooks: () => () => {},
 		registerActivityReporter: () => () => {},
 		registerConfigHandler: () => () => {},
+		registerHarnessMode: () => () => {},
 		config: {
 			get: async () => undefined,
 			getSync: () => undefined,

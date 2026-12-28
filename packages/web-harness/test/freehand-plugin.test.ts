@@ -1,0 +1,980 @@
+import { execFile } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import type { AgentMessage } from "@hasilan-code/pi-agent-core";
+import {
+	type AssistantMessage,
+	type FauxResponseStep,
+	fauxAssistantMessage,
+	fauxProvider,
+	fauxToolCall,
+	getCurrentSystemPrompt,
+	getCurrentTools,
+	InMemoryModelsStore,
+	type ToolResultMessage,
+} from "@hasilan-code/pi-ai";
+import { ModelRuntime } from "@hasilan-code/pi-coding-agent";
+import { afterEach, describe, expect, it } from "vitest";
+import { AuthStorage } from "../../coding-agent/src/core/auth-storage.ts";
+import { FreehandBridge } from "../src/server/freehand/bridge.ts";
+import { appendFreehandMeter, buildFreehandSystemPrompt, formatFreehandMeter } from "../src/server/freehand/prompt.ts";
+import {
+	FREEHAND_METER_CUSTOM_TYPE,
+	FreehandTranscriptManager,
+	repairToolPairs,
+	safeFreehandSessionId,
+} from "../src/server/freehand/transcript.ts";
+import { CORE_SERVICES } from "../src/server/plugins/core-services.ts";
+import { createExecutionRuntimeRegistry } from "../src/server/plugins/execution-runtime.ts";
+import { freehandPlugin } from "../src/server/plugins/freehand.ts";
+import { goalPlugin } from "../src/server/plugins/goal.ts";
+import { GoalEngine } from "../src/server/plugins/goal-engine.ts";
+import { createNativePiRuntimePlugin } from "../src/server/plugins/native-pi-runtime.ts";
+import {
+	type BuiltinPluginSpec,
+	defineBuiltinPlugin,
+	defineServerPlugin,
+	loadServerProfile,
+} from "../src/server/plugins/server-profile.ts";
+import { SessionRegistry } from "../src/server/session-registry.ts";
+import { TeamManager } from "../src/server/team-manager.ts";
+import { WorkspaceFiles } from "../src/server/workspace-files.ts";
+import { FREEHAND_ID, GOAL_ID, NATIVE_PI_RUNTIME_ID } from "../src/shared/plugin-profile.ts";
+
+const execFileAsync = promisify(execFile);
+
+const cleanups: (() => Promise<void>)[] = [];
+afterEach(async () => {
+	for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+
+async function makeTempDir(prefix = "hcode-freehand-"): Promise<string> {
+	const dir = await mkdtemp(join(tmpdir(), prefix));
+	cleanups.push(() => rm(dir, { recursive: true, force: true }));
+	return dir;
+}
+
+function makeAssistantMessage(
+	content: AssistantMessage["content"],
+	overrides: Partial<AssistantMessage> = {},
+): AssistantMessage {
+	return {
+		role: "assistant",
+		content,
+		api: "openai-responses",
+		provider: "freehand-faux",
+		model: "faux-1",
+		usage: {
+			input: 100,
+			output: 50,
+			cacheRead: 0,
+			cacheWrite: 0,
+			totalTokens: 150,
+			cost: { input: 0.001, output: 0.002, cacheRead: 0, cacheWrite: 0, total: 0.003 },
+		},
+		stopReason: "stop",
+		timestamp: 1000,
+		...overrides,
+	};
+}
+
+function makeToolResult(
+	toolCallId: string,
+	text: string,
+	overrides: Partial<ToolResultMessage> = {},
+): ToolResultMessage {
+	return {
+		role: "toolResult",
+		toolCallId,
+		toolName: "bash",
+		content: [{ type: "text", text }],
+		isError: false,
+		timestamp: 1001,
+		...overrides,
+	};
+}
+
+async function runCli(
+	cliPath: string,
+	args: string[],
+	env: NodeJS.ProcessEnv,
+): Promise<{ stdout: string; stderr: string }> {
+	return execFileAsync(process.execPath, [cliPath, ...args], {
+		env: { ...process.env, ...env },
+		timeout: 15_000,
+	});
+}
+
+async function createFullFixture(responses: FauxResponseStep[] = []) {
+	const agentDir = await makeTempDir("hcode-fh-full-");
+	const workspacePath = join(agentDir, "workspace");
+	await mkdir(workspacePath, { recursive: true });
+
+	const faux = fauxProvider({ provider: "freehand-faux", tokenSize: { min: 1, max: 1 } });
+	faux.setResponses(responses);
+	const modelRuntime = await ModelRuntime.create({
+		credentials: AuthStorage.inMemory(),
+		modelsPath: null,
+		modelsStore: new InMemoryModelsStore(),
+		allowModelNetwork: false,
+		refreshOnCreate: false,
+	});
+	modelRuntime.registerNativeProvider(faux.provider);
+
+	const executionRuntimes = createExecutionRuntimeRegistry();
+	executionRuntimes.register(createNativePiRuntimePlugin(() => modelRuntime));
+
+	const builtins = new Map<string, BuiltinPluginSpec>([
+		[
+			NATIVE_PI_RUNTIME_ID,
+			defineBuiltinPlugin({
+				id: NATIVE_PI_RUNTIME_ID,
+				locked: true,
+				load: () =>
+					defineServerPlugin({
+						apiVersion: 2,
+						locked: true,
+						activate() {},
+					}),
+			}),
+		],
+		[
+			GOAL_ID,
+			defineBuiltinPlugin({
+				id: GOAL_ID,
+				hotReloadable: true,
+				load: () => goalPlugin(),
+			}),
+		],
+		[
+			FREEHAND_ID,
+			defineBuiltinPlugin({
+				id: FREEHAND_ID,
+				requires: [NATIVE_PI_RUNTIME_ID],
+				hotReloadable: true,
+				load: () => freehandPlugin(),
+			}),
+		],
+	]);
+
+	const profile = await loadServerProfile(agentDir, builtins, {
+		initialServices(services) {
+			services.provide(CORE_SERVICES.agentDir, agentDir);
+			services.provide(CORE_SERVICES.executionRuntimes, executionRuntimes);
+			services.provide(CORE_SERVICES.modelRuntime, modelRuntime);
+		},
+	});
+
+	const registry = new SessionRegistry({
+		agentDir,
+		modelRuntime,
+		workspaceFiles: new WorkspaceFiles(),
+		executionRuntimes,
+		getHarnessMode: (id) => profile.getHarnessMode(id),
+		goalEnabled: () => profile.profile.activeIds.includes(GOAL_ID),
+		customTools: (descriptor) => profile.toolsForSession(descriptor),
+	});
+	const teams = new TeamManager(registry, { getLimits: () => ({ maxConcurrentAgents: 4, maxDepth: 3 }) });
+	profile.services.provide(CORE_SERVICES.registry, registry);
+	profile.services.provide(CORE_SERVICES.teams, teams);
+
+	await registry.initialize();
+	await teams.initialize();
+
+	const workspace = await registry.addWorkspace(workspacePath);
+	const model = { provider: faux.getModel().provider, id: faux.getModel().id };
+	const session = await registry.create({
+		workspaceId: workspace.id,
+		model,
+		harnessMode: FREEHAND_ID,
+	});
+	await teams.ensureRoot(session.sessionId);
+
+	cleanups.push(async () => {
+		await profile.close();
+		await teams.close();
+		await registry.close();
+	});
+
+	return {
+		agentDir,
+		workspacePath,
+		workspace,
+		model,
+		faux,
+		profile,
+		registry,
+		teams,
+		session,
+	};
+}
+
+describe("Freehand transcript manager", () => {
+	it("sanitizes session IDs safely without path traversal", () => {
+		expect(safeFreehandSessionId("abc-123_def")).toBe("abc-123_def");
+		const tricky = safeFreehandSessionId("../../etc/passwd");
+		expect(tricky).not.toContain("/");
+		expect(tricky).not.toContain("..");
+		expect(tricky).not.toBe(safeFreehandSessionId("../other"));
+	});
+
+	it("repairs orphaned toolCall and toolResult pairs safely", () => {
+		const orphanDropResult: AgentMessage[] = [
+			{ role: "user", content: "hi", timestamp: 1 },
+			makeAssistantMessage([
+				{ type: "text", text: "running" },
+				{ type: "toolCall", id: "c1", name: "bash", arguments: { command: "echo 1" } },
+				{ type: "toolCall", id: "c2", name: "bash", arguments: { command: "echo 2" } },
+			]),
+			makeToolResult("c2", "two"),
+		];
+		const fixed1 = repairToolPairs(orphanDropResult);
+		expect(fixed1).toHaveLength(3);
+		const asst1 = fixed1[1] as AssistantMessage;
+		const callIds = asst1.content.filter((p) => p.type === "toolCall").map((p) => p.id);
+		expect(callIds).toEqual(["c2"]);
+
+		const orphanToolResult: AgentMessage[] = [
+			{ role: "user", content: "hi", timestamp: 1 },
+			makeToolResult("missing-id", "output without call"),
+		];
+		const fixed2 = repairToolPairs(orphanToolResult);
+		expect(fixed2).toHaveLength(2);
+		expect(fixed2[1]?.role).toBe("user");
+		expect((fixed2[1] as { content: string }).content).toContain("output without call");
+	});
+
+	it("applies direct edits, handles corrupt JSON gracefully, and resets", async () => {
+		const agentDir = await makeTempDir();
+		const manager = new FreehandTranscriptManager(agentDir);
+		const sessionId = "sess-edit";
+		const path = manager.getTranscriptPath(sessionId);
+
+		const rawMessages: AgentMessage[] = [
+			{ role: "user", content: "inspect repo", timestamp: 10 },
+			makeAssistantMessage([{ type: "toolCall", id: "t1", name: "bash", arguments: { command: "cat big.txt" } }]),
+			makeToolResult("t1", "x".repeat(500)),
+		];
+
+		// Initial sync writes transcript.json outside workspace cwd.
+		const t1 = await manager.prepareRequest(sessionId, rawMessages);
+		expect(t1.messages).toHaveLength(3);
+		expect(t1.entryCount).toBe(3);
+		expect(t1.feedback).toBeUndefined();
+		expect(existsSync(path)).toBe(true);
+
+		// Directly drop toolResult (index 2) and insert a summary entry.
+		const parsed = JSON.parse(await readFile(path, "utf8")) as {
+			version: number;
+			sessionId: string;
+			note: string;
+			entries: { index: number; role: string; content: string; toolCalls?: unknown[] }[];
+		};
+		parsed.entries = [parsed.entries[0]!, { index: 99, role: "user", content: "Summary: big.txt had 500 x chars" }];
+		await writeFile(path, JSON.stringify(parsed, null, 2), "utf8");
+
+		// New message arrives on turn 2.
+		const nextRaw: AgentMessage[] = [
+			...rawMessages,
+			makeAssistantMessage([{ type: "text", text: "continuing" }], { timestamp: 20 }),
+		];
+		const t2 = await manager.prepareRequest(sessionId, nextRaw);
+		expect(t2.feedback?.applied).toBe(true);
+		expect(t2.messages).toHaveLength(3);
+		expect((t2.messages[1] as { content: string }).content).toContain("Summary: big.txt");
+		expect((t2.messages[2] as AssistantMessage).content[0]).toMatchObject({ type: "text", text: "continuing" });
+
+		// Corrupt JSON keeps previous valid messages and surfaces error without clobbering the file.
+		await writeFile(path, "{ broken json", "utf8");
+		const t3 = await manager.prepareRequest(sessionId, nextRaw);
+		expect(t3.feedback?.error).toContain("Invalid JSON");
+		expect(t3.messages).toHaveLength(3);
+		expect(await readFile(path, "utf8")).toBe("{ broken json");
+
+		// Reset restores original raw messages.
+		const resetResult = await manager.reset(sessionId);
+		expect(resetResult.entryCount).toBe(4);
+		const t4 = await manager.prepareRequest(sessionId, nextRaw);
+		expect(t4.feedback).toBeUndefined();
+		expect(t4.messages).toHaveLength(4);
+	});
+
+	it("rejects symlink transcript targets and symlink ancestor dirs on getInfo", async () => {
+		const agentDir = await makeTempDir();
+		const outside = join(agentDir, "outside.json");
+		await writeFile(outside, "{}", "utf8");
+		const sessionDir = join(agentDir, "freehand", "sessions", "sym-sess");
+		await mkdir(sessionDir, { recursive: true });
+		await symlink(outside, join(sessionDir, "transcript.json"));
+
+		const manager = new FreehandTranscriptManager(agentDir);
+		await expect(manager.prepareRequest("sym-sess", [{ role: "user", content: "hi", timestamp: 1 }])).rejects.toThrow(
+			/symlink/i,
+		);
+		await expect(manager.getInfo("sym-sess")).rejects.toThrow(/symlink/i);
+
+		const agentDir2 = await makeTempDir("hcode-fh-symdir-");
+		const outsideDir = await makeTempDir("hcode-fh-out-");
+		await mkdir(join(agentDir2, "freehand", "sessions"), { recursive: true });
+		await symlink(outsideDir, join(agentDir2, "freehand", "sessions", "escaped"));
+		const manager2 = new FreehandTranscriptManager(agentDir2);
+		await expect(manager2.getInfo("escaped")).rejects.toThrow(/symlink/i);
+	});
+
+	it("prunes old tool results and drops ranges via helper APIs", async () => {
+		const agentDir = await makeTempDir();
+		const manager = new FreehandTranscriptManager(agentDir);
+		const sessionId = "sess-prune";
+		const messages: AgentMessage[] = [
+			{ role: "user", content: "start", timestamp: 1 },
+			makeAssistantMessage([{ type: "toolCall", id: "a1", name: "bash", arguments: { command: "echo long" } }]),
+			makeToolResult("a1", "A".repeat(400)),
+			makeAssistantMessage([{ type: "toolCall", id: "a2", name: "bash", arguments: { command: "echo keep" } }]),
+			makeToolResult("a2", "B".repeat(400)),
+		];
+		await manager.prepareRequest(sessionId, messages);
+
+		const pruned = await manager.prune(sessionId, 2);
+		expect(pruned.prunedCount).toBe(1);
+		expect(pruned.bytesSaved).toBeGreaterThan(300);
+
+		const infoAfterPrune = await manager.getInfo(sessionId);
+		expect(infoAfterPrune.edited).toBe(true);
+
+		const applied = await manager.prepareRequest(sessionId, messages);
+		expect(applied.feedback?.applied).toBe(true);
+		const tr1 = applied.messages[2] as ToolResultMessage;
+		expect((tr1.content[0] as { type: "text"; text: string }).text).toBe("[pruned: 400 chars]");
+		const tr2 = applied.messages[4] as ToolResultMessage;
+		expect((tr2.content[0] as { type: "text"; text: string }).text).toBe("B".repeat(400));
+
+		const dropped = await manager.drop(sessionId, 1, 2, "Dropped first tool exchange");
+		expect(dropped.removedCount).toBe(2);
+		expect(dropped.remainingCount).toBe(4);
+		const afterDrop = await manager.prepareRequest(sessionId, messages);
+		expect(afterDrop.feedback?.applied).toBe(true);
+		expect(afterDrop.messages).toHaveLength(4);
+		expect((afterDrop.messages[1] as { content: string }).content).toBe("Dropped first tool exchange");
+	});
+});
+
+describe("Freehand prompt & meter", () => {
+	it("formats concise prompt and ephemeral meter without mutating input array", () => {
+		const prompt = buildFreehandSystemPrompt("/tmp/work");
+		expect(prompt).toContain("bash");
+		expect(prompt).toContain("$HCODE_FREEHAND_TRANSCRIPT");
+		expect(prompt).toContain("fh goal get | start");
+		expect(prompt).toContain("fh agent spawn");
+		expect(prompt).toContain("fh context info");
+		expect(prompt).toContain("Nothing else is prescribed.");
+
+		const meter = formatFreehandMeter({
+			contextTokens: 12340,
+			contextWindow: 200000,
+			cumulativeCostUsd: 0.0123,
+			elapsedMs: 14200,
+			entryCount: 8,
+			goalStatus: "active",
+			runningSubagents: 2,
+			feedback: { applied: true, entriesBefore: 10, entriesAfter: 8, charsDelta: -500 },
+		});
+		expect(meter).toContain("12,340 / 200,000 tokens (6.2%)");
+		expect(meter).toContain("$0.0123");
+		expect(meter).toContain("14.2s");
+		expect(meter).toContain("entries: 8");
+		expect(meter).toContain("goal: active");
+		expect(meter).toContain("subagents: 2 running");
+		expect(meter).toContain("10 -> 8 entries (-500 chars)");
+
+		const base: AgentMessage[] = [{ role: "user", content: "hello", timestamp: 1 }];
+		const withMeter = appendFreehandMeter(base, meter);
+		expect(base).toHaveLength(1);
+		expect(withMeter).toHaveLength(2);
+		expect(withMeter[1]).toMatchObject({ role: "custom", customType: FREEHAND_METER_CUSTOM_TYPE, display: false });
+
+		const updated = appendFreehandMeter(withMeter, "updated meter");
+		expect(updated).toHaveLength(2);
+	});
+});
+
+describe("Freehand bridge & plugin integration", () => {
+	it("enforces bearer auth and cross-session isolation on the loopback bridge", async () => {
+		const agentDir = await makeTempDir();
+		const workspacePath = join(agentDir, "workspace");
+		await mkdir(workspacePath, { recursive: true });
+		const modelRuntime = await ModelRuntime.create({
+			credentials: AuthStorage.inMemory(),
+			modelsPath: null,
+			modelsStore: new InMemoryModelsStore(),
+			allowModelNetwork: false,
+			refreshOnCreate: false,
+		});
+		const registry = new SessionRegistry({
+			agentDir,
+			modelRuntime,
+			workspaceFiles: new WorkspaceFiles(),
+			goalEnabled: true,
+		});
+		const teams = new TeamManager(registry);
+		const goalEngine = new GoalEngine(teams);
+		await registry.initialize();
+		await teams.initialize();
+		const workspace = await registry.addWorkspace(workspacePath);
+		const sessionA = await registry.create({ workspaceId: workspace.id });
+		const sessionB = await registry.create({ workspaceId: workspace.id });
+		await teams.ensureRoot(sessionA.sessionId);
+		await teams.ensureRoot(sessionB.sessionId);
+
+		const transcripts = new FreehandTranscriptManager(agentDir);
+		const bridge = new FreehandBridge({
+			agentDir,
+			transcripts,
+			getRegistry: () => registry,
+			getTeams: () => teams,
+			getGoalEngine: () => goalEngine,
+			getHarnessModes: () => undefined,
+		});
+		cleanups.push(async () => {
+			await bridge.dispose();
+			goalEngine.dispose();
+			await teams.close();
+			await registry.close();
+		});
+
+		const credsA = await bridge.issueSessionCredentials(sessionA.sessionId);
+		const credsB = await bridge.issueSessionCredentials(sessionB.sessionId);
+
+		// Help works locally without credentials.
+		const help = await runCli(credsA.cliPath, ["help"], {
+			HCODE_FREEHAND_URL: "",
+			HCODE_FREEHAND_TOKEN: "",
+		});
+		expect(help.stdout).toContain("fh goal start");
+
+		// Missing / invalid token returns 401.
+		const unauth = await fetch(`${credsA.url}/goal`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ op: "get" }),
+		});
+		expect(unauth.status).toBe(401);
+		const wrong = await fetch(`${credsA.url}/goal`, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				authorization: `Bearer ${"0".repeat(64)}`,
+			},
+			body: JSON.stringify({ op: "get" }),
+		});
+		expect(wrong.status).toBe(401);
+
+		// Goal lifecycle scoped strictly to session A.
+		const startA = await runCli(credsA.cliPath, ["goal", "start", "Ship Freehand"], {
+			HCODE_FREEHAND_URL: credsA.url,
+			HCODE_FREEHAND_TOKEN: credsA.token,
+		});
+		expect(JSON.parse(startA.stdout)).toMatchObject({ objective: "Ship Freehand", status: "active" });
+
+		const getB = await runCli(credsB.cliPath, ["goal", "get"], {
+			HCODE_FREEHAND_URL: credsB.url,
+			HCODE_FREEHAND_TOKEN: credsB.token,
+		});
+		expect(JSON.parse(getB.stdout)).toBeNull();
+
+		const completeA = await runCli(credsA.cliPath, ["goal", "complete", "All checks passed"], {
+			HCODE_FREEHAND_URL: credsA.url,
+			HCODE_FREEHAND_TOKEN: credsA.token,
+		});
+		expect(JSON.parse(completeA.stdout)).toMatchObject({ status: "complete", reason: "All checks passed" });
+
+		// Cross-session agent cancel/result is rejected.
+		const agentB = teams.agentForSession(sessionB.sessionId);
+		const crossResult = await fetch(`${credsA.url}/agent`, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				authorization: `Bearer ${credsA.token}`,
+			},
+			body: JSON.stringify({ op: "result", agentId: agentB.agentId }),
+		});
+		expect(crossResult.status).toBe(403);
+
+		// Context CLI operates strictly on session A's transcript.
+		await transcripts.prepareRequest(sessionA.sessionId, [
+			{ role: "user", content: "hello", timestamp: 1 },
+			makeAssistantMessage([{ type: "toolCall", id: "p1", name: "bash", arguments: { command: "cat log" } }]),
+			makeToolResult("p1", "Z".repeat(300)),
+			{ role: "user", content: "next", timestamp: 2 },
+		]);
+		const infoA = await runCli(credsA.cliPath, ["context", "info"], {
+			HCODE_FREEHAND_URL: credsA.url,
+			HCODE_FREEHAND_TOKEN: credsA.token,
+		});
+		expect(JSON.parse(infoA.stdout)).toMatchObject({ entryCount: 4, edited: false });
+
+		const pruneA = await runCli(credsA.cliPath, ["context", "prune", "--keep-last", "1"], {
+			HCODE_FREEHAND_URL: credsA.url,
+			HCODE_FREEHAND_TOKEN: credsA.token,
+		});
+		expect(JSON.parse(pruneA.stdout).prunedCount).toBe(1);
+
+		const dropA = await runCli(credsA.cliPath, ["context", "drop", "0..0", "--summary", "Start note"], {
+			HCODE_FREEHAND_URL: credsA.url,
+			HCODE_FREEHAND_TOKEN: credsA.token,
+		});
+		expect(JSON.parse(dropA.stdout)).toMatchObject({ removedCount: 1, remainingCount: 4 });
+
+		const resetA = await runCli(credsA.cliPath, ["context", "reset"], {
+			HCODE_FREEHAND_URL: credsA.url,
+			HCODE_FREEHAND_TOKEN: credsA.token,
+		});
+		expect(JSON.parse(resetA.stdout)).toMatchObject({ entryCount: 4 });
+
+		// Revoking session A invalidates its token immediately.
+		bridge.revokeSession(sessionA.sessionId);
+		const revoked = await fetch(`${credsA.url}/goal`, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				authorization: `Bearer ${credsA.token}`,
+			},
+			body: JSON.stringify({ op: "get" }),
+		});
+		expect(revoked.status).toBe(401);
+
+		// Dispose removes CLI binary and closes server.
+		await bridge.dispose();
+		expect(existsSync(credsA.cliPath)).toBe(false);
+	});
+
+	it("supports hot-reload toggling of freehand plugin", async () => {
+		const f = await createFullFixture();
+		expect(f.profile.getHarnessMode(FREEHAND_ID)).toBeDefined();
+
+		await f.profile.togglePlugin(FREEHAND_ID, false);
+		expect(f.profile.getHarnessMode(FREEHAND_ID)).toBeUndefined();
+
+		await f.profile.togglePlugin(FREEHAND_ID, true);
+		expect(f.profile.getHarnessMode(FREEHAND_ID)).toBeDefined();
+	});
+
+	it("exposes only bash tool, suppresses defaults, disables compaction, keeps meter ephemeral, and drives fh CLI", async () => {
+		const capturedTools: string[][] = [];
+		const capturedPrompts: string[] = [];
+		const capturedMessages: AgentMessage[][] = [];
+		const childTools: string[][] = [];
+		let rootStep = 0;
+
+		const isChildRequest = (messages: AgentMessage[]) =>
+			messages.some((m) => m.role === "user" && JSON.stringify(m.content).includes("Reply OK"));
+
+		const f = await createFullFixture([
+			// Use a single looping function? No, fauxProvider consumes one step per call, so provide enough slots.
+			...Array.from(
+				{ length: 8 },
+				() => (context: Parameters<Extract<FauxResponseStep, (...args: never[]) => unknown>>[0]) => {
+					const msgs = context.messages as unknown as AgentMessage[];
+					if (isChildRequest(msgs)) {
+						childTools.push(
+							getCurrentTools(context.messages)
+								.map((t) => t.name)
+								.sort(),
+						);
+						return fauxAssistantMessage("OK from helper");
+					}
+					const step = rootStep++;
+					capturedTools.push(
+						getCurrentTools(context.messages)
+							.map((t) => t.name)
+							.sort(),
+					);
+					capturedPrompts.push(getCurrentSystemPrompt(context.messages));
+					capturedMessages.push(msgs);
+					if (step === 0) {
+						return fauxAssistantMessage(
+							fauxToolCall("bash", {
+								command:
+									'fh context info && fh goal start "Verify Freehand" && fh goal get && fh agent spawn --name helper --role worker --task "Reply OK" && echo "TRANSCRIPT=$HCODE_FREEHAND_TRANSCRIPT"',
+							}),
+							{ stopReason: "toolUse" },
+						);
+					}
+					if (step === 1) {
+						return fauxAssistantMessage(
+							fauxToolCall("bash", {
+								command: 'fh agent list && fh goal complete "Verified via bash"',
+							}),
+							{ stopReason: "toolUse" },
+						);
+					}
+					return fauxAssistantMessage("Freehand done");
+				},
+			),
+		]);
+
+		const admission = await f.teams.prompt(f.session.sessionId, {
+			text: "Run Freehand check",
+			mode: "prompt",
+		});
+		// Wait for root run to settle.
+		const waitSettlement = async (runId: string) => {
+			for (let i = 0; i < 200; i++) {
+				const run = f.teams.runById(runId);
+				if (["completed", "failed", "cancelled", "interrupted"].includes(run.status)) return run;
+				await new Promise((r) => setTimeout(r, 25));
+			}
+			throw new Error(`Timed out waiting for run ${runId}`);
+		};
+		const rootRun = await waitSettlement(admission.runId);
+		expect(rootRun.status).toBe("completed");
+		expect(rootRun.result).toBe("Freehand done");
+
+		// Root session only ever saw ["bash"] — even while Goal was active!
+		expect(capturedTools[0]).toEqual(["bash"]);
+		expect(capturedTools[1]).toEqual(["bash"]);
+		expect(capturedTools[2]).toEqual(["bash"]);
+
+		// System prompt is minimal Freehand prompt with default guidelines suppressed.
+		expect(capturedPrompts[0]).toContain("Freehand minimal mode");
+		expect(capturedPrompts[0]).toContain("Nothing else is prescribed.");
+		expect(capturedPrompts[0]).not.toContain("Workspace team identity");
+
+		// Runtime meter injected ephemerally on every turn (converted to user text for LLM), never persisted to JSONL.
+		const extractUserTexts = (messages: readonly AgentMessage[]) =>
+			messages
+				.filter((m) => m.role === "user" || m.role === "custom")
+				.map((m) => {
+					const content = (m as { content: unknown }).content;
+					if (typeof content === "string") return content;
+					if (Array.isArray(content)) {
+						return content
+							.filter(
+								(part): part is { type: string; text: string } =>
+									part?.type === "text" && typeof part.text === "string",
+							)
+							.map((part) => part.text)
+							.join("\n");
+					}
+					return "";
+				});
+		const turn0Texts = extractUserTexts(capturedMessages[0]!);
+		expect(turn0Texts.some((t) => t.includes("[Freehand Meter]") && t.includes("goal: none"))).toBe(true);
+		const turn1Texts = extractUserTexts(capturedMessages[1]!);
+		expect(turn1Texts.some((t) => t.includes("[Freehand Meter]") && t.includes("goal: active"))).toBe(true);
+		const turn2Texts = extractUserTexts(capturedMessages[2]!);
+		expect(turn2Texts.some((t) => t.includes("[Freehand Meter]") && t.includes("goal: complete"))).toBe(true);
+		const sessionDesc = f.registry.descriptor(f.session.sessionId);
+		if (sessionDesc.path && existsSync(sessionDesc.path)) {
+			const jsonl = readFileSync(sessionDesc.path, "utf8");
+			expect(jsonl).not.toContain(FREEHAND_METER_CUSTOM_TYPE);
+			expect(jsonl).not.toContain("[Freehand Meter]");
+		}
+
+		// Goal completed via `fh goal complete`.
+		expect(sessionDesc.goal?.status).toBe("complete");
+		expect(sessionDesc.goal?.reason).toBe("Verified via bash");
+
+		// Spawned child inherited "freehand" mode.
+		const childAgent = f.registry.state.agents.find((a) => a.name === "helper");
+		expect(childAgent).toBeDefined();
+		const childDesc = f.registry.descriptor(childAgent!.sessionId);
+		expect(childDesc.harnessMode).toBe(FREEHAND_ID);
+		const childRun = f.teams.latestRun(childAgent!);
+		if (childRun) {
+			await waitSettlement(childRun.runId);
+		}
+		expect(childTools[0]).toEqual(["bash"]);
+	});
+
+	it("supports fh agent wait/result/send/cancel, goal block/pause/drop, and direct bash edits to transcript.json", async () => {
+		const capturedMessages: AgentMessage[][] = [];
+		let rootStep = 0;
+
+		const isChildRequest = (messages: AgentMessage[]) =>
+			messages.some((m) => m.role === "user" && JSON.stringify(m.content).includes("Finish task"));
+
+		const f = await createFullFixture([
+			...Array.from(
+				{ length: 8 },
+				() => (context: Parameters<Extract<FauxResponseStep, (...args: never[]) => unknown>>[0]) => {
+					const msgs = context.messages as unknown as AgentMessage[];
+					if (isChildRequest(msgs)) {
+						return fauxAssistantMessage("Worker completed");
+					}
+					const step = rootStep++;
+					capturedMessages.push(msgs);
+					if (step === 0) {
+						return fauxAssistantMessage(
+							fauxToolCall("bash", {
+								command: [
+									"ID=$(fh agent spawn --name worker --role coder --task \"Finish task\" | node -e \"const d = JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.agentId);\")",
+									'fh agent wait "$ID" --timeout 10',
+									'fh agent result "$ID"',
+									'fh agent send "$ID" "Follow-up ping"',
+									'fh agent cancel "$ID"',
+									'fh goal start "Check transitions" && fh goal pause && fh goal drop',
+									'fh goal start "Check block" && fh goal block "Need input"',
+								].join(" && "),
+							}),
+							{ stopReason: "toolUse" },
+						);
+					}
+					if (step === 1) {
+						return fauxAssistantMessage(
+							fauxToolCall("bash", {
+								command:
+									"node -e \"const fs=require('fs'),p=process.env.HCODE_FREEHAND_TRANSCRIPT;const d=JSON.parse(fs.readFileSync(p,'utf8'));d.entries.push({index:999,role:'user',content:'EDITED_VIA_BASH_MARKER'});fs.writeFileSync(p,JSON.stringify(d,null,2));\"",
+							}),
+							{ stopReason: "toolUse" },
+						);
+					}
+					return fauxAssistantMessage("All CLI ops verified");
+				},
+			),
+		]);
+
+		const admission = await f.teams.prompt(f.session.sessionId, {
+			text: "Exercise CLI and transcript edits",
+			mode: "prompt",
+		});
+		let finalRun = f.teams.runById(admission.runId);
+		for (let i = 0; i < 400; i++) {
+			finalRun = f.teams.runById(admission.runId);
+			if (["completed", "failed", "cancelled", "interrupted"].includes(finalRun.status)) break;
+			await new Promise((r) => setTimeout(r, 25));
+		}
+		expect(finalRun.status).toBe("completed");
+		expect(finalRun.result).toBe("All CLI ops verified");
+
+		const desc = f.registry.descriptor(f.session.sessionId);
+		expect(desc.goal?.status).toBe("blocked");
+		expect(desc.goal?.reason).toBe("Need input");
+
+		const turn2Serialized = JSON.stringify(capturedMessages[2]);
+		expect(turn2Serialized).toContain("EDITED_VIA_BASH_MARKER");
+		expect(turn2Serialized).toContain("applied transcript edit:");
+	});
+
+	it("preserves Goal continuation prompt after Freehand prepareRequest and keeps bash tool locked", async () => {
+		const capturedTools: string[][] = [];
+		const capturedMessages: AgentMessage[][] = [];
+		let step = 0;
+
+		const f = await createFullFixture([
+			...Array.from(
+				{ length: 6 },
+				() => (context: Parameters<Extract<FauxResponseStep, (...args: never[]) => unknown>>[0]) => {
+					const msgs = context.messages as unknown as AgentMessage[];
+					capturedTools.push(
+						getCurrentTools(context.messages)
+							.map((t) => t.name)
+							.sort(),
+					);
+					capturedMessages.push(msgs);
+					const current = step++;
+					if (current === 0) {
+						// Turn 1: start a Goal via fh CLI and end turn with toolUse -> toolResult tail on continuation.
+						return fauxAssistantMessage(
+							fauxToolCall("bash", {
+								command: 'fh goal start "Continue autonomously"',
+							}),
+							{ stopReason: "toolUse" },
+						);
+					}
+					if (current === 1) {
+						return fauxAssistantMessage("First round progress");
+					}
+					if (current === 2) {
+						// Autonomous continuation turn! Complete the goal cleanly via fh CLI.
+						return fauxAssistantMessage(
+							fauxToolCall("bash", {
+								command: 'fh goal complete "Continuation delivered"',
+							}),
+							{ stopReason: "toolUse" },
+						);
+					}
+					return fauxAssistantMessage("Goal finished");
+				},
+			),
+		]);
+
+		const admission = await f.teams.prompt(f.session.sessionId, {
+			text: "Start goal and verify continuation",
+			mode: "prompt",
+		});
+		const waitRun = async (runId: string) => {
+			for (let i = 0; i < 400; i++) {
+				const run = f.teams.runById(runId);
+				if (["completed", "failed", "cancelled", "interrupted"].includes(run.status)) return run;
+				await new Promise((r) => setTimeout(r, 25));
+			}
+			throw new Error(`Timed out waiting for run ${runId}`);
+		};
+		await waitRun(admission.runId);
+		// Wait for GoalEngine's autonomous continuation run to spawn and settle.
+		let desc = f.registry.descriptor(f.session.sessionId);
+		for (let i = 0; i < 400; i++) {
+			desc = f.registry.descriptor(f.session.sessionId);
+			if (desc.goal?.status === "complete") break;
+			await new Promise((r) => setTimeout(r, 25));
+		}
+		expect(desc.goal?.status).toBe("complete");
+		expect(desc.goal?.reason).toBe("Continuation delivered");
+		expect(capturedTools[2]).toEqual(["bash"]);
+		const continuationTurnText = JSON.stringify(capturedMessages[2]);
+		expect(continuationTurnText).toContain("Continue autonomously");
+		expect(continuationTurnText).toContain("[Freehand Meter]");
+	});
+
+	it("starts fh agent spawn --mode standard in standard mode without clamping tools to bash and preserves role in list", async () => {
+		const childTools: string[][] = [];
+		const listOutputs: string[] = [];
+		let rootStep = 0;
+
+		const isChildRequest = (messages: AgentMessage[]) =>
+			messages.some((m) => m.role === "user" && JSON.stringify(m.content).includes("Standard mode check"));
+
+		const f = await createFullFixture([
+			...Array.from(
+				{ length: 8 },
+				() => (context: Parameters<Extract<FauxResponseStep, (...args: never[]) => unknown>>[0]) => {
+					const msgs = context.messages as unknown as AgentMessage[];
+					if (isChildRequest(msgs)) {
+						childTools.push(
+							getCurrentTools(context.messages)
+								.map((t) => t.name)
+								.sort(),
+						);
+						return fauxAssistantMessage("Standard child ok");
+					}
+					const step = rootStep++;
+					if (step === 0) {
+						return fauxAssistantMessage(
+							fauxToolCall("bash", {
+								command:
+									'fh agent spawn --name std-child --role "code reviewer" --mode standard --task "Standard mode check" && fh agent list',
+							}),
+							{ stopReason: "toolUse" },
+						);
+					}
+					const tr = msgs.findLast((m) => m.role === "toolResult");
+					if (tr?.role === "toolResult") {
+						listOutputs.push(
+							tr.content
+								.filter((p): p is { type: "text"; text: string } => p.type === "text")
+								.map((p) => p.text)
+								.join("\n"),
+						);
+					}
+					return fauxAssistantMessage("Done");
+				},
+			),
+		]);
+
+		const admission = await f.teams.prompt(f.session.sessionId, {
+			text: "Spawn a standard-mode child",
+			mode: "prompt",
+		});
+		for (let i = 0; i < 400; i++) {
+			const run = f.teams.runById(admission.runId);
+			if (["completed", "failed", "cancelled", "interrupted"].includes(run.status)) break;
+			await new Promise((r) => setTimeout(r, 25));
+		}
+
+		const child = f.registry.state.agents.find((a) => a.name === "std-child");
+		expect(child).toBeDefined();
+		const childDesc = f.registry.descriptor(child!.sessionId);
+		expect(childDesc.harnessMode).toBe("standard");
+		expect(childDesc.tools).toBeUndefined();
+		const childRun = f.teams.latestRun(child!);
+		for (let i = 0; i < 400; i++) {
+			if (!childRun || ["completed", "failed", "cancelled", "interrupted"].includes(childRun.status)) break;
+			await new Promise((r) => setTimeout(r, 25));
+		}
+		expect(childTools[0]).toContain("read");
+		expect(childTools[0]).toContain("bash");
+		expect(childTools[0]).toContain("edit");
+		expect(listOutputs[0]).toContain('"role": "code reviewer"');
+	});
+
+	it("completes bridge.dispose() promptly even while fh agent wait is in flight", async () => {
+		const agentDir = await makeTempDir("hcode-fh-dispose-");
+		const workspacePath = join(agentDir, "workspace");
+		await mkdir(workspacePath, { recursive: true });
+		const modelRuntime = await ModelRuntime.create({
+			credentials: AuthStorage.inMemory(),
+			modelsPath: null,
+			modelsStore: new InMemoryModelsStore(),
+			allowModelNetwork: false,
+			refreshOnCreate: false,
+		});
+		const registry = new SessionRegistry({
+			agentDir,
+			modelRuntime,
+			workspaceFiles: new WorkspaceFiles(),
+			goalEnabled: false,
+		});
+		const teams = new TeamManager(registry);
+		await registry.initialize();
+		await teams.initialize();
+		const workspace = await registry.addWorkspace(workspacePath);
+		const rootSession = await registry.create({ workspaceId: workspace.id });
+		const rootAgent = await teams.ensureRoot(rootSession.sessionId);
+		const transcripts = new FreehandTranscriptManager(agentDir);
+		let waitStarted!: () => void;
+		const startedPromise = new Promise<void>((resolve) => {
+			waitStarted = resolve;
+		});
+		let observedAborted = false;
+		const fakeTeams = {
+			...teams,
+			wait: async (_sessionId: string, _agentIds: string[], _timeoutMs?: number, signal?: AbortSignal) => {
+				waitStarted();
+				return new Promise((_resolve, reject) => {
+					const onAbort = () => {
+						observedAborted = true;
+						reject(new Error("aborted"));
+					};
+					if (signal?.aborted) onAbort();
+					else signal?.addEventListener("abort", onAbort, { once: true });
+				});
+			},
+			agentForSession: (id: string) => teams.agentForSession(id),
+		} as unknown as TeamManager;
+
+		const bridge = new FreehandBridge({
+			agentDir,
+			transcripts,
+			getRegistry: () => registry,
+			getTeams: () => fakeTeams,
+			getGoalEngine: () => undefined,
+			getHarnessModes: () => undefined,
+		});
+		cleanups.push(async () => {
+			await teams.close();
+			await registry.close();
+		});
+
+		const creds = await bridge.issueSessionCredentials(rootSession.sessionId);
+		const waitReq = fetch(`${creds.url}/agent`, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				authorization: `Bearer ${creds.token}`,
+			},
+			body: JSON.stringify({ op: "wait", agentIds: [rootAgent.agentId], timeoutMs: 300_000 }),
+		}).catch(() => undefined);
+
+		await startedPromise;
+		const disposeStart = Date.now();
+		await bridge.dispose();
+		const disposeElapsed = Date.now() - disposeStart;
+		await waitReq;
+
+		expect(observedAborted).toBe(true);
+		expect(disposeElapsed).toBeLessThan(2000);
+	});
+});

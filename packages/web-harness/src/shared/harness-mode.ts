@@ -1,9 +1,20 @@
 import { type Static, Type } from "typebox";
 
 export const HARNESS_MODES = ["standard", "minimal"] as const;
-export type HarnessMode = (typeof HARNESS_MODES)[number];
+export type BuiltinHarnessMode = (typeof HARNESS_MODES)[number];
+export type HarnessMode = BuiltinHarnessMode | (string & {});
 
-export const harnessModeSchema = Type.Union([Type.Literal("standard"), Type.Literal("minimal")]);
+const HARNESS_MODE_ID_PATTERN = /^[a-z][a-z0-9-]*$/;
+
+export const harnessModeSchema = Type.String({
+	minLength: 1,
+	maxLength: 64,
+	pattern: "^[a-z][a-z0-9-]*$",
+});
+
+export function isValidHarnessModeId(value: string): boolean {
+	return value.length >= 1 && value.length <= 64 && HARNESS_MODE_ID_PATTERN.test(value);
+}
 
 export const DEFAULT_MINIMAL_TOOLS: readonly string[] = ["bash"];
 

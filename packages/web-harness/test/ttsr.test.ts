@@ -437,6 +437,7 @@ describe("TTSR mid-stream rewind integration & plugin lifecycle", () => {
 			provideService: () => () => {},
 			onServiceAvailable: () => () => {},
 			registerTools: () => () => {},
+			registerHarnessMode: () => () => {},
 			registerPiExtension: () => {
 				piExtCount++;
 				return scope.onDispose(() => {

@@ -13,6 +13,7 @@ import type {
 	SessionSnapshot,
 } from "../session-registry.ts";
 import type { SurfaceManager } from "../surface-manager.ts";
+import type { ServerHarnessModeContribution } from "./harness-mode.ts";
 
 export interface ExecutionRuntimeContext {
 	readonly agentDir: string;
@@ -25,6 +26,7 @@ export interface ExecutionRuntimeContext {
 	readonly customTools?: (descriptor: SessionDescriptor) => ToolDefinition[];
 	readonly piExtensions?: (descriptor: SessionDescriptor) => ExtensionFactory[];
 	readonly getMinimalTools?: () => readonly string[];
+	readonly getHarnessMode?: (id: string) => ServerHarnessModeContribution | undefined;
 	readonly readAttachments?: (workspaceId: string, attachments: PromptAttachment[]) => Promise<ImageContent[]>;
 	readonly getRuntimeSections: (descriptor: SessionDescriptor) => readonly string[];
 	readonly runtimeGoal: (descriptor: Pick<SessionDescriptor, "goal">) => Goal | undefined;

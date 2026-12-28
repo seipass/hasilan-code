@@ -37,6 +37,7 @@ import { limitToolContext } from "../tool-context.ts";
 import { PluginConfigValidationError } from "./config-store.ts";
 import { CORE_SERVICES, type CommandSandboxService } from "./core-services.ts";
 import type { ExecutionRuntimeContext, ExecutionRuntimePlugin } from "./execution-runtime.ts";
+import type { HarnessModeSetupContext } from "./harness-mode.ts";
 import { defineServerPlugin, type ServerPlugin } from "./server-profile.ts";
 import { pluginSession } from "./session.ts";
 
@@ -139,8 +140,37 @@ export async function createNativePiAdapter(
 	const settingsManager = createHarnessSettings(descriptor.cwd, ctx.agentDir);
 	const managedImages = new Map<string, ImageContent[]>();
 	const minimalMode = !bare && descriptor.harnessMode === "minimal";
+	const customMode =
+		!bare && descriptor.harnessMode && descriptor.harnessMode !== "standard" && descriptor.harnessMode !== "minimal"
+			? ctx.getHarnessMode?.(descriptor.harnessMode)
+			: undefined;
+	if (
+		!bare &&
+		descriptor.harnessMode &&
+		descriptor.harnessMode !== "standard" &&
+		descriptor.harnessMode !== "minimal" &&
+		!customMode
+	) {
+		throw new HarnessError(`ハーネスモード "${descriptor.harnessMode}" は利用できません。`, 400);
+	}
+	const modeRuntime = customMode?.runtime;
+	if (modeRuntime?.disableAutoCompaction) {
+		settingsManager.applyOverrides({ compaction: { enabled: false } });
+	}
 	const minimalTools = minimalMode ? normalizeMinimalTools(descriptor.tools ?? ctx.getMinimalTools?.()) : undefined;
 	const minimalToolSet = minimalTools ? new Set(minimalTools) : undefined;
+	const model = runtime.getModel(descriptor.model.provider, descriptor.model.id);
+	if (!model) throw new HarnessError("Configured model is unavailable; select a model in the composer");
+	const setupCtx: HarnessModeSetupContext = {
+		agentDir: ctx.agentDir,
+		descriptor,
+		manager,
+		model,
+		runtimeGoal: () => ctx.runtimeGoal(descriptor),
+		runtimeSwarm: () => ctx.runtimeSwarm(descriptor),
+		getCommandSandbox: options?.getCommandSandbox,
+	};
+	const customModePrompt = modeRuntime?.systemPrompt?.(setupCtx);
 	const pluginHooks = ctx.pluginHooks;
 	let approvalMode: ExternalApprovalMode = descriptor.approvalMode ?? "auto";
 	const sessionAllowedTools = new Set<string>();
@@ -310,43 +340,66 @@ export async function createNativePiAdapter(
 					});
 				}
 				pi.on("before_agent_start", (event, hookCtx) => {
-					event.systemPromptOptions.defaultPreamble = minimalMode
-						? "You are a concise, capable coding assistant. Use the available tools directly to accomplish the user's task."
-						: "You are an expert coding assistant. You help users by reading files, executing commands, editing code, and writing new files.";
+					const customPreamble =
+						typeof modeRuntime?.defaultPreamble === "function"
+							? modeRuntime.defaultPreamble(setupCtx)
+							: modeRuntime?.defaultPreamble;
+					event.systemPromptOptions.defaultPreamble =
+						customPreamble ??
+						(minimalMode
+							? "You are a concise, capable coding assistant. Use the available tools directly to accomplish the user's task."
+							: "You are an expert coding assistant. You help users by reading files, executing commands, editing code, and writing new files.");
 					event.systemPromptOptions.includeDocumentation = false;
-					const pluginGuidelines =
-						pluginHooks?.systemPromptGuidelines?.(pluginSession(descriptor), hookCtx.model?.id) ?? [];
-					event.systemPromptOptions.promptGuidelines.push(
-						...(bare ? [] : modelGuidance(hookCtx.model?.id)),
-						...pluginGuidelines,
-					);
+					if (!modeRuntime?.suppressDefaultGuidelines) {
+						const pluginGuidelines =
+							pluginHooks?.systemPromptGuidelines?.(pluginSession(descriptor), hookCtx.model?.id) ?? [];
+						event.systemPromptOptions.promptGuidelines.push(
+							...(bare ? [] : modelGuidance(hookCtx.model?.id)),
+							...pluginGuidelines,
+						);
+					}
 					event.systemPromptOptions.selectedTools.sort();
 				});
 			},
-			...(!bare && !minimalMode ? (ctx.piExtensions?.(descriptor) ?? []) : []),
+			...(!bare && !minimalMode && !modeRuntime?.suppressStandardExtensions
+				? (ctx.piExtensions?.(descriptor) ?? [])
+				: []),
+			...(modeRuntime?.piExtensions?.(setupCtx) ?? []),
 		],
 		appendSystemPrompt: [
 			descriptor.role ? `Agent role: ${descriptor.role}` : "",
 			descriptor.systemPrompt ?? "",
+			customModePrompt ?? "",
 		].filter(Boolean),
 	});
 	await loader.reload();
 
-	const model = runtime.getModel(descriptor.model.provider, descriptor.model.id);
-	if (!model) throw new HarnessError("Configured model is unavailable; select a model in the composer");
-
-	const selectedTools = minimalMode
-		? minimalTools
-		: descriptor.tools?.includes("bash")
-			? [...new Set([...descriptor.tools, "shell_process"])]
-			: descriptor.tools;
+	const modeAllowedTools = modeRuntime?.allowedTools;
+	const modeAllowedSet = modeAllowedTools !== undefined ? new Set(modeAllowedTools) : undefined;
+	const selectedTools =
+		modeAllowedTools !== undefined
+			? [...modeAllowedTools]
+			: minimalMode
+				? minimalTools
+				: descriptor.tools?.includes("bash")
+					? [...new Set([...descriptor.tools, "shell_process"])]
+					: descriptor.tools;
 	const reserved =
-		minimalMode || !selectedTools
+		minimalMode || modeAllowedTools !== undefined || modeRuntime?.lockActiveTools || !selectedTools
 			? []
 			: ["team", ...(!descriptor.parentSessionId ? ["goal"] : [])].filter((name) => !selectedTools.includes(name));
 	const rawPluginTools = ctx.customTools?.(descriptor) ?? [];
-	const customTools = minimalToolSet ? rawPluginTools.filter((tool) => minimalToolSet.has(tool.name)) : rawPluginTools;
+	const modeCustomTools = modeRuntime?.customTools?.(setupCtx) ?? [];
+	const modeCustomToolNames = new Set(modeCustomTools.map((tool) => tool.name));
+	const baseCustomTools = modeAllowedSet
+		? rawPluginTools.filter((tool) => modeAllowedSet.has(tool.name) && !modeCustomToolNames.has(tool.name))
+		: minimalToolSet
+			? rawPluginTools.filter((tool) => minimalToolSet.has(tool.name) && !modeCustomToolNames.has(tool.name))
+			: rawPluginTools.filter((tool) => !modeCustomToolNames.has(tool.name));
+	const customTools = [...baseCustomTools, ...modeCustomTools];
 	const excludeTools = ctx.pluginOwnedTools?.filter((name) => !customTools.some((tool) => tool.name === name));
+	const noToolsAll =
+		(minimalMode && minimalTools!.length === 0) || (modeAllowedTools !== undefined && modeAllowedTools.length === 0);
 
 	const { session } = await createAgentSession({
 		cwd: descriptor.cwd,
@@ -358,16 +411,18 @@ export async function createNativePiAdapter(
 		resourceLoader: loader,
 		customTools,
 		excludeTools,
-		noTools: minimalMode && minimalTools!.length === 0 ? "all" : undefined,
-		tools:
-			minimalMode && minimalTools!.length === 0
-				? undefined
-				: selectedTools
-					? [...selectedTools, ...reserved]
-					: undefined,
+		noTools: noToolsAll ? "all" : undefined,
+		tools: noToolsAll ? undefined : selectedTools ? [...selectedTools, ...reserved] : undefined,
 	});
 	if (descriptor.thinkingLevel) session.setThinkingLevel(descriptor.thinkingLevel);
 	await session.bindExtensions({});
+	const modeHandle = modeRuntime?.createSessionHook
+		? await modeRuntime.createSessionHook({
+				...setupCtx,
+				session,
+				getContextUsage: () => session.getContextUsage(),
+			})
+		: undefined;
 
 	let pendingContinuation: string | undefined;
 	const setActiveToolsIfChanged = (next: readonly string[]) => {
@@ -385,15 +440,24 @@ export async function createNativePiAdapter(
 		await ctx.flushMutations();
 		if (signal?.aborted) return prepared;
 		const context = prepared?.context ?? request.context;
-		const baseSections = ctx.getRuntimeSections(descriptor);
 		const continuation = pendingContinuation;
 		pendingContinuation = undefined;
-		const sections = continuation ? [...baseSections, continuation] : baseSections;
-		const messages = appendRuntimeContext(manager, context.messages, sections);
+		let messages = context.messages;
+		if (!modeRuntime?.suppressDefaultRuntimeContext) {
+			const baseSections = ctx.getRuntimeSections(descriptor);
+			const sections = continuation ? [...baseSections, continuation] : baseSections;
+			messages = appendRuntimeContext(manager, messages, sections);
+		}
+		if (modeHandle?.prepareRequest) {
+			messages = await modeHandle.prepareRequest(messages, signal);
+		}
+		if (modeRuntime?.suppressDefaultRuntimeContext && continuation) {
+			messages = appendRuntimeContext(manager, messages, [continuation]);
+		}
 		return messages === context.messages ? prepared : { ...prepared, context: { ...context, messages } };
 	};
 	if (reserved.length) setActiveToolsIfChanged(selectedTools!);
-	if (ctx.consumeResetStandardTools(descriptor.sessionId) && !minimalMode && !selectedTools) {
+	if (ctx.consumeResetStandardTools(descriptor.sessionId) && !minimalMode && !customMode && !selectedTools) {
 		const defaultBuiltins = settingsManager.getDefaultTools() ?? ["read", "bash", "edit", "write"];
 		const standardTools = [
 			...new Set([
@@ -429,6 +493,9 @@ export async function createNativePiAdapter(
 		settingsManager.applyOverrides({
 			retry: { enabled: retryEnabled },
 		});
+		if (modeRuntime?.lockActiveTools) {
+			return;
+		}
 		if (minimalMode && !activeSwarm) {
 			return;
 		}
@@ -612,6 +679,18 @@ export async function createNativePiAdapter(
 		},
 		dispose: () => {
 			cancelPendingApprovals();
+			if (modeHandle?.onDispose) {
+				try {
+					const result = modeHandle.onDispose();
+					if (result && typeof (result as Promise<void>).then === "function") {
+						void (result as Promise<void>).catch((error: unknown) => {
+							console.error(`Harness mode "${customMode?.id}" dispose failed:`, error);
+						});
+					}
+				} catch (error) {
+					console.error(`Harness mode "${customMode?.id}" dispose failed:`, error);
+				}
+			}
 			return session.dispose();
 		},
 	};

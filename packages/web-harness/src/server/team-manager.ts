@@ -13,6 +13,7 @@ import {
 	isContextInjection,
 } from "../shared/context-injection.ts";
 import { type PendingInputAction, thinkingSchema } from "../shared/contracts.ts";
+import type { HarnessMode } from "../shared/harness-mode.ts";
 import { nextId } from "../shared/ids.ts";
 import { pathWithinOwned } from "../shared/swarm.ts";
 import type { WorkOverviewItem } from "../shared/work-overview.ts";
@@ -113,6 +114,7 @@ export interface SpawnTask {
 	profile?: string;
 	model?: ModelSelection;
 	thinkingLevel?: ThinkingLevel;
+	harnessMode?: HarnessMode;
 	tools?: string[];
 	outputSchema?: Record<string, unknown>;
 }
@@ -1316,6 +1318,9 @@ export class TeamManager {
 			});
 			for (const { task, existingAgentId } of plans) {
 				if (!task.name.trim() || !task.task.trim()) throw new HarnessError("Agent name and task must not be empty");
+				if (task.harnessMode !== undefined) {
+					this.registry.assertHarnessModeAvailable(task.harnessMode);
+				}
 				if (task.tools?.some((tool) => !tools.includes(tool)))
 					throw new HarnessError("Child tools must be a subset of the parent's active tools");
 				if (
@@ -1408,6 +1413,8 @@ export class TeamManager {
 					const thinkingLevel = configured?.thinkingLevel ?? task.thinkingLevel;
 					if (!agent) {
 						const precreated = precreatedByIndex.get(index);
+						const overridesHarnessMode =
+							task.harnessMode !== undefined && task.harnessMode !== (descriptor.harnessMode ?? "standard");
 						const child = await this.registry.createWithinMutation({
 							workspaceId: descriptor.workspaceId,
 							parentSessionId: sessionId,
@@ -1415,7 +1422,8 @@ export class TeamManager {
 							systemPrompt: task.systemPrompt,
 							model,
 							thinkingLevel,
-							tools: task.tools ?? tools,
+							...(task.harnessMode ? { harnessMode: task.harnessMode } : {}),
+							tools: task.tools ?? (overridesHarnessMode ? undefined : tools),
 							...(precreated ? { worktree: precreated } : {}),
 							skipWorktreeCreation: Boolean(worktreeService && precreatedByIndex.has(index)),
 							deferPersist: true,

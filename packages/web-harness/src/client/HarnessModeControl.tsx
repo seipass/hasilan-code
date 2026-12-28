@@ -7,6 +7,7 @@ import {
 	sameMinimalTools,
 } from "../shared/harness-mode.ts";
 import { Icon } from "./Icon.tsx";
+import type { PluginHarnessModeContribution } from "./plugins/registry.tsx";
 import "./HarnessModeControl.css";
 
 function summarizeTools(tools: readonly string[]): string {
@@ -18,6 +19,7 @@ function summarizeTools(tools: readonly string[]): string {
 export function HarnessModeControl({
 	mode,
 	minimalTools,
+	extraModes = [],
 	isExternal,
 	disabled = false,
 	savingTools = false,
@@ -26,6 +28,7 @@ export function HarnessModeControl({
 }: {
 	mode: HarnessMode;
 	minimalTools: readonly string[];
+	extraModes?: readonly PluginHarnessModeContribution[];
 	isExternal: boolean;
 	disabled?: boolean;
 	savingTools?: boolean;
@@ -104,6 +107,19 @@ export function HarnessModeControl({
 				>
 					Minimal
 				</button>
+				{extraModes.map((extra) => (
+					<button
+						key={extra.id}
+						type="button"
+						className={`harness-mode-option${mode === extra.id ? " is-active" : ""}`}
+						aria-pressed={mode === extra.id}
+						disabled={disabled}
+						title={extra.title ?? extra.label}
+						onClick={() => onChangeMode(extra.id)}
+					>
+						{extra.label}
+					</button>
+				))}
 			</div>
 			{mode === "minimal" && (
 				<button

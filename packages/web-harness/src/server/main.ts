@@ -300,6 +300,7 @@ async function createHarness(
 		swarmEnabled: () => plugins.isBuiltinActive(HYAKKI_ID),
 		getMinimalTools: () =>
 			normalizeMinimalTools(plugins.configStore.getSync<{ tools?: string[] }>(NATIVE_PI_RUNTIME_ID)?.tools),
+		getHarnessMode: (id) => plugins.getHarnessMode(id),
 		readAttachments: (workspaceId, attachments) => readAttachmentImages(files, workspaceId, attachments),
 		pluginOwnedTools: ["read", "edit", "write"],
 		customTools: (descriptor) => plugins.toolsForSession(pluginSession(descriptor), { wrapToolHooks: false }),

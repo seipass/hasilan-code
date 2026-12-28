@@ -3,6 +3,7 @@ import type { Provider } from "@hasilan-code/pi-ai";
 import type { WebSocket } from "ws";
 import type { PluginManifestMeta, ThemePlugin } from "../../shared/plugin-profile.ts";
 import type { PluginConfigHandler, PluginConfigStore } from "./config-store.ts";
+import type { ServerHarnessModeContribution } from "./harness-mode.ts";
 import type { ScopedPluginSecrets } from "./secret-store.ts";
 import type { AgentLifecycleHooks, PiExtensionFactory, RuntimeContextFactory, ToolFactory } from "./session.ts";
 import type { SessionStorage } from "./session-storage.ts";
@@ -274,6 +275,7 @@ export interface PluginContext {
 	registerClientModule(script: string): () => void;
 	registerActivityReporter(id: string, count: () => number): () => void;
 	registerConfigHandler(handler: PluginConfigHandler): () => void;
+	registerHarnessMode(mode: ServerHarnessModeContribution): () => void;
 	onSessionClose(handler: (sessionId: string) => void | Promise<void>): () => void;
 }
 

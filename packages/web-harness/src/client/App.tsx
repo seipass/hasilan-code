@@ -49,6 +49,7 @@ import {
 	type PluginSlotContext,
 	resolveActiveCommandPlugins,
 	resolveActiveDetailCapabilities,
+	resolveActiveHarnessModes,
 	resolveActiveSlashCommands,
 	resolveActiveWorkspacePanels,
 	useExternalClientModules,
@@ -137,7 +138,18 @@ export function App() {
 	const draftApprovalMode = draftSelection.approvalMode;
 	const draftExternalMode = draftSelection.externalMode;
 	const draftServiceTier = draftSelection.serviceTier;
-	const draftHarnessMode: HarnessMode = draftSelection.harnessMode ?? "standard";
+	const extraHarnessModes = useMemo(
+		() => resolveActiveHarnessModes(profile?.activeIds, registeredPlugins, profile?.harnessModes),
+		[profile?.activeIds, registeredPlugins, profile?.harnessModes],
+	);
+	const rawDraftHarnessMode: HarnessMode = draftSelection.harnessMode ?? "standard";
+	const draftHarnessMode: HarnessMode =
+		profile &&
+		rawDraftHarnessMode !== "standard" &&
+		rawDraftHarnessMode !== "minimal" &&
+		!extraHarnessModes.some((entry) => entry.id === rawDraftHarnessMode)
+			? "standard"
+			: rawDraftHarnessMode;
 	const { minimalTools, savingMinimalTools, changeMinimalTools } = useMinimalTools({
 		workspaceId,
 		catalogVersion,
@@ -946,6 +958,7 @@ export function App() {
 		<HarnessModeControl
 			mode={effectiveHarnessMode}
 			minimalTools={minimalTools}
+			extraModes={extraHarnessModes}
 			isExternal={externalModelSelected}
 			disabled={!!session?.currentRun}
 			savingTools={savingMinimalTools}
@@ -1169,7 +1182,9 @@ export function App() {
 			void changeApprovalMode(nextApproval).catch((reason: unknown) => setError(errorMessage(reason)));
 			return;
 		}
-		const nextHarness: HarnessMode = effectiveHarnessMode === "standard" ? "minimal" : "standard";
+		const harnessCycle: HarnessMode[] = ["standard", "minimal", ...extraHarnessModes.map((entry) => entry.id)];
+		const currentHarnessIndex = harnessCycle.indexOf(effectiveHarnessMode);
+		const nextHarness: HarnessMode = harnessCycle[(currentHarnessIndex + 1) % harnessCycle.length] ?? "standard";
 		void changeHarnessMode(nextHarness).catch((reason: unknown) => setError(errorMessage(reason)));
 	}} /></MotionSwap>
 				<Presence show={!hideComposer && modelOpen}><div className="motion-contents"><ModelMenu catalog={catalog} value={model} thinkingLevel={session?.thinkingLevel ?? draftThinking} thinkingLevels={effectiveThinkingLevels} serviceTier={effectiveServiceTier} externalConfigOptions={effectiveConfigOptions} onChange={changeModel} onThinkingChange={changeThinking} onServiceTierChange={selectedRuntime === "codex-app-server" ? changeServiceTier : undefined} onConfigOptionChange={selectedRuntime === "acp" ? changeConfigOption : undefined} onSettings={() => { setModelOpen(false); setSettingsOpen(true); }} onClose={() => setModelOpen(false)} disabled={!!session?.currentRun} /></div></Presence>

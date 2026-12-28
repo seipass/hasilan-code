@@ -28,7 +28,7 @@ import {
 	isExternalProvider,
 } from "../shared/external-agents.ts";
 import type { Goal } from "../shared/goals.ts";
-import type { HarnessMode } from "../shared/harness-mode.ts";
+import { type HarnessMode, isValidHarnessModeId } from "../shared/harness-mode.ts";
 import { nextId } from "../shared/ids.ts";
 import type { SessionActivity } from "../shared/session-activity.ts";
 import {
@@ -58,6 +58,7 @@ import {
 	type ExecutionRuntimePlugin,
 	type ExecutionRuntimeRegistry,
 } from "./plugins/execution-runtime.ts";
+import type { ServerHarnessModeContribution } from "./plugins/harness-mode.ts";
 import { createNativePiAdapter, createNativePiRuntimePlugin } from "./plugins/native-pi-runtime.ts";
 import { standardRuntimeSections } from "./plugins/runtime-context.ts";
 import {
@@ -232,6 +233,7 @@ export interface RegistryOptions {
 	goalEnabled?: boolean | (() => boolean);
 	swarmEnabled?: boolean | (() => boolean);
 	getMinimalTools?: () => readonly string[];
+	getHarnessMode?: (id: string) => ServerHarnessModeContribution | undefined;
 	readAttachments?: (workspaceId: string, attachments: PromptAttachment[]) => Promise<ImageContent[]>;
 	/** An execution seam for deterministic boundary tests; production uses the Pi SDK. */
 	adapterFactory?: (descriptor: SessionDescriptor, manager: SessionManager) => Promise<ExecutionAdapter>;
@@ -519,7 +521,12 @@ export function validateState(value: unknown): asserts value is HarnessState {
 			throw new Error("Invalid session external mode");
 		if (session.serviceTier !== undefined && session.serviceTier !== null && typeof session.serviceTier !== "string")
 			throw new Error("Invalid session service tier");
-		if (session.harnessMode !== undefined && session.harnessMode !== "standard" && session.harnessMode !== "minimal")
+		if (
+			session.harnessMode !== undefined &&
+			session.harnessMode !== "standard" &&
+			session.harnessMode !== "minimal" &&
+			(typeof session.harnessMode !== "string" || !isValidHarnessModeId(session.harnessMode))
+		)
 			throw new Error("Invalid session harness mode");
 		if (session.swarm) {
 			const swarm = session.swarm;
@@ -1147,7 +1154,17 @@ export class SessionRegistry {
 			throw new HarnessError("Model not found; select a model in the composer");
 		}
 	}
+	assertHarnessModeAvailable(mode: HarnessMode | undefined): void {
+		if (!mode || mode === "standard" || mode === "minimal") return;
+		if (!isValidHarnessModeId(mode) || !this.options.getHarnessMode?.(mode)) {
+			throw new HarnessError(`ハーネスモード "${mode}" は利用できません。`, 400);
+		}
+	}
 	private runtimeContextSections(descriptor: SessionDescriptor): readonly string[] {
+		if (descriptor.harnessMode && descriptor.harnessMode !== "standard" && descriptor.harnessMode !== "minimal") {
+			const customMode = this.options.getHarnessMode?.(descriptor.harnessMode);
+			if (customMode?.runtime?.suppressDefaultRuntimeContext) return [];
+		}
 		return (
 			this.options.runtimeContext?.(pluginSession(descriptor)) ??
 			standardRuntimeSections(descriptor, this.state, {
@@ -1419,7 +1436,19 @@ export class SessionRegistry {
 					? null
 					: options.serviceTier?.trim() || runtime.getDefaultServiceTier?.(model)
 				: undefined;
-		const resolvedHarnessMode = model && isExt ? undefined : (options.harnessMode ?? undefined);
+		const parentMode = options.parentSessionId
+			? this.state.sessions.find((entry) => entry.sessionId === options.parentSessionId)?.harnessMode
+			: undefined;
+		const inheritedHarnessMode =
+			parentMode &&
+			parentMode !== "standard" &&
+			parentMode !== "minimal" &&
+			this.options.getHarnessMode?.(parentMode)?.runtime?.inheritInChildSessions
+				? parentMode
+				: undefined;
+		const resolvedHarnessMode =
+			model && isExt ? undefined : (options.harnessMode ?? inheritedHarnessMode ?? undefined);
+		this.assertHarnessModeAvailable(resolvedHarnessMode);
 		const { worktree: providedWorktree, skipWorktreeCreation, deferPersist, ...sessionOptions } = options;
 		const descriptor: SessionDescriptor = {
 			...sessionOptions,
@@ -1948,6 +1977,7 @@ export class SessionRegistry {
 			customTools: this.options.customTools,
 			piExtensions: this.options.piExtensions,
 			getMinimalTools: this.options.getMinimalTools,
+			getHarnessMode: this.options.getHarnessMode,
 			readAttachments: this.options.readAttachments,
 			getRuntimeSections: (desc) => this.runtimeContextSections(desc),
 			runtimeGoal: (desc) => this.runtimeGoal(desc),
@@ -1995,6 +2025,9 @@ export class SessionRegistry {
 					adapter = await this.options.adapterFactory(descriptor, live.manager);
 				} else {
 					if (!descriptor.model) throw new HarnessError("No model selected; choose a model in the composer");
+					if (!isExternalProvider(descriptor.model.provider)) {
+						this.assertHarnessModeAvailable(descriptor.harnessMode);
+					}
 					const ctx = this.buildRuntimeContext(descriptor, live);
 					const registered = this.resolveRuntime(descriptor.model.provider);
 					if (registered) {
@@ -2455,11 +2488,12 @@ export class SessionRegistry {
 			if (this.isExternalModelProvider(descriptor.model?.provider)) {
 				throw new HarnessError("外部エージェントではハーネスモードを切り替えられません。", 400);
 			}
+			this.assertHarnessModeAvailable(harnessMode);
 			const previousMode = descriptor.harnessMode ?? "standard";
 			if (previousMode === harnessMode) return;
 			descriptor.harnessMode = harnessMode;
 			const live = this.live.get(id);
-			if (live && previousMode === "minimal" && harnessMode === "standard") {
+			if (live && previousMode !== "standard" && harnessMode === "standard") {
 				live.resetStandardTools = true;
 			}
 			if (live?.adapter && !live.runId) {
@@ -2476,8 +2510,13 @@ export class SessionRegistry {
 	}
 	/** Dispose idle adapters for minimal-mode sessions so updated tool settings apply on next turn. */
 	resetIdleMinimalAdapters(): void {
+		this.resetIdleHarnessModeAdapters("minimal");
+	}
+	/** Dispose idle adapters for custom harness-mode sessions so plugin/settings changes apply on next turn. */
+	resetIdleHarnessModeAdapters(modeId?: string): void {
 		for (const descriptor of this.state.sessions) {
-			if (descriptor.harnessMode !== "minimal") continue;
+			const mode = descriptor.harnessMode;
+			if (modeId !== undefined ? mode !== modeId : !mode || mode === "standard" || mode === "minimal") continue;
 			const live = this.live.get(descriptor.sessionId);
 			if (!live?.adapter || live.runId) continue;
 			live.unsubscribe?.();

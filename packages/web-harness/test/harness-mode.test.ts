@@ -55,7 +55,9 @@ describe("Native harness mode (Standard / Minimal)", () => {
 	it("validates harnessMode in pi-web-model-selection UI preference", () => {
 		expect(validUiPreference("pi-web-model-selection", JSON.stringify({ harnessMode: "standard" }))).toBe(true);
 		expect(validUiPreference("pi-web-model-selection", JSON.stringify({ harnessMode: "minimal" }))).toBe(true);
-		expect(validUiPreference("pi-web-model-selection", JSON.stringify({ harnessMode: "invalid" }))).toBe(false);
+		expect(validUiPreference("pi-web-model-selection", JSON.stringify({ harnessMode: "freehand" }))).toBe(true);
+		expect(validUiPreference("pi-web-model-selection", JSON.stringify({ harnessMode: "Invalid Mode!" }))).toBe(false);
+		expect(validUiPreference("pi-web-model-selection", JSON.stringify({ harnessMode: "" }))).toBe(false);
 	});
 
 	it("persists and validates minimalMode.tools in native-pi-runtime plugin config with bash default", async () => {

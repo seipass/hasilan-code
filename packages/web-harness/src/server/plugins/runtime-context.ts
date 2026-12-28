@@ -150,6 +150,10 @@ export function runtimeContextPlugin(): ServerPlugin {
 			ctx.registerHooks({
 				systemPromptGuidelines: ({ session }) => {
 					if (session.harnessMode === "minimal") return [];
+					const customMode = session.harnessMode
+						? ctx.getService(CORE_SERVICES.harnessModes)?.get(session.harnessMode)
+						: undefined;
+					if (customMode?.runtime?.suppressDefaultGuidelines) return [];
 					const registry = ctx.getService(CORE_SERVICES.registry);
 					const member = registry?.state.agents.find((agent) => agent.sessionId === session.sessionId);
 					const team = registry?.state.teams.find(

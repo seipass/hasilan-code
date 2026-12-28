@@ -25,8 +25,10 @@ import {
 	COMPACTION_ID,
 	COMPUTER_TOOLS_ID,
 	EXTERNAL_AGENTS_ID,
+	FREEHAND_ID,
 	GIT_REVIEW_ID,
 	GOAL_ID,
+	type HarnessModeDescriptor,
 	HYAKKI_ID,
 	JEV_COMPUTER_ID,
 	LAYOUT_SWITCHER_ID,
@@ -335,6 +337,13 @@ export interface PluginSlotContext {
 	onImported: (imported: SessionSummary, folder: Workspace) => void;
 }
 
+export interface PluginHarnessModeContribution {
+	readonly id: string;
+	readonly label: string;
+	readonly title?: string;
+	readonly order?: number;
+}
+
 export interface ClientPlugin {
 	readonly id: string;
 	readonly order?: number;
@@ -350,6 +359,7 @@ export interface ClientPlugin {
 	readonly toolRenderers?: readonly PluginToolRendererContribution[];
 	readonly surfaceRenderers?: readonly PluginSurfaceRendererContribution[];
 	readonly homeWidgets?: readonly PluginHomeWidgetContribution[];
+	readonly harnessModes?: readonly PluginHarnessModeContribution[];
 	readonly slots?: Readonly<Partial<Record<PluginSlotName, (context: PluginSlotContext) => ReactNode>>>;
 	readonly dispose?: () => void;
 }
@@ -1064,6 +1074,18 @@ export const BUILTIN_CLIENT_PLUGINS: readonly ClientPlugin[] = [
 			},
 		],
 	},
+	{
+		id: FREEHAND_ID,
+		order: 50,
+		harnessModes: [
+			{
+				id: "freehand",
+				label: "Freehand",
+				title: "Freehand: bash 単一ツール・自己コンテキスト管理・CLI 経由の Goal/サブエージェント操作",
+				order: 10,
+			},
+		],
+	},
 ];
 
 // External / dynamic client plugin registration store
@@ -1469,6 +1491,38 @@ export function resolveActiveHomeWidgets(
 		}
 	}
 	return items.sort((left, right) => (left.order ?? 100) - (right.order ?? 100));
+}
+
+export function resolveActiveHarnessModes(
+	activeIds: readonly string[] | undefined,
+	plugins: readonly ClientPlugin[] = getRegisteredClientPlugins(),
+	serverHarnessModes?: readonly HarnessModeDescriptor[],
+): readonly PluginHarnessModeContribution[] {
+	const byId = new Map<string, PluginHarnessModeContribution>();
+	if (activeIds) {
+		for (const plugin of resolveActiveClientPlugins(activeIds, plugins)) {
+			for (const mode of plugin.harnessModes ?? []) {
+				if (mode.id === "standard" || mode.id === "minimal") continue;
+				byId.set(mode.id, mode);
+			}
+		}
+	}
+	for (const mode of serverHarnessModes ?? []) {
+		if (mode.id === "standard" || mode.id === "minimal") continue;
+		if (!byId.has(mode.id)) {
+			byId.set(mode.id, {
+				id: mode.id,
+				label: mode.label,
+				title: mode.description,
+				order: mode.order,
+			});
+		}
+	}
+	return [...byId.values()].sort((left, right) => {
+		const orderDiff = (left.order ?? 100) - (right.order ?? 100);
+		if (orderDiff !== 0) return orderDiff;
+		return left.label.localeCompare(right.label, "ja");
+	});
 }
 
 export function dispatchPluginKeybinding(

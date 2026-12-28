@@ -246,6 +246,7 @@ it("applies live plugin management changes and preserves existing Canvas data ac
 				"telemetry",
 				"workspace-policy",
 				"remote-access-ui",
+				"freehand",
 			],
 			panels: [],
 			clientModules: [],
@@ -346,6 +347,7 @@ it("applies live plugin management changes and preserves existing Canvas data ac
 				"telemetry",
 				"workspace-policy",
 				"remote-access-ui",
+				"freehand",
 			],
 			panels: [],
 			plugins: expect.arrayContaining([
@@ -828,6 +830,7 @@ it("runs Pi with zero built-in plugins and responds using only external plugins"
 		"telemetry",
 		"workspace-policy",
 		"remote-access-ui",
+		"freehand",
 	];
 	await writeFile(
 		join(dir, "plugins.json"),

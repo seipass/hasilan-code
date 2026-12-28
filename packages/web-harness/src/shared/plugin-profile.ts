@@ -27,6 +27,13 @@ export interface PluginStatus {
 	errorCount?: number;
 }
 
+export interface HarnessModeDescriptor {
+	readonly id: string;
+	readonly label: string;
+	readonly description: string;
+	readonly order?: number;
+}
+
 export interface PluginProfile {
 	activeIds: string[];
 	panels: ExternalPanelEntry[];
@@ -36,6 +43,7 @@ export interface PluginProfile {
 	persistentSessions: boolean;
 	application: { kind: "built-in" } | { kind: "external"; panel: ExternalPanelEntry } | null;
 	recoveryMode?: boolean;
+	harnessModes?: HarnessModeDescriptor[];
 }
 
 const pluginIdSchema = Type.String({ pattern: "^[a-z0-9][a-z0-9._-]{0,127}$" });
@@ -126,6 +134,7 @@ export const SANDBOX_ID = "sandbox";
 export const TELEMETRY_ID = "telemetry";
 export const WORKSPACE_POLICY_ID = "workspace-policy";
 export const REMOTE_ACCESS_UI_ID = "remote-access-ui";
+export const FREEHAND_ID = "freehand";
 
 export const DEFAULT_THEME_ID = "theme-default";
 export const themePluginSchema = Type.Object(

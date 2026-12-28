@@ -7,6 +7,14 @@ export type {
 	ExecutionRuntimeRegistry,
 } from "../server/plugins/execution-runtime.ts";
 export type {
+	HarnessModeRegistry,
+	HarnessModeRuntimeContext,
+	HarnessModeRuntimeHooks,
+	HarnessModeSessionHandle,
+	HarnessModeSetupContext,
+	ServerHarnessModeContribution,
+} from "../server/plugins/harness-mode.ts";
+export type {
 	EffectScope,
 	PanelDeclaration,
 	PluginApi,
@@ -31,6 +39,7 @@ export type {
 export type { SessionStorage } from "../server/plugins/session-storage.ts";
 export type { SurfaceHandler } from "../server/surface-manager.ts";
 export type {
+	HarnessModeDescriptor,
 	PluginCategory,
 	PluginChoice,
 	PluginManagementEntry,

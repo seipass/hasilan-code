@@ -21,6 +21,7 @@ import type { WorkspaceFiles } from "../workspace-files.ts";
 import type { PluginConfigStore } from "./config-store.ts";
 import type { ExecutionRuntimeRegistry } from "./execution-runtime.ts";
 import type { GoalEngine } from "./goal-engine.ts";
+import type { HarnessModeRegistry } from "./harness-mode.ts";
 import type { HyakkiEngine } from "./hyakki-engine.ts";
 import { createServiceKey } from "./kernel.ts";
 import type { ToolSession } from "./session.ts";
@@ -69,6 +70,7 @@ export const CORE_SERVICES = {
 	modelCatalog: createServiceKey<ModelCatalogService>("core:model-catalog"),
 	configStore: createServiceKey<PluginConfigStore>("core:config-store"),
 	executionRuntimes: createServiceKey<ExecutionRuntimeRegistry>("core:execution-runtimes"),
+	harnessModes: createServiceKey<HarnessModeRegistry>("core:harness-modes"),
 	surfaces: createServiceKey<SurfaceManager>("core:surfaces"),
 	registry: createServiceKey<SessionRegistry>("core:registry"),
 	teams: createServiceKey<TeamManager>("core:teams"),

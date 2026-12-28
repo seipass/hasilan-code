@@ -11,6 +11,7 @@ export type {
 	PluginDetailTabRenderProps,
 	PluginDetailViewContext,
 	PluginDetailViewContribution,
+	PluginHarnessModeContribution,
 	PluginHomeWidgetContext,
 	PluginHomeWidgetContribution,
 	PluginKeybindingRule,

@@ -71,6 +71,7 @@ const ALL_BUILTIN_IDS = [
 	"telemetry",
 	"workspace-policy",
 	"remote-access-ui",
+	"freehand",
 ];
 
 async function runSingleMeasurement(mode) {

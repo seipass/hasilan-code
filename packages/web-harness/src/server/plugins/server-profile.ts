@@ -24,6 +24,7 @@ import {
 	PluginConfigValidationError,
 } from "./config-store.ts";
 import { CORE_SERVICES } from "./core-services.ts";
+import { createHarnessModeRegistry, type HarnessModeRegistry } from "./harness-mode.ts";
 import {
 	type BuiltinPluginSpec,
 	createEffectScope,
@@ -262,7 +263,9 @@ export async function loadServerProfile(
 	}
 	const configStore: PluginConfigStore = createPluginConfigStore(agentDir);
 	const secretStore: PluginSecretStore = createPluginSecretStore(agentDir);
+	const harnessModeRegistry: HarnessModeRegistry = createHarnessModeRegistry();
 	services.provide(CORE_SERVICES.configStore, configStore);
+	services.provide(CORE_SERVICES.harnessModes, harnessModeRegistry);
 	try {
 		await migrateLegacySettings(agentDir);
 	} catch (error) {
@@ -615,6 +618,16 @@ export async function loadServerProfile(
 				const release = configStore.registerHandler(id, handler);
 				return scope.onDispose(release);
 			},
+			registerHarnessMode(mode) {
+				const unregister = harnessModeRegistry.register(mode);
+				services.get(CORE_SERVICES.registry)?.resetIdleHarnessModeAdapters(mode.id);
+				notifyProfileChanged();
+				return scope.onDispose(() => {
+					unregister();
+					services.get(CORE_SERVICES.registry)?.resetIdleHarnessModeAdapters(mode.id);
+					notifyProfileChanged();
+				});
+			},
 			onSessionClose(handler) {
 				if (typeof handler !== "function") throw new Error("onSessionClose handler must be a function");
 				record.sessionClosers.push(handler);
@@ -695,6 +708,7 @@ export async function loadServerProfile(
 			plugins: [...inventory.values()],
 			persistentSessions: persistence.ownerId !== null,
 			application,
+			harnessModes: harnessModeRegistry.descriptors(),
 			...(recoveryMode ? { recoveryMode: true } : {}),
 		};
 	}
@@ -1328,6 +1342,8 @@ export async function loadServerProfile(
 		getPiExtensions,
 		toolsForSession,
 		contextForSession,
+		getHarnessMode: (id: string) => harnessModeRegistry.get(id),
+		listHarnessModes: () => harnessModeRegistry.list(),
 		handleApi,
 		webSocketHandler(url: URL) {
 			for (const [id, record] of active) {

@@ -133,6 +133,7 @@ async function mountHyakkiPlugin(fixture: { root: string; registry: SessionRegis
 		registerTools: noop,
 		registerPiExtension: noop,
 		registerContext: noop,
+		registerHarnessMode: noop,
 		registerHooks: (h) => {
 			hooks.push(h);
 			return () => {

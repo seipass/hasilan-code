@@ -12,6 +12,7 @@ import {
 	COMPUTER_TOOLS_ID,
 	DEFAULT_THEME_ID,
 	EXTERNAL_AGENTS_ID,
+	FREEHAND_ID,
 	GIT_REVIEW_ID,
 	GITHUB_DASHBOARD_ID,
 	GOAL_ID,
@@ -727,6 +728,18 @@ export function createBuiltinPluginCatalog(
 			label: "リモート・端末管理",
 			description: "設定画面から LAN ペアリング QR とデバイストークンを管理します。",
 			category: "workspace",
+		}),
+		defineBuiltinPlugin({
+			id: FREEHAND_ID,
+			meta: {
+				label: "Freehand 最小ハーネス",
+				description:
+					"bash 単一ツールで自己コンテキスト管理・Goal・サブエージェント実行を行う最小ハーネスモードを追加します。",
+				category: "workspace",
+			},
+			requires: [NATIVE_PI_RUNTIME_ID],
+			hotReloadable: true,
+			load: lazyFactory("freehand", "freehandPlugin"),
 		}),
 	];
 
