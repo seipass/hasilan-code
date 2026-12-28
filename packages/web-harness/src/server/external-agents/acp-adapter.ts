@@ -341,6 +341,13 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 	private transport?: JsonRpcStdioTransport;
 	private initPromise?: Promise<void>;
 	private cwdRealPath?: string;
+
+	private async resolveRootRealPath(): Promise<string> {
+		if (!this.cwdRealPath) {
+			this.cwdRealPath = await realpath(this.options.cwd).catch(() => resolve(this.options.cwd));
+		}
+		return this.cwdRealPath;
+	}
 	private acpSessionId?: string;
 	private modelId: string;
 	private currentServerModelId?: string;
@@ -992,7 +999,7 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 		const blocks: unknown[] = [{ type: "text", text: promptText }];
 		const seenUris = new Set<string>();
 		let imageCursor = 0;
-		const root = this.cwdRealPath ?? (await realpath(this.options.cwd).catch(() => resolve(this.options.cwd)));
+		const root = await this.resolveRootRealPath();
 
 		for (const attachment of attachments) {
 			let confinedPath: string | undefined;
@@ -1743,7 +1750,7 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 		}
 		const paths = [...extractedPaths];
 
-		const policyRoot = this.cwdRealPath ?? this.options.cwd;
+		const policyRoot = await this.resolveRootRealPath();
 		const policy = await loadProjectPolicy(policyRoot);
 		if (policy) {
 			const policyKind =
@@ -1987,7 +1994,7 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 	}
 
 	private async handleReadTextFile(rec: Record<string, unknown> | undefined): Promise<{ content: string }> {
-		const root = this.cwdRealPath ?? resolve(this.options.cwd);
+		const root = await this.resolveRootRealPath();
 		const target = await resolveConfinedPath(root, typeof rec?.path === "string" ? rec.path : "");
 		const policy = await loadProjectPolicy(root);
 		if (policy) {
@@ -2021,7 +2028,7 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 	}
 
 	private async handleWriteTextFile(rec: Record<string, unknown> | undefined): Promise<Record<string, never>> {
-		const root = this.cwdRealPath ?? resolve(this.options.cwd);
+		const root = await this.resolveRootRealPath();
 		const target = await resolveConfinedPath(root, typeof rec?.path === "string" ? rec.path : "");
 		const policy = await loadProjectPolicy(root);
 		if (policy) {
@@ -2044,7 +2051,7 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 	}
 
 	private async handleTerminalCreate(rec: Record<string, unknown> | undefined): Promise<{ terminalId: string }> {
-		const root = this.cwdRealPath ?? resolve(this.options.cwd);
+		const root = await this.resolveRootRealPath();
 		const command = typeof rec?.command === "string" ? rec.command.trim() : "";
 		if (!command) throw new JsonRpcResponseError(-32602, "command is required");
 		const args = Array.isArray(rec?.args) ? rec.args.filter((item): item is string => typeof item === "string") : [];

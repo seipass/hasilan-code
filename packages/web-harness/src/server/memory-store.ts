@@ -356,11 +356,11 @@ export class MemoryStore {
 
 		try {
 			const db = new DatabaseSync(this.dbPath, { allowExtension: false, timeout: 5000 });
+			this.db = db;
 			db.exec("PRAGMA busy_timeout = 5000;");
 			this.initSchema(db);
 			const integrity = db.prepare("SELECT COUNT(*) AS total FROM memories").get();
 			const ftsCount = db.prepare("SELECT COUNT(*) AS total FROM memories_fts").get();
-			this.db = db;
 			if (!dbExisted || Number(integrity?.total ?? 0) !== Number(ftsCount?.total ?? 0)) {
 				this.rebuildIndex();
 			} else if (Number(integrity?.total ?? 0) === 0 && this.hasMarkdownFiles()) {

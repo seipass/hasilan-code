@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, posix, resolve, win32 } from "node:path";
 import { getTailscaleAddresses } from "./network.ts";
 
 export type ServiceAction = "install" | "uninstall" | "status" | "help";
@@ -108,31 +108,31 @@ export function resolveServicePaths(
 	home: string = homedir(),
 ): ServicePaths {
 	if (platform === "linux") {
-		const configHome = env.XDG_CONFIG_HOME || join(home, ".config");
-		const stateHome = env.XDG_STATE_HOME || join(home, ".local", "state");
+		const configHome = env.XDG_CONFIG_HOME || posix.join(home, ".config");
+		const stateHome = env.XDG_STATE_HOME || posix.join(home, ".local", "state");
 		return {
 			platform,
 			unitName: "hasilan-code.service",
-			filePath: join(configHome, "systemd", "user", "hasilan-code.service"),
-			logDir: join(stateHome, "hasilan-code"),
+			filePath: posix.join(configHome, "systemd", "user", "hasilan-code.service"),
+			logDir: posix.join(stateHome, "hasilan-code"),
 		};
 	}
 	if (platform === "darwin") {
 		return {
 			platform,
 			unitName: "dev.hasilan.code",
-			filePath: join(home, "Library", "LaunchAgents", "dev.hasilan.code.plist"),
-			logDir: join(home, "Library", "Logs", "hasilan-code"),
+			filePath: posix.join(home, "Library", "LaunchAgents", "dev.hasilan.code.plist"),
+			logDir: posix.join(home, "Library", "Logs", "hasilan-code"),
 		};
 	}
 	if (platform === "win32") {
-		const localAppData = env.LOCALAPPDATA || join(home, "AppData", "Local");
-		const baseDir = join(localAppData, "hasilan-code");
+		const localAppData = env.LOCALAPPDATA || win32.join(home, "AppData", "Local");
+		const baseDir = win32.join(localAppData, "hasilan-code");
 		return {
 			platform,
 			unitName: "HasilanCode",
-			filePath: join(baseDir, "service-launch.cmd"),
-			logDir: join(baseDir, "logs"),
+			filePath: win32.join(baseDir, "service-launch.cmd"),
+			logDir: win32.join(baseDir, "logs"),
 		};
 	}
 	throw new Error(`Unsupported platform for background service: ${platform}`);

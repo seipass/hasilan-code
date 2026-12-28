@@ -213,6 +213,8 @@ export class AgentWorktrees {
 			"-c",
 			"core.fsmonitor=false",
 			"-c",
+			"core.autocrlf=false",
+			"-c",
 			`core.hooksPath=${join(this.directory, "hooks-disabled")}`,
 			...args,
 		];

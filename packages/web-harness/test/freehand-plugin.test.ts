@@ -644,7 +644,7 @@ describe("Freehand bridge & plugin integration", () => {
 		expect(capturedTools[2]).toEqual(["bash"]);
 
 		// System prompt is exact minimal Freehand prompt with zero Pi scaffolding sections.
-		expect(capturedPrompts[0]).toBe(buildFreehandSystemPrompt(f.workspacePath));
+		expect(capturedPrompts[0]).toBe(buildFreehandSystemPrompt(f.workspace.path));
 		expect(capturedPrompts[0]).toContain("Nothing else is prescribed.");
 		expect(capturedPrompts[0]).not.toContain("<tools>");
 		expect(capturedPrompts[0]).not.toContain("<rules>");

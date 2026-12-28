@@ -145,13 +145,15 @@ export async function captureWorktreeTreeWithScratchIndex(
 			? [
 					"-c",
 					"core.fsmonitor=false",
+					"-c",
+					"core.autocrlf=false",
 					"add",
 					"-A",
 					"--",
 					".",
 					...excludePaths.map((entry) => `:(exclude,top,literal)${entry}`),
 				]
-			: ["-c", "core.fsmonitor=false", "add", "-A"];
+			: ["-c", "core.fsmonitor=false", "-c", "core.autocrlf=false", "add", "-A"];
 	await execFileAsync("git", addArgs, { cwd, env, timeout: 30_000 });
 	const { stdout } = await execFileAsync("git", ["-c", "core.fsmonitor=false", "write-tree"], {
 		cwd,

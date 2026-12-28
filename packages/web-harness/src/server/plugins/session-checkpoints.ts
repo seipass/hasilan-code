@@ -74,21 +74,33 @@ async function restoreWorktreeFromTree(cwd: string, currentTree: string, targetT
 		);
 		const changedPaths = diffOut.stdout.split("\0").filter((entry) => entry.length > 0);
 		if (changedPaths.length === 0) return [];
-		await execFileAsync("git", ["-c", "core.fsmonitor=false", "read-tree", currentTree], {
-			cwd,
-			env,
-			timeout: 15_000,
-		});
-		await execFileAsync("git", ["-c", "core.fsmonitor=false", "read-tree", "--reset", "-u", targetTree], {
-			cwd,
-			env,
-			timeout: 30_000,
-		});
-		await execFileAsync("git", ["-c", "core.fsmonitor=false", "checkout-index", "-a", "-f"], {
-			cwd,
-			env,
-			timeout: 30_000,
-		});
+		await execFileAsync(
+			"git",
+			["-c", "core.fsmonitor=false", "-c", "core.autocrlf=false", "read-tree", currentTree],
+			{
+				cwd,
+				env,
+				timeout: 15_000,
+			},
+		);
+		await execFileAsync(
+			"git",
+			["-c", "core.fsmonitor=false", "-c", "core.autocrlf=false", "read-tree", "--reset", "-u", targetTree],
+			{
+				cwd,
+				env,
+				timeout: 30_000,
+			},
+		);
+		await execFileAsync(
+			"git",
+			["-c", "core.fsmonitor=false", "-c", "core.autocrlf=false", "checkout-index", "-a", "-f"],
+			{
+				cwd,
+				env,
+				timeout: 30_000,
+			},
+		);
 		return changedPaths;
 	} finally {
 		await rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
