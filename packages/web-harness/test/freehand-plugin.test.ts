@@ -615,6 +615,12 @@ describe("Freehand bridge & plugin integration", () => {
 			),
 		]);
 
+		// Plant an AGENTS.md in the workspace to verify exact-mode Freehand skips project_context injection.
+		await writeFile(
+			join(f.workspacePath, "AGENTS.md"),
+			"# Secret project rules that should NOT be injected into Freehand\n",
+		);
+
 		const admission = await f.teams.prompt(f.session.sessionId, {
 			text: "Run Freehand check",
 			mode: "prompt",
@@ -637,9 +643,16 @@ describe("Freehand bridge & plugin integration", () => {
 		expect(capturedTools[1]).toEqual(["bash"]);
 		expect(capturedTools[2]).toEqual(["bash"]);
 
-		// System prompt is minimal Freehand prompt with default guidelines suppressed.
-		expect(capturedPrompts[0]).toContain("Freehand minimal mode");
+		// System prompt is exact minimal Freehand prompt with zero Pi scaffolding sections.
+		expect(capturedPrompts[0]).toBe(buildFreehandSystemPrompt(f.workspacePath));
 		expect(capturedPrompts[0]).toContain("Nothing else is prescribed.");
+		expect(capturedPrompts[0]).not.toContain("<tools>");
+		expect(capturedPrompts[0]).not.toContain("<rules>");
+		expect(capturedPrompts[0]).not.toContain("<project_context>");
+		expect(capturedPrompts[0]).not.toContain("<skills>");
+		expect(capturedPrompts[0]).not.toContain("<cwd>");
+		expect(capturedPrompts[0]).not.toContain("Additional tools may be available.");
+		expect(capturedPrompts[0]).not.toContain("Secret project rules");
 		expect(capturedPrompts[0]).not.toContain("Workspace team identity");
 
 		// Runtime meter injected ephemerally on every turn (converted to user text for LLM), never persisted to JSONL.

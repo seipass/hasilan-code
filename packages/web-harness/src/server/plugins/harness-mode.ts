@@ -33,9 +33,29 @@ export interface HarnessModeSessionHandle {
 	readonly onDispose?: () => void | Promise<void>;
 }
 
+export type HarnessSystemPromptPolicy =
+	| {
+			/** Structured Pi prompt with explicit toggles for optional sections. */
+			readonly kind: "structured";
+			readonly preamble?: string | ((ctx: HarnessModeSetupContext) => string);
+			readonly includeDefaultGuidelines?: boolean;
+			readonly includeProjectContext?: boolean;
+			readonly includeSkills?: boolean;
+			readonly addendum?: string | ((ctx: HarnessModeSetupContext) => string | undefined);
+	  }
+	| {
+			/** Exact full system prompt replacement with zero Pi scaffolding sections. */
+			readonly kind: "exact";
+			readonly build: (ctx: HarnessModeSetupContext) => string;
+	  };
+
+export function suppressesDefaultPromptGuidelines(policy: HarnessSystemPromptPolicy | undefined): boolean {
+	if (!policy) return false;
+	return policy.kind === "exact" || policy.includeDefaultGuidelines === false;
+}
+
 export interface HarnessModeRuntimeHooks {
-	readonly defaultPreamble?: string | ((ctx: HarnessModeSetupContext) => string);
-	readonly suppressDefaultGuidelines?: boolean;
+	readonly promptPolicy?: HarnessSystemPromptPolicy;
 	readonly suppressDefaultRuntimeContext?: boolean;
 	readonly suppressStandardExtensions?: boolean;
 	readonly disableAutoCompaction?: boolean;
@@ -44,7 +64,6 @@ export interface HarnessModeRuntimeHooks {
 	readonly lockActiveTools?: boolean;
 	readonly customTools?: (ctx: HarnessModeSetupContext) => ToolDefinition[];
 	readonly piExtensions?: (ctx: HarnessModeSetupContext) => ExtensionFactory[];
-	readonly systemPrompt?: (ctx: HarnessModeSetupContext) => string | undefined;
 	readonly createSessionHook?: (
 		ctx: HarnessModeRuntimeContext,
 	) => Promise<HarnessModeSessionHandle> | HarnessModeSessionHandle;

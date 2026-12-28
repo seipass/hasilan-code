@@ -12,6 +12,7 @@ export type {
 	HarnessModeRuntimeHooks,
 	HarnessModeSessionHandle,
 	HarnessModeSetupContext,
+	HarnessSystemPromptPolicy,
 	ServerHarnessModeContribution,
 } from "../server/plugins/harness-mode.ts";
 export type {

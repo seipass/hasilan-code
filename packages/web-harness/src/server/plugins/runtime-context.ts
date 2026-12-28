@@ -10,6 +10,7 @@ import {
 	swarmContext,
 } from "../swarm.ts";
 import { CORE_SERVICES } from "./core-services.ts";
+import { suppressesDefaultPromptGuidelines } from "./harness-mode.ts";
 import { defineServerPlugin, type ServerPlugin } from "./server-profile.ts";
 
 export const RUNTIME_CONTEXT_META = {
@@ -153,7 +154,7 @@ export function runtimeContextPlugin(): ServerPlugin {
 					const customMode = session.harnessMode
 						? ctx.getService(CORE_SERVICES.harnessModes)?.get(session.harnessMode)
 						: undefined;
-					if (customMode?.runtime?.suppressDefaultGuidelines) return [];
+					if (suppressesDefaultPromptGuidelines(customMode?.runtime?.promptPolicy)) return [];
 					const registry = ctx.getService(CORE_SERVICES.registry);
 					const member = registry?.state.agents.find((agent) => agent.sessionId === session.sessionId);
 					const team = registry?.state.teams.find(

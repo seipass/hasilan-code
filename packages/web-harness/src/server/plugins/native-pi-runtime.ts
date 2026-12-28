@@ -29,10 +29,15 @@ import {
 	registerExternalApprovalSurfaceHandler,
 	requestExternalDecision,
 } from "../external-agents/approval-surface.ts";
-import { modelGuidance } from "../model-guidance.ts";
 import { evaluateProjectPolicy, extractToolTargetPaths, loadProjectPolicy } from "../project-policy.ts";
 import { appendRuntimeContext } from "../runtime-context.ts";
 import { type ExecutionAdapter, HarnessError } from "../session-registry.ts";
+import {
+	applyBeforeAgentStartPromptPolicy,
+	resolveAppendSystemPrompt,
+	resolveResourceLoaderPromptFlags,
+	resolveSystemPromptPolicy,
+} from "../system-prompt-policy.ts";
 import { limitToolContext } from "../tool-context.ts";
 import { PluginConfigValidationError } from "./config-store.ts";
 import { CORE_SERVICES, type CommandSandboxService } from "./core-services.ts";
@@ -170,7 +175,8 @@ export async function createNativePiAdapter(
 		runtimeSwarm: () => ctx.runtimeSwarm(descriptor),
 		getCommandSandbox: options?.getCommandSandbox,
 	};
-	const customModePrompt = modeRuntime?.systemPrompt?.(setupCtx);
+	const promptPolicy = resolveSystemPromptPolicy(minimalMode, modeRuntime);
+	const resourceFlags = resolveResourceLoaderPromptFlags(promptPolicy);
 	const pluginHooks = ctx.pluginHooks;
 	let approvalMode: ExternalApprovalMode = descriptor.approvalMode ?? "auto";
 	const sessionAllowedTools = new Set<string>();
@@ -185,6 +191,7 @@ export async function createNativePiAdapter(
 		agentDir: ctx.agentDir,
 		projectConfigDirName: ".hasilan-code",
 		settingsManager,
+		...resourceFlags,
 		extensionFactories: [
 			limitToolContext,
 			(pi) => {
@@ -339,38 +346,20 @@ export async function createNativePiAdapter(
 						return undefined;
 					});
 				}
-				pi.on("before_agent_start", (event, hookCtx) => {
-					const customPreamble =
-						typeof modeRuntime?.defaultPreamble === "function"
-							? modeRuntime.defaultPreamble(setupCtx)
-							: modeRuntime?.defaultPreamble;
-					event.systemPromptOptions.defaultPreamble =
-						customPreamble ??
-						(minimalMode
-							? "You are a concise, capable coding assistant. Use the available tools directly to accomplish the user's task."
-							: "You are an expert coding assistant. You help users by reading files, executing commands, editing code, and writing new files.");
-					event.systemPromptOptions.includeDocumentation = false;
-					if (!modeRuntime?.suppressDefaultGuidelines) {
-						const pluginGuidelines =
-							pluginHooks?.systemPromptGuidelines?.(pluginSession(descriptor), hookCtx.model?.id) ?? [];
-						event.systemPromptOptions.promptGuidelines.push(
-							...(bare ? [] : modelGuidance(hookCtx.model?.id)),
-							...pluginGuidelines,
-						);
-					}
-					event.systemPromptOptions.selectedTools.sort();
-				});
+				pi.on("before_agent_start", (event, hookCtx) =>
+					applyBeforeAgentStartPromptPolicy(event, hookCtx.model?.id, promptPolicy, setupCtx, {
+						bare,
+						collectPluginGuidelines: () =>
+							pluginHooks?.systemPromptGuidelines?.(pluginSession(descriptor), hookCtx.model?.id) ?? [],
+					}),
+				);
 			},
 			...(!bare && !minimalMode && !modeRuntime?.suppressStandardExtensions
 				? (ctx.piExtensions?.(descriptor) ?? [])
 				: []),
 			...(modeRuntime?.piExtensions?.(setupCtx) ?? []),
 		],
-		appendSystemPrompt: [
-			descriptor.role ? `Agent role: ${descriptor.role}` : "",
-			descriptor.systemPrompt ?? "",
-			customModePrompt ?? "",
-		].filter(Boolean),
+		appendSystemPrompt: resolveAppendSystemPrompt(descriptor, promptPolicy, setupCtx),
 	});
 	await loader.reload();
 

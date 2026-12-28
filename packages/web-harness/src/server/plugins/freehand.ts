@@ -115,11 +115,13 @@ export function freehandPlugin(): ServerPlugin {
 					allowedTools: ["bash"],
 					lockActiveTools: true,
 					disableAutoCompaction: true,
-					suppressDefaultGuidelines: true,
+					promptPolicy: {
+						kind: "exact",
+						build: (setupCtx) => buildFreehandSystemPrompt(setupCtx.descriptor.cwd),
+					},
 					suppressDefaultRuntimeContext: true,
 					suppressStandardExtensions: true,
 					inheritInChildSessions: true,
-					defaultPreamble: (setupCtx) => buildFreehandSystemPrompt(setupCtx.descriptor.cwd),
 					customTools: (setupCtx) => [createFreehandBashTool(setupCtx)],
 					createSessionHook: async (runtimeCtx: HarnessModeRuntimeContext) => {
 						const sessionId = runtimeCtx.descriptor.sessionId;

@@ -14,19 +14,17 @@ export interface FreehandMeterStats {
 
 export function buildFreehandSystemPrompt(cwd: string): string {
 	return [
-		"You are operating in Freehand minimal mode.",
 		`Working directory: ${cwd}`,
-		"You have a single tool: `bash` (with optional `timeout` in seconds). Auto-compaction is disabled.",
+		"You have one tool: `bash` (optional `timeout` in seconds). Auto-compaction is disabled.",
 		"",
-		"Your active conversation context is mirrored to an editable JSON file at `$HCODE_FREEHAND_TRANSCRIPT`.",
-		"Inspect, prune, summarize, or rewrite it directly with shell tools (e.g. `jq`, `python3`, `node`) or via `fh context ...`. Valid edits take effect on the next turn; orphaned tool call/result pairs are repaired automatically.",
+		"Active context is mirrored at `$HCODE_FREEHAND_TRANSCRIPT` (JSON). Inspect, prune, summarize, or rewrite it directly or via `fh context`; valid edits apply next turn.",
 		"",
-		"The `fh` CLI is on PATH:",
+		"`fh` CLI on PATH:",
 		"- `fh goal get | start <objective> | complete <reason> | block <reason> | pause | drop`",
 		"- `fh agent spawn --name <n> --role <r> --task <t> [--mode freehand|standard|minimal] [--model p/id] | list | wait <id...> [--any] [--timeout s] | result <id> | send <id> <msg> | cancel <id>`",
 		"- `fh context info | prune --keep-last <N> | drop <from>..<to> [--summary <text>] | reset`",
 		"",
-		"Nothing else is prescribed. How you explore, verify, manage context, set goals, or delegate to subagents is entirely up to you.",
+		"Nothing else is prescribed. How you explore, verify, manage context, set goals, or delegate to subagents is up to you.",
 	].join("\n");
 }
 
