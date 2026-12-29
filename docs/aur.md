@@ -1,6 +1,18 @@
-# AUR パッケージ (`hasilan-code-bin`)
+# Arch Linux / AUR パッケージ (`hasilan-code-bin`)
 
-Hasilan Code デスクトップ版（Linux x86_64）の AUR パッケージ定義と自動公開手順です。
+Hasilan Code デスクトップ版（Linux x86_64）の Arch Linux 向けパッケージ定義（カスタム `pacman` リポジトリおよび AUR）と自動公開手順です。
+
+## カスタム `pacman` リポジトリ（GitHub Releases）
+
+`.github/workflows/hasilan-release.yml` の `arch-repo-publish` ジョブは、GitHub Release 作成後に `archlinux:latest` コンテナで `hasilan-code-bin-<version>-1-x86_64.pkg.tar.zst` と `hasilan-code.db` を生成し、ローリングリリース [`arch-repo`](https://github.com/seipass/hasilan-code/releases/tag/arch-repo) を自動更新します（外部アカウントや追加 Secret は不要）。
+
+利用者は `/etc/pacman.conf` に以下を追加するだけで `sudo pacman -Sy hasilan-code-bin` および `pacman -Syu` による更新が行えます。
+
+```ini
+[hasilan-code]
+SigLevel = Optional TrustAll
+Server = https://github.com/seipass/hasilan-code/releases/download/arch-repo
+```
 
 ## 構成
 

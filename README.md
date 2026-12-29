@@ -152,7 +152,23 @@ hsc
 
 ### Arch Linux から導入
 
-Arch Linux および派生ディストリビューションでは、リポジトリ同梱の `PKGBUILD` を使って `pacman` 管理下のパッケージとしてデスクトップ版（`hasilan-code-bin`）を導入できます。
+Arch Linux および派生ディストリビューションでは、GitHub Releases 上のカスタム `pacman` リポジトリを追加して `hasilan-code-bin`（デスクトップ版）を導入できます。通常の `pacman -Syu` で更新も受け取れます。
+
+1. `/etc/pacman.conf` の末尾に以下を追加します。
+
+```ini
+[hasilan-code]
+SigLevel = Optional TrustAll
+Server = https://github.com/seipass/hasilan-code/releases/download/arch-repo
+```
+
+2. パッケージをインストールします。
+
+```sh
+sudo pacman -Sy hasilan-code-bin
+```
+
+リポジトリを追加せず `PKGBUILD` から直接ビルドして導入することもできます。
 
 ```sh
 mkdir -p /tmp/hasilan-code-bin
@@ -161,7 +177,7 @@ curl -fsSL https://raw.githubusercontent.com/seipass/hasilan-code/main/packaging
 rm -rf /tmp/hasilan-code-bin
 ```
 
-導入後はアプリケーションメニューの **hCode** または `hcode` / `hasilan-code` コマンドから起動でき、`sudo pacman -R hasilan-code-bin` でアンインストールできます。パッケージ定義と AUR 自動公開の詳細は [docs/aur.md](docs/aur.md) を参照してください。
+導入後はアプリケーションメニューの **hCode** または `hcode` / `hasilan-code` コマンドから起動でき、`sudo pacman -R hasilan-code-bin` でアンインストールできます。パッケージ定義と自動公開の詳細は [docs/aur.md](docs/aur.md) を参照してください。
 
 ### GitHub Releases から導入
 

@@ -289,3 +289,62 @@ jobs:
           fi
           git commit -m "Update hasilan-code-bin to ${VERSION}"
           git push origin HEAD:master
+
+  arch-repo-publish:
+    needs: [github-release]
+    if: needs.github-release.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && 'main' || github.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+      - name: Generate PKGBUILD from published SHA256SUMS
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          VERSION="${RELEASE_TAG#hasilan-v}"
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" -p SHA256SUMS --clobber
+          node scripts/generate-aur-pkgbuild.mjs --version "$VERSION" --sha256sums SHA256SUMS --out arch-build
+      - name: Build Arch package and pacman repo database
+        run: |
+          set -euo pipefail
+          mkdir -p arch-out
+          docker run --rm \
+            -v "$PWD/arch-build:/build" \
+            -v "$PWD/arch-out:/out" \
+            archlinux:latest \
+            bash -euo pipefail -c '
+              pacman -Syu --noconfirm --needed base-devel pacman-contrib
+              useradd -m builder
+              chown -R builder:builder /build
+              su - builder -c "cd /build && makepkg -df --noconfirm --nodeps"
+              cp /build/hasilan-code-bin-*.pkg.tar.* /out/
+              cd /out
+              repo-add hasilan-code.db.tar.gz hasilan-code-bin-*.pkg.tar.*
+              rm -f hasilan-code.db hasilan-code.files
+              cp hasilan-code.db.tar.gz hasilan-code.db
+              cp hasilan-code.files.tar.gz hasilan-code.files
+            '
+      - name: Update arch-repo GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view arch-repo --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            for asset in $(gh release view arch-repo --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name'); do
+              gh release delete-asset arch-repo "$asset" --repo "$GITHUB_REPOSITORY" --yes
+            done
+            gh release upload arch-repo arch-out/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create arch-repo arch-out/* --repo "$GITHUB_REPOSITORY" --target main --latest=false \
+              --title "Arch Linux pacman repository" \
+              --notes "Rolling Arch Linux pacman repository for Hasilan Code (\`hasilan-code-bin\`). See README.md for \`/etc/pacman.conf\` setup."
+          fi
