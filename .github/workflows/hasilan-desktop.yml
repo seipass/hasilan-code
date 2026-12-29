@@ -36,7 +36,7 @@ jobs:
             os: ubuntu-latest
             pack_args: '-- --build-pty'
             executable: '.artifacts/desktop/linux-unpacked/hCode'
-            smoke_prefix: 'xvfb-run -a'
+            smoke_prefix: 'xvfb-run -a -s "-screen 0 1280x800x24"'
             artifact_paths: |
               .artifacts/desktop/*.AppImage
               .artifacts/desktop/*.deb

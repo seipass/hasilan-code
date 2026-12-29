@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -97,6 +98,21 @@ try {
 					"harness/node_modules/typescript/package.json",
 				]) {
 					await readFile(join(resources, file));
+				}
+				if (process.platform === "darwin") {
+					for (const ptyRoot of [
+						join(resources, "harness/node_modules/node-pty"),
+						join(resources, "harness/node_modules/hasilan-code/node_modules/node-pty"),
+					]) {
+						for (const directory of [
+							`prebuilds/darwin-${targetArch}`,
+							`prebuilds/darwin-${process.arch}`,
+							"build/Release",
+						]) {
+							const helper = join(ptyRoot, directory, "spawn-helper");
+							if (existsSync(helper)) await chmod(helper, 0o755);
+						}
+					}
 				}
 			},
 			asar: true,

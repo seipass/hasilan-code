@@ -54,6 +54,9 @@ html[data-desktop-platform]:not([data-desktop-fallback], [data-desktop-fullscree
 	html[data-desktop-platform]:not([data-desktop-fallback], [data-desktop-fullscreen]) .pane-corner-leading {
 		left: var(--desktop-left-chrome-width);
 	}
+	html[data-desktop-platform]:not([data-desktop-platform="darwin"], [data-desktop-fallback], [data-desktop-fullscreen]) .pane-corner-actions {
+		right: calc(var(--desktop-right-chrome-width) + 8px);
+	}
 }
 html[data-desktop-platform]:not([data-desktop-fallback], [data-desktop-fullscreen]) .chat-column::before {
 	content: "";

@@ -79,7 +79,7 @@ jobs:
             os: ubuntu-latest
             pack_extra: '--build-pty'
             executable: '.artifacts/desktop/linux-unpacked/hCode'
-            smoke_prefix: 'xvfb-run -a'
+            smoke_prefix: 'xvfb-run -a -s "-screen 0 1280x800x24"'
             artifact_paths: |
               .artifacts/desktop/Hasilan-Code-*.AppImage
               .artifacts/desktop/Hasilan-Code-*.deb
