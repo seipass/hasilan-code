@@ -142,6 +142,14 @@ try {
 	await detailsToggle.click();
 	await expect(page.locator(".app-shell")).toHaveClass(/inspector-open/);
 	await expect(detailsToggle).toHaveAttribute("aria-expanded", "true");
+	await expect
+		.poll(() =>
+			page.locator("#detail-sidebar").evaluate((panel) => {
+				if (window.innerWidth <= 900) return true;
+				return Math.abs(parseFloat(getComputedStyle(panel).marginRight)) < 1;
+			}),
+		)
+		.toBe(true);
 	await checkChrome();
 	if (process.platform !== "darwin") {
 		const close = page.getByRole("button", { name: "ウィンドウを閉じる", exact: true });
