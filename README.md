@@ -150,6 +150,18 @@ hsc --version
 hsc
 ```
 
+### Arch Linux (AUR) から導入
+
+Arch Linux および派生ディストリビューションでは、デスクトップ版パッケージ `hasilan-code-bin` を AUR ヘルパーで導入できます。
+
+```sh
+yay -S hasilan-code-bin
+# または
+paru -S hasilan-code-bin
+```
+
+導入後はアプリケーションメニューの **hCode** または `hcode` / `hasilan-code` コマンドから起動できます。パッケージ定義と自動公開の詳細は [docs/aur.md](docs/aur.md) を参照してください。
+
 ### GitHub Releases から導入
 
 - **Windows デスクトップ版**：[GitHub Releases](https://github.com/seipass/hasilan-code/releases) から `Hasilan-Code-<version>-win-x64.exe` をダウンロードして実行してください。Node.js を個別に導入する必要はありません。

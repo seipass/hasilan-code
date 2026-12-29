@@ -18,6 +18,11 @@ on:
         required: false
         default: false
         type: boolean
+      aur_only:
+        description: Publish AUR package from the published GitHub release SHA256SUMS
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -51,7 +56,7 @@ jobs:
 
   desktop-package:
     needs: [verify, verify-recovery]
-    if: always() && !inputs.npm_only && (needs.verify.result == 'success' || needs.verify-recovery.result == 'success')
+    if: always() && !inputs.npm_only && !inputs.aur_only && (needs.verify.result == 'success' || needs.verify-recovery.result == 'success')
     strategy:
       fail-fast: false
       matrix:
@@ -227,3 +232,59 @@ jobs:
         run: |
           sha256sum --check SHA256SUMS
           node ../scripts/hasilan-publish.mjs . --publish
+
+  aur-publish:
+    needs: [github-release, verify-recovery]
+    if: always() && vars.HASILAN_AUR_PUBLISH == 'true' && (needs.github-release.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.aur_only && needs.verify-recovery.result == 'success'))
+    runs-on: ubuntu-latest
+    environment: aur-publish
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && 'main' || github.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+      - name: Download published SHA256SUMS from GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" -p SHA256SUMS --clobber
+      - name: Publish PKGBUILD and .SRCINFO to AUR
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          AUR_USERNAME: ${{ vars.AUR_USERNAME }}
+          AUR_EMAIL: ${{ vars.AUR_EMAIL }}
+        run: |
+          set -euo pipefail
+          test -n "$AUR_SSH_PRIVATE_KEY"
+          VERSION="${RELEASE_TAG#hasilan-v}"
+          mkdir -p "$HOME/.ssh"
+          chmod 700 "$HOME/.ssh"
+          printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > "$HOME/.ssh/aur"
+          chmod 600 "$HOME/.ssh/aur"
+          printf '%s\n' "aur.archlinux.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuBKrPzbawxA/k2g6NcyV5jmqwJ2s+zpgZGZ7tpLIcN" >> "$HOME/.ssh/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/aur -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+          git clone ssh://aur@aur.archlinux.org/hasilan-code-bin.git aur-repo
+          MAINTAINER_NAME="${AUR_USERNAME:-Hasilan}"
+          MAINTAINER_EMAIL="${AUR_EMAIL:-noreply@hasilan.dev}"
+          node scripts/generate-aur-pkgbuild.mjs \
+            --version "$VERSION" \
+            --sha256sums SHA256SUMS \
+            --maintainer "${MAINTAINER_NAME} <${MAINTAINER_EMAIL}>" \
+            --out aur-repo
+          cd aur-repo
+          git config user.name "$MAINTAINER_NAME"
+          git config user.email "$MAINTAINER_EMAIL"
+          git add PKGBUILD .SRCINFO
+          if git diff --cached --quiet; then
+            echo "AUR package hasilan-code-bin ${VERSION} is already up to date."
+            exit 0
+          fi
+          git commit -m "Update hasilan-code-bin to ${VERSION}"
+          git push origin HEAD:master

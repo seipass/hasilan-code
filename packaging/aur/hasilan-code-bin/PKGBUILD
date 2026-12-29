@@ -1,0 +1,61 @@
+# Maintainer: Hasilan <noreply@hasilan.dev>
+pkgname=hasilan-code-bin
+pkgver=0.6.0
+pkgrel=1
+pkgdesc="Hasilan Code desktop application (local single-user AI coding workbench)"
+arch=('x86_64')
+url="https://github.com/seipass/hasilan-code"
+license=('GPL-3.0-only')
+depends=(
+  'alsa-lib'
+  'at-spi2-core'
+  'cairo'
+  'dbus'
+  'expat'
+  'glib2'
+  'glibc'
+  'gtk3'
+  'libcups'
+  'libdrm'
+  'libnotify'
+  'libx11'
+  'libxcb'
+  'libxcomposite'
+  'libxdamage'
+  'libxext'
+  'libxfixes'
+  'libxkbcommon'
+  'libxrandr'
+  'mesa'
+  'nspr'
+  'nss'
+  'pango'
+  'zlib'
+)
+optdepends=(
+  'libappindicator-gtk3: system tray support'
+)
+provides=('hasilan-code')
+conflicts=('hasilan-code')
+options=('!strip' '!debug')
+noextract=("Hasilan-Code-${pkgver}-linux-amd64.deb")
+source_x86_64=("Hasilan-Code-${pkgver}-linux-amd64.deb::https://github.com/seipass/hasilan-code/releases/download/hasilan-v${pkgver}/Hasilan-Code-${pkgver}-linux-amd64.deb")
+sha256sums_x86_64=('a8f17768b11f872bfddab7b5ed9ec66190ad45b7618f0180a97fe60f97239a0d')
+
+package() {
+  bsdtar -xOf "${srcdir}/Hasilan-Code-${pkgver}-linux-amd64.deb" data.tar.xz | bsdtar -xf - -C "${pkgdir}"
+  chmod -R go-w "${pkgdir}/opt/hCode"
+  if [[ -f "${pkgdir}/opt/hCode/chrome-sandbox" ]]; then
+    chmod 4755 "${pkgdir}/opt/hCode/chrome-sandbox"
+  fi
+  install -dm755 "${pkgdir}/usr/bin"
+  ln -sf /opt/hCode/hCode "${pkgdir}/usr/bin/hcode"
+  ln -sf /opt/hCode/hCode "${pkgdir}/usr/bin/hasilan-code"
+  install -dm755 "${pkgdir}/usr/share/licenses/${pkgname}"
+  if [[ -f "${pkgdir}/opt/hCode/resources/harness/node_modules/hasilan-code/LICENSE" ]]; then
+    install -Dm644 "${pkgdir}/opt/hCode/resources/harness/node_modules/hasilan-code/LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+  fi
+  if [[ -f "${pkgdir}/opt/hCode/resources/harness/node_modules/hasilan-code/LICENSE-PI-MIT" ]]; then
+    install -Dm644 "${pkgdir}/opt/hCode/resources/harness/node_modules/hasilan-code/LICENSE-PI-MIT" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE-PI-MIT"
+  fi
+}
