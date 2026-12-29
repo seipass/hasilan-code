@@ -142,6 +142,26 @@ try {
 				category: "Development",
 				maintainer: "Hasilan <noreply@hasilan.dev>",
 			},
+			deb: {
+				packageName: "hasilan-code",
+				packageCategory: "devel",
+				synopsis: "Hasilan Code desktop application (local single-user AI coding workbench)",
+				depends: [
+					"libgtk-3-0t64 | libgtk-3-0",
+					"libnotify4",
+					"libnss3",
+					"libxss1",
+					"libxtst6",
+					"xdg-utils",
+					"libatspi2.0-0t64 | libatspi2.0-0",
+					"libuuid1",
+					"libsecret-1-0",
+				],
+				recommends: ["libayatana-appindicator3-1 | libappindicator3-1"],
+				afterInstall: join(root, "packaging/deb/after-install.sh"),
+				afterRemove: join(root, "packaging/deb/after-remove.sh"),
+				fpm: ["--provides", "hcode", "--replaces", "hcode", "--conflicts", "hcode"],
+			},
 		},
 	});
 } finally {

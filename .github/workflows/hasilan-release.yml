@@ -23,6 +23,11 @@ on:
         required: false
         default: false
         type: boolean
+      apt_only:
+        description: Publish Debian/Ubuntu APT repository from the published GitHub release .deb and SHA256SUMS
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -56,7 +61,7 @@ jobs:
 
   desktop-package:
     needs: [verify, verify-recovery]
-    if: always() && !inputs.npm_only && !inputs.aur_only && (needs.verify.result == 'success' || needs.verify-recovery.result == 'success')
+    if: always() && !inputs.npm_only && !inputs.aur_only && !inputs.apt_only && (needs.verify.result == 'success' || needs.verify-recovery.result == 'success')
     strategy:
       fail-fast: false
       matrix:
@@ -347,4 +352,114 @@ jobs:
             gh release create arch-repo arch-out/* --repo "$GITHUB_REPOSITORY" --target main --latest=false \
               --title "Arch Linux pacman repository" \
               --notes "Rolling Arch Linux pacman repository for Hasilan Code (\`hasilan-code-bin\`). See README.md for \`/etc/pacman.conf\` setup."
+          fi
+
+  apt-repo-publish:
+    needs: [github-release, verify-recovery]
+    if: always() && (needs.github-release.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.apt_only && needs.verify-recovery.result == 'success'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && 'main' || github.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+      - name: Build APT repository metadata from published .deb and SHA256SUMS
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          VERSION="${RELEASE_TAG#hasilan-v}"
+          DEB="Hasilan-Code-${VERSION}-linux-amd64.deb"
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" -p SHA256SUMS -p "$DEB" --clobber
+          node scripts/generate-apt-repo.mjs --deb "$DEB" --sha256sums SHA256SUMS --out apt-out
+      - name: Sign APT repository metadata when GPG key is configured
+        env:
+          APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+          APT_GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          if [ -z "$APT_GPG_PRIVATE_KEY" ]; then
+            echo "APT_GPG_PRIVATE_KEY is not set; publishing unsigned APT repository (Trusted: yes)."
+            exit 0
+          fi
+          GNUPGHOME="$(mktemp -d)"
+          trap 'rm -rf "$GNUPGHOME"' EXIT
+          chmod 700 "$GNUPGHOME"
+          export GNUPGHOME
+          printf '%s\n' "$APT_GPG_PRIVATE_KEY" | gpg --batch --import
+          KEY_FPR="$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr:/ {print $10; exit}')"
+          test -n "$KEY_FPR"
+          GPG_SIGN_ARGS=(--batch --yes --digest-algo SHA256 --local-user "$KEY_FPR")
+          if [ -n "$APT_GPG_PASSPHRASE" ]; then
+            GPG_SIGN_ARGS+=(--pinentry-mode loopback --passphrase-fd 0)
+            printf '%s' "$APT_GPG_PASSPHRASE" | gpg "${GPG_SIGN_ARGS[@]}" --armor --detach-sign --output apt-out/Release.gpg apt-out/Release
+            printf '%s' "$APT_GPG_PASSPHRASE" | gpg "${GPG_SIGN_ARGS[@]}" --clearsign --output apt-out/InRelease apt-out/Release
+          else
+            gpg "${GPG_SIGN_ARGS[@]}" --armor --detach-sign --output apt-out/Release.gpg apt-out/Release
+            gpg "${GPG_SIGN_ARGS[@]}" --clearsign --output apt-out/InRelease apt-out/Release
+          fi
+          gpg --armor --export "$KEY_FPR" > apt-out/hasilan-code.asc
+      - name: Verify generated APT repository with apt-get
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          VERSION="${RELEASE_TAG#hasilan-v}"
+          DEB="apt-out/Hasilan-Code-${VERSION}-linux-amd64.deb"
+          PKG_NAME="$(dpkg-deb -f "$DEB" Package)"
+          test -n "$PKG_NAME"
+          TMP_APT="$(mktemp -d)"
+          trap 'rm -rf "$TMP_APT"' EXIT
+          mkdir -p "$TMP_APT/state/lists/partial" "$TMP_APT/cache/archives/partial" "$TMP_APT/sources.list.d"
+          touch "$TMP_APT/status"
+          if [ -f apt-out/hasilan-code.asc ]; then
+            cat > "$TMP_APT/sources.list.d/hasilan-code.sources" <<EOF
+          Types: deb
+          URIs: file://${PWD}/apt-out
+          Suites: ./
+          Architectures: amd64
+          Signed-By: ${PWD}/apt-out/hasilan-code.asc
+          EOF
+          else
+            cat > "$TMP_APT/sources.list.d/hasilan-code.sources" <<EOF
+          Types: deb
+          URIs: file://${PWD}/apt-out
+          Suites: ./
+          Architectures: amd64
+          Trusted: yes
+          EOF
+          fi
+          APT_OPTS=(
+            -o "Dir::State=${TMP_APT}/state"
+            -o "Dir::State::status=${TMP_APT}/status"
+            -o "Dir::Cache=${TMP_APT}/cache"
+            -o "Dir::Etc::sourcelist=/dev/null"
+            -o "Dir::Etc::sourceparts=${TMP_APT}/sources.list.d"
+            -o "APT::Get::List-Cleanup=0"
+          )
+          apt-get "${APT_OPTS[@]}" update
+          apt-cache "${APT_OPTS[@]}" show "$PKG_NAME" | grep -Fx "Version: ${VERSION}"
+      - name: Update apt-repo GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view apt-repo --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            EXISTING_ASSETS="$(gh release view apt-repo --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+            gh release upload apt-repo apt-out/* --repo "$GITHUB_REPOSITORY" --clobber
+            for asset in $EXISTING_ASSETS; do
+              if [ ! -f "apt-out/$asset" ]; then
+                gh release delete-asset apt-repo "$asset" --repo "$GITHUB_REPOSITORY" --yes
+              fi
+            done
+          else
+            gh release create apt-repo apt-out/* --repo "$GITHUB_REPOSITORY" --target main --latest=false \
+              --title "Debian / Ubuntu APT repository" \
+              --notes "Rolling Debian / Ubuntu APT repository for Hasilan Code (\`hasilan-code\`). See README.md or docs/apt.md for \`/etc/apt/sources.list.d/hasilan-code.sources\` setup."
           fi

@@ -82,8 +82,9 @@
 | --- | --- | --- | --- |
 | **Windows デスクトップ** | [GitHub Releases](https://github.com/seipass/hasilan-code/releases) の `.exe` インストーラー | 不要 | スタートメニュー（**hCode**） |
 | **macOS (Apple Silicon) デスクトップ** | [GitHub Releases](https://github.com/seipass/hasilan-code/releases) の `.dmg` / `.zip` | 不要 | アプリケーション（**hCode**） |
+| **Ubuntu / Debian デスクトップ** | [カスタム `apt` リポジトリ](#ubuntu--debian-から導入)（`hasilan-code`） | 不要 | アプリメニュー / `hcode` |
 | **Arch Linux デスクトップ** | [カスタム `pacman` リポジトリ](#arch-linux-から導入)（`hasilan-code-bin`） | 不要 | アプリメニュー / `hcode` |
-| **その他 Linux デスクトップ** | [GitHub Releases](https://github.com/seipass/hasilan-code/releases) の `.AppImage` / `.deb` | 不要 | アプリメニュー / AppImage |
+| **その他 Linux デスクトップ** | [GitHub Releases](https://github.com/seipass/hasilan-code/releases) の `.AppImage` | 不要 | AppImage |
 | **Web / CLI（全 OS 共通）** | [npm](#npm-から導入更新)（`hasilan-code`） | 22.19.0 以上 | `hsc` |
 | **開発・カスタマイズ** | [ソースコードから起動](#ソースコードから起動する開発者向け) | 22.19.0 以上 | `npm run web:dev` / `npm run desktop:dev` |
 
@@ -118,10 +119,42 @@ hsc --open
 | --- | --- | --- |
 | Windows (x64) | `Hasilan-Code-<version>-win-x64.exe` | NSIS インストーラー・アプリ内自動更新対応 |
 | macOS (arm64) | `Hasilan-Code-<version>-mac-arm64.dmg` / `.zip` | アプリ内自動更新対応 |
-| Linux (Debian / Ubuntu) | `Hasilan-Code-<version>-linux-amd64.deb` | `node-pty` ビルド済み同梱 |
+| Linux (Debian / Ubuntu) | `Hasilan-Code-<version>-linux-amd64.deb` | `node-pty` ビルド済み同梱・[APT リポジトリ](#ubuntu--debian-から導入)対応 |
+| Linux (Arch) | `Hasilan-Code-<version>-linux-x86_64.pacman` | `node-pty` ビルド済み同梱・[`pacman` リポジトリ](#arch-linux-から導入)対応 |
 | Linux (汎用) | `Hasilan-Code-<version>-linux-x86_64.AppImage` | `node-pty` ビルド済み同梱・アプリ内自動更新対応 |
 
 デスクトップ版のウィンドウ操作、システムトレイ常駐、既存 `hsc` デーモンへの自動アタッチ、自動アップデートの詳細は [デスクトップ版ガイド](docs/desktop.md) を参照してください。
+
+### Ubuntu / Debian から導入
+
+Ubuntu（22.04 / 24.04+）、Debian（12 / 13+）および派生ディストリビューションでは、GitHub Releases 上のカスタム `apt` リポジトリ（[`apt-repo`](https://github.com/seipass/hasilan-code/releases/tag/apt-repo)）を追加して `hasilan-code`（デスクトップ版）を導入できます。通常の `sudo apt update && sudo apt upgrade` で更新を受け取れます。
+
+1. `/etc/apt/sources.list.d/hasilan-code.sources` を作成します。
+
+```sh
+sudo tee /etc/apt/sources.list.d/hasilan-code.sources >/dev/null <<'EOF'
+Types: deb
+URIs: https://github.com/seipass/hasilan-code/releases/download/apt-repo
+Suites: ./
+Architectures: amd64
+Trusted: yes
+EOF
+```
+
+2. パッケージ一覧を更新してインストールします。
+
+```sh
+sudo apt update
+sudo apt install hasilan-code
+```
+
+リポジトリを追加せず、[GitHub Releases](https://github.com/seipass/hasilan-code/releases) の `.deb` パッケージから直接導入することもできます。
+
+```sh
+sudo apt install ./Hasilan-Code-<version>-linux-amd64.deb
+```
+
+導入後はアプリケーションメニューの **hCode** または `hcode` / `hasilan-code` コマンドから起動でき、`sudo apt remove hasilan-code` で削除できます。詳細は [docs/apt.md](docs/apt.md) を参照してください。
 
 ### Arch Linux から導入
 
@@ -333,7 +366,7 @@ hsc --lan
 | [`packages/ai`](packages/ai) | LLM プロバイダー API・モデルカタログ |
 | [`packages/mcp`](packages/mcp) / [`packages/codemode`](packages/codemode) | MCP クライアント・QuickJS CodeMode 実行基盤 |
 | [`packages/telemetry`](packages/telemetry) / [`packages/tui`](packages/tui) | テレメトリ計測・TUI コンポーネント |
-| [`packaging/aur`](packaging/aur) | Arch Linux 向け `PKGBUILD` / `.SRCINFO` 定義 |
+| [`packaging/deb`](packaging/deb) / [`packaging/aur`](packaging/aur) | Debian・Ubuntu 向け `.deb` スクリプトおよび Arch Linux 向け `PKGBUILD` / `.SRCINFO` 定義 |
 
 ### 開発・検証コマンド
 
@@ -370,6 +403,7 @@ npm run test:hasilan
 | [packages/web-harness/README.md](packages/web-harness/README.md) | Web UI・セッション引き継ぎ・Devin 連携・百鬼夜行・キャッシュ集計の詳細仕様 |
 | [docs/desktop.md](docs/desktop.md) | デスクトップ版の操作体系・データ共有・開発・パッケージ作成・自動更新 |
 | [docs/plugin-architecture.md](docs/plugin-architecture.md) | `apiVersion: 2` プラグイン API・Creator Mode・UI 差し替え設計 |
+| [docs/apt.md](docs/apt.md) | Debian / Ubuntu カスタム `apt` リポジトリと `.deb` パッケージ手順 |
 | [docs/aur.md](docs/aur.md) | Arch Linux カスタム `pacman` リポジトリと AUR 公開手順 |
 | [docs/computer-use.md](docs/computer-use.md) | Computer Use（AI によるデスクトップ GUI 操作）の準備と操作 |
 | [docs/local-development.md](docs/local-development.md) | 認証省略のローカル開発モード |

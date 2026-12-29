@@ -22,10 +22,20 @@ const files = readdirSync(join(web, "test"))
 			!name.endsWith(".browser.test.ts"),
 	)
 	.map((name) => `test/${name}`);
-execFileSync(process.execPath, ["--test", "scripts/hasilan-release.test.mjs", "scripts/check-runtime-deps.test.mjs"], {
-	cwd: root,
-	stdio: "inherit",
-});
+execFileSync(
+	process.execPath,
+	[
+		"--test",
+		"scripts/hasilan-release.test.mjs",
+		"scripts/check-runtime-deps.test.mjs",
+		"scripts/generate-aur-pkgbuild.test.mjs",
+		"scripts/generate-apt-repo.test.mjs",
+	],
+	{
+		cwd: root,
+		stdio: "inherit",
+	},
+);
 execFileSync(
 	process.execPath,
 	[vitest, "--run", "--maxWorkers=2", ...(process.platform === "win32" ? ["--testTimeout=30000"] : []), ...files],
