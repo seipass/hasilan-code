@@ -157,6 +157,8 @@ try {
 		await expect
 			.poll(() => close.evaluate((button) => getComputedStyle(button).backgroundColor))
 			.toBe("rgba(232, 17, 35, 0.9)");
+	}
+	if (process.platform === "win32") {
 		const maximize = page.getByRole("button", { name: "最大化", exact: true });
 		const maximizeIcon = await maximize.locator("path").getAttribute("d");
 		await maximize.click();
@@ -199,7 +201,7 @@ try {
 		return (await response.json()).workspace;
 	});
 	assert.equal(workspace.path, selected);
-	if (packagedIndex >= 0) {
+	if (packagedIndex >= 0 && (process.platform !== "linux" || Boolean(process.env.APPIMAGE))) {
 		// Exercise the real updater and menu against an isolated feed, without installing another binary.
 		let available = false;
 		let requests = 0;
