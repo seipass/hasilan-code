@@ -7,10 +7,10 @@
   Web とデスクトップ（Windows / macOS / Linux）で動く、ローカル単一ユーザー向けのプラグイン型 AI コーディングワークベンチ。</p>
 
   <p>
-    <a href="https://github.com/seipass/hasilan-code/releases/latest"><img src="https://img.shields.io/github/v/release/seipass/hasilan-code?style=flat-square&color=3574e2&labelColor=111111&label=Release" alt="Latest Release" /></a>
-    <a href="https://www.npmjs.com/package/hasilan-code"><img src="https://img.shields.io/npm/v/hasilan-code?style=flat-square&color=2ea043&labelColor=111111&label=npm" alt="npm version" /></a>
-    <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-30363d?style=flat-square&labelColor=111111" alt="Platforms" />
-    <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--only-30363d?style=flat-square&labelColor=111111" alt="License" /></a>
+    <a href="https://github.com/seipass/hasilan-code/releases/latest"><img src="https://img.shields.io/github/v/release/seipass/hasilan-code?style=flat-square&color=262626&labelColor=111111&label=Release" alt="Latest Release" /></a>
+    <a href="https://www.npmjs.com/package/hasilan-code"><img src="https://img.shields.io/npm/v/hasilan-code?style=flat-square&color=262626&labelColor=111111&label=npm" alt="npm version" /></a>
+    <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-262626?style=flat-square&labelColor=111111" alt="Platforms" />
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--only-262626?style=flat-square&labelColor=111111" alt="License" /></a>
   </p>
 
   <p>
