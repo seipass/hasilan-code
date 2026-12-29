@@ -121,6 +121,7 @@ try {
 			},
 			linux: {
 				target: ["AppImage", "deb"],
+				executableName: "hCode",
 				icon: join(appDirectory, "dist/icon.png"),
 				category: "Development",
 				maintainer: "Hasilan <noreply@hasilan.dev>",

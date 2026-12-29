@@ -57,6 +57,8 @@ try {
 			const sidebarToggle = document.querySelector(".sidebar-toggle");
 			return {
 				platform: document.documentElement.dataset.desktopPlatform,
+				sidebarRailCollapsed:
+					document.querySelector(".app-shell")?.classList.contains("sidebar-closed") && window.innerWidth >= 901,
 				controls: controls?.getBoundingClientRect().toJSON(),
 				history: history?.getBoundingClientRect().toJSON(),
 				buttons: controls
@@ -85,15 +87,22 @@ try {
 			chrome.details.top >= chrome.titlebar.top && chrome.details.bottom <= chrome.titlebar.bottom,
 			"Detail button must align inside the unified 35px title bar row",
 		);
-		assert.ok(
-			chrome.sidebarToggle.top >= chrome.titlebar.top && chrome.sidebarToggle.bottom <= chrome.titlebar.bottom,
-			"Sidebar toggle must align inside the unified 35px title bar row",
-		);
-		if (chrome.history) {
+		if (chrome.sidebarRailCollapsed) {
 			assert.ok(
-				chrome.sidebarToggle.left >= chrome.history.right,
-				"Sidebar toggle must sit clear of the history controls",
+				chrome.sidebarToggle.top >= chrome.titlebar.bottom,
+				"Collapsed sidebar toggle must sit below the unified 35px title bar row",
 			);
+		} else {
+			assert.ok(
+				chrome.sidebarToggle.top >= chrome.titlebar.top && chrome.sidebarToggle.bottom <= chrome.titlebar.bottom,
+				"Sidebar toggle must align inside the unified 35px title bar row",
+			);
+			if (chrome.history) {
+				assert.ok(
+					chrome.sidebarToggle.left >= chrome.history.right,
+					"Sidebar toggle must sit clear of the history controls",
+				);
+			}
 		}
 		assert.equal(chrome.background, "rgba(0, 0, 0, 0)");
 		assert.equal(chrome.text, "");
