@@ -40,6 +40,7 @@ jobs:
             artifact_paths: |
               .artifacts/desktop/*.AppImage
               .artifacts/desktop/*.deb
+              .artifacts/desktop/*.pacman
               .artifacts/desktop/latest-linux.yml
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30

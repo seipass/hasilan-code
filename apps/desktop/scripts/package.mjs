@@ -136,7 +136,7 @@ try {
 				...(hasMacSigning ? {} : { identity: null }),
 			},
 			linux: {
-				target: ["AppImage", "deb"],
+				target: ["AppImage", "deb", "pacman"],
 				executableName: "hCode",
 				icon: join(appDirectory, "dist/icon.png"),
 				category: "Development",

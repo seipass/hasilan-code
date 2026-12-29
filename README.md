@@ -150,17 +150,18 @@ hsc --version
 hsc
 ```
 
-### Arch Linux (AUR) から導入
+### Arch Linux から導入
 
-Arch Linux および派生ディストリビューションでは、デスクトップ版パッケージ `hasilan-code-bin` を AUR ヘルパーで導入できます。
+Arch Linux および派生ディストリビューションでは、リポジトリ同梱の `PKGBUILD` を使って `pacman` 管理下のパッケージとしてデスクトップ版（`hasilan-code-bin`）を導入できます。
 
 ```sh
-yay -S hasilan-code-bin
-# または
-paru -S hasilan-code-bin
+mkdir -p /tmp/hasilan-code-bin
+curl -fsSL https://raw.githubusercontent.com/seipass/hasilan-code/main/packaging/aur/hasilan-code-bin/PKGBUILD -o /tmp/hasilan-code-bin/PKGBUILD
+(cd /tmp/hasilan-code-bin && makepkg -si)
+rm -rf /tmp/hasilan-code-bin
 ```
 
-導入後はアプリケーションメニューの **hCode** または `hcode` / `hasilan-code` コマンドから起動できます。パッケージ定義と自動公開の詳細は [docs/aur.md](docs/aur.md) を参照してください。
+導入後はアプリケーションメニューの **hCode** または `hcode` / `hasilan-code` コマンドから起動でき、`sudo pacman -R hasilan-code-bin` でアンインストールできます。パッケージ定義と AUR 自動公開の詳細は [docs/aur.md](docs/aur.md) を参照してください。
 
 ### GitHub Releases から導入
 

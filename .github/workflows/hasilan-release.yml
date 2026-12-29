@@ -88,6 +88,7 @@ jobs:
             artifact_paths: |
               .artifacts/desktop/Hasilan-Code-*.AppImage
               .artifacts/desktop/Hasilan-Code-*.deb
+              .artifacts/desktop/Hasilan-Code-*.pacman
               .artifacts/desktop/latest-linux.yml
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
