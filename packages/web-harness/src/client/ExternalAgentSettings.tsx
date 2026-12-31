@@ -282,6 +282,18 @@ export function ExternalAgentSettings({
 
 		refreshHealth(controller.signal);
 
+		void api<(CodexAuthLoginState | { status: "idle" }) & { config?: ExternalAgentsConfig; catalog?: ModelCatalog }>(
+			"/api/external-agents/codex/auth/status",
+			{ signal: controller.signal },
+		)
+			.then((data) => {
+				if (controller.signal.aborted || data.status === "idle") return;
+				if (data.status === "pending_browser") {
+					setCodexAuthState(data);
+				}
+			})
+			.catch(() => undefined);
+
 		return () => controller.abort();
 	}, []);
 
@@ -445,6 +457,8 @@ export function ExternalAgentSettings({
 				runtime: "codex-app-server",
 				command: codexCommand.trim() || "codex",
 				args: splitArgs(codexArgsText),
+				codexHome: codexHome.trim(),
+				env: parseEnvText(codexEnvText),
 				save: true,
 			});
 			setCodexProbe(res.result);

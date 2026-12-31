@@ -224,6 +224,15 @@ export class CodexAuthLoginManager {
 		}
 	}
 
+	async getLatestPendingStatus(): Promise<CodexAuthLoginState | undefined> {
+		for (const [id, active] of this.sessions) {
+			if (active.state.status === "pending_browser") {
+				return this.getStatus(id);
+			}
+		}
+		return undefined;
+	}
+
 	async getStatus(loginId: string): Promise<CodexAuthLoginState> {
 		const active = this.sessions.get(loginId);
 		if (!active) {

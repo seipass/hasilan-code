@@ -507,6 +507,10 @@ export const externalProbeRequestSchema = Type.Union([
 			runtime: Type.Literal("codex-app-server"),
 			command: Type.Optional(Type.String({ minLength: 1, maxLength: 500 })),
 			args: Type.Optional(Type.Array(Type.String({ maxLength: 500 }), { maxItems: 64 })),
+			codexHome: Type.Optional(Type.String({ maxLength: 500 })),
+			env: Type.Optional(
+				Type.Record(Type.String({ minLength: 1, maxLength: 128 }), Type.String({ maxLength: 4096 })),
+			),
 			save: Type.Optional(Type.Boolean()),
 		},
 		{ additionalProperties: false },

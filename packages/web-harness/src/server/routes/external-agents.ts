@@ -249,10 +249,15 @@ export async function handleExternalAgentsRoute(ctx: ExternalAgentsRouteContext)
 	}
 	if (url.pathname === "/api/external-agents/codex/auth/status" && method === "GET") {
 		const loginId = url.searchParams.get("loginId")?.trim() ?? "";
-		if (!loginId || !codexAuthManager) {
-			throw new HttpError(404, "アクティブな Codex ログインセッションが見つかりません。");
+		if (!codexAuthManager) {
+			return reply({ ok: false, status: "cancelled" as const });
 		}
-		const state = await codexAuthManager.getStatus(loginId);
+		const state = loginId
+			? await codexAuthManager.getStatus(loginId)
+			: await codexAuthManager.getLatestPendingStatus();
+		if (!state) {
+			return reply({ ok: true, status: "idle" as const });
+		}
 		if (state.status === "authenticated") {
 			if (state.accountEmail) {
 				await externalAgents.recordCodexModels([], { accountEmail: state.accountEmail }).catch(() => undefined);

@@ -88,8 +88,11 @@ export function SessionOverview({ width, session, team, gitSummary, onFile, onSe
 	const sources = useMemo(() => sessionSources(session.messages), [session.messages]);
 	const selected = team?.agents.find((agent) => agent.sessionId === session.sessionId);
 	const agents = selected ? team?.agents.filter((agent) => agent.teamId === selected.teamId && agent.parentAgentId && agent.sessionId !== session.sessionId) ?? [] : [];
+	const externalSubagents = session.externalSubagents ?? [];
 	const completed = agents.filter((agent) => !agent.currentRun && agent.latestRun?.status === "completed").length;
-	const active = agents.filter((agent) => agent.currentRun).length;
+	const active = agents.filter((agent) => agent.currentRun).length + externalSubagents.filter((agent) => agent.status === "running").length;
+	const extCompleted = externalSubagents.filter((agent) => agent.status === "completed").length;
+	const extActive = externalSubagents.filter((agent) => agent.status === "running").length;
 	const added = changes.reduce((total, file) => total + file.added, 0);
 	const removed = changes.reduce((total, file) => total + file.removed, 0);
 	const hasTruncated = changes.some((file) => file.truncated);
@@ -219,6 +222,39 @@ export function SessionOverview({ width, session, team, gitSummary, onFile, onSe
 				<Icon name={allAgents ? "chevronDown" : "chevronRight"} size="inline" />
 				<span className="session-overview-row-label">{allAgents ? "折りたたむ" : `すべて表示（${agents.length}件）`}</span>
 			</button>}
+		</section>}
+
+		{externalSubagents.length > 0 && <section className="session-overview-section" aria-label="外部サブエージェント">
+			<div className="session-overview-section-head">
+				<span>外部サブエージェント</span>
+				<span className={`session-overview-agent-summary${extActive > 0 ? " is-active" : ""}`}>
+					{extActive > 0 ? `${extActive}件実行中` : `${extCompleted}/${externalSubagents.length}完了`}
+				</span>
+			</div>
+			<ul>
+				{externalSubagents.slice(0, INITIAL_AGENTS).map((agent) => {
+					const tone =
+						agent.status === "running"
+							? "running"
+							: agent.status === "completed"
+								? "completed"
+								: "failed";
+					const label =
+						agent.status === "running"
+							? "実行中"
+							: agent.status === "completed"
+								? "完了"
+								: agent.status === "cancelled"
+									? "中断"
+									: "失敗";
+					return <li key={agent.id}>
+						<div className="session-overview-row" title={`${agent.title}（${label}）`}>
+							<span className="session-overview-dot" data-status={tone} aria-hidden="true" />
+							<span className="session-overview-row-label">{agent.title}</span>
+						</div>
+					</li>;
+				})}
+			</ul>
 		</section>}
 
 		<section className="session-overview-section session-overview-sources" aria-label="ソース">

@@ -790,4 +790,386 @@ createRoot(document.getElementById("root")).render(<Harness />);
 			await browser.close();
 		}
 	}, 20_000);
+
+	it("ExternalApprovalCard linkifies reason URLs, expands long diffs, validates required user_input fields, and cancels on Escape", async () => {
+		const longDiffLines = Array.from({ length: 30 }, (_, i) => `+line ${i + 1}`).join("\n");
+		const diffSurface: ExternalApprovalSurface = {
+			kind: "external_approval",
+			surfaceId: "ext-diff-1",
+			sessionId: "s-1",
+			runtime: "codex-app-server",
+			requestKind: "file_change",
+			title: "ファイル変更の承認",
+			reason: "See docs at https://example.com/auth for details",
+			paths: ["README.md"],
+			diffPreview: longDiffLines,
+			status: "pending",
+			choices: [{ id: "accept", label: "1回許可", kind: "allow_once" }],
+			createdAt: new Date().toISOString(),
+			updatedAt: new Date().toISOString(),
+		};
+		const reqInputSurface: ExternalApprovalSurface = {
+			kind: "external_approval",
+			surfaceId: "ext-req-1",
+			sessionId: "s-1",
+			runtime: "codex-app-server",
+			requestKind: "user_input",
+			title: "必須入力の確認",
+			status: "pending",
+			questions: [
+				{
+					id: "target",
+					header: "Target",
+					question: "Deployment target?",
+					required: true,
+				},
+			],
+			createdAt: new Date().toISOString(),
+			updatedAt: new Date().toISOString(),
+		};
+
+		const bundle = await build({
+			stdin: {
+				resolveDir: fileURLToPath(new URL("../", import.meta.url)),
+				loader: "tsx",
+				contents: `
+import { createRoot } from "react-dom/client";
+import { ExternalApprovalCard } from "./src/client/ExternalApprovalCard.tsx";
+const actions = [];
+window.__actions = actions;
+createRoot(document.getElementById("root")).render(<>
+  <ExternalApprovalCard surface={${JSON.stringify(diffSurface)}} onAction={async (id, action) => { actions.push([id, action]); }} />
+  <ExternalApprovalCard surface={${JSON.stringify(reqInputSurface)}} onAction={async (id, action) => { actions.push([id, action]); }} />
+</>);
+`,
+			},
+			bundle: true,
+			write: false,
+			jsx: "automatic",
+			loader: { ".css": "empty", ".module.css": "empty" },
+			format: "iife",
+			define: { "process.env.NODE_ENV": '"production"' },
+		});
+
+		const browser = await chromium.launch({ headless: true });
+		const page = await browser.newPage();
+		page.setDefaultTimeout(5_000);
+		try {
+			await page.setContent('<div id="root"></div>');
+			await page.addScriptTag({ content: bundle.outputFiles[0].text });
+
+			// URL in reason is rendered as an anchor link
+			const link = page.locator('a[href="https://example.com/auth"]');
+			await link.waitFor({ state: "visible" });
+			expect(await link.getAttribute("target")).toBe("_blank");
+
+			// Long diff is collapsed at 24 lines and expands to all 30 lines
+			expect(await page.locator(".ext-approval-diff-line").count()).toBe(24);
+			await page.getByRole("button", { name: "すべて表示 (+6 行)" }).click();
+			expect(await page.locator(".ext-approval-diff-line").count()).toBe(30);
+			await page.getByRole("button", { name: "差分を折りたたむ" }).click();
+			expect(await page.locator(".ext-approval-diff-line").count()).toBe(24);
+
+			// Required user_input blocks empty submission with clear Japanese error
+			await page.getByRole("button", { name: "回答を送信" }).click();
+			await page.getByText("「Target」を入力または選択してください。").waitFor({ state: "visible" });
+
+			// Escape key on focused card cancels approval
+			await page.getByRole("button", { name: "1回許可" }).focus();
+			await page.keyboard.press("Escape");
+
+			const actions = await page.evaluate(() => (window as unknown as { __actions: unknown[] }).__actions);
+			expect(actions).toEqual([["ext-diff-1", { type: "cancel_external_approval" }]]);
+		} finally {
+			await browser.close();
+		}
+	}, 20_000);
+
+	it("renders ExternalStatusBanner, ExternalSubagentsBar, PlanImplementationBar (codexDirect), and SessionOverview external subagents", async () => {
+		const bundle = await build({
+			stdin: {
+				resolveDir: fileURLToPath(new URL("../", import.meta.url)),
+				loader: "tsx",
+				contents: `
+import { createRoot } from "react-dom/client";
+import { ExternalStatusBanner } from "./src/client/ExternalStatusBanner.tsx";
+import { ExternalSubagentsBar } from "./src/client/ExternalSubagentsBar.tsx";
+import { PlanImplementationBar } from "./src/client/PlanImplementationBar.tsx";
+import { SessionOverview } from "./src/client/SessionOverview.tsx";
+
+const calls = [];
+window.__calls = calls;
+const subagents = [
+  { id: "sub-1", runtime: "codex-app-server", title: "Security Auditor", status: "running", model: "gpt-5.3-codex", prompt: "Inspect auth" },
+  { id: "sub-2", runtime: "codex-app-server", title: "Test Runner", status: "completed", result: "All green" },
+];
+const session = {
+  sessionId: "s-1",
+  workspaceId: "ws-1",
+  cwd: "/tmp/project",
+  title: "Codex Session",
+  messages: [],
+  toolCalls: [],
+  externalSubagents: subagents,
+};
+createRoot(document.getElementById("root")).render(<>
+  <ExternalStatusBanner
+    providerId="codex-app-server"
+    providerName="Codex App Server"
+    authRequired={true}
+    onOpenExternalSettings={() => calls.push("open-auth")}
+  />
+  <ExternalStatusBanner
+    providerId="acp:opencode"
+    providerName="OpenCode"
+    compatibility={{ status: "unsupported", detectedVersion: "0.1.0", advisory: "OpenCode 0.1.0 は非対応です" }}
+    onOpenExternalSettings={() => calls.push("open-compat")}
+  />
+  <ExternalSubagentsBar subagents={subagents} />
+  <PlanImplementationBar
+    modes={[]}
+    codexDirect={true}
+    onImplement={async () => { calls.push("codex-implement"); }}
+    onDismiss={() => calls.push("codex-dismiss")}
+  />
+  <SessionOverview
+    width={260}
+    session={session}
+    onFile={() => {}}
+    onSession={() => {}}
+    onAttach={() => {}}
+    attachDisabled={false}
+  />
+</>);
+`,
+			},
+			bundle: true,
+			write: false,
+			jsx: "automatic",
+			loader: { ".css": "empty", ".module.css": "empty" },
+			format: "iife",
+			define: { "process.env.NODE_ENV": '"production"' },
+		});
+
+		const browser = await chromium.launch({ headless: true });
+		const page = await browser.newPage();
+		page.setDefaultTimeout(5_000);
+		try {
+			await page.setContent('<div id="root"></div>');
+			await page.addScriptTag({ content: bundle.outputFiles[0].text });
+
+			await page.getByText("Codex App Server を使用するには認証が必要です。").waitFor({ state: "visible" });
+			await page.getByRole("button", { name: "認証設定を開く" }).click();
+			await page.getByText("OpenCode 0.1.0 は非対応です").waitFor({ state: "visible" });
+			await page.getByRole("button", { name: "外部エージェント設定" }).click();
+
+			// Expand ExternalSubagentsBar and verify subagent details
+			const subBar = page.locator('section[aria-label="外部サブエージェント"]').first();
+			await subBar.getByText("1件実行中 · 全2件").waitFor({ state: "visible" });
+			await subBar.getByRole("button").click();
+			await subBar.getByText("Security Auditor").waitFor({ state: "visible" });
+			await subBar.getByText("All green").waitFor({ state: "visible" });
+
+			// PlanImplementationBar in codexDirect mode
+			await page.getByText("提案された計画を実装しますか？").waitFor({ state: "visible" });
+			await page.getByRole("button", { name: "計画に沿って実装を開始" }).click();
+
+			// SessionOverview renders external subagents section
+			const overview = page.locator('aside[aria-label="会話の概要"]');
+			await overview.getByText("Security Auditor").waitFor({ state: "visible" });
+
+			const calls = await page.evaluate(() => (window as unknown as { __calls: string[] }).__calls);
+			expect(calls).toEqual(["open-auth", "open-compat", "codex-implement"]);
+		} finally {
+			await browser.close();
+		}
+	}, 20_000);
+
+	it("ExternalAgentSettings restores pending Codex OAuth, probes unsaved CODEX_HOME, resumes remote Codex threads, and applies ACP presets", async () => {
+		const bundle = await build({
+			stdin: {
+				resolveDir: fileURLToPath(new URL("../", import.meta.url)),
+				loader: "tsx",
+				contents: `
+import { createRoot } from "react-dom/client";
+import { ExternalAgentSettings } from "./src/client/ExternalAgentSettings.tsx";
+
+window.__openedSessions = [];
+createRoot(document.getElementById("root")).render(
+  <ExternalAgentSettings
+    busy={false}
+    workspaceId="ws-1"
+    onCatalogUpdated={() => {}}
+    onOpenSession={(sessionId) => window.__openedSessions.push(sessionId)}
+    onNotice={() => {}}
+    onError={() => {}}
+  />
+);
+`,
+			},
+			bundle: true,
+			write: false,
+			jsx: "automatic",
+			loader: { ".css": "empty", ".module.css": "empty" },
+			format: "iife",
+			define: { "process.env.NODE_ENV": '"production"' },
+		});
+
+		const browser = await chromium.launch({ headless: true });
+		const page = await browser.newPage();
+		page.setDefaultTimeout(5_000);
+		const probePayloads: Array<Record<string, unknown>> = [];
+		let cancelledLoginId: string | undefined;
+		const attachPayloads: Array<Record<string, unknown>> = [];
+		await page.route("http://fixture.test/**", async (route) => {
+			const req = route.request();
+			const url = new URL(req.url());
+			const path = url.pathname;
+			if (path === "/") {
+				await route.fulfill({ contentType: "text/html", body: '<div id="root"></div>' });
+			} else if (path === "/api/external-agents") {
+				await route.fulfill({
+					json: {
+						version: 1,
+						codex: {
+							enabled: true,
+							command: "codex",
+							args: [],
+							sandbox: "workspace-write",
+							defaultApprovalMode: "read-only",
+							version: "codex/0.15.0",
+							compatibility: {
+								status: "unsupported",
+								detectedVersion: "0.15.0",
+								advisory: "Codex 0.15.0 は古いです",
+							},
+							models: [{ id: "gpt-5.3-codex", name: "GPT-5.3 Codex", isDefault: true }],
+						},
+						acp: [],
+					},
+				});
+			} else if (path === "/api/external-agents/acp/store") {
+				await route.fulfill({ json: { agents: [] } });
+			} else if (path === "/api/external-agents/health") {
+				await route.fulfill({
+					json: {
+						agents: [
+							{
+								providerId: "codex-app-server",
+								runtime: "codex-app-server",
+								name: "Codex App Server",
+								status: "ready",
+								version: "codex/0.15.0",
+								compatibility: {
+									status: "unsupported",
+									detectedVersion: "0.15.0",
+									advisory: "Codex 0.15.0 は古いです",
+								},
+								usageWindows: [{ id: "primary", label: "5時間枠", usedPercent: 42 }],
+							},
+						],
+					},
+				});
+			} else if (path === "/api/external-agents/codex/auth/status") {
+				await route.fulfill({
+					json: {
+						ok: true,
+						loginId: "login-active-1",
+						status: "pending_browser",
+						authUrl: "http://127.0.0.1:1455/auth?state=restored",
+						userCode: "REST-9999",
+					},
+				});
+			} else if (path === "/api/external-agents/codex/auth/cancel" && req.method() === "POST") {
+				const body = req.postDataJSON() as { loginId?: string };
+				cancelledLoginId = body.loginId;
+				await route.fulfill({ json: { ok: true, status: "cancelled" } });
+			} else if (path === "/api/external-agents/probe" && req.method() === "POST") {
+				probePayloads.push(req.postDataJSON() as Record<string, unknown>);
+				await route.fulfill({
+					json: {
+						result: {
+							ok: true,
+							runtime: "codex-app-server",
+							version: "codex/0.15.0",
+							models: [{ id: "gpt-5.3-codex" }],
+						},
+						config: {
+							version: 1,
+							codex: {
+								enabled: true,
+								command: "codex",
+								args: [],
+								codexHome: "/tmp/custom-home",
+								sandbox: "workspace-write",
+								defaultApprovalMode: "read-only",
+								models: [{ id: "gpt-5.3-codex", name: "GPT-5.3 Codex", isDefault: true }],
+							},
+							acp: [],
+						},
+						catalog: { providers: [], models: [] },
+					},
+				});
+			} else if (path === "/api/external-agents/codex/threads") {
+				await route.fulfill({
+					json: {
+						supported: true,
+						threads: [{ threadId: "thr-99", title: "Remote Refactor", cwd: "/tmp/ws", model: "gpt-5.3-codex" }],
+					},
+				});
+			} else if (path === "/api/external-agents/attach-session" && req.method() === "POST") {
+				attachPayloads.push(req.postDataJSON() as Record<string, unknown>);
+				await route.fulfill({ status: 201, json: { session: { sessionId: "sess-resumed-99" } } });
+			} else {
+				await route.fulfill({ status: 404, body: "not found" });
+			}
+		});
+		try {
+			await page.goto("http://fixture.test/");
+			await page.addScriptTag({ content: bundle.outputFiles[0].text });
+
+			// Switch to Codex tab and verify restored pending OAuth banner, compatibility badge, and quota bar
+			await page.getByRole("tab", { name: /Codex App Server/ }).click();
+			await page.getByText("REST-9999").waitFor({ state: "visible" });
+			await page.locator('a[href="http://127.0.0.1:1455/auth?state=restored"]').waitFor({ state: "visible" });
+			await page.getByText("42%").waitFor({ state: "visible" });
+			await page.getByText("Codex 0.15.0 は古いです").waitFor({ state: "visible" });
+
+			// Cancel restored pending OAuth
+			await page.getByRole("button", { name: "キャンセル" }).click();
+			expect(cancelledLoginId).toBe("login-active-1");
+
+			// Fill unsaved CODEX_HOME and verify probe sends it
+			await page.getByLabel(/CODEX_HOME 上書き/).fill("/tmp/custom-home");
+			await page.getByRole("button", { name: "接続テスト・モデル取得" }).click();
+			await page.getByText(/接続成功/).waitFor({ state: "visible" });
+			expect(probePayloads[0]?.codexHome).toBe("/tmp/custom-home");
+
+			// Fetch remote Codex threads and resume into hCode
+			await page.getByRole("button", { name: "既存スレッドを取得" }).click();
+			await page.getByText("Remote Refactor").waitFor({ state: "visible" });
+			await page.getByRole("button", { name: "hCode で再開" }).click();
+			await page.waitForFunction(
+				() => (window as unknown as { __openedSessions: string[] }).__openedSessions.length === 1,
+			);
+			expect(attachPayloads[0]).toMatchObject({
+				workspaceId: "ws-1",
+				provider: "codex-app-server",
+				externalThreadId: "thr-99",
+			});
+			const opened = await page.evaluate(
+				() => (window as unknown as { __openedSessions: string[] }).__openedSessions,
+			);
+			expect(opened).toEqual(["sess-resumed-99"]);
+
+			// Switch to Custom ACP tab and verify quick presets populate command/args
+			await page.getByRole("tab", { name: /インストール済み/ }).click();
+			await page.getByRole("button", { name: /カスタム ACP を追加/ }).click();
+			await page.getByRole("button", { name: "Claude Code" }).click();
+			expect(await page.getByLabel("起動コマンド").inputValue()).toBe("npx");
+			expect(await page.getByLabel(/引数/).inputValue()).toContain("claude-code-acp");
+		} finally {
+			await browser.close();
+		}
+	}, 20_000);
 });

@@ -1342,7 +1342,14 @@ export class ExternalAgentsService {
 
 	async probe(
 		request:
-			| { runtime: "codex-app-server"; command?: string; args?: string[]; save?: boolean }
+			| {
+					runtime: "codex-app-server";
+					command?: string;
+					args?: string[];
+					codexHome?: string;
+					env?: Record<string, string>;
+					save?: boolean;
+			  }
 			| {
 					runtime: "acp";
 					id?: string;
@@ -1358,6 +1365,9 @@ export class ExternalAgentsService {
 		if (request.runtime === "codex-app-server") {
 			const command = (request.command ?? this.config.codex.command).trim();
 			const args = request.args !== undefined ? normalizeStringArray(request.args) : this.config.codex.args;
+			const probeCodexHome =
+				request.codexHome !== undefined ? request.codexHome.trim() || undefined : this.config.codex.codexHome;
+			const probeEnv = request.env !== undefined ? normalizeEnv(request.env) : this.config.codex.env;
 			if (!command) {
 				return { ok: false, runtime: "codex-app-server", error: "Codex コマンドが空です。" };
 			}
@@ -1365,7 +1375,7 @@ export class ExternalAgentsService {
 				command,
 				args: buildCodexAppServerArgs(args, this.config.codex.version),
 				cwd,
-				env: buildCodexProcessEnv(this.config.codex),
+				env: buildCodexProcessEnv({ codexHome: probeCodexHome, env: probeEnv }),
 				omitJsonrpcHeader: true,
 				defaultTimeoutMs: timeoutMs,
 			});
@@ -1379,7 +1389,7 @@ export class ExternalAgentsService {
 				transport.notify("initialized", {});
 				const version = typeof init?.userAgent === "string" ? init.userAgent : undefined;
 				const compatibility = toCompatibilityInfo(this.assessCompatibility("codex", version));
-				const localCache = await this.readLocalCacheForCommand(command);
+				const localCache = await this.readLocalCacheForCommand(command, probeCodexHome);
 				const [discovered, skills, accountEmail, rateLimits] = await Promise.all([
 					listCodexModelsFromTransport(transport, localCache?.contextWindowById),
 					listCodexSkillsFromTransport(transport, cwd),
