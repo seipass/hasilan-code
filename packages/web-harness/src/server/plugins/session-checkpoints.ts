@@ -115,6 +115,7 @@ function asCheckpoint(entry: { id: string; timestamp: string; data: unknown }): 
 		runId: typeof raw?.runId === "string" ? raw.runId : "unknown",
 		...(typeof raw?.leafId === "string" && raw.leafId ? { leafId: raw.leafId } : {}),
 		...(typeof raw?.gitTree === "string" && raw.gitTree ? { gitTree: raw.gitTree } : {}),
+		...(typeof raw?.externalTurnId === "string" && raw.externalTurnId ? { externalTurnId: raw.externalTurnId } : {}),
 		createdAt: typeof raw?.createdAt === "string" && raw.createdAt ? raw.createdAt : entry.timestamp,
 		...(typeof raw?.label === "string" && raw.label ? { label: raw.label } : {}),
 		...(raw?.safetyBackup === true ? { safetyBackup: true } : {}),
@@ -225,6 +226,7 @@ export function sessionCheckpointsPlugin(): ServerPlugin {
 					const registry = ctx.getService(CORE_SERVICES.registry);
 					if (!registry) return;
 					const leafId = registry.getLeafId(session.sessionId);
+					const externalTurnId = registry.getLastExternalTurnId(session.sessionId);
 					let gitTree: string | undefined;
 					try {
 						const captured = await captureWorktreeTreeWithScratchIndex(
@@ -239,6 +241,7 @@ export function sessionCheckpointsPlugin(): ServerPlugin {
 						runId,
 						...(leafId ? { leafId } : {}),
 						...(gitTree ? { gitTree } : {}),
+						...(externalTurnId ? { externalTurnId } : {}),
 						createdAt: new Date().toISOString(),
 						label: `ターン ${runId.slice(0, 8)} 実行前`,
 					};
@@ -319,7 +322,9 @@ export function sessionCheckpointsPlugin(): ServerPlugin {
 					}
 
 					if (wantsConversation) {
-						await registry.navigateConversationTree(sessionId, checkpoint.leafId);
+						await registry.navigateConversationTree(sessionId, checkpoint.leafId, {
+							...(checkpoint.externalTurnId ? { externalTurnId: checkpoint.externalTurnId } : {}),
+						});
 					} else {
 						registry.changed(sessionId);
 					}

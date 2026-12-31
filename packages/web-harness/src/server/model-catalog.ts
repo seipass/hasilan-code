@@ -4,6 +4,7 @@ import type { ModelRuntime } from "@hasilan-code/pi-coding-agent";
 import type {
 	AcpConfigOption,
 	AcpModeOption,
+	ExternalCompatibilityInfo,
 	ExternalRuntimeKind,
 	ExternalServiceTier,
 	ExternalSlashCommand,
@@ -28,6 +29,8 @@ export interface ModelCatalog {
 		defaultModeId?: string;
 		configOptions?: AcpConfigOption[];
 		authRequired?: boolean;
+		version?: string;
+		compatibility?: ExternalCompatibilityInfo;
 		iconUrl?: string;
 	}[];
 	models: {

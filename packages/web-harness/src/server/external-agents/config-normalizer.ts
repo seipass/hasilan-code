@@ -13,6 +13,7 @@ import {
 	EXTERNAL_DEFAULT_MODEL_ID,
 	type ExternalAgentsConfig,
 	type ExternalApprovalMode,
+	type ExternalCompatibilityInfo,
 	type ExternalModelConfig,
 	type ExternalServiceTier,
 	type ExternalSlashCommand,
@@ -218,7 +219,7 @@ export function stripLegacyCodexPlaceholder(models: readonly ExternalModelConfig
 }
 
 export function normalizeApprovalMode(value: unknown, fallback: ExternalApprovalMode): ExternalApprovalMode {
-	return value === "auto" || value === "auto-edits" || value === "ask" ? value : fallback;
+	return value === "read-only" || value === "auto" || value === "auto-edits" || value === "ask" ? value : fallback;
 }
 
 export function normalizeSandbox(value: unknown): CodexAppServerConfig["sandbox"] {
@@ -242,16 +243,41 @@ export function normalizeEnv(value: unknown): Record<string, string> | undefined
 	return Object.keys(out).length > 0 ? out : undefined;
 }
 
+export function normalizeCompatibility(value: unknown): ExternalCompatibilityInfo | undefined {
+	const rec = asRecord(value);
+	if (!rec) return undefined;
+	const status = rec.status;
+	if (status !== "supported" && status !== "graceful" && status !== "unsupported" && status !== "broken") {
+		return undefined;
+	}
+	return {
+		status,
+		...(typeof rec.parsedVersion === "string" && rec.parsedVersion.trim()
+			? { parsedVersion: rec.parsedVersion.trim() }
+			: {}),
+		...(typeof rec.recommendedVersion === "string" && rec.recommendedVersion.trim()
+			? { recommendedVersion: rec.recommendedVersion.trim() }
+			: {}),
+		...(typeof rec.advisory === "string" && rec.advisory.trim() ? { advisory: rec.advisory.trim() } : {}),
+	};
+}
+
 export function normalizeStoredConfig(raw: unknown): ExternalAgentsConfig {
 	const defaults = defaultExternalAgentsConfig();
 	const rec = asRecord(raw);
 	if (!rec) return defaults;
 	const rawCodex = asRecord(rec.codex);
 	const codexSkills = normalizeCommandList(rawCodex?.skills);
+	const codexEnv = normalizeEnv(rawCodex?.env);
+	const codexCompatibility = normalizeCompatibility(rawCodex?.compatibility);
 	const codex: CodexAppServerConfig = {
 		enabled: Boolean(rawCodex?.enabled),
 		command: typeof rawCodex?.command === "string" && rawCodex.command.trim() ? rawCodex.command.trim() : "codex",
 		args: normalizeStringArray(rawCodex?.args),
+		...(typeof rawCodex?.codexHome === "string" && rawCodex.codexHome.trim()
+			? { codexHome: rawCodex.codexHome.trim() }
+			: {}),
+		...(codexEnv ? { env: codexEnv } : {}),
 		sandbox: normalizeSandbox(rawCodex?.sandbox),
 		defaultApprovalMode: normalizeApprovalMode(rawCodex?.defaultApprovalMode, "ask"),
 		models: stripLegacyCodexPlaceholder(normalizeModelList(rawCodex?.models, [])),
@@ -259,6 +285,8 @@ export function normalizeStoredConfig(raw: unknown): ExternalAgentsConfig {
 		...(typeof rawCodex?.accountEmail === "string" && rawCodex.accountEmail.trim()
 			? { accountEmail: rawCodex.accountEmail.trim() }
 			: {}),
+		...(typeof rawCodex?.version === "string" && rawCodex.version.trim() ? { version: rawCodex.version.trim() } : {}),
+		...(codexCompatibility ? { compatibility: codexCompatibility } : {}),
 		...(typeof rawCodex?.lastProbedAt === "string" ? { lastProbedAt: rawCodex.lastProbedAt } : {}),
 	};
 
@@ -279,6 +307,7 @@ export function normalizeStoredConfig(raw: unknown): ExternalAgentsConfig {
 			const configOptions = normalizeConfigOptions(agent?.configOptions);
 			const commands = normalizeCommandList(agent?.commands);
 			const authMethods = normalizeAuthMethods(agent?.authMethods);
+			const compatibility = normalizeCompatibility(agent?.compatibility);
 			acp.push({
 				id,
 				name,
@@ -299,6 +328,7 @@ export function normalizeStoredConfig(raw: unknown): ExternalAgentsConfig {
 				...(commands ? { commands } : {}),
 				...(authMethods ? { authMethods } : {}),
 				...(agent?.authRequired === true ? { authRequired: true } : {}),
+				...(compatibility ? { compatibility } : {}),
 				...(typeof agent?.lastProbedAt === "string" ? { lastProbedAt: agent.lastProbedAt } : {}),
 				...(typeof agent?.version === "string" ? { version: agent.version } : {}),
 				...(typeof agent?.description === "string" ? { description: agent.description } : {}),

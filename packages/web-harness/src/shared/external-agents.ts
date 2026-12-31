@@ -113,6 +113,77 @@ export interface AcpRemoteSessionSummary {
 	updatedAt?: string;
 }
 
+export interface CodexRemoteThreadSummary {
+	threadId: string;
+	cwd?: string;
+	title?: string;
+	updatedAt?: string;
+	model?: string;
+}
+
+export type ExternalCompatibilityStatus = "supported" | "graceful" | "unsupported" | "broken";
+
+export interface ExternalCompatibilityInfo {
+	status: ExternalCompatibilityStatus;
+	parsedVersion?: string;
+	recommendedVersion?: string;
+	advisory?: string;
+}
+
+export type ExternalSubagentStatus = "running" | "completed" | "failed" | "cancelled";
+
+export interface ExternalSubagentSummary {
+	id: string;
+	parentSessionId?: string;
+	title: string;
+	status: ExternalSubagentStatus;
+	runtime: ExternalRuntimeKind;
+	model?: string;
+	prompt?: string;
+	result?: string;
+	toolName?: string;
+	startedAt: string;
+	updatedAt: string;
+}
+
+export interface ExternalUsageWindowSummary {
+	id: string;
+	kind: "session" | "weekly" | "monthly" | "other";
+	label: string;
+	usedPercent: number;
+	resetsAt?: string;
+	windowDurationMins?: number;
+}
+
+export interface ExternalAgentHealthSummary {
+	providerId: string;
+	runtime: ExternalRuntimeKind;
+	name: string;
+	enabled: boolean;
+	installed: boolean;
+	status: "ready" | "auth_required" | "unconfigured" | "error" | "unknown";
+	version?: string;
+	accountEmail?: string;
+	authRequired?: boolean;
+	compatibility?: ExternalCompatibilityInfo;
+	updateAvailable?: boolean;
+	latestVersion?: string;
+	usageWindows?: ExternalUsageWindowSummary[];
+	rateLimitReached?: boolean;
+	checkedAt?: string;
+	message?: string;
+}
+
+export interface CodexAuthLoginState {
+	ok: boolean;
+	loginId?: string;
+	status: "authenticated" | "pending_browser" | "failed" | "cancelled";
+	authUrl?: string;
+	userCode?: string;
+	accountEmail?: string;
+	error?: string;
+}
+
 export const CODEX_BUILTIN_COMMANDS: readonly ExternalSlashCommand[] = [
 	{
 		name: "review",
@@ -145,11 +216,15 @@ export interface CodexAppServerConfig {
 	enabled: boolean;
 	command: string;
 	args: string[];
+	codexHome?: string;
+	env?: Record<string, string>;
 	sandbox: CodexSandboxMode;
 	defaultApprovalMode: ExternalApprovalMode;
 	models: ExternalModelConfig[];
 	skills?: ExternalSlashCommand[];
 	accountEmail?: string;
+	version?: string;
+	compatibility?: ExternalCompatibilityInfo;
 	lastProbedAt?: string;
 }
 
@@ -171,6 +246,7 @@ export interface AcpAgentConfig {
 	commands?: ExternalSlashCommand[];
 	authMethods?: AcpAuthMethod[];
 	authRequired?: boolean;
+	compatibility?: ExternalCompatibilityInfo;
 	lastProbedAt?: string;
 	version?: string;
 	description?: string;
@@ -266,6 +342,8 @@ export interface ExternalProbeResult {
 	configOptions?: AcpConfigOption[];
 	authMethods?: AcpAuthMethod[];
 	authRequired?: boolean;
+	authUrl?: string;
+	compatibility?: ExternalCompatibilityInfo;
 	sessionWarning?: string;
 	accountEmail?: string;
 	error?: string;
@@ -286,6 +364,20 @@ export const ACP_PRESETS: readonly AcpPreset[] = [
 		command: "npx",
 		args: ["-y", "@zed-industries/claude-code-acp"],
 		description: "Claude Code ACP adapter over stdio",
+	},
+	{
+		id: "antigravity",
+		name: "Antigravity (ACP)",
+		command: "agy",
+		args: ["acp"],
+		description: "Antigravity CLI in ACP mode",
+	},
+	{
+		id: "copilot",
+		name: "GitHub Copilot (ACP)",
+		command: "copilot",
+		args: ["--acp"],
+		description: "GitHub Copilot CLI in ACP mode",
 	},
 	{
 		id: "gemini-cli",
@@ -386,6 +478,8 @@ export const codexConfigPatchSchema = Type.Object(
 		enabled: Type.Optional(Type.Boolean()),
 		command: Type.Optional(Type.String({ minLength: 1, maxLength: 500 })),
 		args: Type.Optional(Type.Array(Type.String({ maxLength: 500 }), { maxItems: 64 })),
+		codexHome: Type.Optional(Type.String({ maxLength: 500 })),
+		env: Type.Optional(Type.Record(Type.String({ minLength: 1, maxLength: 128 }), Type.String({ maxLength: 4096 }))),
 		sandbox: Type.Optional(codexSandboxSchema),
 		defaultApprovalMode: Type.Optional(externalApprovalModeSchema),
 		models: Type.Optional(Type.Array(externalModelSchema, { maxItems: 500 })),
@@ -452,6 +546,24 @@ export const codexAuthLoginSchema = Type.Object(
 	{
 		method: Type.Optional(Type.Union([Type.Literal("chatgpt"), Type.Literal("apiKey")])),
 		apiKey: Type.Optional(Type.String({ maxLength: 4096 })),
+	},
+	{ additionalProperties: false },
+);
+
+export const codexAuthCancelSchema = Type.Object(
+	{
+		loginId: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+	},
+	{ additionalProperties: false },
+);
+
+export const attachExternalSessionSchema = Type.Object(
+	{
+		workspaceId: Type.String({ minLength: 1, maxLength: 128 }),
+		provider: Type.String({ minLength: 1, maxLength: 128 }),
+		externalThreadId: Type.String({ minLength: 1, maxLength: 256 }),
+		title: Type.Optional(Type.String({ maxLength: 200 })),
+		modelId: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
 	},
 	{ additionalProperties: false },
 );

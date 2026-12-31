@@ -2,10 +2,35 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ThinkingLevel } from "@hasilan-code/pi-agent-core";
-import type { ExternalModelConfig, ExternalSlashCommand } from "../../shared/external-agents.ts";
+import type {
+	CodexAppServerConfig,
+	CodexRemoteThreadSummary,
+	ExternalModelConfig,
+	ExternalSlashCommand,
+} from "../../shared/external-agents.ts";
 import { asRecord } from "../../shared/object-utils.ts";
+import {
+	type CodexRateLimitSnapshotInput,
+	type NormalizedCodexUsageLimits,
+	normalizeCodexUsageLimits,
+} from "./codex-usage-limits.ts";
 import { normalizeServiceTiers, VALID_THINKING_LEVELS } from "./config-normalizer.ts";
 import type { JsonRpcStdioTransport } from "./jsonrpc-stdio.ts";
+
+export function buildCodexProcessEnv(
+	config: Pick<CodexAppServerConfig, "codexHome" | "env">,
+): Record<string, string> | undefined {
+	const out: Record<string, string> = {};
+	if (config.env) {
+		for (const [k, v] of Object.entries(config.env)) {
+			if (k.trim()) out[k.trim()] = v;
+		}
+	}
+	if (config.codexHome?.trim()) {
+		out.CODEX_HOME = config.codexHome.trim();
+	}
+	return Object.keys(out).length > 0 ? out : undefined;
+}
 
 export function mapCodexEffortToThinkingLevel(effort: unknown): ThinkingLevel | undefined {
 	if (typeof effort !== "string") return undefined;
@@ -218,4 +243,61 @@ export async function listCodexModelsFromTransport(
 		if (!cursor) break;
 	}
 	return discovered;
+}
+
+export async function readCodexRateLimitsFromTransport(
+	transport: JsonRpcStdioTransport,
+	timeoutMs = 4_000,
+): Promise<NormalizedCodexUsageLimits | undefined> {
+	try {
+		const resp = asRecord(await transport.request("account/rateLimits/read", {}, { timeoutMs }));
+		const payload = (asRecord(resp?.rateLimits) ?? resp) as CodexRateLimitSnapshotInput | undefined;
+		return payload ? normalizeCodexUsageLimits(payload) : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+export async function listCodexThreadsFromTransport(
+	transport: JsonRpcStdioTransport,
+	options?: { cwd?: string; limit?: number; timeoutMs?: number },
+): Promise<{ supported: boolean; threads: CodexRemoteThreadSummary[] }> {
+	const timeoutMs = options?.timeoutMs ?? 8_000;
+	try {
+		const params: Record<string, unknown> = { limit: options?.limit ?? 40 };
+		if (options?.cwd) params.cwd = options.cwd;
+		const resp = asRecord(await transport.request("thread/list", params, { timeoutMs }));
+		const rawList = Array.isArray(resp?.data) ? resp.data : Array.isArray(resp?.threads) ? resp.threads : [];
+		const threads: CodexRemoteThreadSummary[] = [];
+		const seen = new Set<string>();
+		for (const item of rawList) {
+			const rec = asRecord(item);
+			const threadId = typeof rec?.id === "string" && rec.id.trim() ? rec.id.trim() : "";
+			if (!threadId || seen.has(threadId)) continue;
+			seen.add(threadId);
+			const title =
+				(typeof rec?.title === "string" && rec.title.trim()) ||
+				(typeof rec?.preview === "string" && rec.preview.trim()) ||
+				(typeof rec?.name === "string" && rec.name.trim()) ||
+				undefined;
+			const updatedAtRaw = rec?.updatedAt ?? rec?.updated_at ?? rec?.createdAt ?? rec?.created_at;
+			let updatedAt: string | undefined;
+			if (typeof updatedAtRaw === "string" && updatedAtRaw.trim()) {
+				updatedAt = updatedAtRaw.trim();
+			} else if (typeof updatedAtRaw === "number" && Number.isFinite(updatedAtRaw) && updatedAtRaw > 0) {
+				const ms = updatedAtRaw > 1e12 ? updatedAtRaw : updatedAtRaw * 1000;
+				updatedAt = new Date(ms).toISOString();
+			}
+			threads.push({
+				threadId,
+				...(typeof rec?.cwd === "string" && rec.cwd.trim() ? { cwd: rec.cwd.trim() } : {}),
+				...(title ? { title: title.slice(0, 200) } : {}),
+				...(updatedAt ? { updatedAt } : {}),
+				...(typeof rec?.model === "string" && rec.model.trim() ? { model: rec.model.trim() } : {}),
+			});
+		}
+		return { supported: true, threads };
+	} catch {
+		return { supported: false, threads: [] };
+	}
 }

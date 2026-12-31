@@ -1203,6 +1203,54 @@ export async function loadAcpMcpServers(
 	return result;
 }
 
+export async function loadHostMcpHttpEndpoints(
+	agentDir: string | undefined,
+	cwd: string,
+): Promise<Array<{ name: string; url: string; headers?: Record<string, string> }>> {
+	const paths = [
+		...(agentDir ? [join(agentDir, "mcp.json")] : []),
+		join(cwd, ".pi", "mcp.json"),
+		join(cwd, ".hasilan-code", "mcp.json"),
+	];
+	const merged = new Map<string, Record<string, unknown>>();
+	for (const filePath of paths) {
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(await readFile(filePath, "utf8")) as unknown;
+		} catch {
+			continue;
+		}
+		const servers = asRecord(asRecord(parsed)?.mcpServers);
+		if (!servers) continue;
+		for (const [name, rawConfig] of Object.entries(servers)) {
+			const trimmedName = name.trim();
+			const cfg = asRecord(rawConfig);
+			if (!trimmedName || !cfg) continue;
+			const existing = merged.get(trimmedName);
+			merged.set(trimmedName, existing ? { ...existing, ...cfg } : { ...cfg });
+		}
+	}
+
+	const endpoints: Array<{ name: string; url: string; headers?: Record<string, string> }> = [];
+	for (const [name, cfg] of merged) {
+		if (cfg.enabled === false) continue;
+		if (typeof cfg.url !== "string" || !cfg.url.trim()) continue;
+		const headersRec = asRecord(cfg.headers);
+		const headers: Record<string, string> = {};
+		if (headersRec) {
+			for (const [k, v] of Object.entries(headersRec)) {
+				if (k.trim() && typeof v === "string") headers[k.trim()] = v;
+			}
+		}
+		endpoints.push({
+			name,
+			url: cfg.url.trim(),
+			...(Object.keys(headers).length > 0 ? { headers } : {}),
+		});
+	}
+	return endpoints;
+}
+
 export function parseAcpAvailableCommands(update: unknown): ExternalSlashCommand[] {
 	const rec = asRecord(update);
 	const rawList = Array.isArray(rec?.availableCommands) ? rec.availableCommands : [];

@@ -13,6 +13,7 @@ import {
 	type ExternalApprovalMode,
 	type ExternalModelConfig,
 	type ExternalSlashCommand,
+	type ExternalSubagentSummary,
 	isPlaceholderExternalModelId,
 } from "../../shared/external-agents.ts";
 import type { ExternalApprovalChoice, ExternalApprovalQuestion } from "../../shared/surfaces.ts";
@@ -29,6 +30,14 @@ import {
 	extractCodexMcpToolSurfaceSummary,
 	toCodexMcpElicitationResponse,
 } from "./codex-compat.ts";
+import {
+	buildCodexProcessEnv,
+	listCodexModelsFromTransport,
+	listCodexSkillsFromTransport,
+	mapThinkingLevelToCodexEffort,
+	readCodexAccountEmailFromTransport,
+	readCodexRateLimitsFromTransport,
+} from "./codex-discovery.ts";
 import { revertCodexThreadAfterTurn } from "./codex-revert.ts";
 import {
 	type CodexRateLimitSnapshotInput,
@@ -43,12 +52,6 @@ import {
 	ExternalTurnSession,
 	parseElicitationSchema,
 } from "./message-builder.ts";
-import {
-	listCodexModelsFromTransport,
-	listCodexSkillsFromTransport,
-	mapThinkingLevelToCodexEffort,
-	readCodexAccountEmailFromTransport,
-} from "./store.ts";
 
 interface PendingCompaction {
 	tokensBefore: number;
@@ -84,6 +87,8 @@ export interface CodexAdapterOptions {
 	onSkillsDiscovered?: (skills: readonly ExternalSlashCommand[]) => void;
 	onAccountEmailDiscovered?: (email: string) => void;
 	onModelRerouted?: (modelId: string) => void;
+	onUsageLimitsUpdated?: (limits: NormalizedCodexUsageLimits) => void;
+	onSubagentsUpdated?: (subagents: readonly ExternalSubagentSummary[]) => void;
 }
 
 const MAX_MENTION_ITEMS = 10;
@@ -189,6 +194,7 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 	private readonly commandOutputBuffers = new Map<string, string>();
 	private readonly fileChangeOutputBuffers = new Map<string, string>();
 	private readonly mcpProgressBuffers = new Map<string, string[]>();
+	private readonly subagentsById = new Map<string, ExternalSubagentSummary>();
 	private transport?: JsonRpcStdioTransport;
 	private initPromise?: Promise<void>;
 	private cwdRealPath?: string;
@@ -199,6 +205,9 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 	private discoveredSkills: ExternalSlashCommand[];
 	private approvalMode: ExternalApprovalMode;
 	private activeTurnId?: string;
+	private lastCompletedTurnId?: string;
+	private activeTurnIsPlan = false;
+	private lastTurnProposedPlan = false;
 	private sawAgentMessageInTurn = false;
 	private lastTurnError?: string;
 	private pendingCompaction?: PendingCompaction;
@@ -280,8 +289,9 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 		if (this.disposed) throw new Error("Codex adapter is disposed");
 		const transport = new JsonRpcStdioTransport({
 			command: config.command,
-			args: buildCodexAppServerArgs(config.args),
+			args: buildCodexAppServerArgs(config.args, config.version),
 			cwd: this.options.cwd,
+			env: buildCodexProcessEnv(config),
 			omitJsonrpcHeader: true,
 			defaultTimeoutMs: 30_000,
 		});
@@ -292,16 +302,18 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 		transport.onClose(({ code, signal, error }) => {
 			if (this.transport !== transport) return;
 			this.transport = undefined;
+			const stderrTail = transport.getStderrTail();
+			const suffix = stderrTail ? ` (${stderrTail.slice(0, 400)})` : "";
 			if (this.pendingCompaction) {
 				const errMsg = this.abortRequested
 					? "コンテキスト圧縮が中断されました。"
 					: (error?.message ??
 						this.pendingCompaction.lastError ??
 						(signal
-							? `Codex App Server terminated (${signal})`
+							? `Codex App Server terminated (${signal})${suffix}`
 							: code && code !== 0
-								? `Codex App Server exited with code ${code}`
-								: "Codex App Server が予期せず終了しました。"));
+								? `Codex App Server exited with code ${code}${suffix}`
+								: `Codex App Server が予期せず終了しました。${suffix}`));
 				this.failCompaction(errMsg, this.abortRequested);
 			}
 			if (this.activeTurn) {
@@ -310,10 +322,10 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 					: (error?.message ??
 						this.lastTurnError ??
 						(signal
-							? `Codex App Server terminated (${signal})`
+							? `Codex App Server terminated (${signal})${suffix}`
 							: code && code !== 0
-								? `Codex App Server exited with code ${code}`
-								: "Codex App Server が応答完了前に予期せず終了しました。"));
+								? `Codex App Server exited with code ${code}${suffix}`
+								: `Codex App Server が応答完了前に予期せず終了しました。${suffix}`));
 				this.finishTurn({ aborted: this.abortRequested, errorMessage: errMsg });
 			}
 		});
@@ -363,6 +375,16 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 					})
 					.catch(() => undefined);
 			}
+			if (!this.latestUsageLimits) {
+				void readCodexRateLimitsFromTransport(transport, 2_000)
+					.then((limits) => {
+						if (limits && !this.disposed) {
+							this.latestUsageLimits = limits;
+							this.options.onUsageLimitsUpdated?.(limits);
+						}
+					})
+					.catch(() => undefined);
+			}
 
 			const approvalPolicy = this.approvalMode === "auto" ? "never" : "on-request";
 			const effectiveSandbox = this.approvalMode === "read-only" ? "read-only" : config.sandbox;
@@ -405,7 +427,7 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 					model: modelOverride,
 					...(this.serviceTier !== undefined ? { serviceTier: this.serviceTier } : {}),
 					approvalPolicy,
-					sandbox: config.sandbox,
+					sandbox: effectiveSandbox,
 				}),
 			);
 			const threadObj = asRecord(started?.thread);
@@ -507,6 +529,8 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 		const reviewTarget = !options?.suppressUserEntry ? parseCodexReviewCommand(strippedText) : undefined;
 		const planCommand =
 			!options?.suppressUserEntry && !reviewTarget ? parseCodexPlanCommand(strippedText) : undefined;
+		this.activeTurnIsPlan = Boolean(planCommand);
+		this.lastTurnProposedPlan = false;
 
 		const handoffToSend = reviewTarget ? undefined : this.resolveTurnHandoff(options?.suppressUserEntry);
 		const planOverride = planCommand
@@ -554,9 +578,10 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 							...(effort ? { effort } : {}),
 							...(this.serviceTier !== undefined ? { serviceTier: this.serviceTier } : {}),
 							approvalPolicy,
-							sandboxPolicy: planCommand
-								? { type: "readOnly" }
-								: sandboxPolicyFor(this.options.config.sandbox, this.options.cwd),
+							sandboxPolicy:
+								planCommand || this.approvalMode === "read-only"
+									? { type: "readOnly" }
+									: sandboxPolicyFor(this.options.config.sandbox, this.options.cwd),
 						}),
 					);
 			const turnRec = asRecord(response?.turn);
@@ -760,12 +785,34 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 		return this.latestUsageLimits;
 	}
 
+	getLastExternalTurnId(): string | undefined {
+		return this.lastCompletedTurnId;
+	}
+
+	getExternalSubagents(): readonly ExternalSubagentSummary[] {
+		return [...this.subagentsById.values()];
+	}
+
+	hasProposedExternalPlan(): boolean {
+		return this.lastTurnProposedPlan;
+	}
+
+	private upsertSubagent(entry: ExternalSubagentSummary): void {
+		this.subagentsById.set(entry.id, entry);
+		if (this.subagentsById.size > 64) {
+			const oldestKey = this.subagentsById.keys().next().value;
+			if (oldestKey) this.subagentsById.delete(oldestKey);
+		}
+		this.options.onSubagentsUpdated?.(this.getExternalSubagents());
+	}
+
 	async revertAfterTurn(keptTurnId: string): Promise<boolean> {
 		await this.ensureReady();
 		if (!this.transport || !this.threadId) {
 			throw new Error("Codex App Server セッションが初期化されていません。");
 		}
 		await revertCodexThreadAfterTurn(this.transport, this.threadId, keptTurnId);
+		this.lastCompletedTurnId = keptTurnId;
 		return true;
 	}
 
@@ -826,7 +873,10 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 			const payload = (asRecord(rec?.rateLimits) ?? rec) as CodexRateLimitSnapshotInput | undefined;
 			if (payload) {
 				const normalized = normalizeCodexUsageLimits(payload);
-				if (normalized) this.latestUsageLimits = normalized;
+				if (normalized) {
+					this.latestUsageLimits = normalized;
+					this.options.onUsageLimitsUpdated?.(normalized);
+				}
 			}
 			return;
 		}
@@ -1073,19 +1123,54 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 				case "webSearch":
 					startObservedTool("web_search", { query: item.query });
 					return;
-				case "collabAgentToolCall":
-					startObservedTool(typeof item.tool === "string" ? item.tool : "collab", {
+				case "collabAgentToolCall": {
+					const toolName = typeof item.tool === "string" ? item.tool : "collab";
+					startObservedTool(toolName, {
 						prompt: item.prompt,
 						model: item.model,
 					});
+					const now = new Date().toISOString();
+					this.upsertSubagent({
+						id: item.id,
+						parentSessionId: this.threadId,
+						title: typeof item.tool === "string" && item.tool.trim() ? item.tool.trim() : "Collab Agent",
+						status: "running",
+						runtime: "codex-app-server",
+						...(typeof item.model === "string" && item.model.trim() ? { model: item.model.trim() } : {}),
+						...(typeof item.prompt === "string" && item.prompt.trim() ? { prompt: item.prompt.trim() } : {}),
+						toolName,
+						startedAt: now,
+						updatedAt: now,
+					});
 					return;
-				case "subAgentActivity":
+				}
+				case "subAgentActivity": {
 					startObservedTool("subagent", {
 						kind: item.kind,
 						agentPath: item.agentPath,
 						...(typeof item.model === "string" ? { model: item.model } : {}),
 					});
+					const now = new Date().toISOString();
+					const title =
+						(typeof item.agentPath === "string" && item.agentPath.trim()) ||
+						(typeof item.kind === "string" && item.kind.trim()) ||
+						"Subagent";
+					this.upsertSubagent({
+						id:
+							typeof item.agentThreadId === "string" && item.agentThreadId.trim()
+								? item.agentThreadId.trim()
+								: item.id,
+						parentSessionId: this.threadId,
+						title,
+						status: "running",
+						runtime: "codex-app-server",
+						...(typeof item.model === "string" && item.model.trim() ? { model: item.model.trim() } : {}),
+						toolName: "subagent",
+						startedAt: now,
+						updatedAt: now,
+					});
 					return;
+				}
 				case "imageView":
 					startObservedTool("read", { path: item.path });
 					return;
@@ -1110,6 +1195,7 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 					return;
 				case "plan":
 					if (typeof item.text === "string" && item.text) {
+						this.activeTurnIsPlan = true;
 						turn.setFinalThinking(`plan:${item.id}`, item.text);
 					}
 					return;
@@ -1208,7 +1294,22 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 				case "webSearch":
 					turn.endTool(item.id, "web_search", item.results ?? { query: item.query }, false);
 					return;
-				case "collabAgentToolCall":
+				case "collabAgentToolCall": {
+					const failed = item.status === "failed";
+					const existing = this.subagentsById.get(item.id);
+					const now = new Date().toISOString();
+					this.upsertSubagent({
+						id: item.id,
+						parentSessionId: this.threadId,
+						title: existing?.title ?? (typeof item.tool === "string" ? item.tool : "Collab Agent"),
+						status: failed ? "failed" : item.status === "cancelled" ? "cancelled" : "completed",
+						runtime: "codex-app-server",
+						...(existing?.model ? { model: existing.model } : {}),
+						...(existing?.prompt ? { prompt: existing.prompt } : {}),
+						toolName: existing?.toolName ?? (typeof item.tool === "string" ? item.tool : "collab"),
+						startedAt: existing?.startedAt ?? now,
+						updatedAt: now,
+					});
 					turn.endTool(
 						item.id,
 						typeof item.tool === "string" ? item.tool : "collab",
@@ -1217,10 +1318,31 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 							receiverThreadIds: item.receiverThreadIds,
 							agentsStates: item.agentsStates,
 						},
-						item.status === "failed",
+						failed,
 					);
 					return;
-				case "subAgentActivity":
+				}
+				case "subAgentActivity": {
+					const subId =
+						typeof item.agentThreadId === "string" && item.agentThreadId.trim()
+							? item.agentThreadId.trim()
+							: item.id;
+					const existing = this.subagentsById.get(subId) ?? this.subagentsById.get(item.id);
+					const now = new Date().toISOString();
+					this.upsertSubagent({
+						id: subId,
+						parentSessionId: this.threadId,
+						title:
+							existing?.title ??
+							(typeof item.agentPath === "string" && item.agentPath.trim() ? item.agentPath.trim() : "Subagent"),
+						status: item.status === "failed" ? "failed" : "completed",
+						runtime: "codex-app-server",
+						...(existing?.model ? { model: existing.model } : {}),
+						...(existing?.prompt ? { prompt: existing.prompt } : {}),
+						toolName: "subagent",
+						startedAt: existing?.startedAt ?? now,
+						updatedAt: now,
+					});
 					turn.endTool(
 						item.id,
 						"subagent",
@@ -1232,6 +1354,7 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 						false,
 					);
 					return;
+				}
 				case "imageView":
 					turn.endTool(
 						item.id,
@@ -1267,14 +1390,20 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 			}
 			const status = typeof turnObj?.status === "string" ? turnObj.status : "completed";
 			const errorMsg = asRecord(turnObj?.error)?.message;
+			const finalTurnId = completedId ?? this.activeTurnId;
 			if (status === "interrupted" || this.abortRequested) {
+				this.activeTurnIsPlan = false;
 				this.finishTurn({ aborted: true });
 			} else if (status === "failed") {
+				this.activeTurnIsPlan = false;
 				this.finishTurn({
 					aborted: false,
 					errorMessage: typeof errorMsg === "string" ? errorMsg : (this.lastTurnError ?? "Codex turn failed"),
 				});
 			} else {
+				if (finalTurnId) this.lastCompletedTurnId = finalTurnId;
+				this.lastTurnProposedPlan = this.activeTurnIsPlan;
+				this.activeTurnIsPlan = false;
 				this.finishTurn({ aborted: false });
 			}
 		}
@@ -1334,7 +1463,7 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 
 		if (method === "item/fileChange/requestApproval") {
 			const grantRoot = typeof rec?.grantRoot === "string" ? rec.grantRoot : undefined;
-			const diffPaths = extractDiffPreview(rec?.changes ?? rec?.fileChanges).paths;
+			const { paths: diffPaths, diffPreview } = extractDiffPreview(rec?.changes ?? rec?.fileChanges);
 			const extractedPaths = new Set<string>(diffPaths);
 			if (grantRoot) extractedPaths.add(grantRoot);
 			for (const path of extractToolTargetPaths("edit", rec)) extractedPaths.add(path);
@@ -1371,7 +1500,8 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 					requestKind: "file_change",
 					title: "ファイル変更の承認",
 					...(reason ? { reason } : {}),
-					...(grantRoot ? { paths: [grantRoot] } : {}),
+					...(paths.length > 0 ? { paths } : {}),
+					...(diffPreview ? { diffPreview } : {}),
 					choices,
 				},
 				signal,
@@ -1380,6 +1510,9 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 		}
 
 		if (method === "item/permissions/requestApproval") {
+			if (this.approvalMode === "read-only") {
+				return { permissions: {} };
+			}
 			if (this.approvalMode === "auto") {
 				return { permissions: rec?.permissions ?? {}, scope: "turn" };
 			}

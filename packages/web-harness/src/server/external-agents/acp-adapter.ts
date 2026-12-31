@@ -16,6 +16,7 @@ import {
 	type ExternalApprovalMode,
 	type ExternalModelConfig,
 	type ExternalSlashCommand,
+	type ExternalSubagentSummary,
 	isPlaceholderExternalModelId,
 } from "../../shared/external-agents.ts";
 import type { ExternalApprovalChoice } from "../../shared/surfaces.ts";
@@ -31,6 +32,7 @@ import {
 	resolveAcpMessageId,
 	resolveAcpToolTitle,
 } from "./acp-compat.ts";
+import type { AcpRuntimeCoordinator } from "./acp-coordinator.ts";
 import { parseAcpElicitationForm } from "./acp-elicitation.ts";
 import { type AcpSubagentSessionEvent, extractAcpSubagentSessionEvent } from "./acp-subagents.ts";
 import {
@@ -63,6 +65,7 @@ import {
 	buildExternalContextHandoff,
 	ExternalTurnSession,
 	loadAcpMcpServers,
+	loadHostMcpHttpEndpoints,
 	parseAcpAvailableCommands,
 	parseAcpPromptUsage,
 	parseAcpSessionDiscovery,
@@ -151,6 +154,8 @@ export interface AcpAdapterOptions {
 		commands?: ExternalSlashCommand[];
 	}) => void;
 	onCommandsUpdated?: (commands: readonly ExternalSlashCommand[]) => void;
+	onSubagentsUpdated?: (subagents: readonly ExternalSubagentSummary[]) => void;
+	coordinator?: AcpRuntimeCoordinator;
 }
 
 async function resolveConfinedPath(rootRealPath: string, rawPath: string): Promise<string> {
@@ -380,8 +385,10 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 	private onReplayActivity?: () => void;
 	private readonly mcpBridge = new McpOverAcpBridge();
 	private readonly subagentEvents: AcpSubagentSessionEvent[] = [];
+	private readonly subagentsById = new Map<string, ExternalSubagentSummary>();
 	private readonly updateStepsTracker = new AntigravityUpdateStepsTracker();
 	private readonly childWorkTracker = new AntigravityChildWorkTracker();
+	private liveConfigRevision?: number;
 	private isAntigravity: boolean;
 	private listedModelIds: string[];
 	private runningTurn = false;
@@ -436,6 +443,74 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 
 	getAntigravityChildWorkSnapshot(): readonly AntigravityChildSessionNode[] {
 		return this.childWorkTracker.getSnapshot();
+	}
+
+	getExternalSubagents(): readonly ExternalSubagentSummary[] {
+		return [...this.subagentsById.values()];
+	}
+
+	private recordSubagentEvent(subEvent: AcpSubagentSessionEvent): void {
+		this.subagentEvents.push(subEvent);
+		if (this.subagentEvents.length > 200) this.subagentEvents.shift();
+		const now = new Date().toISOString();
+		const existing = this.subagentsById.get(subEvent.childSessionId);
+		if (subEvent.type === "delegation") {
+			this.subagentsById.set(subEvent.childSessionId, {
+				id: subEvent.childSessionId,
+				...(subEvent.parentSessionId ? { parentSessionId: subEvent.parentSessionId } : {}),
+				title: existing?.title ?? "Subagent",
+				status: existing?.status ?? "running",
+				runtime: "acp",
+				...(existing?.model ? { model: existing.model } : {}),
+				...(subEvent.prompt ? { prompt: subEvent.prompt } : existing?.prompt ? { prompt: existing.prompt } : {}),
+				...(existing?.result ? { result: existing.result } : {}),
+				...(existing?.toolName ? { toolName: existing.toolName } : {}),
+				startedAt: existing?.startedAt ?? now,
+				updatedAt: now,
+			});
+		} else {
+			this.subagentsById.set(subEvent.childSessionId, {
+				id: subEvent.childSessionId,
+				parentSessionId: subEvent.parentSessionId,
+				title: subEvent.title ?? existing?.title ?? "Subagent",
+				status: subEvent.status ?? existing?.status ?? "running",
+				runtime: "acp",
+				...(existing?.model ? { model: existing.model } : {}),
+				...(existing?.prompt ? { prompt: existing.prompt } : {}),
+				...(subEvent.result ? { result: subEvent.result } : existing?.result ? { result: existing.result } : {}),
+				...(existing?.toolName ? { toolName: existing.toolName } : {}),
+				startedAt: existing?.startedAt ?? now,
+				updatedAt: now,
+			});
+		}
+		if (this.subagentsById.size > 64) {
+			const oldestKey = this.subagentsById.keys().next().value;
+			if (oldestKey) this.subagentsById.delete(oldestKey);
+		}
+		this.options.onSubagentsUpdated?.(this.getExternalSubagents());
+	}
+
+	private syncChildWorkSnapshot(): void {
+		let changed = false;
+		for (const node of this.childWorkTracker.getSnapshot()) {
+			this.subagentsById.set(node.childSessionId, {
+				id: node.childSessionId,
+				parentSessionId: node.parentSessionId,
+				title: node.title,
+				status: node.status,
+				runtime: "acp",
+				...(node.model ? { model: node.model } : {}),
+				...(node.prompt ? { prompt: node.prompt } : {}),
+				...(node.result ? { result: node.result } : {}),
+				toolName: node.toolName,
+				startedAt: node.startedAt,
+				updatedAt: node.updatedAt,
+			});
+			changed = true;
+		}
+		if (changed) {
+			this.options.onSubagentsUpdated?.(this.getExternalSubagents());
+		}
 	}
 
 	private cleanupTerminals(): void {
@@ -502,7 +577,11 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 			await this.initPromise;
 			return;
 		}
-		this.initPromise = this.bootAndConnect().finally(() => {
+		this.initPromise = (
+			this.options.coordinator
+				? this.options.coordinator.withForegroundStartup(this.options.agent.id, () => this.bootAndConnect())
+				: this.bootAndConnect()
+		).finally(() => {
 			this.initPromise = undefined;
 		});
 		await this.initPromise;
@@ -527,14 +606,16 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 			this.transport = undefined;
 			this.cleanupTerminals();
 			if (this.runningTurn && this.activeTurn) {
+				const stderrTail = transport.getStderrTail();
+				const suffix = stderrTail ? ` (${stderrTail.slice(0, 400)})` : "";
 				const errMsg = this.abortRequested
 					? undefined
 					: (error?.message ??
 						(signal
-							? `ACP agent terminated (${signal})`
+							? `ACP agent terminated (${signal})${suffix}`
 							: code && code !== 0
-								? `ACP agent exited with code ${code}`
-								: "ACP エージェントが応答完了前に予期せず終了しました。"));
+								? `ACP agent exited with code ${code}${suffix}`
+								: `ACP エージェントが応答完了前に予期せず終了しました。${suffix}`));
 				this.finishTurn({ aborted: this.abortRequested, errorMessage: errMsg });
 			}
 		});
@@ -573,6 +654,10 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 				http: this.supportsMcpHttp,
 				sse: this.supportsMcpSse,
 			});
+			const hostHttpMcpEndpoints = await loadHostMcpHttpEndpoints(this.options.agentDir, this.cwdRealPath);
+			for (const endpoint of hostHttpMcpEndpoints) {
+				this.mcpBridge.registerEndpoint(endpoint);
+			}
 
 			const storedSessionId = this.acpSessionId;
 			if (storedSessionId && this.isAntigravity && this.canResumeSession) {
@@ -823,6 +908,13 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 				(discovery.modes && discovery.modes.length > 0) ||
 				(discovery.configOptions && discovery.configOptions.length > 0))
 		) {
+			if (this.options.coordinator) {
+				this.liveConfigRevision = this.options.coordinator.setLiveConfiguration(this.options.agent.id, {
+					models: discovery.models,
+					configOptions: this.extraConfigOptions,
+					slashCommands: this.availableCommands.map((cmd) => cmd.name),
+				});
+			}
 			this.options.onDiscovery?.({
 				models: discovery.models,
 				modelConfigId: this.modelConfigId,
@@ -1332,6 +1424,10 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 		this.activeTurnAbort?.abort();
 		this.cleanupTerminals();
 		void this.mcpBridge.dispose();
+		if (this.options.coordinator && this.liveConfigRevision !== undefined) {
+			this.options.coordinator.clearLiveConfigurationIfRevision(this.options.agent.id, this.liveConfigRevision);
+			this.liveConfigRevision = undefined;
+		}
 		this.finishTurn({ aborted: true });
 		const transport = this.transport;
 		this.transport = undefined;
@@ -1373,8 +1469,7 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 			const sid = typeof rec?.sessionId === "string" ? rec.sessionId : (this.acpSessionId ?? "");
 			const subEvent = extractAcpSubagentSessionEvent(sid, update);
 			if (subEvent) {
-				this.subagentEvents.push(subEvent);
-				if (this.subagentEvents.length > 200) this.subagentEvents.shift();
+				this.recordSubagentEvent(subEvent);
 			}
 			return;
 		}
@@ -1550,14 +1645,18 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 			if (agyFields?.cwd && !baseArgs.cwd) baseArgs.cwd = agyFields.cwd;
 			if (agyFields?.path && !baseArgs.path) baseArgs.path = agyFields.path;
 			if (this.isAntigravity && this.acpSessionId) {
-				for (const subEv of this.childWorkTracker.observeToolCall({
+				const childEvents = this.childWorkTracker.observeToolCall({
 					parentSessionId: this.acpSessionId,
 					toolCallId: callId,
 					toolName,
 					update,
-				})) {
-					this.subagentEvents.push(subEv);
-					if (this.subagentEvents.length > 200) this.subagentEvents.shift();
+				});
+				if (childEvents.length > 0) {
+					for (const subEv of childEvents) {
+						this.subagentEvents.push(subEv);
+						if (this.subagentEvents.length > 200) this.subagentEvents.shift();
+					}
+					this.syncChildWorkSnapshot();
 				}
 			}
 			turn.startTool(callId, toolName, baseArgs);
@@ -1591,14 +1690,18 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 			this.toolNamesById.set(callId, toolName);
 			this.observedToolNames.add(toolName);
 			if (this.isAntigravity && this.acpSessionId) {
-				for (const subEv of this.childWorkTracker.observeToolCall({
+				const childEvents = this.childWorkTracker.observeToolCall({
 					parentSessionId: this.acpSessionId,
 					toolCallId: callId,
 					toolName,
 					update,
-				})) {
-					this.subagentEvents.push(subEv);
-					if (this.subagentEvents.length > 200) this.subagentEvents.shift();
+				});
+				if (childEvents.length > 0) {
+					for (const subEv of childEvents) {
+						this.subagentEvents.push(subEv);
+						if (this.subagentEvents.length > 200) this.subagentEvents.shift();
+					}
+					this.syncChildWorkSnapshot();
 				}
 			}
 			const details = extractAcpToolDetails(update, this.terminals);
@@ -1901,29 +2004,39 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 
 		if (mode === "url") {
 			const url = typeof rec?.url === "string" && rec.url.trim() ? rec.url.trim() : undefined;
-			const outcome = await requestExternalDecision(
-				this.options.surfaces,
-				this.options.sessionId,
-				{
-					runtime: "acp",
-					requestKind: "permission",
-					title: message ?? "外部 URL での操作が必要です",
-					...(url ? { reason: url } : {}),
-					choices: [
-						{ id: "accept", label: "完了して続行", kind: "allow_once" },
-						{ id: "decline", label: "拒否", kind: "reject_once" },
-						{ id: "cancel", label: "中断", kind: "reject_always" },
-					],
-				},
-				this.serverRequestSignal(),
-			);
-			if (outcome.status === "choice" && outcome.choiceId === "accept") {
-				return { action: "accept" };
+			const pendingAuthAction =
+				url && this.options.coordinator
+					? this.options.coordinator.registerUrlAuthAction(this.options.agent.id, url)
+					: undefined;
+			try {
+				const outcome = await requestExternalDecision(
+					this.options.surfaces,
+					this.options.sessionId,
+					{
+						runtime: "acp",
+						requestKind: "permission",
+						title: message ?? "外部 URL での操作が必要です",
+						...(url ? { reason: url } : {}),
+						choices: [
+							{ id: "accept", label: "完了して続行", kind: "allow_once" },
+							{ id: "decline", label: "拒否", kind: "reject_once" },
+							{ id: "cancel", label: "中断", kind: "reject_always" },
+						],
+					},
+					this.serverRequestSignal(),
+				);
+				if (outcome.status === "choice" && outcome.choiceId === "accept") {
+					return { action: "accept" };
+				}
+				if (outcome.status === "choice" && outcome.choiceId === "decline") {
+					return { action: "decline" };
+				}
+				return { action: "cancel" };
+			} finally {
+				if (pendingAuthAction && this.options.coordinator) {
+					this.options.coordinator.consumeUrlAuthAction(pendingAuthAction.id);
+				}
 			}
-			if (outcome.status === "choice" && outcome.choiceId === "decline") {
-				return { action: "decline" };
-			}
-			return { action: "cancel" };
 		}
 
 		const parsedForm =

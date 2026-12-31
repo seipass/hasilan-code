@@ -13,10 +13,13 @@ import {
 	CODEX_APP_SERVER_PROVIDER,
 	CODEX_BUILTIN_COMMANDS,
 	type CodexAppServerConfig,
+	type CodexRemoteThreadSummary,
 	defaultExternalAgentsConfig,
 	EXTERNAL_DEFAULT_MODEL_ID,
+	type ExternalAgentHealthSummary,
 	type ExternalAgentsConfig,
 	type ExternalApprovalMode,
+	type ExternalCompatibilityInfo,
 	type ExternalModelConfig,
 	type ExternalProbeResult,
 	type ExternalRuntimeKind,
@@ -31,18 +34,23 @@ import { AcpRuntimeCoordinator } from "./acp-coordinator.ts";
 import { buildAcpClientCapabilities, isAntigravityAgent } from "./antigravity-acp.ts";
 import { buildCodexAppServerArgs } from "./codex-compat.ts";
 import {
+	buildCodexProcessEnv,
 	listCodexModelsFromTransport,
 	listCodexSkillsFromTransport,
+	listCodexThreadsFromTransport,
 	mapCodexEffortToThinkingLevel,
 	mapCodexServerModel,
 	mapThinkingLevelToCodexEffort,
 	readCodexAccountEmailFromTransport,
 	readCodexLocalModelsCache,
+	readCodexRateLimitsFromTransport,
 	resolveDefaultCodexHome,
 } from "./codex-discovery.ts";
+import type { NormalizedCodexUsageLimits } from "./codex-usage-limits.ts";
 import {
 	normalizeAuthMethods,
 	normalizeCommandList,
+	normalizeCompatibility,
 	normalizeConfigOptions,
 	normalizeEnv,
 	normalizeModeList,
@@ -51,10 +59,11 @@ import {
 	normalizeStoredConfig,
 	normalizeStringArray,
 	stripLegacyCodexPlaceholder,
+	VALID_THINKING_LEVELS,
 	writeAtomicJson,
 } from "./config-normalizer.ts";
 import { JsonRpcResponseError, JsonRpcStdioTransport, spawnExternalCommand } from "./jsonrpc-stdio.ts";
-import { LearnedModelOptionsCache } from "./learned-model-options.ts";
+import { type LearnedModelBindingInput, LearnedModelOptionsCache } from "./learned-model-options.ts";
 import { parseAcpAuthMethods, parseAcpAvailableCommands, parseAcpSessionDiscovery } from "./message-builder.ts";
 import { assessProviderCompatibility, type ProviderCompatibilityAssessment } from "./provider-compatibility.ts";
 import { ProviderStatusCacheStore } from "./status-cache.ts";
@@ -70,11 +79,37 @@ export {
 
 const DEFAULT_ACP_THOUGHT_LEVELS: readonly ThinkingLevel[] = ["off", "low", "medium", "high"];
 
+function toCompatibilityInfo(assessment: ProviderCompatibilityAssessment): ExternalCompatibilityInfo {
+	return {
+		status: assessment.status,
+		...(assessment.parsedVersion ? { parsedVersion: assessment.parsedVersion } : {}),
+		...(assessment.recommendedVersion ? { recommendedVersion: assessment.recommendedVersion } : {}),
+		...(assessment.advisory ? { advisory: assessment.advisory } : {}),
+	};
+}
+
+function bindingForAcpAgent(
+	agent: Pick<AcpAgentConfig, "id" | "command" | "args" | "installSource" | "installMethod">,
+): LearnedModelBindingInput {
+	return {
+		source: agent.installSource ?? "custom",
+		agentId: agent.id,
+		commandPath: agent.command,
+		commandArgs: agent.args,
+		...(agent.installMethod ? { distribution: agent.installMethod } : {}),
+	};
+}
+
 function resolveAcpModelThinkingLevels(
 	agent: Pick<AcpAgentConfig, "thoughtConfigId">,
 	model: Pick<ExternalModelConfig, "thinkingLevels">,
+	learned?: readonly string[],
 ): ThinkingLevel[] {
 	if (model.thinkingLevels && model.thinkingLevels.length > 0) return [...model.thinkingLevels];
+	if (learned && learned.length > 0) {
+		const valid = learned.filter((lvl): lvl is ThinkingLevel => VALID_THINKING_LEVELS.includes(lvl as ThinkingLevel));
+		if (valid.length > 0) return valid;
+	}
 	return agent.thoughtConfigId ? [...DEFAULT_ACP_THOUGHT_LEVELS] : ["off"];
 }
 
@@ -96,6 +131,7 @@ export class ExternalAgentsService {
 	private readonly acpRefreshPromises = new Map<string, Promise<ExternalProbeResult | undefined>>();
 	private readonly lastAcpRefreshAttemptById = new Map<string, number>();
 	private readonly loadError?: string;
+	private latestCodexUsageLimits?: NormalizedCodexUsageLimits;
 	readonly coordinator = new AcpRuntimeCoordinator();
 	readonly learnedModelOptions: LearnedModelOptionsCache;
 	readonly statusCache: ProviderStatusCacheStore;
@@ -117,6 +153,26 @@ export class ExternalAgentsService {
 
 	assessCompatibility(providerId: string, rawVersion: string | undefined): ProviderCompatibilityAssessment {
 		return assessProviderCompatibility(providerId, rawVersion);
+	}
+
+	recordCodexUsageLimits(limits: NormalizedCodexUsageLimits): void {
+		this.latestCodexUsageLimits = limits;
+	}
+
+	getLatestCodexUsageLimits(): NormalizedCodexUsageLimits | undefined {
+		return this.latestCodexUsageLimits;
+	}
+
+	async clearCodexAccountEmail(): Promise<void> {
+		this.latestCodexUsageLimits = undefined;
+		await this.enqueue(async () => {
+			if (!this.config.codex.accountEmail) return;
+			const nextCodex: CodexAppServerConfig = { ...this.config.codex };
+			delete nextCodex.accountEmail;
+			const nextConfig: ExternalAgentsConfig = { ...this.config, codex: nextCodex };
+			await writeAtomicJson(this.filePath, nextConfig);
+			this.config = nextConfig;
+		});
 	}
 
 	getLoadError(): string | undefined {
@@ -163,8 +219,12 @@ export class ExternalAgentsService {
 		return service;
 	}
 
-	private async readLocalCacheForCommand(command = this.config.codex.command) {
-		if (!this.codexHome) return undefined;
+	private async readLocalCacheForCommand(
+		command = this.config.codex.command,
+		codexHomeOverride = this.config.codex.codexHome,
+	) {
+		const effectiveHome = codexHomeOverride?.trim() || this.codexHome;
+		if (!effectiveHome) return undefined;
 		// Avoid leaking host ~/.codex models when tests or users configure a non-codex custom wrapper binary.
 		const cmdBase = command
 			.trim()
@@ -172,8 +232,9 @@ export class ExternalAgentsService {
 			.pop()
 			?.toLowerCase()
 			.replace(/\.(?:exe|cmd|bat)$/, "");
-		if (cmdBase !== "codex" && this.codexHome === resolveDefaultCodexHome()) return undefined;
-		return readCodexLocalModelsCache(this.codexHome);
+		if (cmdBase !== "codex" && !codexHomeOverride?.trim() && effectiveHome === resolveDefaultCodexHome())
+			return undefined;
+		return readCodexLocalModelsCache(effectiveHome);
 	}
 
 	private async applyLocalCodexCache(options?: {
@@ -258,6 +319,8 @@ export class ExternalAgentsService {
 			enabled?: boolean;
 			command?: string;
 			args?: string[];
+			codexHome?: string;
+			env?: Record<string, string>;
 			sandbox?: CodexAppServerConfig["sandbox"];
 			defaultApprovalMode?: ExternalApprovalMode;
 			models?: ExternalModelConfig[];
@@ -270,8 +333,14 @@ export class ExternalAgentsService {
 			const command = patch.command !== undefined ? patch.command.trim() : current.command;
 			if (!command) throw new ExternalAgentsValidationError("Codex コマンドを入力してください。");
 			const nextArgs = patch.args !== undefined ? normalizeStringArray(patch.args) : [...current.args];
+			const nextCodexHome = patch.codexHome !== undefined ? patch.codexHome.trim() || undefined : current.codexHome;
+			const nextEnv = patch.env !== undefined ? normalizeEnv(patch.env) : current.env;
 			const nextEnabled = patch.enabled ?? current.enabled;
-			const commandChanged = command !== current.command || !stringArraysEqual(nextArgs, current.args);
+			const commandChanged =
+				command !== current.command ||
+				!stringArraysEqual(nextArgs, current.args) ||
+				nextCodexHome !== current.codexHome ||
+				!stringRecordsEqual(nextEnv, current.env);
 			const nextModels =
 				patch.models !== undefined
 					? stripLegacyCodexPlaceholder(normalizeModelList(patch.models, []))
@@ -286,16 +355,21 @@ export class ExternalAgentsService {
 				enabled: nextEnabled,
 				command,
 				args: nextArgs,
+				...(nextCodexHome ? { codexHome: nextCodexHome } : {}),
+				...(nextEnv ? { env: nextEnv } : {}),
 				sandbox: patch.sandbox !== undefined ? normalizeSandbox(patch.sandbox) : current.sandbox,
 				defaultApprovalMode: patch.defaultApprovalMode ?? current.defaultApprovalMode,
 				models: nextModels,
 				...(!commandChanged && current.skills !== undefined ? { skills: current.skills } : {}),
 				...(!commandChanged && current.accountEmail ? { accountEmail: current.accountEmail } : {}),
+				...(!commandChanged && current.version ? { version: current.version } : {}),
+				...(!commandChanged && current.compatibility ? { compatibility: current.compatibility } : {}),
 				...(current.lastProbedAt && !commandChanged ? { lastProbedAt: current.lastProbedAt } : {}),
 			};
 			const nextConfig: ExternalAgentsConfig = { ...this.config, codex: nextCodex };
 			await writeAtomicJson(this.filePath, nextConfig);
 			this.config = nextConfig;
+			if (commandChanged) this.latestCodexUsageLimits = undefined;
 		});
 		if (shouldAutoDiscover) {
 			await this.refreshCodexModels(options?.cwd ?? process.cwd(), { force: true, timeoutMs: 8_000 }).catch(
@@ -544,9 +618,12 @@ export class ExternalAgentsService {
 			const resolvedId = this.resolveAcpModelId(acpId, modelId);
 			const found = agent.models.find((entry) => entry.id === resolvedId) ?? this.resolveAcpDefaultModel(acpId);
 			if (!found) return undefined;
+			const learned = agent.version
+				? this.learnedModelOptions.getForModel(bindingForAcpAgent(agent), agent.version, found.id)
+				: undefined;
 			return {
 				contextWindow: found.contextWindow ?? 200_000,
-				thinkingLevels: resolveAcpModelThinkingLevels(agent, found),
+				thinkingLevels: resolveAcpModelThinkingLevels(agent, found, learned?.thoughtLevels),
 				...(found.defaultThinkingLevel ? { defaultThinkingLevel: found.defaultThinkingLevel } : {}),
 				runtime: "acp",
 			};
@@ -566,6 +643,8 @@ export class ExternalAgentsService {
 			defaultModeId?: string;
 			configOptions?: AcpConfigOption[];
 			authRequired?: boolean;
+			version?: string;
+			compatibility?: ExternalCompatibilityInfo;
 			iconUrl?: string;
 		}[];
 		models: {
@@ -593,6 +672,8 @@ export class ExternalAgentsService {
 			defaultModeId?: string;
 			configOptions?: AcpConfigOption[];
 			authRequired?: boolean;
+			version?: string;
+			compatibility?: ExternalCompatibilityInfo;
 			iconUrl?: string;
 		}[] = [];
 		const models: {
@@ -620,6 +701,10 @@ export class ExternalAgentsService {
 			runtime: "codex-app-server",
 			description: `${this.config.codex.command} app-server`,
 			commands: codexCommands,
+			...(this.config.codex.version ? { version: this.config.codex.version } : {}),
+			...(this.config.codex.compatibility
+				? { compatibility: structuredClone(this.config.codex.compatibility) }
+				: {}),
 		});
 		if (this.config.codex.enabled) {
 			for (const model of this.config.codex.models) {
@@ -645,6 +730,9 @@ export class ExternalAgentsService {
 		for (const agent of this.config.acp) {
 			const provider = acpProviderId(agent.id);
 			const iconKey = agent.icon || agent.installSource === "registry" ? agent.id : undefined;
+			const learnedMap = agent.version
+				? this.learnedModelOptions.getAllForBinding(bindingForAcpAgent(agent), agent.version)
+				: {};
 			providers.push({
 				id: provider,
 				name: agent.name,
@@ -656,17 +744,20 @@ export class ExternalAgentsService {
 				...(agent.defaultModeId ? { defaultModeId: agent.defaultModeId } : {}),
 				...(agent.configOptions?.length ? { configOptions: structuredClone(agent.configOptions) } : {}),
 				...(agent.authRequired ? { authRequired: true } : {}),
+				...(agent.version ? { version: agent.version } : {}),
+				...(agent.compatibility ? { compatibility: structuredClone(agent.compatibility) } : {}),
 				...(iconKey ? { iconUrl: `/api/external-agents/acp/icon/${encodeURIComponent(iconKey)}` } : {}),
 			});
 			if (agent.enabled) {
 				for (const model of agent.models) {
+					const learned = learnedMap[model.id];
 					models.push({
 						provider,
 						id: model.id,
 						name: model.name ?? agent.name,
 						...(model.isDefault ? { isDefault: true } : {}),
 						contextWindow: model.contextWindow ?? 200_000,
-						thinkingLevels: resolveAcpModelThinkingLevels(agent, model),
+						thinkingLevels: resolveAcpModelThinkingLevels(agent, model, learned?.thoughtLevels),
 						...(model.defaultThinkingLevel ? { defaultThinkingLevel: model.defaultThinkingLevel } : {}),
 						input: model.input ? [...model.input] : ["text"],
 						runtime: "acp",
@@ -695,28 +786,48 @@ export class ExternalAgentsService {
 			commands?: ExternalSlashCommand[];
 			authMethods?: AcpAuthMethod[];
 			authRequired?: boolean;
+			version?: string;
+			compatibility?: ExternalCompatibilityInfo;
 			markProbed?: boolean;
 		},
 	): Promise<void> {
+		let learnedToPersist:
+			| {
+					binding: LearnedModelBindingInput;
+					agentVersion: string;
+					entries: Array<{ modelId: string; thoughtLevels: readonly string[] }>;
+			  }
+			| undefined;
 		await this.enqueue(async () => {
 			const existing = this.getAcpAgent(agentId);
 			if (!existing) return;
+			const resolvedVersion = discovery.version?.trim() || existing.version;
+			const binding = bindingForAcpAgent(existing);
+			const learnedMap = resolvedVersion ? this.learnedModelOptions.getAllForBinding(binding, resolvedVersion) : {};
 			const existingById = new Map(existing.models.map((entry) => [entry.id, entry]));
 			let nextModels =
 				discovery.models && discovery.models.length > 0
 					? normalizeModelList(discovery.models, existing.models).map((entry) => {
 							if (entry.thinkingLevels && entry.thinkingLevels.length > 0) return entry;
 							const prev = existingById.get(entry.id);
-							if (!prev?.thinkingLevels || prev.thinkingLevels.length === 0) return entry;
-							return {
-								...entry,
-								thinkingLevels: [...prev.thinkingLevels],
-								...(entry.defaultThinkingLevel
-									? {}
-									: prev.defaultThinkingLevel
-										? { defaultThinkingLevel: prev.defaultThinkingLevel }
-										: {}),
-							};
+							if (prev?.thinkingLevels && prev.thinkingLevels.length > 0) {
+								return {
+									...entry,
+									thinkingLevels: [...prev.thinkingLevels],
+									...(entry.defaultThinkingLevel
+										? {}
+										: prev.defaultThinkingLevel
+											? { defaultThinkingLevel: prev.defaultThinkingLevel }
+											: {}),
+								};
+							}
+							const learnedLevels = learnedMap[entry.id]?.thoughtLevels?.filter((lvl): lvl is ThinkingLevel =>
+								VALID_THINKING_LEVELS.includes(lvl as ThinkingLevel),
+							);
+							if (learnedLevels && learnedLevels.length > 0) {
+								return { ...entry, thinkingLevels: learnedLevels };
+							}
+							return entry;
 						})
 					: existing.models;
 			if (discovery.modelThinkingUpdate && discovery.modelThinkingUpdate.thinkingLevels.length > 0) {
@@ -731,6 +842,25 @@ export class ExternalAgentsService {
 						: entry,
 				);
 			}
+			if (resolvedVersion) {
+				const entries: Array<{ modelId: string; thoughtLevels: readonly string[] }> = [];
+				if (discovery.modelThinkingUpdate && discovery.modelThinkingUpdate.thinkingLevels.length > 0) {
+					entries.push({
+						modelId: discovery.modelThinkingUpdate.modelId,
+						thoughtLevels: discovery.modelThinkingUpdate.thinkingLevels,
+					});
+				}
+				for (const m of nextModels) {
+					if (!isPlaceholderExternalModelId(m.id) && m.thinkingLevels && m.thinkingLevels.length > 1) {
+						if (!entries.some((e) => e.modelId === m.id)) {
+							entries.push({ modelId: m.id, thoughtLevels: m.thinkingLevels });
+						}
+					}
+				}
+				if (entries.length > 0) {
+					learnedToPersist = { binding, agentVersion: resolvedVersion, entries };
+				}
+			}
 			const nextCommands =
 				discovery.commands !== undefined ? (normalizeCommandList(discovery.commands) ?? []) : existing.commands;
 			const nextModes = discovery.modes !== undefined ? normalizeModeList(discovery.modes) : existing.modes;
@@ -740,6 +870,10 @@ export class ExternalAgentsService {
 					: existing.configOptions;
 			const nextAuthMethods =
 				discovery.authMethods !== undefined ? normalizeAuthMethods(discovery.authMethods) : existing.authMethods;
+			const nextCompatibility =
+				discovery.compatibility !== undefined
+					? normalizeCompatibility(discovery.compatibility)
+					: existing.compatibility;
 			const nextAgent: AcpAgentConfig = {
 				...existing,
 				models: nextModels,
@@ -752,6 +886,8 @@ export class ExternalAgentsService {
 				...(nextCommands !== undefined ? { commands: nextCommands } : {}),
 				...(nextAuthMethods ? { authMethods: nextAuthMethods } : {}),
 				...(discovery.authRequired !== undefined ? { authRequired: discovery.authRequired } : {}),
+				...(resolvedVersion ? { version: resolvedVersion } : {}),
+				...(nextCompatibility ? { compatibility: nextCompatibility } : {}),
 				...(discovery.markProbed ? { lastProbedAt: new Date().toISOString() } : {}),
 			};
 			if (discovery.configOptions !== undefined && nextConfigOptions === undefined) {
@@ -767,14 +903,37 @@ export class ExternalAgentsService {
 			await writeAtomicJson(this.filePath, nextConfig);
 			this.config = nextConfig;
 		});
+		if (learnedToPersist) {
+			for (const entry of learnedToPersist.entries) {
+				await this.learnedModelOptions
+					.recordModelOptions(learnedToPersist.binding, learnedToPersist.agentVersion, {
+						modelId: entry.modelId,
+						thoughtLevels: entry.thoughtLevels,
+					})
+					.catch(() => undefined);
+			}
+		}
 	}
 
 	async recordCodexModels(
 		models: ExternalModelConfig[],
-		extras?: { skills?: ExternalSlashCommand[]; accountEmail?: string },
+		extras?: {
+			skills?: ExternalSlashCommand[];
+			accountEmail?: string;
+			version?: string;
+			compatibility?: ExternalCompatibilityInfo;
+		},
 	): Promise<void> {
 		const cleaned = stripLegacyCodexPlaceholder(models);
-		if (cleaned.length === 0 && extras?.skills === undefined && !extras?.accountEmail) return;
+		if (
+			cleaned.length === 0 &&
+			extras?.skills === undefined &&
+			!extras?.accountEmail &&
+			!extras?.version &&
+			!extras?.compatibility
+		) {
+			return;
+		}
 		const localCache = cleaned.length > 0 ? await this.readLocalCacheForCommand() : undefined;
 		const enriched = cleaned.map((entry) => {
 			const cachedWindow = localCache?.contextWindowById.get(entry.id);
@@ -791,6 +950,8 @@ export class ExternalAgentsService {
 				...(enriched.length > 0 ? { models: normalizeModelList(enriched, []) } : {}),
 				...(nextSkills !== undefined ? { skills: nextSkills } : {}),
 				...(extras?.accountEmail ? { accountEmail: extras.accountEmail } : {}),
+				...(extras?.version ? { version: extras.version } : {}),
+				...(extras?.compatibility ? { compatibility: extras.compatibility } : {}),
 				lastProbedAt: new Date().toISOString(),
 			};
 			const nextConfig: ExternalAgentsConfig = {
@@ -1048,6 +1209,137 @@ export class ExternalAgentsService {
 		}
 	}
 
+	async listCodexThreads(
+		cwd: string,
+		timeoutMs = 12_000,
+	): Promise<{ supported: boolean; threads: CodexRemoteThreadSummary[] }> {
+		const codex = this.config.codex;
+		if (!codex.command.trim()) {
+			return { supported: false, threads: [] };
+		}
+		const transport = new JsonRpcStdioTransport({
+			command: codex.command,
+			args: buildCodexAppServerArgs(codex.args, codex.version),
+			cwd,
+			env: buildCodexProcessEnv(codex),
+			omitJsonrpcHeader: true,
+			defaultTimeoutMs: timeoutMs,
+		});
+		try {
+			await transport.request("initialize", {
+				clientInfo: { name: "hasilan-code", title: "hCode", version: "0.1.0" },
+				capabilities: { experimentalApi: true },
+			});
+			transport.notify("initialized", {});
+			return await listCodexThreadsFromTransport(transport, { cwd, timeoutMs });
+		} catch {
+			return { supported: false, threads: [] };
+		} finally {
+			transport.dispose();
+		}
+	}
+
+	async probeCodexUsageLimits(cwd: string, timeoutMs = 8_000): Promise<NormalizedCodexUsageLimits | undefined> {
+		if (!this.config.codex.enabled || !this.config.codex.command.trim()) return undefined;
+		const cached = this.latestCodexUsageLimits;
+		if (cached && Date.now() - Date.parse(cached.updatedAt) < 60_000) {
+			return cached;
+		}
+		const transport = new JsonRpcStdioTransport({
+			command: this.config.codex.command,
+			args: buildCodexAppServerArgs(this.config.codex.args, this.config.codex.version),
+			cwd,
+			env: buildCodexProcessEnv(this.config.codex),
+			omitJsonrpcHeader: true,
+			defaultTimeoutMs: timeoutMs,
+		});
+		try {
+			await transport.request("initialize", {
+				clientInfo: { name: "hasilan-code", title: "hCode", version: "0.1.0" },
+				capabilities: { experimentalApi: true },
+			});
+			transport.notify("initialized", {});
+			const limits = await readCodexRateLimitsFromTransport(transport, timeoutMs);
+			if (limits) this.latestCodexUsageLimits = limits;
+			return limits ?? cached;
+		} catch {
+			return cached;
+		} finally {
+			transport.dispose();
+		}
+	}
+
+	async getHealthSummaries(): Promise<ExternalAgentHealthSummary[]> {
+		const summaries: ExternalAgentHealthSummary[] = [];
+		const codex = this.config.codex;
+		const codexCached = await this.statusCache.read(CODEX_APP_SERVER_PROVIDER);
+		const codexLimits = this.latestCodexUsageLimits;
+		summaries.push({
+			providerId: CODEX_APP_SERVER_PROVIDER,
+			runtime: "codex-app-server",
+			name: "Codex App Server",
+			enabled: codex.enabled,
+			installed: codexCached?.installed ?? (codex.models.length > 0 || Boolean(codex.lastProbedAt)),
+			status: !codex.enabled
+				? "unconfigured"
+				: codexCached?.status === "error"
+					? "error"
+					: codex.models.length > 0 || codexCached?.status === "ready"
+						? "ready"
+						: "unknown",
+			...((codex.version ?? codexCached?.version) ? { version: codex.version ?? codexCached?.version } : {}),
+			...(codex.accountEmail ? { accountEmail: codex.accountEmail } : {}),
+			...(codex.compatibility ? { compatibility: codex.compatibility } : {}),
+			...(codexLimits?.windows.length
+				? {
+						usageWindows: codexLimits.windows.map((w) => ({
+							id: w.id,
+							kind: w.kind,
+							label: w.label,
+							usedPercent: w.usedPercent,
+							...(w.resetsAt ? { resetsAt: w.resetsAt } : {}),
+							...(w.windowDurationMins ? { windowDurationMins: w.windowDurationMins } : {}),
+						})),
+					}
+				: {}),
+			...(codexLimits?.rateLimitReachedType ? { rateLimitReached: true } : {}),
+			...((codex.lastProbedAt ?? codexCached?.checkedAt)
+				? { checkedAt: codex.lastProbedAt ?? codexCached?.checkedAt }
+				: {}),
+			...(codexCached?.message ? { message: codexCached.message } : {}),
+		});
+
+		for (const agent of this.config.acp) {
+			const providerId = acpProviderId(agent.id);
+			const cached = await this.statusCache.read(providerId);
+			const status: ExternalAgentHealthSummary["status"] = !agent.enabled
+				? "unconfigured"
+				: agent.authRequired
+					? "auth_required"
+					: cached?.status === "error"
+						? "error"
+						: agent.lastProbedAt || cached?.status === "ready"
+							? "ready"
+							: "unknown";
+			summaries.push({
+				providerId,
+				runtime: "acp",
+				name: agent.name,
+				enabled: agent.enabled,
+				installed: cached?.installed ?? true,
+				status,
+				...((agent.version ?? cached?.version) ? { version: agent.version ?? cached?.version } : {}),
+				...(agent.authRequired ? { authRequired: true } : {}),
+				...(agent.compatibility ? { compatibility: agent.compatibility } : {}),
+				...((agent.lastProbedAt ?? cached?.checkedAt)
+					? { checkedAt: agent.lastProbedAt ?? cached?.checkedAt }
+					: {}),
+				...(cached?.message ? { message: cached.message } : {}),
+			});
+		}
+		return summaries;
+	}
+
 	async probe(
 		request:
 			| { runtime: "codex-app-server"; command?: string; args?: string[]; save?: boolean }
@@ -1071,8 +1363,9 @@ export class ExternalAgentsService {
 			}
 			const transport = new JsonRpcStdioTransport({
 				command,
-				args: buildCodexAppServerArgs(args),
+				args: buildCodexAppServerArgs(args, this.config.codex.version),
 				cwd,
+				env: buildCodexProcessEnv(this.config.codex),
 				omitJsonrpcHeader: true,
 				defaultTimeoutMs: timeoutMs,
 			});
@@ -1084,29 +1377,60 @@ export class ExternalAgentsService {
 					}),
 				);
 				transport.notify("initialized", {});
+				const version = typeof init?.userAgent === "string" ? init.userAgent : undefined;
+				const compatibility = toCompatibilityInfo(this.assessCompatibility("codex", version));
 				const localCache = await this.readLocalCacheForCommand(command);
-				const [discovered, skills, accountEmail] = await Promise.all([
+				const [discovered, skills, accountEmail, rateLimits] = await Promise.all([
 					listCodexModelsFromTransport(transport, localCache?.contextWindowById),
 					listCodexSkillsFromTransport(transport, cwd),
 					readCodexAccountEmailFromTransport(transport),
+					readCodexRateLimitsFromTransport(transport, 3_000),
 				]);
-				if ((discovered.length > 0 || skills.length > 0 || accountEmail) && request.save !== false) {
-					await this.recordCodexModels(discovered, { skills, accountEmail });
+				if (rateLimits) this.latestCodexUsageLimits = rateLimits;
+				if ((discovered.length > 0 || skills.length > 0 || accountEmail || version) && request.save !== false) {
+					await this.recordCodexModels(discovered, { skills, accountEmail, version, compatibility });
 				}
+				await this.statusCache
+					.write({
+						instanceId: CODEX_APP_SERVER_PROVIDER,
+						driver: "codex-app-server",
+						enabled: this.config.codex.enabled,
+						installed: true,
+						...(version ? { version } : {}),
+						status: "ready",
+						checkedAt: new Date().toISOString(),
+						models: discovered.map((m) => ({ slug: m.id, ...(m.name ? { name: m.name } : {}) })),
+						slashCommands: [...CODEX_BUILTIN_COMMANDS, ...skills].map((c) => c.name),
+					})
+					.catch(() => undefined);
 				return {
 					ok: true,
 					runtime: "codex-app-server",
 					agentName: "Codex App Server",
-					version: typeof init?.userAgent === "string" ? init.userAgent : undefined,
+					version,
+					compatibility,
 					models: discovered,
 					commands: [...CODEX_BUILTIN_COMMANDS, ...skills],
 					...(accountEmail ? { accountEmail } : {}),
 				};
 			} catch (error) {
+				const errMsg = error instanceof Error ? error.message : String(error);
+				await this.statusCache
+					.write({
+						instanceId: CODEX_APP_SERVER_PROVIDER,
+						driver: "codex-app-server",
+						enabled: this.config.codex.enabled,
+						installed: !/ENOENT/i.test(errMsg),
+						status: "error",
+						checkedAt: new Date().toISOString(),
+						message: errMsg,
+						models: [],
+					})
+					.catch(() => undefined);
 				return {
 					ok: false,
 					runtime: "codex-app-server",
-					error: error instanceof Error ? error.message : String(error),
+					error: errMsg,
 				};
 			} finally {
 				transport.dispose();
@@ -1210,6 +1534,7 @@ export class ExternalAgentsService {
 				asRecord(asRecord(init?._meta)?.steering)?.supported === true;
 			if (steeringSupported) capabilities.push("steering");
 
+			let authUrl: string | undefined;
 			if (request.authenticateMethodId) {
 				const liveMethod = authMethods.find((method) => method.id === request.authenticateMethodId);
 				if (
@@ -1227,14 +1552,21 @@ export class ExternalAgentsService {
 						return { ok: false, runtime: "acp", error: run.error ?? "認証に失敗しました。" };
 					}
 				} else {
-					await transport.request(
-						"authenticate",
-						{ methodId: request.authenticateMethodId },
-						{ timeoutMs: Math.max(45_000, timeoutMs) },
+					const authRes = asRecord(
+						await transport.request(
+							"authenticate",
+							{ methodId: request.authenticateMethodId },
+							{ timeoutMs: Math.max(45_000, timeoutMs) },
+						),
 					);
+					authUrl =
+						(typeof authRes?.authUrl === "string" && authRes.authUrl.trim()) ||
+						(typeof authRes?.url === "string" && authRes.url.trim()) ||
+						undefined;
 				}
 			}
 
+			const probeStartMs = Date.now();
 			let authRequired = false;
 			let sessionWarning: string | undefined;
 			try {
@@ -1278,7 +1610,13 @@ export class ExternalAgentsService {
 				}
 			}
 
-			if (savedAgent && request.save !== false) {
+			const agentVersion = typeof agentInfo?.version === "string" ? agentInfo.version : savedAgent?.version;
+			const compatProviderId = savedAgent?.id ?? request.id ?? command;
+			const compatibility = toCompatibilityInfo(this.assessCompatibility(compatProviderId, agentVersion));
+			const liveSnapshot = savedAgent ? this.coordinator.getLiveConfiguration(savedAgent.id) : undefined;
+			const liveConfigNewer = Boolean(liveSnapshot && liveSnapshot.updatedAt > probeStartMs);
+
+			if (savedAgent && request.save !== false && !liveConfigNewer) {
 				await this.recordAcpDiscovery(savedAgent.id, {
 					...(discoveredModels.length > 0 ? { models: discoveredModels } : {}),
 					...(modelConfigId ? { modelConfigId } : {}),
@@ -1289,9 +1627,27 @@ export class ExternalAgentsService {
 					...(discoveredConfigOptions !== undefined ? { configOptions: discoveredConfigOptions } : {}),
 					...(discoveredCommands !== undefined ? { commands: discoveredCommands } : {}),
 					...(authMethods.length > 0 ? { authMethods } : {}),
+					...(agentVersion ? { version: agentVersion } : {}),
+					compatibility,
 					authRequired,
 					markProbed: true,
 				});
+			}
+			if (savedAgent) {
+				await this.statusCache
+					.write({
+						instanceId: acpProviderId(savedAgent.id),
+						driver: "acp",
+						enabled: savedAgent.enabled,
+						installed: true,
+						...(agentVersion ? { version: agentVersion } : {}),
+						status: authRequired ? "unconfigured" : "ready",
+						checkedAt: new Date().toISOString(),
+						...(sessionWarning ? { message: sessionWarning } : {}),
+						models: discoveredModels.map((m) => ({ slug: m.id, ...(m.name ? { name: m.name } : {}) })),
+						...(discoveredCommands ? { slashCommands: discoveredCommands.map((c) => c.name) } : {}),
+					})
+					.catch(() => undefined);
 			}
 			return {
 				ok: true,
@@ -1302,8 +1658,9 @@ export class ExternalAgentsService {
 						: typeof agentInfo?.name === "string"
 							? agentInfo.name
 							: savedAgent?.name,
-				version: typeof agentInfo?.version === "string" ? agentInfo.version : undefined,
+				version: agentVersion,
 				capabilities,
+				compatibility,
 				...(discoveredModels.length > 0 ? { models: discoveredModels } : {}),
 				...(discoveredCommands !== undefined ? { commands: discoveredCommands } : {}),
 				...(discoveredModes?.length ? { modes: discoveredModes } : {}),
@@ -1311,13 +1668,29 @@ export class ExternalAgentsService {
 				...(discoveredConfigOptions?.length ? { configOptions: discoveredConfigOptions } : {}),
 				...(authMethods.length > 0 ? { authMethods } : {}),
 				...(authRequired ? { authRequired: true } : {}),
+				...(authUrl ? { authUrl } : {}),
 				...(sessionWarning ? { sessionWarning } : {}),
 			};
 		} catch (error) {
+			const errMsg = error instanceof Error ? error.message : String(error);
+			if (savedAgent) {
+				await this.statusCache
+					.write({
+						instanceId: acpProviderId(savedAgent.id),
+						driver: "acp",
+						enabled: savedAgent.enabled,
+						installed: !/ENOENT/i.test(errMsg),
+						status: "error",
+						checkedAt: new Date().toISOString(),
+						message: errMsg,
+						models: [],
+					})
+					.catch(() => undefined);
+			}
 			return {
 				ok: false,
 				runtime: "acp",
-				error: error instanceof Error ? error.message : String(error),
+				error: errMsg,
 			};
 		} finally {
 			if (probedSessionId && !transport.isClosed) {

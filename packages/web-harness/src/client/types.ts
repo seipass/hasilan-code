@@ -7,9 +7,11 @@ import type {
 	AcpConfigOption,
 	AcpModeOption,
 	ExternalApprovalMode,
+	ExternalCompatibilityInfo,
 	ExternalRuntimeKind,
 	ExternalServiceTier,
 	ExternalSlashCommand,
+	ExternalSubagentSummary,
 } from "../shared/external-agents.ts";
 import type { Goal } from "../shared/goals.ts";
 import type { HarnessMode, MinimalModeSettings } from "../shared/harness-mode.ts";
@@ -94,6 +96,8 @@ export interface SessionSummary {
 	availableModes?: readonly AcpModeOption[];
 	availableThinkingLevels?: readonly ThinkingLevel[];
 	externalConfigOptions?: readonly AcpConfigOption[];
+	externalSubagents?: readonly ExternalSubagentSummary[];
+	externalPlanProposed?: boolean;
 	materialized: boolean;
 	availability: "ready" | "missing";
 	currentRun?: Run;
@@ -166,6 +170,8 @@ export interface ModelCatalog {
 		defaultModeId?: string;
 		configOptions?: AcpConfigOption[];
 		authRequired?: boolean;
+		version?: string;
+		compatibility?: ExternalCompatibilityInfo;
 		iconUrl?: string;
 	}[];
 	models: (Model & {

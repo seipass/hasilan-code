@@ -25,6 +25,7 @@ import {
 	type AcpModeOption,
 	type ExternalApprovalMode,
 	type ExternalSlashCommand,
+	type ExternalSubagentSummary,
 	isExternalProvider,
 } from "../shared/external-agents.ts";
 import type { Goal } from "../shared/goals.ts";
@@ -52,6 +53,7 @@ import {
 import type { DailyUsagePoint, ModelUsage } from "../shared/usage.ts";
 import type { AgentWorktree, AgentWorktrees } from "./agent-worktrees.ts";
 import { type ActiveToolSchemaInfo, computeContextBreakdown } from "./context-breakdown.ts";
+import { decideProviderSessionTransition } from "./external-agents/transition-policy.ts";
 import {
 	createExecutionRuntimeRegistry,
 	type ExecutionRuntimeContext,
@@ -141,6 +143,8 @@ export interface SessionSnapshot extends SessionDescriptor {
 	availableModes?: readonly AcpModeOption[];
 	availableThinkingLevels?: readonly ThinkingLevel[];
 	externalConfigOptions?: readonly AcpConfigOption[];
+	externalSubagents?: readonly ExternalSubagentSummary[];
+	externalPlanProposed?: boolean;
 	activity: SessionActivity;
 	currentRun?: RunRecord;
 	latestRun?: RunRecord;
@@ -188,6 +192,9 @@ export interface ExecutionAdapter {
 	forkExternalThread?(targetCwd?: string): Promise<string | undefined>;
 	deleteExternalThread?(): Promise<void>;
 	revertAfterTurn?(turnId: string): Promise<boolean>;
+	getLastExternalTurnId?(): string | undefined;
+	getExternalSubagents?(): readonly ExternalSubagentSummary[];
+	hasProposedExternalPlan?(): boolean;
 	setModel(selection: ModelSelection): Promise<void>;
 	dispose(): void;
 }
@@ -783,7 +790,15 @@ export class SessionRegistry {
 		return matched;
 	}
 
-	async navigateConversationTree(sessionId: string, targetLeafId?: string): Promise<void> {
+	getLastExternalTurnId(sessionId: string): string | undefined {
+		return this.live.get(sessionId)?.adapter?.getLastExternalTurnId?.();
+	}
+
+	async navigateConversationTree(
+		sessionId: string,
+		targetLeafId?: string,
+		options?: { externalTurnId?: string },
+	): Promise<void> {
 		await this.mutate(async () => {
 			if (!this.accepting) throw new HarnessError("Host is shutting down", 503);
 			if (this.get(sessionId).currentRun) {
@@ -795,7 +810,20 @@ export class SessionRegistry {
 			if (targetLeafId !== undefined && !live.manager.getEntry(targetLeafId)) {
 				throw new HarnessError("指定されたチェックポイントの会話位置が見つかりません。", 404);
 			}
-			if (live.adapter && !live.runId) {
+			let nativeReverted = false;
+			if (
+				this.isExternalModelProvider(descriptor.model?.provider) &&
+				descriptor.externalThreadId &&
+				options?.externalTurnId &&
+				live.adapter?.revertAfterTurn
+			) {
+				try {
+					nativeReverted = await live.adapter.revertAfterTurn(options.externalTurnId);
+				} catch {
+					nativeReverted = false;
+				}
+			}
+			if (!nativeReverted && live.adapter && !live.runId) {
 				live.unsubscribe?.();
 				live.adapter.dispose();
 				live.adapter = undefined;
@@ -805,7 +833,7 @@ export class SessionRegistry {
 			live.idleContextUsage = undefined;
 			live.cachedBreakdown = undefined;
 			live.delegatedTools = undefined;
-			if (this.isExternalModelProvider(descriptor.model?.provider)) {
+			if (this.isExternalModelProvider(descriptor.model?.provider) && !nativeReverted) {
 				descriptor.externalThreadId = undefined;
 			}
 			if (targetLeafId === undefined) {
@@ -1391,12 +1419,14 @@ export class SessionRegistry {
 		workspaceId: string;
 		parentSessionId?: string;
 		splitFromSessionId?: string;
+		title?: string;
 		role?: string;
 		systemPrompt?: string;
 		model?: ModelSelection;
 		thinkingLevel?: ThinkingLevel;
 		approvalMode?: ExternalApprovalMode;
 		externalMode?: string;
+		externalThreadId?: string;
 		serviceTier?: string | null;
 		harnessMode?: HarnessMode;
 		tools?: string[];
@@ -1407,12 +1437,14 @@ export class SessionRegistry {
 	async createWithinMutation(options: {
 		workspaceId: string;
 		parentSessionId?: string;
+		title?: string;
 		role?: string;
 		systemPrompt?: string;
 		model?: ModelSelection;
 		thinkingLevel?: ThinkingLevel;
 		approvalMode?: ExternalApprovalMode;
 		externalMode?: string;
+		externalThreadId?: string;
 		serviceTier?: string | null;
 		harnessMode?: HarnessMode;
 		tools?: string[];
@@ -2295,8 +2327,32 @@ export class SessionRegistry {
 
 		const providerChanged = descriptor.model?.provider !== resolvedSelection.provider;
 		const changed = providerChanged || descriptor.model?.id !== resolvedSelection.id;
+		const transition = decideProviderSessionTransition({
+			current: descriptor.model
+				? {
+						driver: prevRuntime?.id ?? "native",
+						continuationKey: prevExternal ? descriptor.model.provider : "native",
+						instanceId: descriptor.model.provider,
+						modelId: descriptor.model.id,
+						thinkingLevel: descriptor.thinkingLevel,
+						runtimeMode: descriptor.approvalMode ?? "ask",
+						workspace: descriptor.cwd,
+					}
+				: null,
+			target: {
+				driver: nextRuntime?.id ?? "native",
+				continuationKey: nextExternal ? resolvedSelection.provider : "native",
+				instanceId: resolvedSelection.provider,
+				modelId: resolvedSelection.id,
+				thinkingLevel: thinkingLevel ?? descriptor.thinkingLevel,
+				runtimeMode: descriptor.approvalMode ?? "ask",
+				workspace: descriptor.cwd,
+				available: true,
+			},
+		});
 		const crossesRuntimeBoundary =
-			providerChanged && (prevExternal || nextExternal || prevRuntime?.id !== nextRuntime?.id);
+			(providerChanged && (prevExternal || nextExternal || prevRuntime?.id !== nextRuntime?.id)) ||
+			(descriptor.model !== undefined && transition.type === "create_with_handoff");
 
 		if (crossesRuntimeBoundary) {
 			if (live) {
@@ -2312,6 +2368,14 @@ export class SessionRegistry {
 				}
 			}
 			descriptor.externalThreadId = undefined;
+		} else if (transition.type === "restart_and_resume" && adapter && nextExternal) {
+			if (live) {
+				live.unsubscribe?.();
+				live.unsubscribe = undefined;
+				adapter.dispose();
+				live.adapter = undefined;
+				live.loading = undefined;
+			}
 		} else if (adapter && changed) {
 			await adapter.setModel(resolvedSelection);
 		}
@@ -2425,8 +2489,26 @@ export class SessionRegistry {
 	async setApprovalMode(id: string, mode: ExternalApprovalMode): Promise<void> {
 		await this.mutate(async () => {
 			const descriptor = this.descriptor(id);
+			const previousMode = descriptor.approvalMode;
 			descriptor.approvalMode = mode;
-			this.live.get(id)?.adapter?.setApprovalMode?.(mode);
+			const live = this.live.get(id);
+			const isIdle = !this.get(id).currentRun;
+			const runtime = descriptor.model ? this.resolveRuntime(descriptor.model.provider) : undefined;
+			const needsCodexSandboxRestart =
+				isIdle &&
+				runtime?.id === "codex-app-server" &&
+				(previousMode === "read-only") !== (mode === "read-only") &&
+				Boolean(live?.adapter);
+			if (needsCodexSandboxRestart && live?.adapter) {
+				// Transition policy: restart_and_resume preserves externalThreadId while applying the new sandbox mode.
+				live.unsubscribe?.();
+				live.unsubscribe = undefined;
+				live.adapter.dispose();
+				live.adapter = undefined;
+				live.loading = undefined;
+			} else {
+				live?.adapter?.setApprovalMode?.(mode);
+			}
 			await this.persist();
 			this.changed(id);
 		});

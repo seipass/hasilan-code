@@ -1,4 +1,5 @@
 import { readAccountUsage } from "../account-usage.ts";
+import { readExternalAccountUsage } from "../external-agents/external-usage.ts";
 import { GithubDashboardReader } from "../github-dashboard.ts";
 import { sendJson } from "../http-host.ts";
 import { CORE_SERVICES } from "./core-services.ts";
@@ -45,7 +46,15 @@ export function accountUsagePlugin(): ServerPlugin {
 				response.once("close", abort);
 				try {
 					const runtime = ctx.requireService(CORE_SERVICES.modelRuntime);
-					sendJson(response, 200, await readAccountUsage(runtime, controller.signal));
+					const externalAgents = ctx.getService(CORE_SERVICES.externalAgents);
+					const cwd = ctx.getService(CORE_SERVICES.cwd) ?? process.cwd();
+					const [nativeViews, externalViews] = await Promise.all([
+						readAccountUsage(runtime, controller.signal),
+						externalAgents
+							? readExternalAccountUsage(externalAgents, cwd, controller.signal).catch(() => [])
+							: Promise.resolve([]),
+					]);
+					sendJson(response, 200, [...nativeViews, ...externalViews]);
 					return true;
 				} finally {
 					response.off("close", abort);

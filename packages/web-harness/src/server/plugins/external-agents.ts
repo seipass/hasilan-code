@@ -8,6 +8,7 @@ import {
 import { AcpAgentAdapter } from "../external-agents/acp-adapter.ts";
 import { registerExternalApprovalSurfaceHandler } from "../external-agents/approval-surface.ts";
 import { CodexAppServerAdapter } from "../external-agents/codex-adapter.ts";
+import { CodexAuthLoginManager } from "../external-agents/external-agent-auth.ts";
 import { buildExternalContextHandoff } from "../external-agents/message-builder.ts";
 import { AcpRegistryService } from "../external-agents/registry.ts";
 import { ExternalAgentsService, ExternalAgentsValidationError } from "../external-agents/store.ts";
@@ -84,9 +85,15 @@ export function createCodexRuntimePlugin(externalAgents: ExternalAgentsService):
 			];
 			const adapterServiceTier = adapter?.getServiceTier?.();
 			const serviceTier = adapterServiceTier !== undefined ? adapterServiceTier : descriptor.serviceTier;
+			const externalSubagents = adapter?.getExternalSubagents?.();
+			const externalPlanProposed = adapter?.hasProposedExternalPlan?.();
 			return {
 				...(serviceTier !== undefined ? { serviceTier } : {}),
 				...(availableCommands ? { availableCommands: [...availableCommands] } : {}),
+				...(externalSubagents && externalSubagents.length > 0
+					? { externalSubagents: structuredClone([...externalSubagents]) }
+					: {}),
+				...(externalPlanProposed ? { externalPlanProposed: true } : {}),
 			};
 		},
 		estimatePendingContextTokens: (descriptor, manager, getRuntimeSections) => {
@@ -164,6 +171,12 @@ export function createCodexRuntimePlugin(externalAgents: ExternalAgentsService):
 						ctx.changed(descriptor.sessionId);
 					}
 				},
+				onUsageLimitsUpdated: (limits) => {
+					externalAgents.recordCodexUsageLimits(limits);
+				},
+				onSubagentsUpdated: () => {
+					ctx.changed(descriptor.sessionId);
+				},
 			});
 		},
 	};
@@ -210,6 +223,7 @@ export function createAcpRuntimePlugin(externalAgents: ExternalAgentsService): E
 			const adapterConfigOptions = adapter?.getConfigOptions?.();
 			const externalConfigOptions =
 				adapterConfigOptions && adapterConfigOptions.length > 0 ? adapterConfigOptions : acpConfig?.configOptions;
+			const externalSubagents = adapter?.getExternalSubagents?.();
 			return {
 				...(externalMode ? { externalMode } : {}),
 				...(availableCommands ? { availableCommands: [...availableCommands] } : {}),
@@ -217,6 +231,9 @@ export function createAcpRuntimePlugin(externalAgents: ExternalAgentsService): E
 				...(availableThinkingLevels ? { availableThinkingLevels: [...availableThinkingLevels] } : {}),
 				...(externalConfigOptions && externalConfigOptions.length > 0
 					? { externalConfigOptions: structuredClone([...externalConfigOptions]) }
+					: {}),
+				...(externalSubagents && externalSubagents.length > 0
+					? { externalSubagents: structuredClone([...externalSubagents]) }
 					: {}),
 			};
 		},
@@ -311,6 +328,10 @@ export function createAcpRuntimePlugin(externalAgents: ExternalAgentsService): E
 				onCommandsUpdated: () => {
 					ctx.changed(descriptor.sessionId);
 				},
+				onSubagentsUpdated: () => {
+					ctx.changed(descriptor.sessionId);
+				},
+				coordinator: externalAgents.coordinator,
 			});
 		},
 	};
@@ -337,6 +358,16 @@ export function externalAgentsPlugin(): ServerPlugin {
 			const cwd = ctx.getService(CORE_SERVICES.cwd) ?? process.cwd();
 			const externalAgents = await ExternalAgentsService.open(ctx.agentDir);
 			const acpRegistry = new AcpRegistryService({ agentDir: ctx.agentDir, store: externalAgents });
+			const codexAuthManager = new CodexAuthLoginManager({
+				onAuthenticated: (accountEmail) => {
+					if (accountEmail) {
+						void externalAgents.recordCodexModels([], { accountEmail }).catch(() => undefined);
+					}
+					ctx.getService(CORE_SERVICES.registry)?.resetIdleExternalAdapters(CODEX_APP_SERVER_PROVIDER);
+					void externalAgents.refreshCodexModels(cwd, { force: true, timeoutMs: 8_000 }).catch(() => undefined);
+				},
+			});
+			ctx.scope.onDispose(() => codexAuthManager.dispose());
 			ctx.provideService(CORE_SERVICES.externalAgents, externalAgents);
 			ctx.provideService(CORE_SERVICES.acpRegistry, acpRegistry);
 
@@ -389,6 +420,7 @@ export function externalAgentsPlugin(): ServerPlugin {
 					cwd,
 					externalAgents,
 					acpRegistry,
+					codexAuthManager,
 					modelCatalog: ctx.requireService(CORE_SERVICES.modelCatalog),
 					registry: ctx.requireService(CORE_SERVICES.registry),
 					reply: (data, status = 200) => {

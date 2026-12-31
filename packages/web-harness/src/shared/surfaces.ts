@@ -260,7 +260,7 @@ export function isSessionSurface(value: unknown): value is SessionSurface {
 	if (candidate.kind === "external_approval")
 		return (
 			typeof candidate.title === "string" &&
-			(candidate.runtime === "codex-app-server" || candidate.runtime === "acp")
+			(candidate.runtime === "native" || candidate.runtime === "codex-app-server" || candidate.runtime === "acp")
 		);
 	if (candidate.kind === "plugin_custom")
 		return (

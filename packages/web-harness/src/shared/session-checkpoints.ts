@@ -41,6 +41,7 @@ export interface SessionCheckpoint {
 	runId: string;
 	leafId?: string;
 	gitTree?: string;
+	externalTurnId?: string;
 	createdAt: string;
 	label?: string;
 	safetyBackup?: boolean;

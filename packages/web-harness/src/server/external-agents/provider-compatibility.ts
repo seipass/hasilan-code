@@ -44,6 +44,22 @@ const DEFAULT_POLICIES: readonly ProviderCompatibilityPolicy[] = [
 		recommendedVersion: "0.10.0+",
 		upgradeHint: "OpenCode CLI を最新バージョンへ更新してください。",
 	},
+	{
+		providerId: "antigravity",
+		versionPattern: /(\d+)\.(\d+)\.(\d+)/,
+		minSupported: [1, 5, 22],
+		minGraceful: [1, 0, 0],
+		recommendedVersion: "1.5.22+",
+		upgradeHint: "Antigravity CLI を最新バージョンへ更新してください（利用上限確認には 1.5.22 以上が必要）。",
+	},
+	{
+		providerId: "copilot",
+		versionPattern: /(\d+)\.(\d+)\.(\d+)/,
+		minSupported: [0, 1, 0],
+		minGraceful: [0, 0, 1],
+		recommendedVersion: "0.1.0+",
+		upgradeHint: "GitHub Copilot CLI を最新バージョンへ更新してください。",
+	},
 ];
 
 function compareSemver(a: readonly [number, number, number], b: readonly [number, number, number]): number {
