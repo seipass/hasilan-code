@@ -1065,19 +1065,27 @@ export function App() {
 	}, [summaries, sessionId, workspaceId]);
 	const planBarKey = session ? `${session.sessionId}:${session.messages.length}` : undefined;
 	const hasAssistantReply = !!session?.messages.some((message) => message.role === "assistant");
+	const codexPlanProposed =
+		selectedRuntime === "codex-app-server" &&
+		session?.externalPlanProposed === true;
 	const showPlanImplementationBar =
 		!hideComposer &&
-		selectedRuntime === "acp" &&
 		!!session &&
 		session.availability === "ready" &&
 		!session.currentRun &&
 		hasAssistantReply &&
-		isExternalPlanMode(effectiveExternalMode) &&
-		availableExternalModes.length > 1 &&
-		dismissedPlanBarKey !== planBarKey;
-	async function implementExternalPlan(targetModeId: string): Promise<void> {
+		dismissedPlanBarKey !== planBarKey &&
+		((selectedRuntime === "acp" &&
+			isExternalPlanMode(effectiveExternalMode) &&
+			availableExternalModes.length > 1) ||
+			codexPlanProposed);
+	async function implementExternalPlan(targetModeId?: string): Promise<void> {
 		try {
-			await changeExternalMode(targetModeId);
+			if (targetModeId) {
+				await changeExternalMode(targetModeId);
+			} else if (codexPlanProposed && effectiveApprovalMode === "read-only") {
+				await changeApprovalMode("ask");
+			}
 			await send(PLAN_IMPLEMENTATION_PROMPT, "prompt", []);
 		} catch (reason) {
 			setError(errorMessage(reason));
@@ -1138,8 +1146,18 @@ export function App() {
 		traySessions,
 		onSelectSession: selectSession,
 		showPlanImplementationBar,
+		codexPlanProposed,
 		availableExternalModes,
 		defaultExternalModeId: selectedCatalogProvider?.defaultModeId,
+		selectedExternalProvider:
+			selectedCatalogProvider && isExternalProvider(selectedCatalogProvider.id)
+				? {
+						id: selectedCatalogProvider.id,
+						name: selectedCatalogProvider.name,
+						authRequired: selectedCatalogProvider.authRequired,
+						compatibility: selectedCatalogProvider.compatibility,
+					}
+				: undefined,
 		onImplementPlan: implementExternalPlan,
 		onDismissPlanBar: () => setDismissedPlanBarKey(planBarKey),
 		currentLayoutPreset,
@@ -1275,7 +1293,9 @@ export function App() {
 			</div>
 		</div>
 		</div>
-		{settingsOpen && <SettingsDialog initialTab={settingsTab} updater={updater} workspaceId={workspaceId} workspaces={workspaces} homeBackground={background} onHomeBackgroundChange={changeBackground} onClose={() => setSettingsOpen(false)} onSaved={() => { setCatalogVersion((value) => value + 1); }} onSessionRestored={async () => {
+		{settingsOpen && <SettingsDialog initialTab={settingsTab} updater={updater} workspaceId={workspaceId} workspaces={workspaces} homeBackground={background} onHomeBackgroundChange={changeBackground} onClose={() => setSettingsOpen(false)} onSaved={() => { setCatalogVersion((value) => value + 1); }} onOpenSession={(targetSessionId, targetWorkspaceId) => {
+			selectSession(targetSessionId, targetWorkspaceId);
+		}} onSessionRestored={async () => {
 			const [folders, sessions] = await Promise.all([api<Workspace[]>("/api/workspaces"), api<SessionSummary[]>("/api/sessions")]);
 			setWorkspaces(folders);
 			setInitialSessions(sessions);

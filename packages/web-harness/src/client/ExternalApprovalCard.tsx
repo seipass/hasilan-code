@@ -1,8 +1,11 @@
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import type { ExternalApprovalQuestion, ExternalApprovalSurface, SurfaceAction } from "../shared/surfaces.ts";
 import { errorMessage } from "./api.ts";
 import { Icon } from "./Icon.tsx";
 import "./ExternalApprovalCard.css";
+
+const DIFF_COLLAPSED_LINES = 24;
+const URL_SPLIT_PATTERN = /(https?:\/\/[^\s<>"'`]+)/g;
 
 function buildInitialDraftAnswers(
 	questions?: readonly ExternalApprovalQuestion[],
@@ -12,8 +15,7 @@ function buildInitialDraftAnswers(
 		if (q.options && q.options.length > 0) {
 			const defaultOption =
 				q.defaultValue !== undefined ? q.options.find((opt) => opt.label === q.defaultValue)?.label : undefined;
-			const selected =
-				defaultOption ?? (q.required === false ? "" : q.options[0]?.label ?? "");
+			const selected = defaultOption ?? (q.required === false ? "" : (q.options[0]?.label ?? ""));
 			const custom =
 				defaultOption === undefined && q.defaultValue !== undefined && q.isOther ? q.defaultValue : "";
 			initial[q.id] = { selected, custom };
@@ -24,7 +26,7 @@ function buildInitialDraftAnswers(
 	return initial;
 }
 
-function renderDiffLines(patch: string): { kind: "add" | "remove" | "meta" | "context"; text: string }[] {
+function parseDiffLines(patch: string): { kind: "add" | "remove" | "meta" | "context"; text: string }[] {
 	const result: { kind: "add" | "remove" | "meta" | "context"; text: string }[] = [];
 	for (const line of patch.split(/\r?\n/)) {
 		if (line.startsWith("--- ") || line.startsWith("+++ ") || line.startsWith("@@ ")) {
@@ -36,9 +38,33 @@ function renderDiffLines(patch: string): { kind: "add" | "remove" | "meta" | "co
 		} else {
 			result.push({ kind: "context", text: line });
 		}
-		if (result.length >= 24) break;
 	}
 	return result;
+}
+
+function renderLinkedReason(reason: string): ReactNode {
+	const parts = reason.split(URL_SPLIT_PATTERN);
+	if (parts.length <= 1) return reason;
+	return parts.map((segment, index) => {
+		if (index % 2 === 1 && /^https?:\/\//i.test(segment)) {
+			const cleaned = segment.replace(/[.,;!?。，、）」』)\]}]+$/u, "");
+			const trailing = segment.slice(cleaned.length);
+			return (
+				<span key={index}>
+					<a
+						className="ext-approval-link"
+						href={cleaned}
+						target="_blank"
+						rel="noopener noreferrer"
+					>
+						{cleaned}
+					</a>
+					{trailing}
+				</span>
+			);
+		}
+		return segment;
+	});
 }
 
 function runtimeBadge(runtime: ExternalApprovalSurface["runtime"]): string {
@@ -70,6 +96,7 @@ export function ExternalApprovalCard({
 }) {
 	const [submitting, setSubmitting] = useState(false);
 	const [copiedCommand, setCopiedCommand] = useState(false);
+	const [diffExpanded, setDiffExpanded] = useState(false);
 	const [error, setError] = useState<string>();
 	const [draftAnswers, setDraftAnswers] = useState<Record<string, { selected: string; custom: string }>>(() =>
 		buildInitialDraftAnswers(surface.questions),
@@ -77,6 +104,7 @@ export function ExternalApprovalCard({
 
 	useEffect(() => {
 		setDraftAnswers(buildInitialDraftAnswers(surface.questions));
+		setDiffExpanded(false);
 		setError(undefined);
 	}, [surface.surfaceId]);
 
@@ -113,6 +141,10 @@ export function ExternalApprovalCard({
 		for (const q of surface.questions ?? []) {
 			const entry = draftAnswers[q.id] ?? { selected: "", custom: "" };
 			const value = entry.custom.trim() || entry.selected.trim();
+			if (q.required !== false && !value) {
+				setError(`「${q.header}」を入力または選択してください。`);
+				return;
+			}
 			answers[q.id] = value ? [value] : [];
 		}
 		setSubmitting(true);
@@ -126,7 +158,9 @@ export function ExternalApprovalCard({
 		}
 	}
 
-	const diffLines = surface.diffPreview ? renderDiffLines(surface.diffPreview) : [];
+	const allDiffLines = surface.diffPreview ? parseDiffLines(surface.diffPreview) : [];
+	const hasHiddenDiffLines = allDiffLines.length > DIFF_COLLAPSED_LINES;
+	const diffLines = diffExpanded ? allDiffLines : allDiffLines.slice(0, DIFF_COLLAPSED_LINES);
 	const isPending = surface.status === "pending";
 
 	return (
@@ -134,6 +168,14 @@ export function ExternalApprovalCard({
 			className={`ext-approval-card is-${surface.status}`}
 			aria-label={surface.title}
 			aria-live={isPending ? "polite" : undefined}
+			onKeyDown={(event) => {
+				if (!isPending || submitting || event.nativeEvent.isComposing) return;
+				if (event.key === "Escape") {
+					event.preventDefault();
+					event.stopPropagation();
+					void cancelCard();
+				}
+			}}
 		>
 			<header className="ext-approval-header">
 				<div className="ext-approval-title-group">
@@ -146,11 +188,11 @@ export function ExternalApprovalCard({
 						? "確認待ち"
 						: surface.status === "cancelled"
 							? "中断"
-							: surface.selectedChoiceLabel ?? "完了"}
+							: (surface.selectedChoiceLabel ?? "完了")}
 				</span>
 			</header>
 
-			{surface.reason && <p className="ext-approval-reason">{surface.reason}</p>}
+			{surface.reason && <p className="ext-approval-reason">{renderLinkedReason(surface.reason)}</p>}
 
 			{(surface.command || surface.cwd) && (
 				<div className="ext-approval-command-wrap">
@@ -205,13 +247,26 @@ export function ExternalApprovalCard({
 			)}
 
 			{diffLines.length > 0 && (
-				<pre className="ext-approval-diff" aria-label="変更内容のプレビュー">
-					{diffLines.map((line, index) => (
-						<span key={index} className={`ext-approval-diff-line is-${line.kind}`}>
-							{line.text || " "}
-						</span>
-					))}
-				</pre>
+				<div className="ext-approval-diff-wrap">
+					<pre className="ext-approval-diff" aria-label="変更内容のプレビュー">
+						{diffLines.map((line, index) => (
+							<span key={index} className={`ext-approval-diff-line is-${line.kind}`}>
+								{line.text || " "}
+							</span>
+						))}
+					</pre>
+					{hasHiddenDiffLines && (
+						<button
+							type="button"
+							className="ext-approval-diff-toggle"
+							onClick={() => setDiffExpanded((prev) => !prev)}
+						>
+							{diffExpanded
+								? "差分を折りたたむ"
+								: `すべて表示 (+${allDiffLines.length - DIFF_COLLAPSED_LINES} 行)`}
+						</button>
+					)}
+				</div>
 			)}
 
 			{surface.requestKind === "user_input" && surface.questions && surface.questions.length > 0 && (
@@ -221,7 +276,10 @@ export function ExternalApprovalCard({
 						const answered = surface.answers?.[q.id];
 						return (
 							<div key={q.id} className="ext-approval-question">
-								<div className="ext-approval-question-header">{q.header}</div>
+								<div className="ext-approval-question-header">
+									<span>{q.header}</span>
+									{q.required === false && <span className="ext-approval-optional-tag">任意</span>}
+								</div>
 								<p className="ext-approval-question-text">{q.question}</p>
 								{isPending ? (
 									<>

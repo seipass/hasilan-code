@@ -1,23 +1,52 @@
 import { useEffect, useMemo, useState } from "react";
+import { formatRateLimitReset } from "../shared/account-usage.ts";
 import {
+	ACP_PRESETS,
 	type AcpAgentConfig,
 	type AcpInstallMethod,
+	type AcpPreset,
+	type AcpRemoteSessionSummary,
 	type AcpStoreCatalog,
 	type AcpStoreItem,
+	acpProviderId,
+	CODEX_APP_SERVER_PROVIDER,
+	type CodexAuthLoginState,
+	type CodexRemoteThreadSummary,
 	type CodexSandboxMode,
+	type ExternalAgentHealthSummary,
 	type ExternalAgentsConfig,
 	type ExternalApprovalMode,
+	type ExternalCompatibilityInfo,
 	type ExternalProbeResult,
 	isPlaceholderExternalModelId,
 } from "../shared/external-agents.ts";
 import { api, command, errorMessage } from "./api.ts";
 import { Icon } from "./Icon.tsx";
 import { Select } from "./Select.tsx";
-import type { ModelCatalog } from "./types.ts";
+import type { ModelCatalog, SessionSummary } from "./types.ts";
 import "./ExternalAgentSettings.css";
 
 type ExternalSubTab = "store" | "installed" | "codex";
 type StoreFilter = "all" | "installed" | "available" | "updates";
+
+interface AntigravityReleaseStatus {
+	currentVersion?: string;
+	latestVersion?: string;
+	updateAvailable: boolean;
+	error?: string;
+}
+
+interface AntigravityUsageWindow {
+	id: string;
+	kind: "session" | "weekly" | "other";
+	label: string;
+	usedPercent: number;
+	resetsAt?: string;
+}
+
+type AntigravityUsageResponse =
+	| { available: true; checkedAt: string; windows: AntigravityUsageWindow[]; accountEmail?: string }
+	| { available: false; checkedAt: string; reason: string; message: string; accountEmail?: string };
 
 interface AcpDraft {
 	id: string;
@@ -84,9 +113,31 @@ const METHOD_LABELS: Record<AcpInstallMethod, string> = {
 };
 
 function formatApprovalLabel(mode: ExternalApprovalMode): string {
+	if (mode === "read-only") return "読み取り専用";
 	if (mode === "auto") return "自動許可";
 	if (mode === "auto-edits") return "編集のみ自動";
 	return "毎回確認";
+}
+
+function isAntigravityLike(id: string, name?: string): boolean {
+	const haystack = `${id} ${name ?? ""}`.toLowerCase();
+	return /\b(?:antigravity|agy)\b/.test(haystack) || haystack.includes("antigravity");
+}
+
+function CompatibilityBadge({ compatibility }: { compatibility?: ExternalCompatibilityInfo }) {
+	if (!compatibility || compatibility.status === "supported") return null;
+	const label =
+		compatibility.status === "broken"
+			? "既知の不具合あり"
+			: compatibility.status === "unsupported"
+				? "バージョン非対応"
+				: "一部機能制限";
+	const toneClass = compatibility.status === "graceful" ? "is-warn" : "is-error";
+	return (
+		<span className={`ext-chip ${toneClass}`} title={compatibility.advisory}>
+			{label}
+		</span>
+	);
 }
 
 function AgentStoreIcon({ id, name, hasIcon }: { id: string; name: string; hasIcon: boolean }) {
@@ -113,18 +164,23 @@ function AgentStoreIcon({ id, name, hasIcon }: { id: string; name: string; hasIc
 
 export function ExternalAgentSettings({
 	busy,
+	workspaceId,
 	onCatalogUpdated,
+	onOpenSession,
 	onNotice,
 	onError,
 }: {
 	busy: boolean;
+	workspaceId?: string;
 	onCatalogUpdated: (catalog: ModelCatalog) => void;
+	onOpenSession?: (sessionId: string, workspaceId?: string) => void;
 	onNotice: (message: string) => void;
 	onError: (message: string) => void;
 }) {
 	const [subTab, setSubTab] = useState<ExternalSubTab>("store");
 	const [config, setConfig] = useState<ExternalAgentsConfig>();
 	const [store, setStore] = useState<AcpStoreCatalog>();
+	const [healthByProvider, setHealthByProvider] = useState<Record<string, ExternalAgentHealthSummary>>({});
 	const [loading, setLoading] = useState(true);
 	const [storeLoading, setStoreLoading] = useState(true);
 	const [installingId, setInstallingId] = useState<string>();
@@ -137,13 +193,28 @@ export function ExternalAgentSettings({
 	const [codexEnabled, setCodexEnabled] = useState(false);
 	const [codexCommand, setCodexCommand] = useState("codex");
 	const [codexArgsText, setCodexArgsText] = useState("");
+	const [codexHome, setCodexHome] = useState("");
+	const [codexEnvText, setCodexEnvText] = useState("");
 	const [codexSandbox, setCodexSandbox] = useState<CodexSandboxMode>("workspace-write");
 	const [codexApproval, setCodexApproval] = useState<ExternalApprovalMode>("ask");
 	const [codexProbe, setCodexProbe] = useState<ExternalProbeResult>();
+	const [codexAuthState, setCodexAuthState] = useState<CodexAuthLoginState>();
+	const [showCodexApiKeyForm, setShowCodexApiKeyForm] = useState(false);
+	const [codexApiKeyDraft, setCodexApiKeyDraft] = useState("");
+	const [copiedUserCode, setCopiedUserCode] = useState(false);
+	const [codexThreads, setCodexThreads] = useState<{ supported: boolean; threads: CodexRemoteThreadSummary[] }>();
+	const [loadingCodexThreads, setLoadingCodexThreads] = useState(false);
 
 	const [acpDraft, setAcpDraft] = useState<AcpDraft>(emptyAcpDraft);
 	const [editingAcpId, setEditingAcpId] = useState<string>();
 	const [acpProbes, setAcpProbes] = useState<Record<string, ExternalProbeResult>>({});
+	const [acpRemoteSessions, setAcpRemoteSessions] = useState<
+		Record<string, { supported: boolean; sessions: AcpRemoteSessionSummary[] }>
+	>({});
+	const [loadingAcpSessionsId, setLoadingAcpSessionsId] = useState<string>();
+	const [agyRelease, setAgyRelease] = useState<AntigravityReleaseStatus>();
+	const [agyUsage, setAgyUsage] = useState<AntigravityUsageResponse>();
+	const [loadingAgyUsage, setLoadingAgyUsage] = useState(false);
 	const [showCustomForm, setShowCustomForm] = useState(false);
 
 	function applyConfig(next: ExternalAgentsConfig) {
@@ -151,8 +222,21 @@ export function ExternalAgentSettings({
 		setCodexEnabled(next.codex.enabled);
 		setCodexCommand(next.codex.command);
 		setCodexArgsText(formatArgs(next.codex.args));
+		setCodexHome(next.codex.codexHome ?? "");
+		setCodexEnvText(formatEnvText(next.codex.env));
 		setCodexSandbox(next.codex.sandbox);
 		setCodexApproval(next.codex.defaultApprovalMode);
+	}
+
+	function refreshHealth(signal?: AbortSignal) {
+		void api<{ agents: ExternalAgentHealthSummary[] }>("/api/external-agents/health", { signal })
+			.then((data) => {
+				if (signal?.aborted) return;
+				const next: Record<string, ExternalAgentHealthSummary> = {};
+				for (const entry of data.agents) next[entry.providerId] = entry;
+				setHealthByProvider(next);
+			})
+			.catch(() => undefined);
 	}
 
 	useEffect(() => {
@@ -162,7 +246,19 @@ export function ExternalAgentSettings({
 
 		api<ExternalAgentsConfig>("/api/external-agents", { signal: controller.signal })
 			.then((data) => {
-				if (!controller.signal.aborted) applyConfig(data);
+				if (!controller.signal.aborted) {
+					applyConfig(data);
+					const hasAgy = data.acp.some((agent) => isAntigravityLike(agent.id, agent.name));
+					if (hasAgy) {
+						void api<AntigravityReleaseStatus>("/api/external-agents/antigravity/release", {
+							signal: controller.signal,
+						})
+							.then((rel) => {
+								if (!controller.signal.aborted) setAgyRelease(rel);
+							})
+							.catch(() => undefined);
+					}
+				}
 			})
 			.catch((reason: unknown) => {
 				if (!controller.signal.aborted) {
@@ -184,8 +280,43 @@ export function ExternalAgentSettings({
 				if (!controller.signal.aborted) setStoreLoading(false);
 			});
 
+		refreshHealth(controller.signal);
+
 		return () => controller.abort();
 	}, []);
+
+	// Poll Codex OAuth login completion while browser authentication is pending.
+	useEffect(() => {
+		if (codexAuthState?.status !== "pending_browser" || !codexAuthState.loginId) return;
+		const loginId = codexAuthState.loginId;
+		let cancelled = false;
+		const timer = window.setInterval(() => {
+			void api<CodexAuthLoginState & { config?: ExternalAgentsConfig; catalog?: ModelCatalog }>(
+				`/api/external-agents/codex/auth/status?loginId=${encodeURIComponent(loginId)}`,
+			)
+				.then((next) => {
+					if (cancelled) return;
+					setCodexAuthState(next);
+					if (next.status === "authenticated") {
+						if (next.config) applyConfig(next.config);
+						if (next.catalog) onCatalogUpdated(next.catalog);
+						refreshHealth();
+						onNotice(
+							next.accountEmail
+								? `Codex にサインインしました (${next.accountEmail})。`
+								: "Codex にサインインしました。",
+						);
+					} else if (next.status === "failed") {
+						onError(next.error ?? "Codex のサインインに失敗しました。");
+					}
+				})
+				.catch(() => undefined);
+		}, 2_000);
+		return () => {
+			cancelled = true;
+			window.clearInterval(timer);
+		};
+	}, [codexAuthState?.status, codexAuthState?.loginId]);
 
 	const disabled = busy || localBusy || installingId !== undefined;
 
@@ -249,6 +380,7 @@ export function ExternalAgentSettings({
 			applyConfig(res.config);
 			setStore(res.store);
 			onCatalogUpdated(res.catalog);
+			refreshHealth();
 			const installedVersion = res.config.acp.find((a) => a.id === item.id)?.version ?? item.version;
 			if (res.probe && !res.probe.ok) {
 				onError(
@@ -279,6 +411,8 @@ export function ExternalAgentSettings({
 					enabled: codexEnabled,
 					command: codexCommand.trim(),
 					args: splitArgs(codexArgsText),
+					codexHome: codexHome.trim(),
+					env: parseEnvText(codexEnvText),
 					sandbox: codexSandbox,
 					defaultApprovalMode: codexApproval,
 				},
@@ -286,6 +420,7 @@ export function ExternalAgentSettings({
 			);
 			applyConfig(res.config);
 			onCatalogUpdated(res.catalog);
+			refreshHealth();
 			onNotice(
 				res.config.codex.enabled && res.config.codex.models.length > 0
 					? `Codex App Server の設定を保存しました (${res.config.codex.models.length} モデル利用可能)。`
@@ -315,6 +450,7 @@ export function ExternalAgentSettings({
 			setCodexProbe(res.result);
 			applyConfig(res.config);
 			onCatalogUpdated(res.catalog);
+			refreshHealth();
 			if (res.result.ok) {
 				onNotice(`Codex App Server に接続できました (${res.result.models?.length ?? 0} モデル検出)。`);
 			} else {
@@ -325,6 +461,165 @@ export function ExternalAgentSettings({
 		} finally {
 			setLocalBusy(false);
 		}
+	}
+
+	async function startCodexLogin(method: "chatgpt" | "apiKey") {
+		if (disabled) return;
+		if (method === "apiKey" && !codexApiKeyDraft.trim()) {
+			onError("API キーを入力してください。");
+			return;
+		}
+		setLocalBusy(true);
+		try {
+			const res = await command<
+				CodexAuthLoginState & { config?: ExternalAgentsConfig; catalog?: ModelCatalog }
+			>("/api/external-agents/codex/auth/login", {
+				method,
+				...(method === "apiKey" ? { apiKey: codexApiKeyDraft.trim() } : {}),
+			});
+			setCodexAuthState(res);
+			if (res.config) applyConfig(res.config);
+			if (res.catalog) onCatalogUpdated(res.catalog);
+			if (res.status === "authenticated") {
+				setCodexApiKeyDraft("");
+				setShowCodexApiKeyForm(false);
+				refreshHealth();
+				onNotice(res.accountEmail ? `Codex にサインインしました (${res.accountEmail})。` : "Codex にサインインしました。");
+			} else if (res.status === "pending_browser") {
+				onNotice("ブラウザで Codex の認証を完了してください。");
+			} else {
+				onError(res.error ?? "Codex のサインインに失敗しました。");
+			}
+		} catch (reason) {
+			onError(`Codex サインインを開始できませんでした: ${errorMessage(reason)}`);
+		} finally {
+			setLocalBusy(false);
+		}
+	}
+
+	async function cancelCodexLogin() {
+		try {
+			await command("/api/external-agents/codex/auth/cancel", {
+				...(codexAuthState?.loginId ? { loginId: codexAuthState.loginId } : {}),
+			});
+		} catch {
+			// Best-effort cancel.
+		}
+		setCodexAuthState(undefined);
+	}
+
+	async function logoutCodex() {
+		if (disabled) return;
+		setLocalBusy(true);
+		try {
+			const res = await command<{
+				ok: boolean;
+				error?: string;
+				config?: ExternalAgentsConfig;
+				catalog?: ModelCatalog;
+			}>("/api/external-agents/codex/auth/logout", {});
+			setCodexAuthState(undefined);
+			if (res.config) applyConfig(res.config);
+			if (res.catalog) onCatalogUpdated(res.catalog);
+			refreshHealth();
+			if (res.ok) {
+				onNotice("Codex からサインアウトしました。");
+			} else {
+				onError(res.error ?? "Codex からのサインアウトに失敗しました。");
+			}
+		} catch (reason) {
+			onError(`サインアウトに失敗しました: ${errorMessage(reason)}`);
+		} finally {
+			setLocalBusy(false);
+		}
+	}
+
+	async function loadCodexThreads() {
+		if (loadingCodexThreads) return;
+		setLoadingCodexThreads(true);
+		try {
+			const query = workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : "";
+			const data = await api<{ supported: boolean; threads: CodexRemoteThreadSummary[] }>(
+				`/api/external-agents/codex/threads${query}`,
+			);
+			setCodexThreads(data);
+			if (!data.supported) {
+				onNotice("現在の Codex App Server は thread/list に対応していません。");
+			}
+		} catch (reason) {
+			onError(`Codex スレッド一覧を取得できませんでした: ${errorMessage(reason)}`);
+		} finally {
+			setLoadingCodexThreads(false);
+		}
+	}
+
+	async function attachExternalSession(provider: string, externalThreadId: string, title?: string, modelId?: string) {
+		if (!workspaceId) {
+			onError("ワークスペースを開いてからセッションを再開してください。");
+			return;
+		}
+		setLocalBusy(true);
+		try {
+			const res = await command<{ session: SessionSummary }>("/api/external-agents/attach-session", {
+				workspaceId,
+				provider,
+				externalThreadId,
+				...(title ? { title } : {}),
+				...(modelId ? { modelId } : {}),
+			});
+			onNotice("外部セッションを hCode に接続しました。");
+			onOpenSession?.(res.session.sessionId, res.session.workspaceId);
+		} catch (reason) {
+			onError(`外部セッションを接続できませんでした: ${errorMessage(reason)}`);
+		} finally {
+			setLocalBusy(false);
+		}
+	}
+
+	async function loadAcpSessions(agentId: string) {
+		if (loadingAcpSessionsId) return;
+		setLoadingAcpSessionsId(agentId);
+		try {
+			const query = workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : "";
+			const data = await api<{ supported: boolean; sessions: AcpRemoteSessionSummary[] }>(
+				`/api/external-agents/acp/${encodeURIComponent(agentId)}/sessions${query}`,
+			);
+			setAcpRemoteSessions((prev) => ({ ...prev, [agentId]: data }));
+			if (!data.supported) {
+				onNotice("この ACP エージェントは session/list に対応していません。");
+			}
+		} catch (reason) {
+			onError(`リモートセッション一覧を取得できませんでした: ${errorMessage(reason)}`);
+		} finally {
+			setLoadingAcpSessionsId(undefined);
+		}
+	}
+
+	async function loadAntigravityUsage() {
+		if (loadingAgyUsage) return;
+		setLoadingAgyUsage(true);
+		try {
+			const data = await api<AntigravityUsageResponse>("/api/external-agents/antigravity/usage");
+			setAgyUsage(data);
+		} catch (reason) {
+			onError(`Antigravity の利用上限を取得できませんでした: ${errorMessage(reason)}`);
+		} finally {
+			setLoadingAgyUsage(false);
+		}
+	}
+
+	function applyAcpPreset(preset: AcpPreset) {
+		setAcpDraft({
+			id: preset.id,
+			name: preset.name,
+			command: preset.command,
+			argsText: formatArgs(preset.args),
+			envText: "",
+			defaultApprovalMode: "ask",
+			enabled: true,
+		});
+		setEditingAcpId(undefined);
+		setShowCustomForm(true);
 	}
 
 	async function submitCustomAcp(event: React.FormEvent) {
@@ -353,6 +648,7 @@ export function ExternalAgentSettings({
 			if (res.probe) setAcpProbes((prev) => ({ ...prev, [savedId]: res.probe! }));
 			applyConfig(res.config);
 			onCatalogUpdated(res.catalog);
+			refreshHealth();
 			setAcpDraft(emptyAcpDraft());
 			setEditingAcpId(undefined);
 			setShowCustomForm(false);
@@ -390,6 +686,7 @@ export function ExternalAgentSettings({
 			);
 			applyConfig(res.config);
 			onCatalogUpdated(res.catalog);
+			refreshHealth();
 			const updatedStore = await api<AcpStoreCatalog>("/api/external-agents/acp/store").catch(() => undefined);
 			if (updatedStore) setStore(updatedStore);
 		} catch (reason) {
@@ -409,6 +706,7 @@ export function ExternalAgentSettings({
 			);
 			applyConfig(res.config);
 			onCatalogUpdated(res.catalog);
+			refreshHealth();
 			onNotice("ACP エージェントを削除しました。");
 			const updatedStore = await api<AcpStoreCatalog>("/api/external-agents/acp/store").catch(() => undefined);
 			if (updatedStore) setStore(updatedStore);
@@ -438,6 +736,7 @@ export function ExternalAgentSettings({
 			setAcpProbes((prev) => ({ ...prev, [agent.id]: res.result }));
 			applyConfig(res.config);
 			onCatalogUpdated(res.catalog);
+			refreshHealth();
 			if (res.result.ok) {
 				const modelCount = (res.result.models ?? []).filter((entry) => !isPlaceholderExternalModelId(entry.id)).length;
 				const cmdCount = res.result.commands?.length ?? 0;
@@ -471,7 +770,10 @@ export function ExternalAgentSettings({
 			setAcpProbes((prev) => ({ ...prev, [agent.id]: res.result }));
 			applyConfig(res.config);
 			onCatalogUpdated(res.catalog);
-			if (res.result.ok && !res.result.authRequired) {
+			refreshHealth();
+			if (res.result.authUrl) {
+				onNotice(`${agent.name} の認証リンクを開いてサインインを完了してください。`);
+			} else if (res.result.ok && !res.result.authRequired) {
 				onNotice(`${agent.name} の認証を完了しました。`);
 			} else {
 				onError(
@@ -488,6 +790,10 @@ export function ExternalAgentSettings({
 	if (loading && !config) {
 		return <p role="status">外部エージェント設定を読み込み中…</p>;
 	}
+
+	const codexHealth = healthByProvider[CODEX_APP_SERVER_PROVIDER];
+	const codexCompatibility = codexProbe?.compatibility ?? config?.codex.compatibility;
+	const codexAccountEmail = codexAuthState?.accountEmail ?? codexProbe?.accountEmail ?? config?.codex.accountEmail;
 
 	return (
 		<div className="ext-settings-stack">
@@ -533,7 +839,12 @@ export function ExternalAgentSettings({
 								公式 Agent Client Protocol Registry から対応エージェントをワンクリックで追加・管理できます。
 							</p>
 						</div>
-						<button type="button" className="ext-refresh-btn" disabled={disabled || storeLoading} onClick={() => void refreshStore()}>
+						<button
+							type="button"
+							className="ext-refresh-btn"
+							disabled={disabled || storeLoading}
+							onClick={() => void refreshStore()}
+						>
 							<Icon name="refresh" size="inline" />
 							<span>{storeLoading ? "取得中…" : "レジストリを更新"}</span>
 						</button>
@@ -564,14 +875,26 @@ export function ExternalAgentSettings({
 							<button type="button" aria-pressed={storeFilter === "all"} onClick={() => setStoreFilter("all")}>
 								すべて ({storeStats.total})
 							</button>
-							<button type="button" aria-pressed={storeFilter === "installed"} onClick={() => setStoreFilter("installed")}>
+							<button
+								type="button"
+								aria-pressed={storeFilter === "installed"}
+								onClick={() => setStoreFilter("installed")}
+							>
 								導入済み ({storeStats.installed})
 							</button>
-							<button type="button" aria-pressed={storeFilter === "available"} onClick={() => setStoreFilter("available")}>
+							<button
+								type="button"
+								aria-pressed={storeFilter === "available"}
+								onClick={() => setStoreFilter("available")}
+							>
 								未導入 ({storeStats.available})
 							</button>
 							{storeStats.updates > 0 && (
-								<button type="button" aria-pressed={storeFilter === "updates"} onClick={() => setStoreFilter("updates")}>
+								<button
+									type="button"
+									aria-pressed={storeFilter === "updates"}
+									onClick={() => setStoreFilter("updates")}
+								>
 									更新あり ({storeStats.updates})
 								</button>
 							)}
@@ -598,7 +921,10 @@ export function ExternalAgentSettings({
 								const isInstallingThis = installingId === item.id;
 								const chosenMethod = selectedMethods[item.id] ?? item.preferredMethod;
 								return (
-									<article key={item.id} className={`settings-section ext-store-card${item.installed ? " is-installed" : ""}`}>
+									<article
+										key={item.id}
+										className={`settings-section ext-store-card${item.installed ? " is-installed" : ""}`}
+									>
 										<div className="ext-store-card-head">
 											<AgentStoreIcon id={item.id} name={item.name} hasIcon={item.hasIcon} />
 											<div className="ext-store-card-titles">
@@ -746,6 +1072,25 @@ export function ExternalAgentSettings({
 					{showCustomForm && (
 						<form className="settings-section" onSubmit={submitCustomAcp}>
 							<fieldset disabled={disabled} className="ext-fieldset">
+								{!editingAcpId && (
+									<div className="ext-presets-bar">
+										<span className="ext-presets-label">プリセットから入力:</span>
+										<div className="ext-presets-list">
+											{ACP_PRESETS.map((preset) => (
+												<button
+													key={preset.id}
+													type="button"
+													className="ext-preset-btn"
+													title={preset.description}
+													onClick={() => applyAcpPreset(preset)}
+												>
+													{preset.name}
+												</button>
+											))}
+										</div>
+									</div>
+								)}
+
 								<div className="settings-field-grid">
 									<label>
 										識別子 (ID){editingAcpId ? "（変更不可）" : ""}
@@ -798,6 +1143,7 @@ export function ExternalAgentSettings({
 											setAcpDraft({ ...acpDraft, defaultApprovalMode: value as ExternalApprovalMode })
 										}
 									>
+										<option value="read-only">読み取り専用（変更・コマンドを拒否）</option>
 										<option value="ask">実行前にチャットで確認</option>
 										<option value="auto-edits">編集のみ自動許可（コマンドは確認）</option>
 										<option value="auto">自動承認（確認なし）</option>
@@ -847,6 +1193,9 @@ export function ExternalAgentSettings({
 								const discoveredCommands = probe?.commands ?? agent.commands ?? [];
 								const authMethods = probe?.authMethods ?? agent.authMethods ?? [];
 								const authRequired = probe?.authRequired ?? agent.authRequired ?? false;
+								const compatibility = probe?.compatibility ?? agent.compatibility;
+								const isAgy = isAntigravityLike(agent.id, agent.name);
+								const remote = acpRemoteSessions[agent.id];
 								return (
 									<div key={agent.id} className="settings-section ext-acp-card">
 										<div className="ext-acp-card-top">
@@ -858,6 +1207,12 @@ export function ExternalAgentSettings({
 														{agent.version && <span className="ext-chip">v{agent.version}</span>}
 														{agent.installMethod && (
 															<span className="ext-chip">{agent.installMethod}</span>
+														)}
+														<CompatibilityBadge compatibility={compatibility} />
+														{isAgy && agyRelease?.updateAvailable && agyRelease.latestVersion && (
+															<span className="ext-chip is-warn">
+																v{agyRelease.latestVersion} 更新あり
+															</span>
 														)}
 													</div>
 													<div className="ext-acp-cmd">
@@ -878,6 +1233,22 @@ export function ExternalAgentSettings({
 												<button type="button" disabled={disabled} onClick={() => void probeAcp(agent)}>
 													接続テスト
 												</button>
+												<button
+													type="button"
+													disabled={disabled || loadingAcpSessionsId === agent.id}
+													onClick={() => void loadAcpSessions(agent.id)}
+												>
+													{loadingAcpSessionsId === agent.id ? "取得中…" : "リモートセッション"}
+												</button>
+												{isAgy && (
+													<button
+														type="button"
+														disabled={disabled || loadingAgyUsage}
+														onClick={() => void loadAntigravityUsage()}
+													>
+														{loadingAgyUsage ? "取得中…" : "利用上限"}
+													</button>
+												)}
 												<button
 													type="button"
 													disabled={disabled}
@@ -923,9 +1294,25 @@ export function ExternalAgentSettings({
 												</span>
 											)}
 										</div>
+										{compatibility && compatibility.status !== "supported" && compatibility.advisory && (
+											<div
+												className={`ext-probe-banner ${compatibility.status === "graceful" ? "is-warn" : "is-error"}`}
+												role="status"
+											>
+												{compatibility.advisory}
+											</div>
+										)}
 										{(authRequired || probe?.sessionWarning) && (
 											<div className="ext-probe-banner is-error" role="status">
 												{probe?.sessionWarning ?? "この ACP エージェントを使用するには認証が必要です。"}
+											</div>
+										)}
+										{probe?.authUrl && (
+											<div className="ext-probe-banner is-ok" role="status">
+												<span>認証ページを開いて完了してください: </span>
+												<a href={probe.authUrl} target="_blank" rel="noopener noreferrer">
+													{probe.authUrl}
+												</a>
 											</div>
 										)}
 										{authMethods.length > 0 && (
@@ -943,6 +1330,75 @@ export function ExternalAgentSettings({
 												))}
 											</div>
 										)}
+										{isAgy && agyUsage && (
+											<div className="ext-usage-box">
+												{agyUsage.available ? (
+													<>
+														<div className="ext-usage-head">
+															<strong>Antigravity 利用上限</strong>
+															{agyUsage.accountEmail && <span>{agyUsage.accountEmail}</span>}
+														</div>
+														<div className="ext-usage-grid">
+															{agyUsage.windows.map((win) => (
+																<div key={win.id} className="ext-usage-row">
+																	<div className="ext-usage-row-meta">
+																		<span>{win.label}</span>
+																		<strong>{win.usedPercent}%</strong>
+																	</div>
+																	<progress max={100} value={Math.max(0, Math.min(100, win.usedPercent))} />
+																	{win.resetsAt && (
+																		<small>
+																			{formatRateLimitReset(Date.parse(win.resetsAt)) ?? win.resetsAt}
+																		</small>
+																	)}
+																</div>
+															))}
+														</div>
+													</>
+												) : (
+													<p className="ext-probe-banner is-error">{agyUsage.message}</p>
+												)}
+											</div>
+										)}
+										{remote && (
+											<div className="ext-remote-sessions">
+												<div className="ext-remote-sessions-head">
+													<strong>リモートセッション ({remote.sessions.length}件)</strong>
+												</div>
+												{!remote.supported ? (
+													<p className="settings-inline-status">このエージェントはセッション一覧取得に対応していません。</p>
+												) : remote.sessions.length === 0 ? (
+													<p className="settings-inline-status">再開可能なリモートセッションが見つかりませんでした。</p>
+												) : (
+													<ul className="ext-remote-list">
+														{remote.sessions.slice(0, 10).map((entry) => (
+															<li key={entry.sessionId} className="ext-remote-item">
+																<div className="ext-remote-copy">
+																	<strong>{entry.title || entry.sessionId}</strong>
+																	<small>
+																		{entry.cwd ? `${entry.cwd} · ` : ""}
+																		{entry.updatedAt ?? entry.sessionId}
+																	</small>
+																</div>
+																<button
+																	type="button"
+																	disabled={disabled || !workspaceId}
+																	onClick={() =>
+																		void attachExternalSession(
+																			acpProviderId(agent.id),
+																			entry.sessionId,
+																			entry.title,
+																		)
+																	}
+																>
+																	再開
+																</button>
+															</li>
+														))}
+													</ul>
+												)}
+											</div>
+										)}
 									</div>
 								);
 							})}
@@ -952,11 +1408,140 @@ export function ExternalAgentSettings({
 			)}
 
 			{subTab === "codex" && (
-				<div role="tabpanel" aria-label="Codex App Server">
-					<h3>Codex App Server</h3>
-					<p className="settings-description">
-						ローカルの Codex CLI (`codex app-server`) を接続し、モデル選択欄から直接呼び出します。
-					</p>
+				<div className="ext-installed-panel" role="tabpanel" aria-label="Codex App Server">
+					<div>
+						<h3>Codex App Server</h3>
+						<p className="settings-description">
+							ローカルの Codex CLI (`codex app-server`) を接続し、モデル選択欄から直接呼び出します。
+						</p>
+					</div>
+
+					<section className="settings-section ext-auth-card" aria-label="Codex アカウント認証">
+						<div className="ext-acp-card-top">
+							<div>
+								<div className="ext-store-title-line">
+									<strong>アカウント認証</strong>
+									{codexAccountEmail ? (
+										<span className="ext-chip is-ok">{codexAccountEmail}</span>
+									) : (
+										<span className="ext-chip">未サインイン / 未確認</span>
+									)}
+									<CompatibilityBadge compatibility={codexCompatibility} />
+								</div>
+								<p className="settings-description">
+									ChatGPT アカウントまたは OpenAI API キーでローカル Codex CLI にサインインできます。
+								</p>
+							</div>
+							<div className="ext-acp-controls">
+								<button type="button" disabled={disabled} onClick={() => void startCodexLogin("chatgpt")}>
+									ChatGPT でサインイン
+								</button>
+								<button
+									type="button"
+									disabled={disabled}
+									onClick={() => setShowCodexApiKeyForm((prev) => !prev)}
+								>
+									API キーを使用
+								</button>
+								{codexAccountEmail && (
+									<button type="button" disabled={disabled} onClick={() => void logoutCodex()}>
+										サインアウト
+									</button>
+								)}
+							</div>
+						</div>
+
+						{showCodexApiKeyForm && (
+							<div className="ext-apikey-row">
+								<input
+									type="password"
+									value={codexApiKeyDraft}
+									placeholder="sk-..."
+									disabled={disabled}
+									onChange={(event) => setCodexApiKeyDraft(event.currentTarget.value)}
+								/>
+								<button
+									type="button"
+									className="ext-install-btn"
+									disabled={disabled || !codexApiKeyDraft.trim()}
+									onClick={() => void startCodexLogin("apiKey")}
+								>
+									ログイン
+								</button>
+							</div>
+						)}
+
+						{codexAuthState?.status === "pending_browser" && (
+							<div className="ext-probe-banner is-ok" role="status">
+								<div className="ext-oauth-pending">
+									<div>
+										<strong>ブラウザで認証を完了してください（完了を自動検出中…）</strong>
+										{codexAuthState.authUrl && (
+											<div className="ext-oauth-link-row">
+												<a href={codexAuthState.authUrl} target="_blank" rel="noopener noreferrer">
+													認証ページを開く <Icon name="arrowUpRight" size="inline" />
+												</a>
+											</div>
+										)}
+										{codexAuthState.userCode && (
+											<div className="ext-oauth-code-row">
+												<span>確認コード: </span>
+												<code>{codexAuthState.userCode}</code>
+												<button
+													type="button"
+													onClick={() => {
+														if (!codexAuthState.userCode) return;
+														void navigator.clipboard?.writeText(codexAuthState.userCode).then(() => {
+															setCopiedUserCode(true);
+															window.setTimeout(() => setCopiedUserCode(false), 1600);
+														});
+													}}
+												>
+													{copiedUserCode ? "コピー済み" : "コピー"}
+												</button>
+											</div>
+										)}
+									</div>
+									<button type="button" onClick={() => void cancelCodexLogin()}>
+										キャンセル
+									</button>
+								</div>
+							</div>
+						)}
+
+						{codexCompatibility && codexCompatibility.status !== "supported" && codexCompatibility.advisory && (
+							<p
+								className={`ext-probe-banner ${codexCompatibility.status === "graceful" ? "is-warn" : "is-error"}`}
+								role="status"
+							>
+								{codexCompatibility.advisory}
+							</p>
+						)}
+
+						{codexHealth?.usageWindows && codexHealth.usageWindows.length > 0 && (
+							<div className="ext-usage-box">
+								<div className="ext-usage-head">
+									<strong>Codex 利用上限</strong>
+									{codexHealth.rateLimitReached && <span className="ext-chip is-error">上限到達</span>}
+								</div>
+								<div className="ext-usage-grid">
+									{codexHealth.usageWindows.map((win) => (
+										<div key={win.id} className="ext-usage-row">
+											<div className="ext-usage-row-meta">
+												<span>{win.label}</span>
+												<strong>{win.usedPercent}%</strong>
+											</div>
+											<progress max={100} value={Math.max(0, Math.min(100, win.usedPercent))} />
+											{win.resetsAt && (
+												<small>{formatRateLimitReset(Date.parse(win.resetsAt)) ?? win.resetsAt}</small>
+											)}
+										</div>
+									))}
+								</div>
+							</div>
+						)}
+					</section>
+
 					<form className="settings-section" onSubmit={saveCodex}>
 						<fieldset disabled={disabled} className="ext-fieldset">
 							<label className="settings-toggle appearance-toggle-row">
@@ -1006,6 +1591,7 @@ export function ExternalAgentSettings({
 										value={codexApproval}
 										onChange={(value) => setCodexApproval(value as ExternalApprovalMode)}
 									>
+										<option value="read-only">読み取り専用（変更・コマンドを拒否）</option>
 										<option value="ask">実行前にチャットで確認</option>
 										<option value="auto-edits">編集のみ自動許可（コマンドは確認）</option>
 										<option value="auto">自動承認（確認なし）</option>
@@ -1013,13 +1599,29 @@ export function ExternalAgentSettings({
 								</label>
 							</div>
 
-							{(config?.codex.accountEmail || codexProbe?.accountEmail || (config?.codex.skills?.length ?? 0) > 0) && (
+							<label>
+								CODEX_HOME 上書き（任意・複数アカウント切り替え用）
+								<input
+									value={codexHome}
+									placeholder="空欄時は既定の ~/.codex を使用"
+									onChange={(event) => setCodexHome(event.currentTarget.value)}
+								/>
+							</label>
+
+							<label>
+								環境変数（1行につき KEY=VALUE）
+								<textarea
+									rows={2}
+									value={codexEnvText}
+									placeholder="例: OPENAI_BASE_URL=..."
+									onChange={(event) => setCodexEnvText(event.currentTarget.value)}
+								/>
+							</label>
+
+							{(codexAccountEmail || (config?.codex.skills?.length ?? 0) > 0 || config?.codex.version) && (
 								<div className="ext-acp-meta">
-									{(codexProbe?.accountEmail ?? config?.codex.accountEmail) && (
-										<span className="ext-chip is-ok">
-											アカウント: {codexProbe?.accountEmail ?? config?.codex.accountEmail}
-										</span>
-									)}
+									{config?.codex.version && <span className="ext-chip">{config.codex.version}</span>}
+									{codexAccountEmail && <span className="ext-chip is-ok">アカウント: {codexAccountEmail}</span>}
 									{(config?.codex.skills?.length ?? 0) > 0 && (
 										<span className="ext-chip">スキル: {config?.codex.skills?.length}件</span>
 									)}
@@ -1053,6 +1655,13 @@ export function ExternalAgentSettings({
 
 							<div className="settings-form-footer">
 								<div className="settings-actions">
+									<button
+										type="button"
+										disabled={disabled || loadingCodexThreads}
+										onClick={() => void loadCodexThreads()}
+									>
+										{loadingCodexThreads ? "取得中…" : "既存スレッドを取得"}
+									</button>
 									<button type="button" onClick={() => void probeCodex()}>
 										接続テスト・モデル取得
 									</button>
@@ -1061,6 +1670,50 @@ export function ExternalAgentSettings({
 							</div>
 						</fieldset>
 					</form>
+
+					{codexThreads && (
+						<section className="settings-section ext-remote-sessions" aria-label="既存の Codex スレッド">
+							<div className="ext-remote-sessions-head">
+								<strong>既存の Codex スレッド ({codexThreads.threads.length}件)</strong>
+							</div>
+							{!codexThreads.supported ? (
+								<p className="settings-inline-status">
+									現在の Codex App Server は thread/list に対応していません。
+								</p>
+							) : codexThreads.threads.length === 0 ? (
+								<p className="settings-inline-status">再開可能な Codex スレッドが見つかりませんでした。</p>
+							) : (
+								<ul className="ext-remote-list">
+									{codexThreads.threads.slice(0, 12).map((thread) => (
+										<li key={thread.threadId} className="ext-remote-item">
+											<div className="ext-remote-copy">
+												<strong>{thread.title || thread.threadId}</strong>
+												<small>
+													{thread.model ? `${thread.model} · ` : ""}
+													{thread.cwd ? `${thread.cwd} · ` : ""}
+													{thread.updatedAt ?? thread.threadId}
+												</small>
+											</div>
+											<button
+												type="button"
+												disabled={disabled || !workspaceId}
+												onClick={() =>
+													void attachExternalSession(
+														CODEX_APP_SERVER_PROVIDER,
+														thread.threadId,
+														thread.title,
+														thread.model,
+													)
+												}
+											>
+												hCode で再開
+											</button>
+										</li>
+									))}
+								</ul>
+							)}
+						</section>
+					)}
 				</div>
 			)}
 		</div>

@@ -71,6 +71,7 @@ export function SettingsDialog({
 	homeBackground,
 	onHomeBackgroundChange,
 	onSessionRestored,
+	onOpenSession,
 	initialTab,
 	updater,
 	workspaceId,
@@ -78,6 +79,7 @@ export function SettingsDialog({
 }: {
 	onClose: () => void;
 	onSessionRestored?: () => Promise<void>;
+	onOpenSession?: (sessionId: string, workspaceId?: string) => void;
 	onSaved: () => void;
 	homeBackground?: HomeBackground;
 	onHomeBackgroundChange: (next: HomeBackground | undefined) => void;
@@ -248,6 +250,12 @@ export function SettingsDialog({
 		selectedProviderId,
 		selectProvider: setSelectedProviderId,
 		onSessionRestored,
+		onOpenSession: onOpenSession
+			? (sessionId, targetWorkspaceId) => {
+					onOpenSession(sessionId, targetWorkspaceId);
+					requestClose();
+				}
+			: undefined,
 		updater,
 		workspaceId,
 		workspaces,

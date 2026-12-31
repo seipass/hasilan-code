@@ -89,7 +89,9 @@
 | **スラッシュコマンドピッカー** | `/` を打つと出る候補一覧 | 組み込み・プラグイン・外部エージェント（ACP/Codex）の `/` コマンド補完 | `CommandPicker.tsx`, `slash-command.ts` |
 | **ファイルメンションピッカー** | `@` を打つと出るファイル一覧 | ワークスペース内のファイル・フォルダーを `@path` として参照挿入 | `MentionPicker.tsx`, `mention.ts` |
 | **送信先ルーター（候補ピッカー）** | `Ctrl/Cmd+Shift+Enter` | 判断モデル（JEV）が選んだワークスペース/既存会話候補の表示 | `ChatPane.tsx`, `workspace-send.ts` |
-| **コンポーザードック** | 入力欄のすぐ上に載るトレイ領域 | マルチセッショントレイ、セッション Todo バー、PR ドックトレイ、質問ツールバーの差し込み枠 | `ComposerDock.tsx` |
+| **コンポーザードック** | 入力欄のすぐ上に載るトレイ領域 | マルチセッショントレイ、セッション Todo バー、PR ドックトレイ、質問ツールバー、外部エージェント状態バナー、外部サブエージェントバーの差し込み枠 | `ComposerDock.tsx` |
+| **外部エージェント状態バナー** | 外部エージェント選択時にコンポーザー上に出る警告バー | 外部エージェント（Codex / ACP）の未認証・CLI バージョン互換性警告と設定画面へのショートカット | `ExternalStatusBanner.tsx`, `ExternalStatusBanner.module.css` |
+| **外部サブエージェントバー** | 外部エージェント配下のサブエージェント進捗バー | Codex / ACP / Antigravity が起動した子エージェントの実行状態・結果一覧の折りたたみ表示 | `ExternalSubagentsBar.tsx`, `ExternalSubagentsBar.module.css` |
 | **マルチセッショントレイ** | 分割会話の切替タブ帯 | `/split` で分岐した同一ファミリーの会話・実行中会話の切替 | `MultiSessionTray.tsx` |
 | **セッション Todo バー** | 入力欄上の折りたたみ進捗バー | `todo_write` で更新された会話単位の作業チェックリスト進捗表示 | `SessionTodoBar.tsx`, `SessionTodoBar.module.css` |
 | **PR ドックトレイ** | 入力欄上の PR 進行バー | PR の CI・競合・マージ操作のコンパクト操作バー | `PrDockTray.tsx` |
@@ -150,7 +152,7 @@
 | --- | --- | --- | --- |
 | **設定ダイアログ** | 左下の `設定` | 11 カテゴリの設定をまとめたモーダル | `SettingsDialog.tsx`, `SettingsDialog.css` |
 | **プロバイダー設定** | 設定 > `プロバイダー` | ネイティブ LLM プロバイダーの OAuth 接続・API キー設定・カスタムプロバイダー追加 | `SettingsDialog.tsx`, `OAuthLogin.tsx`, `CustomProviderForm.tsx` |
-| **外部エージェント設定** | 設定 > `外部エージェント` | ACP ストア（導入/一覧）・インストール済み ACP・Codex App Server の管理と接続確認 | `ExternalAgentSettings.tsx` |
+| **外部エージェント設定** | 設定 > `外部エージェント` | ACP ストア（導入/一覧）・インストール済み ACP（プリセット・互換性・Antigravity 更新/利用上限・リモートセッション再開）・Codex App Server（ChatGPT/API キー認証・CODEX_HOME・利用上限・既存スレッド再開）の管理 | `ExternalAgentSettings.tsx` |
 | **MCP 設定** | 設定 > `MCP` | `mcp.json`（グローバル / プロジェクト）の MCP サーバー追加・有効/無効切替・公開方式（`codemode` / `deferred` / `direct` / `hidden`）・削除 | `McpSettings.tsx`, `McpSettings.module.css` |
 | **使用量・ストレージ設定** | 設定 > `使用量` | アカウント枠（レート制限）確認とローカル保存容量の確認 | `AccountUsagePanel.tsx`, `StoragePanel.tsx` |
 | **アーカイブ設定** | 設定 > `アーカイブ` | アーカイブ済みセッションの復元 | `SessionArchivePanel.tsx` |

@@ -41,24 +41,26 @@ export function resolveImplementationModes(
 export function PlanImplementationBar({
 	modes,
 	defaultModeId,
+	codexDirect = false,
 	disabled = false,
 	onImplement,
 	onDismiss,
 }: {
 	modes: readonly AcpModeOption[];
 	defaultModeId?: string;
+	codexDirect?: boolean;
 	disabled?: boolean;
-	onImplement: (targetModeId: string) => Promise<void>;
+	onImplement: (targetModeId?: string) => Promise<void>;
 	onDismiss: () => void;
 }) {
 	const [busyModeId, setBusyModeId] = useState<string>();
-	const resolved = resolveImplementationModes(modes, defaultModeId);
-	if (!resolved) return null;
+	const resolved = codexDirect ? undefined : resolveImplementationModes(modes, defaultModeId);
+	if (!codexDirect && !resolved) return null;
 
 	const busy = busyModeId !== undefined;
-	const trigger = (modeId: string) => {
+	const trigger = (modeId?: string) => {
 		if (busy || disabled) return;
-		setBusyModeId(modeId);
+		setBusyModeId(modeId ?? "__codex__");
 		void onImplement(modeId).finally(() => {
 			setBusyModeId(undefined);
 		});
@@ -68,26 +70,39 @@ export function PlanImplementationBar({
 		<div className="plan-impl-bar" role="region" aria-label="計画の実装開始">
 			<span className="plan-impl-label">
 				<Icon name="sparkles" size="inline" className="plan-impl-icon" />
-				<span>Plan モードの計画を実装しますか？</span>
+				<span>{codexDirect ? "提案された計画を実装しますか？" : "Plan モードの計画を実装しますか？"}</span>
 			</span>
 			<div className="plan-impl-actions">
-				<button
-					type="button"
-					className="plan-impl-primary"
-					disabled={busy || disabled}
-					onClick={() => trigger(resolved.primary.id)}
-				>
-					{busyModeId === resolved.primary.id ? "切り替え中…" : `${resolved.primary.name} で実装を開始`}
-				</button>
-				{resolved.secondary && (
+				{codexDirect ? (
 					<button
 						type="button"
-						className="plan-impl-secondary"
+						className="plan-impl-primary"
 						disabled={busy || disabled}
-						onClick={() => trigger(resolved.secondary!.id)}
+						onClick={() => trigger(undefined)}
 					>
-						{busyModeId === resolved.secondary.id ? "切り替え中…" : `${resolved.secondary.name} で実装`}
+						{busy ? "開始中…" : "計画に沿って実装を開始"}
 					</button>
+				) : (
+					<>
+						<button
+							type="button"
+							className="plan-impl-primary"
+							disabled={busy || disabled}
+							onClick={() => trigger(resolved!.primary.id)}
+						>
+							{busyModeId === resolved!.primary.id ? "切り替え中…" : `${resolved!.primary.name} で実装を開始`}
+						</button>
+						{resolved!.secondary && (
+							<button
+								type="button"
+								className="plan-impl-secondary"
+								disabled={busy || disabled}
+								onClick={() => trigger(resolved!.secondary!.id)}
+							>
+								{busyModeId === resolved!.secondary.id ? "切り替え中…" : `${resolved!.secondary.name} で実装`}
+							</button>
+						)}
+					</>
 				)}
 				<button
 					type="button"

@@ -12,7 +12,7 @@ import {
 	useState,
 	useSyncExternalStore,
 } from "react";
-import type { AcpModeOption } from "../../shared/external-agents.ts";
+import type { AcpModeOption, ExternalCompatibilityInfo } from "../../shared/external-agents.ts";
 import type { GoalAction } from "../../shared/goals.ts";
 import {
 	ACCOUNT_USAGE_ID,
@@ -73,6 +73,8 @@ import {
 	runHandoffCommand,
 } from "../CheckpointControls.tsx";
 import { ExternalAgentSettings } from "../ExternalAgentSettings.tsx";
+import { ExternalStatusBanner } from "../ExternalStatusBanner.tsx";
+import { ExternalSubagentsBar } from "../ExternalSubagentsBar.tsx";
 import { record } from "../Content.tsx";
 import { DeviceTokensSettings } from "../DeviceTokensSettings.tsx";
 import { Icon, type IconName } from "../Icon.tsx";
@@ -168,6 +170,7 @@ export interface PluginSettingsTabContext {
 	readonly selectedProviderId?: string;
 	readonly selectProvider?: (providerId: string) => void;
 	readonly onSessionRestored?: () => Promise<void>;
+	readonly onOpenSession?: (sessionId: string, workspaceId?: string) => void;
 	readonly updater?: UpdateController;
 	readonly workspaceId?: string;
 	readonly workspaces?: readonly Workspace[];
@@ -309,11 +312,18 @@ export interface PluginSlotContext {
 	// Multi-session tray
 	traySessions: readonly SessionSummary[];
 	onSelectSession: (sessionId: string, workspaceId?: string) => boolean | undefined;
-	// Plan execution bar
+	// Plan execution bar & external agent status
 	showPlanImplementationBar: boolean;
+	codexPlanProposed?: boolean;
 	availableExternalModes: readonly AcpModeOption[];
 	defaultExternalModeId?: string;
-	onImplementPlan: (targetModeId: string) => Promise<void>;
+	selectedExternalProvider?: {
+		readonly id: string;
+		readonly name: string;
+		readonly authRequired?: boolean;
+		readonly compatibility?: ExternalCompatibilityInfo;
+	};
+	onImplementPlan: (targetModeId?: string) => Promise<void>;
 	onDismissPlanBar: () => void;
 	// Layout switcher
 	currentLayoutPreset: WorkbenchLayoutPreset;
@@ -583,16 +593,46 @@ export const BUILTIN_CLIENT_PLUGINS: readonly ClientPlugin[] = [
 				render: (ctx) => (
 					<ExternalAgentSettings
 						busy={ctx.busy}
+						workspaceId={ctx.workspaceId}
 						onCatalogUpdated={(nextCatalog) => {
 							ctx.setCatalog?.(nextCatalog);
 							ctx.onSaved();
 						}}
+						onOpenSession={ctx.onOpenSession}
 						onNotice={ctx.onNotice}
 						onError={ctx.onError}
 					/>
 				),
 			},
 		],
+		slots: {
+			composerDock: (ctx) => {
+				const subagents = ctx.session?.externalSubagents;
+				const provider = ctx.selectedExternalProvider;
+				const hasBanner = Boolean(
+					provider &&
+						(provider.authRequired ||
+							provider.compatibility?.status === "unsupported" ||
+							provider.compatibility?.status === "broken"),
+				);
+				const hasSubagents = Boolean(subagents && subagents.length > 0);
+				if (!hasBanner && !hasSubagents) return null;
+				return (
+					<>
+						{hasBanner && provider && (
+							<ExternalStatusBanner
+								providerId={provider.id}
+								providerName={provider.name}
+								authRequired={provider.authRequired}
+								compatibility={provider.compatibility}
+								onOpenExternalSettings={() => ctx.onOpenSettings?.("external")}
+							/>
+						)}
+						{hasSubagents && subagents && <ExternalSubagentsBar subagents={subagents} />}
+					</>
+				);
+			},
+		},
 	},
 	{
 		id: MCP_TOOLS_ID,
@@ -810,6 +850,7 @@ export const BUILTIN_CLIENT_PLUGINS: readonly ClientPlugin[] = [
 					<PlanImplementationBar
 						modes={ctx.availableExternalModes}
 						defaultModeId={ctx.defaultExternalModeId}
+						codexDirect={ctx.codexPlanProposed}
 						disabled={!ctx.sessionConnected}
 						onImplement={ctx.onImplementPlan}
 						onDismiss={ctx.onDismissPlanBar}
