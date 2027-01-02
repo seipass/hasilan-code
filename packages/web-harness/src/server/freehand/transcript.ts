@@ -836,6 +836,21 @@ export class FreehandTranscriptManager {
 			state.rawBaselineCount = 0;
 		}
 
+		// Fresh process (e.g. after a harness restart): rebuild the baseline from the raw messages so that
+		// edits already sitting in transcript.json are still applied instead of being overwritten.
+		if (
+			state.lastWrittenHash === undefined &&
+			state.effectiveBaseline === undefined &&
+			state.rawBaselineCount === 0
+		) {
+			const fresh = serializeMessages(filteredRaw);
+			state.baselineSystem = fresh.systemMessages;
+			state.baselineEditable = fresh.entries;
+			state.baselineOriginals = fresh.originals;
+			state.rawBaselineCount = filteredRaw.length;
+			state.lastWrittenHash = sha256(this.formatFile(state.sessionId, fresh.entries));
+		}
+
 		const newRaw = filteredRaw.slice(state.rawBaselineCount);
 		let effectiveMessages: AgentMessage[];
 

@@ -1371,6 +1371,71 @@ describe("Freehand hardening utilities", () => {
 		);
 	});
 
+	it("labels a zero-cache turn as a miss (not n/a) when the session used cache earlier", () => {
+		const cachedTurn = {
+			role: "assistant",
+			content: [{ type: "text", text: "a" }],
+			usage: {
+				input: 500,
+				output: 10,
+				cacheRead: 9000,
+				cacheWrite: 0,
+				totalTokens: 9510,
+				cost: { input: 0.0001, output: 0, cacheRead: 0.0001, cacheWrite: 0, total: 0 },
+			},
+		} as unknown as AgentMessage;
+		const missedTurn = {
+			role: "assistant",
+			content: [{ type: "text", text: "b" }],
+			usage: {
+				input: 12000,
+				output: 10,
+				cacheRead: 0,
+				cacheWrite: 0,
+				totalTokens: 12010,
+				cost: { input: 0.002, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			},
+		} as unknown as AgentMessage;
+		const stats = computeLastTurnCache([cachedTurn, missedTurn])!;
+		expect(stats.reported).toBe(true);
+		expect(stats.hitRate).toBe(0);
+		expect(
+			formatFreehandMeter({
+				contextTokens: 100,
+				contextWindow: 1000,
+				cumulativeCostUsd: 0.1,
+				elapsedMs: 1,
+				entryCount: 2,
+				goalStatus: "active",
+				runningSubagents: 0,
+				cache: stats,
+			}),
+		).toContain("cache: 0.0% hit (prev 94.7%)");
+	});
+
+	it("keeps on-disk transcript edits across a simulated restart", async () => {
+		const agentDir = await makeTempDir();
+		const sessionId = "session-restart";
+		const messages: AgentMessage[] = [
+			{ role: "user", content: "one", timestamp: 1 },
+			makeAssistantMessage([{ type: "toolCall", id: "r1", name: "bash", arguments: { command: "ls" } }]),
+			makeToolResult("r1", "X".repeat(2000)),
+			{ role: "user", content: "two", timestamp: 2 },
+		];
+		const before = new FreehandTranscriptManager(agentDir);
+		await before.prepareRequest(sessionId, messages);
+		const filePath = before.getTranscriptPath(sessionId);
+		const parsed = JSON.parse(await readFile(filePath, "utf8"));
+		parsed.entries = parsed.entries.filter((entry: { index: number }) => entry.index !== 2);
+		await writeFile(filePath, JSON.stringify(parsed, null, 2));
+
+		// New manager == new process after a restart: in-memory state is gone, the file is not.
+		const restarted = new FreehandTranscriptManager(agentDir);
+		const result = await restarted.prepareRequest(sessionId, messages);
+		expect(result.feedback?.applied).toBe(true);
+		expect(JSON.stringify(result.messages)).not.toContain("XXXX");
+	});
+
 	it("prints per-group usage when a subcommand is missing", async () => {
 		const cliPath = await (async () => {
 			const agentDir = await makeTempDir();

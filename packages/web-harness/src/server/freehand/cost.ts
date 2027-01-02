@@ -121,14 +121,13 @@ export interface FreehandCacheStats {
 export function computeLastTurnCache(messages: readonly AgentMessage[]): FreehandCacheStats | undefined {
 	let last: AgentMessage | undefined;
 	let previous: AgentMessage | undefined;
+	let providerCaches = false;
 	for (let index = messages.length - 1; index >= 0; index--) {
 		const message = messages[index]!;
 		if (message.role !== "assistant" || !message.usage) continue;
+		if ((message.usage.cacheRead ?? 0) > 0 || (message.usage.cacheWrite ?? 0) > 0) providerCaches = true;
 		if (!last) last = message;
-		else {
-			previous = message;
-			break;
-		}
+		else if (!previous) previous = message;
 	}
 	if (!last || last.role !== "assistant") return undefined;
 	const usage = last.usage;
@@ -156,7 +155,7 @@ export function computeLastTurnCache(messages: readonly AgentMessage[]): Freehan
 		cacheWriteTokens,
 		freshTokens,
 		hitRate: cacheReadTokens / promptTokens,
-		reported: cacheReadTokens > 0 || cacheWriteTokens > 0,
+		reported: providerCaches || cacheReadTokens > 0 || cacheWriteTokens > 0,
 		savedUsd,
 		netSavedUsd: Math.max(0, savedUsd - writePremium),
 		...(previousHitRate !== undefined ? { previousHitRate } : {}),
