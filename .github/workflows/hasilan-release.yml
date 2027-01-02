@@ -28,6 +28,11 @@ on:
         required: false
         default: false
         type: boolean
+      arch_only:
+        description: Publish Arch Linux pacman repository from the published GitHub release SHA256SUMS
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -61,7 +66,7 @@ jobs:
 
   desktop-package:
     needs: [verify, verify-recovery]
-    if: always() && !inputs.npm_only && !inputs.aur_only && !inputs.apt_only && (needs.verify.result == 'success' || needs.verify-recovery.result == 'success')
+    if: always() && !inputs.npm_only && !inputs.aur_only && !inputs.apt_only && !inputs.arch_only && (needs.verify.result == 'success' || needs.verify-recovery.result == 'success')
     strategy:
       fail-fast: false
       matrix:
@@ -300,8 +305,8 @@ jobs:
           git push origin HEAD:master
 
   arch-repo-publish:
-    needs: [github-release]
-    if: needs.github-release.result == 'success'
+    needs: [github-release, verify-recovery]
+    if: always() && (needs.github-release.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.arch_only && needs.verify-recovery.result == 'success'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
