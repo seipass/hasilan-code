@@ -18,7 +18,7 @@ const HELP_TEXT = [
 	"  fh goal pause",
 	"  fh goal drop",
 	"",
-	"  fh agent spawn --name <n> --role <r> --task <t> [--mode freehand|standard|minimal] [--model p/id]",
+	"  fh agent spawn --name <n> --role <r> --task <t> [--model p/id]",
 	"  fh agent list",
 	"  fh agent wait <id...> [--any] [--timeout <s>]",
 	"  fh agent result <id>",
@@ -40,6 +40,9 @@ const HELP_TEXT = [
 	"  fh workspace use <path>",
 	"      List workspaces / switch the working directory used by following bash calls.",
 	"",
+	"  fh view <path>",
+	"      Attach an image file from disk (png/jpeg/gif/webp, max 10 MB) to the next request so you can see it.",
+	"",
 	"  fh help",
 ].join("\\n");
 
@@ -55,7 +58,7 @@ const USAGE = {
 	].join("\\n"),
 	agent: [
 		"Usage:",
-		"  fh agent spawn --name <n> --role <r> --task <t> [--mode freehand|standard|minimal] [--model p/id]",
+		"  fh agent spawn --name <n> --role <r> --task <t> [--model p/id]",
 		"  fh agent list",
 		"  fh agent wait <id...> [--any] [--timeout <s>]",
 		"  fh agent result <id>",
@@ -70,7 +73,16 @@ const USAGE = {
 		"  fh context reset",
 	].join("\\n"),
 	workspace: ["Usage:", "  fh workspace list", "  fh workspace use <path>"].join("\\n"),
+	view: ["Usage:", "  fh view <path>"].join("\\n"),
 };
+
+const IS_CHILD = process.env.HCODE_FREEHAND_CHILD === "1";
+
+function helpText() {
+	return HELP_TEXT.split("\\n")
+		.filter((line) => !IS_CHILD || !line.startsWith("  fh goal"))
+		.join("\\n");
+}
 
 function fail(message, code = 1) {
 	process.stderr.write(message + "\\n");
@@ -160,9 +172,6 @@ function parseSpawnArgs(args) {
 		} else if (arg === "--responsibility") {
 			out.responsibility = takeFlagValue(args, i, arg);
 			i++;
-		} else if (arg === "--mode") {
-			out.mode = takeFlagValue(args, i, arg);
-			i++;
 		} else if (arg === "--model") {
 			out.model = takeFlagValue(args, i, arg);
 			i++;
@@ -171,7 +180,7 @@ function parseSpawnArgs(args) {
 		}
 	}
 	if (!out.name || !out.role || !out.task) {
-		fail("Usage: fh agent spawn --name <n> --role <r> --task <t> [--mode freehand|standard|minimal] [--model p/id]", 2);
+		fail("Usage: fh agent spawn --name <n> --role <r> --task <t> [--model p/id]", 2);
 	}
 	return out;
 }
@@ -263,12 +272,13 @@ async function main() {
 	const rest = argv.slice(2);
 
 	if (!group || group === "help" || group === "--help" || group === "-h") {
-		process.stdout.write(HELP_TEXT + "\\n");
+		process.stdout.write(helpText() + "\\n");
 		return;
 	}
 
 	let result;
 	if (group === "goal") {
+		if (IS_CHILD) fail("fh goal is only available on the root session.", 2);
 		if (sub === "get") {
 			result = await callBridge("/goal", { op: "get" });
 		} else if (sub === "start") {
@@ -325,6 +335,10 @@ async function main() {
 		} else {
 			fail((sub ? "Unknown context subcommand: " + sub : "Missing context subcommand") + "\\n" + USAGE.context, 2);
 		}
+	} else if (group === "view") {
+		const target = argv.slice(1).join(" ").trim();
+		if (!target) fail(USAGE.view, 2);
+		result = await callBridge("/view", { op: "view", path: target });
 	} else if (group === "workspace") {
 		if (sub === "list") {
 			result = await callBridge("/workspace", { op: "list" });

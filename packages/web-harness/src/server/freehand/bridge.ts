@@ -1,17 +1,20 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { chmod, lstat, mkdir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { isVisionImage } from "../../shared/attachments.ts";
 import type { Goal } from "../../shared/goals.ts";
-import { isValidHarnessModeId } from "../../shared/harness-mode.ts";
+import { FREEHAND_ID } from "../../shared/plugin-profile.ts";
 import type { GoalEngine } from "../plugins/goal-engine.ts";
 import type { HarnessModeRegistry } from "../plugins/harness-mode.ts";
 import { HarnessError, type SessionRegistry } from "../session-registry.ts";
 import type { TeamManager } from "../team-manager.ts";
+import { imageMime } from "../workspace-files.ts";
 import { FREEHAND_CLI_SOURCE } from "./cli-source.ts";
 import { type FreehandTranscriptManager, safeFreehandSessionId } from "./transcript.ts";
 
 const MAX_BODY_BYTES = 256 * 1024;
+const MAX_VIEW_BYTES = 10 * 1024 * 1024;
 const DEFAULT_WAIT_TIMEOUT_MS = 150_000;
 const MAX_WAIT_TIMEOUT_MS = 300_000;
 
@@ -118,6 +121,7 @@ export class FreehandBridge {
 	private readonly binDir: string;
 	private readonly cliPath: string;
 	private readonly tokensBySession = new Map<string, string>();
+	private readonly pendingViews = new Map<string, { path: string; mimeType: string; data: string }[]>();
 	private readonly activeRequests = new Set<AbortController>();
 	private server?: Server;
 	private url?: string;
@@ -208,8 +212,16 @@ export class FreehandBridge {
 		};
 	}
 
+	/** Images queued by `fh view <path>`; the plugin drains them into the next request. */
+	takePendingViews(sessionId: string): { path: string; mimeType: string; data: string }[] {
+		const views = this.pendingViews.get(sessionId) ?? [];
+		this.pendingViews.delete(sessionId);
+		return views;
+	}
+
 	async revokeSession(sessionId: string): Promise<void> {
 		this.tokensBySession.delete(sessionId);
+		this.pendingViews.delete(sessionId);
 		await rm(this.tokenPath(sessionId), { force: true }).catch(() => undefined);
 	}
 
@@ -264,6 +276,9 @@ export class FreehandBridge {
 						break;
 					case "/workspace":
 						result = await this.handleWorkspace(sessionId, body);
+						break;
+					case "/view":
+						result = await this.handleView(sessionId, body);
 						break;
 					default:
 						sendJsonResponse(response, 404, { error: `Unknown bridge route: ${url.pathname}` });
@@ -391,19 +406,12 @@ export class FreehandBridge {
 			const task = nonEmptyString(body.task, "task");
 			const responsibility =
 				typeof body.responsibility === "string" && body.responsibility.trim() ? body.responsibility.trim() : role;
-			const modeRaw = body.mode;
-			let requestedMode: string | undefined;
-			if (modeRaw !== undefined) {
-				if (typeof modeRaw !== "string" || !isValidHarnessModeId(modeRaw)) {
-					throw new HarnessError("Invalid --mode value", 400);
-				}
-				if (modeRaw !== "standard" && modeRaw !== "minimal") {
-					const registered = this.deps.getHarnessModes()?.get(modeRaw);
-					if (!registered) {
-						throw new HarnessError(`Harness mode "${modeRaw}" is not registered`, 400);
-					}
-				}
-				requestedMode = modeRaw;
+			// fh subagents always run the freehand harness; other harness modes are not selectable from here.
+			if (body.mode !== undefined && body.mode !== FREEHAND_ID) {
+				throw new HarnessError(
+					`fh subagents always run the freehand harness (got --mode ${String(body.mode)})`,
+					400,
+				);
 			}
 			const model = body.model !== undefined ? parseModelRef(nonEmptyString(body.model, "model")) : undefined;
 			const parentDescriptor = registry.descriptor(sessionId);
@@ -416,7 +424,7 @@ export class FreehandBridge {
 					responsibility,
 					task,
 					...(model ? { model } : {}),
-					...(requestedMode ? { harnessMode: requestedMode } : {}),
+					harnessMode: FREEHAND_ID,
 				},
 			]);
 			const results = spawned.agents.map((entry) => {
@@ -504,6 +512,30 @@ export class FreehandBridge {
 			return teams.stopSubtree(target.sessionId, sessionId);
 		}
 		throw new HarnessError(`Unknown agent op: ${String(op)}`, 400);
+	}
+
+	private async handleView(sessionId: string, body: Record<string, unknown>): Promise<unknown> {
+		const { registry } = this.requireRegistryAndTeams();
+		const raw = nonEmptyString(body.path, "path");
+		const cwd = this.deps.getSessionCwd?.(sessionId) ?? registry.descriptor(sessionId).cwd;
+		const target = isAbsolute(raw) ? resolve(raw) : resolve(cwd, raw);
+		let info: Awaited<ReturnType<typeof stat>>;
+		try {
+			info = await stat(target);
+		} catch {
+			throw new HarnessError(`File not found: ${target}`, 400);
+		}
+		if (!info.isFile()) throw new HarnessError(`Not a file: ${target}`, 400);
+		if (info.size > MAX_VIEW_BYTES) throw new HarnessError(`Image exceeds 10 MB: ${target}`, 413);
+		const bytes = await readFile(target);
+		const mimeType = imageMime(bytes);
+		if (!mimeType || !isVisionImage(mimeType)) {
+			throw new HarnessError(`Unsupported image (png/jpeg/gif/webp): ${target}`, 400);
+		}
+		const queue = this.pendingViews.get(sessionId) ?? [];
+		queue.push({ path: target, mimeType, data: bytes.toString("base64") });
+		this.pendingViews.set(sessionId, queue);
+		return { queued: true, path: target, mimeType, bytes: bytes.length };
 	}
 
 	private async handleWorkspace(sessionId: string, body: Record<string, unknown>): Promise<unknown> {

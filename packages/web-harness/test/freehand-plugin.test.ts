@@ -378,6 +378,11 @@ describe("Freehand prompt & meter", () => {
 		expect(prompt).toContain("Subagent completion notices");
 		expect(prompt).toContain("overflows the context window");
 		expect(prompt).toContain("Nothing else is prescribed.");
+		expect(prompt).toContain("fh view <path>");
+		expect(prompt).toContain("batch independent commands");
+		const childPrompt = buildFreehandSystemPrompt("/tmp/work", { child: true });
+		expect(childPrompt).not.toContain("fh goal");
+		expect(childPrompt).toContain("freehand subagent");
 
 		const meter = formatFreehandMeter({
 			contextTokens: 12340,
@@ -557,6 +562,41 @@ describe("Freehand bridge & plugin integration", () => {
 			HCODE_FREEHAND_TOKEN_FILE: join(agentDir, "does-not-exist.token"),
 		}).catch((error: { stderr?: string }) => ({ stderr: error?.stderr ?? String(error) }));
 		expect(String((missingFile as { stderr?: string }).stderr)).toContain("HCODE_FREEHAND_TOKEN_FILE");
+
+		// `fh view <path>` queues an image for the next request; bad files are rejected.
+		const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+		await writeFile(join(workspacePath, "pic.png"), pngBytes);
+		await writeFile(join(workspacePath, "notes.txt"), "not an image");
+		const view = await runCli(credsA.cliPath, ["view", "pic.png"], {
+			HCODE_FREEHAND_URL: credsA.url,
+			HCODE_FREEHAND_TOKEN: credsA.token,
+		});
+		expect(JSON.parse(view.stdout)).toMatchObject({ queued: true, mimeType: "image/png", bytes: pngBytes.length });
+		const pendingViews = bridge.takePendingViews(sessionA.sessionId);
+		expect(pendingViews).toHaveLength(1);
+		expect(pendingViews[0]).toMatchObject({ mimeType: "image/png", data: pngBytes.toString("base64") });
+		expect(bridge.takePendingViews(sessionA.sessionId)).toHaveLength(0);
+		const badView = await runCli(credsA.cliPath, ["view", "notes.txt"], {
+			HCODE_FREEHAND_URL: credsA.url,
+			HCODE_FREEHAND_TOKEN: credsA.token,
+		}).catch((error: { stderr?: string }) => error);
+		expect(String(badView.stderr)).toContain("Unsupported image");
+
+		// Child sessions get fh minus goal commands.
+		const childHelp = await runCli(credsA.cliPath, ["help"], {
+			HCODE_FREEHAND_CHILD: "1",
+			HCODE_FREEHAND_URL: credsA.url,
+			HCODE_FREEHAND_TOKEN: credsA.token,
+		});
+		expect(childHelp.stdout).not.toContain("fh goal");
+		expect(childHelp.stdout).toContain("fh view <path>");
+		const childGoal = await runCli(credsA.cliPath, ["goal", "get"], {
+			HCODE_FREEHAND_CHILD: "1",
+			HCODE_FREEHAND_URL: credsA.url,
+			HCODE_FREEHAND_TOKEN: credsA.token,
+		}).catch((error: { stderr?: string; code?: number }) => error);
+		expect(String(childGoal.stderr)).toContain("only available on the root session");
+		expect(childGoal.code).toBe(2);
 
 		// Revoking session A invalidates its token immediately and removes the credential file.
 		await bridge.revokeSession(sessionA.sessionId);
@@ -876,13 +916,13 @@ describe("Freehand bridge & plugin integration", () => {
 		expect(continuationTurnText).toContain("[Freehand Meter]");
 	});
 
-	it("starts fh agent spawn --mode standard in standard mode without clamping tools to bash and preserves role in list", async () => {
+	it("always spawns freehand children with a reduced fh CLI and rejects --mode", async () => {
 		const childTools: string[][] = [];
 		const listOutputs: string[] = [];
 		let rootStep = 0;
 
 		const isChildRequest = (messages: AgentMessage[]) =>
-			messages.some((m) => m.role === "user" && JSON.stringify(m.content).includes("Standard mode check"));
+			messages.some((m) => m.role === "user" && JSON.stringify(m.content).includes("Freehand child check"));
 
 		const f = await createFullFixture([
 			...Array.from(
@@ -895,18 +935,9 @@ describe("Freehand bridge & plugin integration", () => {
 								.map((t) => t.name)
 								.sort(),
 						);
-						return fauxAssistantMessage("Standard child ok");
+						return fauxAssistantMessage("Freehand child ok");
 					}
 					const step = rootStep++;
-					if (step === 0) {
-						return fauxAssistantMessage(
-							fauxToolCall("bash", {
-								command:
-									'fh agent spawn --name std-child --role "code reviewer" --mode standard --task "Standard mode check" && fh agent list',
-							}),
-							{ stopReason: "toolUse" },
-						);
-					}
 					const tr = msgs.findLast((m) => m.role === "toolResult");
 					if (tr?.role === "toolResult") {
 						listOutputs.push(
@@ -916,13 +947,30 @@ describe("Freehand bridge & plugin integration", () => {
 								.join("\n"),
 						);
 					}
+					if (step === 0) {
+						return fauxAssistantMessage(
+							fauxToolCall("bash", {
+								command:
+									'fh agent spawn --name fh-child --role "code reviewer" --task "Freehand child check" && fh agent list',
+							}),
+							{ stopReason: "toolUse" },
+						);
+					}
+					if (step === 1) {
+						return fauxAssistantMessage(
+							fauxToolCall("bash", {
+								command: "fh agent spawn --name bad --role r --mode standard --task x",
+							}),
+							{ stopReason: "toolUse" },
+						);
+					}
 					return fauxAssistantMessage("Done");
 				},
 			),
 		]);
 
 		const admission = await f.teams.prompt(f.session.sessionId, {
-			text: "Spawn a standard-mode child",
+			text: "Spawn a freehand child",
 			mode: "prompt",
 		});
 		for (let i = 0; i < 400; i++) {
@@ -931,20 +979,20 @@ describe("Freehand bridge & plugin integration", () => {
 			await new Promise((r) => setTimeout(r, 25));
 		}
 
-		const child = f.registry.state.agents.find((a) => a.name === "std-child");
+		const child = f.registry.state.agents.find((a) => a.name === "fh-child");
 		expect(child).toBeDefined();
 		const childDesc = f.registry.descriptor(child!.sessionId);
-		expect(childDesc.harnessMode).toBe("standard");
-		expect(childDesc.tools).toBeUndefined();
+		expect(childDesc.harnessMode).toBe(FREEHAND_ID);
+		expect(childDesc.tools).toEqual(["bash"]);
 		const childRun = f.teams.latestRun(child!);
 		for (let i = 0; i < 400; i++) {
 			if (!childRun || ["completed", "failed", "cancelled", "interrupted"].includes(childRun.status)) break;
 			await new Promise((r) => setTimeout(r, 25));
 		}
-		expect(childTools[0]).toContain("read");
-		expect(childTools[0]).toContain("bash");
-		expect(childTools[0]).toContain("edit");
+		expect(childTools[0]).toEqual(["bash"]);
 		expect(listOutputs[0]).toContain('"role": "code reviewer"');
+		// --mode is gone: the spawn CLI rejects it.
+		expect(listOutputs[1]).toContain("Unknown flag for agent spawn: --mode");
 	});
 
 	it("completes bridge.dispose() promptly even while fh agent wait is in flight", async () => {
@@ -1094,6 +1142,7 @@ describe("Freehand hardening utilities", () => {
 		expect(formatFreehandMeter({ ...base, subagentCostUsd: 0.02 })).toContain("(subagents $0.0200)");
 		expect(formatFreehandMeter({ ...base, contextTokens: 750 })).toContain("75.0% of the window");
 		expect(formatFreehandMeter({ ...base, contextTokens: 900 })).toContain("compact before the next request");
+		expect(formatFreehandMeter({ ...base, turns: 7 })).toContain("turns: 7 | ");
 		expect(formatFreehandMeter({ ...base, entryCount: 0 })).toContain("entries: 0 |");
 	});
 

@@ -6,6 +6,7 @@ import type { AgentMessage } from "@hasilan-code/pi-agent-core";
 import type { AssistantMessage, ImageContent, TextContent, ToolCall, ToolResultMessage } from "@hasilan-code/pi-ai";
 
 export const FREEHAND_METER_CUSTOM_TYPE = "freehand-runtime-meter";
+export const FREEHAND_VIEW_CUSTOM_TYPE = "freehand-viewed-images";
 export const RUNTIME_CONTEXT_CUSTOM_TYPE = "harness-runtime-context";
 
 const TRANSCRIPT_VERSION = 1;
@@ -135,7 +136,9 @@ export function safeFreehandSessionId(sessionId: string): string {
 function isEphemeralMessage(message: AgentMessage): boolean {
 	return (
 		message.role === "custom" &&
-		(message.customType === FREEHAND_METER_CUSTOM_TYPE || message.customType === RUNTIME_CONTEXT_CUSTOM_TYPE)
+		(message.customType === FREEHAND_METER_CUSTOM_TYPE ||
+			message.customType === RUNTIME_CONTEXT_CUSTOM_TYPE ||
+			message.customType === FREEHAND_VIEW_CUSTOM_TYPE)
 	);
 }
 

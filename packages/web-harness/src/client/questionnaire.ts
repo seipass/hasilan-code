@@ -12,6 +12,21 @@ export interface DetectedQuestionnaire {
 	options: QuestionnaireOption[];
 }
 
+/** Stable identity of a questionnaire across re-projections and reloads (messageId is not stable). */
+export function questionnaireFingerprint(questionnaire: DetectedQuestionnaire): string {
+	const text = [
+		questionnaire.prompt,
+		...questionnaire.options.map((o) => `${o.key}\u0000${o.label}\u0000${o.description ?? ""}`),
+	].join("\n");
+	let hash = 0x811c9dc5;
+	for (let i = 0; i < text.length; i += 1) {
+		hash ^= text.charCodeAt(i);
+		hash = Math.imul(hash, 0x01000193);
+	}
+	const part = (hash >>> 0).toString(16).padStart(8, "0");
+	return `${part}${part.split("").reverse().join("")}`;
+}
+
 function assistantText(message: ChatMessage): string {
 	if (typeof message.content === "string") return message.content;
 	if (!Array.isArray(message.content)) return "";

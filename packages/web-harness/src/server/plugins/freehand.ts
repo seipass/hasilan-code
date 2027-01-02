@@ -8,7 +8,12 @@ import { FREEHAND_ID, NATIVE_PI_RUNTIME_ID } from "../../shared/plugin-profile.t
 import { createHarnessSettings } from "../config.ts";
 import { FreehandBridge, type FreehandSessionCredentials } from "../freehand/bridge.ts";
 import { computeLastTurnCache, computeSessionTreeCost } from "../freehand/cost.ts";
-import { appendFreehandMeter, buildFreehandSystemPrompt, formatFreehandMeter } from "../freehand/prompt.ts";
+import {
+	appendFreehandMeter,
+	appendFreehandViews,
+	buildFreehandSystemPrompt,
+	formatFreehandMeter,
+} from "../freehand/prompt.ts";
 import { FreehandTranscriptManager } from "../freehand/transcript.ts";
 import { CORE_SERVICES } from "./core-services.ts";
 import type { HarnessModeRuntimeContext, HarnessModeSetupContext } from "./harness-mode.ts";
@@ -68,6 +73,7 @@ export function freehandPlugin(): ServerPlugin {
 						const env: NodeJS.ProcessEnv = { ...spawnCtx.env };
 						env.HCODE_FREEHAND_TRANSCRIPT = transcripts.getTranscriptPath(sessionId);
 						env.HCODE_SESSION_ID = sessionId;
+						env.HCODE_FREEHAND_CHILD = setupCtx.descriptor.parentSessionId ? "1" : "0";
 						// Never export the bridge token itself: `env` / `ps e` output is mirrored into the transcript.
 						delete env.HCODE_FREEHAND_TOKEN;
 						delete env.HCODE_FREEHAND_TOKEN_FILE;
@@ -117,7 +123,10 @@ export function freehandPlugin(): ServerPlugin {
 					disableAutoCompaction: true,
 					promptPolicy: {
 						kind: "exact",
-						build: (setupCtx) => buildFreehandSystemPrompt(setupCtx.descriptor.cwd),
+						build: (setupCtx) =>
+							buildFreehandSystemPrompt(setupCtx.descriptor.cwd, {
+								child: Boolean(setupCtx.descriptor.parentSessionId),
+							}),
 					},
 					suppressDefaultRuntimeContext: true,
 					suppressStandardExtensions: true,
@@ -125,10 +134,17 @@ export function freehandPlugin(): ServerPlugin {
 					customTools: (setupCtx) => [createFreehandBashTool(setupCtx)],
 					createSessionHook: async (runtimeCtx: HarnessModeRuntimeContext) => {
 						const sessionId = runtimeCtx.descriptor.sessionId;
-						const startedAtMs = Date.now();
+						let activeMs = 0;
+						let lastTickAt = Date.now();
+						const IDLE_GAP_MS = 5 * 60 * 1000;
 						await ensureCredentials(sessionId);
 						return {
 							prepareRequest: async (messages) => {
+								const now = Date.now();
+								const gap = now - lastTickAt;
+								// Idle gaps (waiting for the user) are not working time; only short gaps accumulate.
+								if (gap > 0 && gap < IDLE_GAP_MS) activeMs += gap;
+								lastTickAt = now;
 								const prepared = await transcripts.prepareRequest(sessionId, messages);
 								const usage = runtimeCtx.getContextUsage();
 								const goal = runtimeCtx.runtimeGoal();
@@ -142,7 +158,11 @@ export function freehandPlugin(): ServerPlugin {
 									contextWindow: usage?.contextWindow ?? runtimeCtx.model.contextWindow ?? null,
 									cumulativeCostUsd: cost.totalUsd,
 									subagentCostUsd: cost.subagentUsd,
-									elapsedMs: Date.now() - startedAtMs,
+									elapsedMs: activeMs,
+									turns: messages.reduce(
+										(count, message) => (message.role === "assistant" ? count + 1 : count),
+										0,
+									),
 									entryCount: prepared.entryCount,
 									cwd: sessionCwd.get(sessionId) ?? runtimeCtx.descriptor.cwd,
 									goalStatus: goal ? goal.status : "none",
@@ -150,7 +170,13 @@ export function freehandPlugin(): ServerPlugin {
 									cache: computeLastTurnCache(messages),
 									feedback: prepared.feedback,
 								});
-								return appendFreehandMeter(prepared.messages, meter);
+								const views = bridge.takePendingViews(sessionId);
+								const withViews = appendFreehandViews(
+									prepared.messages,
+									views,
+									Array.isArray(runtimeCtx.model.input) && runtimeCtx.model.input.includes("image"),
+								);
+								return appendFreehandMeter(withViews, meter);
 							},
 						};
 					},
