@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { getShellConfig, SHELL_COMMAND_ENV_VAR, type ToolDefinition } from "@hasilan-code/pi-coding-agent";
 import { Type } from "typebox";
-import type { CommandSandboxService } from "../plugins/core-services.ts";
+import type { CommandSandboxService, SudoAskpassService } from "../plugins/core-services.ts";
 
 const schema = Type.Union([
 	Type.Object({
@@ -48,6 +48,7 @@ export class ShellProcessManager {
 			shellPath?: string;
 			commandPrefix?: string;
 			getSandbox?: () => CommandSandboxService | undefined;
+			getSudoAskpass?: () => SudoAskpassService | undefined;
 		},
 	): ToolDefinition<typeof schema> {
 		return {
@@ -85,6 +86,11 @@ export class ShellProcessManager {
 							: rawCommand;
 					signal?.throwIfAborted();
 					const env: NodeJS.ProcessEnv = { ...process.env, PI_SESSION_ID: sessionId };
+					const sudoService = options?.getSudoAskpass?.();
+					if (sudoService) {
+						const sudoEnv = await sudoService.prepareSessionEnv(sessionId, cwd, env).catch(() => undefined);
+						if (sudoEnv) Object.assign(env, sudoEnv);
+					}
 					delete env.PI_SESSION_FILE;
 					delete env.PI_PROVIDER;
 					delete env.PI_MODEL;

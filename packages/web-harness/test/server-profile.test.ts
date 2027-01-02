@@ -196,6 +196,7 @@ it("applies live plugin management changes and preserves existing Canvas data ac
 				"jev-computer",
 				"web-search",
 				"mcp-tools",
+				"mcp-server",
 				"codemode-tools",
 				"tool-search",
 				"lsp-tools",
@@ -247,6 +248,7 @@ it("applies live plugin management changes and preserves existing Canvas data ac
 				"workspace-policy",
 				"remote-access-ui",
 				"freehand",
+				"sudo-askpass",
 			],
 			panels: [],
 			clientModules: [],
@@ -301,6 +303,7 @@ it("applies live plugin management changes and preserves existing Canvas data ac
 				"jev-computer",
 				"web-search",
 				"mcp-tools",
+				"mcp-server",
 				"codemode-tools",
 				"tool-search",
 				"lsp-tools",
@@ -348,6 +351,7 @@ it("applies live plugin management changes and preserves existing Canvas data ac
 				"workspace-policy",
 				"remote-access-ui",
 				"freehand",
+				"sudo-askpass",
 			],
 			panels: [],
 			plugins: expect.arrayContaining([
@@ -831,6 +835,8 @@ it("runs Pi with zero built-in plugins and responds using only external plugins"
 		"workspace-policy",
 		"remote-access-ui",
 		"freehand",
+		"mcp-server",
+		"sudo-askpass",
 	];
 	await writeFile(
 		join(dir, "plugins.json"),

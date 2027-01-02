@@ -93,6 +93,11 @@ export function isRequestAllowedForScope(
 	if (normalizedMethod === "GET" || normalizedMethod === "HEAD" || normalizedMethod === "OPTIONS") {
 		return true;
 	}
+	// Streamable HTTP MCP transport carries read-only and approve-only JSON-RPC calls over POST/DELETE;
+	// the MCP server enforces the authenticated DeviceTokenScope on every tool/resource invocation.
+	if (pathname === "/api/mcp" && (normalizedMethod === "POST" || normalizedMethod === "DELETE")) {
+		return true;
+	}
 	if (scope === "read-only") return false;
 	// approve-only: allow responding to approval surfaces and emergency-stopping a running session.
 	if (normalizedMethod === "POST") {

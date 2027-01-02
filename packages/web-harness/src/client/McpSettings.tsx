@@ -1,6 +1,7 @@
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { api, command, errorMessage } from "./api.ts";
 import { Icon } from "./Icon.tsx";
+import { McpServerSection } from "./McpServerSection.tsx";
 import styles from "./McpSettings.module.css";
 import { Select } from "./Select.tsx";
 
@@ -140,10 +141,16 @@ export function McpSettings({
 	busy,
 	onNotice,
 	onError,
+	showServerSection = false,
+	showClientSection = true,
+	onOpenRemoteSettings,
 }: {
 	busy: boolean;
 	onNotice: (message: string) => void;
 	onError: (message: string) => void;
+	showServerSection?: boolean;
+	showClientSection?: boolean;
+	onOpenRemoteSettings?: () => void;
 }) {
 	const [data, setData] = useState<McpServersResponse>();
 	const [loading, setLoading] = useState(true);
@@ -186,10 +193,14 @@ export function McpSettings({
 	}, []);
 
 	useEffect(() => {
+		if (!showClientSection) {
+			setLoading(false);
+			return;
+		}
 		const controller = new AbortController();
 		void loadServers(controller.signal);
 		return () => controller.abort();
-	}, [loadServers]);
+	}, [loadServers, showClientSection]);
 
 	const disabled = busy || localBusy;
 
@@ -397,13 +408,23 @@ export function McpSettings({
 	return (
 		<>
 			<h3>MCP 設定</h3>
-			<p className="settings-description">
-				<code>mcp.json</code> で管理する MCP サーバーを追加・切り替えします。プロジェクト設定は{" "}
-				<code>.hasilan-code/mcp.json</code> が <code>.pi/mcp.json</code> より優先されます。
-			</p>
-			<p className="settings-state">
-				有効 {enabledCount} / {servers.length} 件
-			</p>
+			{showServerSection && (
+				<McpServerSection
+					busy={busy}
+					onNotice={onNotice}
+					onError={onError}
+					onOpenRemoteSettings={onOpenRemoteSettings}
+				/>
+			)}
+			{showClientSection && (
+				<>
+					<p className="settings-description">
+						<code>mcp.json</code> で管理する外部 MCP サーバーを追加・切り替えします。プロジェクト設定は{" "}
+						<code>.hasilan-code/mcp.json</code> が <code>.pi/mcp.json</code> より優先されます。
+					</p>
+					<p className="settings-state">
+						有効 {enabledCount} / {servers.length} 件
+					</p>
 
 			{(loadError || configErrors.length > 0) && (
 				<ul className={styles.errorList} role="alert">
@@ -777,6 +798,8 @@ export function McpSettings({
 						</div>
 					</div>
 				</form>
+			)}
+				</>
 			)}
 		</>
 	);

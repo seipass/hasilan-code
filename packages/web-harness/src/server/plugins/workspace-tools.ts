@@ -43,14 +43,16 @@ export function shellProcessPlugin(agentDirOverride?: string): ServerPlugin {
 		activate(ctx) {
 			const processes = new ShellProcessManager();
 			const agentDir = agentDirOverride ?? ctx.agentDir;
-			ctx.registerTools(({ sessionId, cwd, selectedTools }) => {
+			ctx.registerTools(({ sessionId, cwd, selectedTools, harnessMode }) => {
 				if (selectedTools && !selectedTools.includes("bash")) return [];
 				const settings = createHarnessSettings(cwd, agentDir);
+				const isStandardMode = !harnessMode || harnessMode === "standard";
 				return [
 					processes.createTool(sessionId, cwd, {
 						shellPath: settings.getShellPath(),
 						commandPrefix: settings.getShellCommandPrefix(),
 						getSandbox: () => ctx.getService(CORE_SERVICES.commandSandbox),
+						...(isStandardMode ? { getSudoAskpass: () => ctx.getService(CORE_SERVICES.sudoAskpass) } : {}),
 					}) as unknown as ToolDefinition,
 				];
 			});

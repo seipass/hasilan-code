@@ -15,7 +15,7 @@ import { ExternalAgentsService, ExternalAgentsValidationError } from "../externa
 import { sendJson } from "../http-host.ts";
 import { handleExternalAgentsRoute } from "../routes/external-agents.ts";
 import { HarnessError } from "../session-registry.ts";
-import { CORE_SERVICES } from "./core-services.ts";
+import { CORE_SERVICES, type SudoAskpassService } from "./core-services.ts";
 import type { ExecutionRuntimeContext, ExecutionRuntimePlugin, ExecutionRuntimeRegistry } from "./execution-runtime.ts";
 import { defineServerPlugin, type ServerPlugin } from "./server-profile.ts";
 
@@ -55,7 +55,10 @@ function assertExternalReady(externalAgents: ExternalAgentsService, provider: st
 	}
 }
 
-export function createCodexRuntimePlugin(externalAgents: ExternalAgentsService): ExecutionRuntimePlugin {
+export function createCodexRuntimePlugin(
+	externalAgents: ExternalAgentsService,
+	getSudoAskpass?: () => SudoAskpassService | undefined,
+): ExecutionRuntimePlugin {
 	return {
 		id: "codex-app-server",
 		priority: 10,
@@ -177,12 +180,16 @@ export function createCodexRuntimePlugin(externalAgents: ExternalAgentsService):
 				onSubagentsUpdated: () => {
 					ctx.changed(descriptor.sessionId);
 				},
+				getSudoAskpass,
 			});
 		},
 	};
 }
 
-export function createAcpRuntimePlugin(externalAgents: ExternalAgentsService): ExecutionRuntimePlugin {
+export function createAcpRuntimePlugin(
+	externalAgents: ExternalAgentsService,
+	getSudoAskpass?: () => SudoAskpassService | undefined,
+): ExecutionRuntimePlugin {
 	return {
 		id: "acp",
 		priority: 10,
@@ -332,6 +339,7 @@ export function createAcpRuntimePlugin(externalAgents: ExternalAgentsService): E
 					ctx.changed(descriptor.sessionId);
 				},
 				coordinator: externalAgents.coordinator,
+				getSudoAskpass,
 			});
 		},
 	};
@@ -340,9 +348,10 @@ export function createAcpRuntimePlugin(externalAgents: ExternalAgentsService): E
 export function registerExternalAgentRuntimes(
 	runtimes: ExecutionRuntimeRegistry,
 	externalAgents: ExternalAgentsService,
+	getSudoAskpass?: () => SudoAskpassService | undefined,
 ): () => void {
-	const disposeCodex = runtimes.register(createCodexRuntimePlugin(externalAgents));
-	const disposeAcp = runtimes.register(createAcpRuntimePlugin(externalAgents));
+	const disposeCodex = runtimes.register(createCodexRuntimePlugin(externalAgents, getSudoAskpass));
+	const disposeAcp = runtimes.register(createAcpRuntimePlugin(externalAgents, getSudoAskpass));
 	return () => {
 		disposeCodex();
 		disposeAcp();
@@ -372,7 +381,7 @@ export function externalAgentsPlugin(): ServerPlugin {
 			ctx.provideService(CORE_SERVICES.acpRegistry, acpRegistry);
 
 			ctx.onServiceAvailable(CORE_SERVICES.executionRuntimes, (runtimes) =>
-				registerExternalAgentRuntimes(runtimes, externalAgents),
+				registerExternalAgentRuntimes(runtimes, externalAgents, () => ctx.getService(CORE_SERVICES.sudoAskpass)),
 			);
 			ctx.onServiceAvailable(CORE_SERVICES.surfaces, (surfaces) => registerExternalApprovalSurfaceHandler(surfaces));
 

@@ -32,6 +32,7 @@ import {
 	HYAKKI_ID,
 	JEV_COMPUTER_ID,
 	LAYOUT_SWITCHER_ID,
+	MCP_SERVER_ID,
 	MCP_TOOLS_ID,
 	MEMORY_ID,
 	MULTI_SESSION_TRAY_ID,
@@ -47,6 +48,7 @@ import {
 	SESSION_SEARCH_ID,
 	SESSION_SPLIT_ID,
 	SESSION_TODO_ID,
+	SUDO_ASKPASS_ID,
 	TEAM_TOOLS_ID,
 	TERMINAL_ID,
 	TEXT_TRANSFORM_ID,
@@ -58,6 +60,7 @@ import {
 	WORKSPACE_ROUTER_ID,
 } from "../../shared/plugin-profile.ts";
 import type { SessionSurface, SurfaceAction } from "../../shared/surfaces.ts";
+import { SUDO_AUTH_SURFACE_TYPE } from "../../shared/sudo-askpass.ts";
 import type { ComposerSendResult } from "../../shared/workspace-routing.ts";
 import { api, command } from "../api.ts";
 import {
@@ -88,6 +91,7 @@ import { ProjectPolicySettings } from "../ProjectPolicySettings.tsx";
 import { SessionArchivePanel } from "../SessionArchivePanel.tsx";
 import { SessionImportDialog, SessionImportNoticeBanner } from "../SessionImportDialog.tsx";
 import { SessionTodoBar } from "../SessionTodoBar.tsx";
+import { SudoAskpassCard } from "../SudoAskpassCard.tsx";
 import type {
 	ComposerCommandEntry,
 	ComposerCommandPlugin,
@@ -634,20 +638,31 @@ export const BUILTIN_CLIENT_PLUGINS: readonly ClientPlugin[] = [
 			},
 		},
 	},
-	{
-		id: MCP_TOOLS_ID,
-		order: 12,
-		settingsTab: { tabId: "mcp" },
-		settingsTabs: [
-			{
-				id: "mcp",
-				label: "MCP",
-				icon: "plug",
-				order: 25,
-				render: (ctx) => <McpSettings busy={ctx.busy} onNotice={ctx.onNotice} onError={ctx.onError} />,
-			},
-		],
-	},
+	...([MCP_SERVER_ID, MCP_TOOLS_ID] as const).map(
+		(pluginId, index): ClientPlugin => ({
+			id: pluginId,
+			order: 11 + index,
+			settingsTab: { tabId: "mcp" },
+			settingsTabs: [
+				{
+					id: "mcp",
+					label: "MCP",
+					icon: "plug",
+					order: 25,
+					render: (ctx) => (
+						<McpSettings
+							busy={ctx.busy}
+							onNotice={ctx.onNotice}
+							onError={ctx.onError}
+							showServerSection={ctx.hasPlugin ? ctx.hasPlugin(MCP_SERVER_ID) : true}
+							showClientSection={ctx.hasPlugin ? ctx.hasPlugin(MCP_TOOLS_ID) : true}
+							onOpenRemoteSettings={ctx.setActiveTab ? () => ctx.setActiveTab?.("remote") : undefined}
+						/>
+					),
+				},
+			],
+		}),
+	),
 	{
 		id: CODEMODE_TOOLS_ID,
 		order: 13,
@@ -1136,6 +1151,19 @@ export const BUILTIN_CLIENT_PLUGINS: readonly ClientPlugin[] = [
 			},
 		],
 	},
+	{
+		id: SUDO_ASKPASS_ID,
+		order: 52,
+		surfaceRenderers: [
+			{
+				kind: "plugin_custom",
+				pluginId: SUDO_ASKPASS_ID,
+				surfaceType: SUDO_AUTH_SURFACE_TYPE,
+				render: ({ surface, onAction }) =>
+					surface.kind === "plugin_custom" ? <SudoAskpassCard surface={surface} onAction={onAction} /> : null,
+			},
+		],
+	},
 ];
 
 // External / dynamic client plugin registration store
@@ -1407,17 +1435,22 @@ export function resolveActiveSettingsTabs<T extends { readonly id: string }>(
 	plugins: readonly ClientPlugin[] = getRegisteredClientPlugins(),
 ): readonly T[] {
 	if (!profile) return allTabs;
-	const tabToPlugin = new Map<string, ClientPlugin>();
+	const tabToPlugins = new Map<string, ClientPlugin[]>();
 	for (const plugin of plugins) {
-		if (plugin.settingsTab) tabToPlugin.set(plugin.settingsTab.tabId, plugin);
+		if (!plugin.settingsTab) continue;
+		const list = tabToPlugins.get(plugin.settingsTab.tabId) ?? [];
+		list.push(plugin);
+		tabToPlugins.set(plugin.settingsTab.tabId, list);
 	}
 	const active = new Set(profile.activeIds);
 	return allTabs.filter((tab) => {
-		const owner = tabToPlugin.get(tab.id);
-		if (!owner?.settingsTab) return true;
-		if (!active.has(owner.id)) return false;
-		if (owner.settingsTab.requiresPersistentSessions && !profile.persistentSessions) return false;
-		return true;
+		const owners = tabToPlugins.get(tab.id);
+		if (!owners?.length) return true;
+		return owners.some((owner) => {
+			if (!owner.settingsTab || !active.has(owner.id)) return false;
+			if (owner.settingsTab.requiresPersistentSessions && !profile.persistentSessions) return false;
+			return true;
+		});
 	});
 }
 

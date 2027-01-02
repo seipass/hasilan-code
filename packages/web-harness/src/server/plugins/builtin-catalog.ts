@@ -21,6 +21,7 @@ import {
 	JEV_COMPUTER_ID,
 	LAYOUT_SWITCHER_ID,
 	LSP_TOOLS_ID,
+	MCP_SERVER_ID,
 	MCP_TOOLS_ID,
 	MEMORY_ID,
 	MODEL_PROVIDERS_ID,
@@ -45,6 +46,7 @@ import {
 	SESSION_TODO_ID,
 	SHELL_PROCESS_ID,
 	STORAGE_USAGE_ID,
+	SUDO_ASKPASS_ID,
 	standardTheme,
 	TEAM_TOOLS_ID,
 	TELEMETRY_ID,
@@ -185,6 +187,17 @@ export function createBuiltinPluginCatalog(
 			},
 			hotReloadable: true,
 			load: lazyFactory("mcp-tools", "mcpToolsPlugin"),
+		}),
+		defineBuiltinPlugin({
+			id: MCP_SERVER_ID,
+			meta: {
+				label: "MCP サーバー公開",
+				description:
+					"外部の AI クライアントから hCode を MCP 経由で操作できるようにします（stdio / Streamable HTTP）。",
+				category: "tools",
+			},
+			hotReloadable: true,
+			load: lazyFactory("mcp-server", "mcpServerPlugin"),
 		}),
 		defineBuiltinPlugin({
 			id: CODEMODE_TOOLS_ID,
@@ -740,6 +753,16 @@ export function createBuiltinPluginCatalog(
 			requires: [NATIVE_PI_RUNTIME_ID],
 			hotReloadable: true,
 			load: lazyFactory("freehand", "freehandPlugin"),
+		}),
+		defineBuiltinPlugin({
+			id: SUDO_ASKPASS_ID,
+			meta: {
+				label: "sudo パスワード入力連携",
+				description: "AI が sudo を実行した際に会話ログ上で安全なパスワード入力を求めます（Linux / macOS）。",
+				category: "tools",
+			},
+			hotReloadable: true,
+			load: lazyFactory("sudo-askpass", "sudoAskpassPlugin"),
 		}),
 	];
 

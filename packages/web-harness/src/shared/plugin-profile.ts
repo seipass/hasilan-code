@@ -135,6 +135,8 @@ export const TELEMETRY_ID = "telemetry";
 export const WORKSPACE_POLICY_ID = "workspace-policy";
 export const REMOTE_ACCESS_UI_ID = "remote-access-ui";
 export const FREEHAND_ID = "freehand";
+export const SUDO_ASKPASS_ID = "sudo-askpass";
+export const MCP_SERVER_ID = "mcp-server";
 
 export const DEFAULT_THEME_ID = "theme-default";
 export const themePluginSchema = Type.Object(

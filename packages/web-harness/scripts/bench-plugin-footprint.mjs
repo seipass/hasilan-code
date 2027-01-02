@@ -22,6 +22,7 @@ const ALL_BUILTIN_IDS = [
 	"jev-computer",
 	"web-search",
 	"mcp-tools",
+	"mcp-server",
 	"codemode-tools",
 	"tool-search",
 	"lsp-tools",
@@ -72,6 +73,7 @@ const ALL_BUILTIN_IDS = [
 	"workspace-policy",
 	"remote-access-ui",
 	"freehand",
+	"sudo-askpass",
 ];
 
 async function runSingleMeasurement(mode) {

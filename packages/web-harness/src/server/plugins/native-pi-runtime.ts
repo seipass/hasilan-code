@@ -7,10 +7,13 @@ import {
 } from "@hasilan-code/pi-ai";
 import {
 	createAgentSession,
+	createBashToolDefinition,
+	createLocalBashOperations,
 	DEFAULT_COMPACTION_SETTINGS,
 	DefaultResourceLoader,
 	estimateProjectedContextTokens,
 	type ModelRuntime,
+	type ToolDefinition,
 } from "@hasilan-code/pi-coding-agent";
 import { Check } from "typebox/value";
 import { parseAttachmentPrompt } from "../../shared/attachments.ts";
@@ -40,7 +43,7 @@ import {
 } from "../system-prompt-policy.ts";
 import { limitToolContext } from "../tool-context.ts";
 import { PluginConfigValidationError } from "./config-store.ts";
-import { CORE_SERVICES, type CommandSandboxService } from "./core-services.ts";
+import { CORE_SERVICES, type CommandSandboxService, type SudoAskpassService } from "./core-services.ts";
 import type { ExecutionRuntimeContext, ExecutionRuntimePlugin } from "./execution-runtime.ts";
 import type { HarnessModeSetupContext } from "./harness-mode.ts";
 import { defineServerPlugin, type ServerPlugin } from "./server-profile.ts";
@@ -135,7 +138,11 @@ function summarizeNativeToolInput(
 
 export async function createNativePiAdapter(
 	ctx: ExecutionRuntimeContext,
-	options?: { bare?: boolean; getCommandSandbox?: () => CommandSandboxService | undefined },
+	options?: {
+		bare?: boolean;
+		getCommandSandbox?: () => CommandSandboxService | undefined;
+		getSudoAskpass?: () => SudoAskpassService | undefined;
+	},
 ): Promise<ExecutionAdapter> {
 	const { descriptor, manager, modelRuntime: runtime } = ctx;
 	if (!runtime) throw new Error("Model runtime is not configured");
@@ -386,6 +393,44 @@ export async function createNativePiAdapter(
 			? rawPluginTools.filter((tool) => minimalToolSet.has(tool.name) && !modeCustomToolNames.has(tool.name))
 			: rawPluginTools.filter((tool) => !modeCustomToolNames.has(tool.name));
 	const customTools = [...baseCustomTools, ...modeCustomTools];
+	// Standard mode only (never Minimal/Freehand/bare): inject dynamic sudo-askpass env hook into bash.
+	const isStandardMode = !bare && !minimalMode && !customMode;
+	const bashSelected = !selectedTools || selectedTools.includes("bash");
+	if (isStandardMode && bashSelected && options?.getSudoAskpass && !customTools.some((tool) => tool.name === "bash")) {
+		const shellPath = settingsManager.getShellPath();
+		const commandPrefix = settingsManager.getShellCommandPrefix();
+		let preparedSudoEnv: Record<string, string> | undefined;
+		const baseBash = createBashToolDefinition(descriptor.cwd, {
+			operations: createLocalBashOperations({ shellPath }),
+			commandPrefix,
+			shellPath,
+			spawnHook: (spawnCtx) => {
+				if (!preparedSudoEnv) return spawnCtx;
+				return {
+					...spawnCtx,
+					env: { ...spawnCtx.env, ...preparedSudoEnv },
+				};
+			},
+		});
+		const wrappedExecute: typeof baseBash.execute = async (toolCallId, params, signal, onUpdate, extCtx) => {
+			const sudoService = options.getSudoAskpass?.();
+			preparedSudoEnv = sudoService
+				? await sudoService
+						.prepareSessionEnv(descriptor.sessionId, extCtx?.cwd || descriptor.cwd, process.env)
+						.catch(() => undefined)
+				: undefined;
+			try {
+				return await baseBash.execute(toolCallId, params, signal, onUpdate, extCtx);
+			} finally {
+				preparedSudoEnv = undefined;
+			}
+		};
+		const standardBashTool: ToolDefinition = {
+			...baseBash,
+			execute: wrappedExecute,
+		} as unknown as ToolDefinition;
+		customTools.push(standardBashTool);
+	}
 	const excludeTools = ctx.pluginOwnedTools?.filter((name) => !customTools.some((tool) => tool.name === name));
 	const noToolsAll =
 		(minimalMode && minimalTools!.length === 0) || (modeAllowedTools !== undefined && modeAllowedTools.length === 0);
@@ -688,6 +733,7 @@ export async function createNativePiAdapter(
 export function createNativePiRuntimePlugin(
 	getModelRuntime: () => ModelRuntime | undefined,
 	getCommandSandbox?: () => CommandSandboxService | undefined,
+	getSudoAskpass?: () => SudoAskpassService | undefined,
 ): ExecutionRuntimePlugin {
 	return {
 		id: "native-pi-runtime",
@@ -725,7 +771,7 @@ export function createNativePiRuntimePlugin(
 			return model ? clampThinkingLevel(model, level) : level;
 		},
 		createAdapter(ctx) {
-			return createNativePiAdapter(ctx, { getCommandSandbox });
+			return createNativePiAdapter(ctx, { getCommandSandbox, getSudoAskpass });
 		},
 	};
 }
@@ -741,6 +787,7 @@ export function nativePiRuntimePlugin(): ServerPlugin {
 					createNativePiRuntimePlugin(
 						() => ctx.getService(CORE_SERVICES.modelRuntime),
 						() => ctx.getService(CORE_SERVICES.commandSandbox),
+						() => ctx.getService(CORE_SERVICES.sudoAskpass),
 					),
 				),
 			);

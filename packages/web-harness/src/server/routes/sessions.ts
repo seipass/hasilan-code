@@ -17,7 +17,7 @@ import { TOOL_RESULT_PAGE_CHARS } from "../../shared/session-history.ts";
 import { surfaceActionSchema } from "../../shared/surfaces.ts";
 import type { ArtifactStore } from "../artifacts.ts";
 import { HttpError, readJson } from "../http-host.ts";
-import type { SplitClassifierService } from "../plugins/core-services.ts";
+import type { SplitClassifierService, SudoAskpassService } from "../plugins/core-services.ts";
 import { pluginSession, type ToolSession } from "../plugins/session.ts";
 import { savePromptAttachments } from "../prompt-attachments.ts";
 import type { SessionRegistry } from "../session-registry.ts";
@@ -34,6 +34,7 @@ export interface SessionsRouteContext {
 	files: WorkspaceFiles;
 	artifacts: ArtifactStore;
 	getSplitClassifier?: () => SplitClassifierService | undefined;
+	getSudoAskpass?: () => SudoAskpassService | undefined;
 	closePluginSession: (sessionId: string) => Promise<void>;
 	runBeforePrompt?: (session: ToolSession, text: string) => Promise<string>;
 	runAfterPrompt?: (session: ToolSession, text: string) => Promise<void>;
@@ -52,6 +53,7 @@ export async function handleSessionsRoute(ctx: SessionsRouteContext): Promise<bo
 		files,
 		artifacts,
 		getSplitClassifier,
+		getSudoAskpass,
 		closePluginSession,
 		runBeforePrompt,
 		runAfterPrompt,
@@ -133,6 +135,7 @@ export async function handleSessionsRoute(ctx: SessionsRouteContext): Promise<bo
 		const attachments = await savePromptAttachments(files, descriptor.workspaceId, input.attachments ?? []);
 		const toolSession = pluginSession(registry.descriptor(id));
 		const finalText = runBeforePrompt ? await runBeforePrompt(toolSession, input.text) : input.text;
+		getSudoAskpass?.()?.setSessionOrigin(id, "gui");
 		const result = await teams.prompt(id, { text: finalText, mode: input.mode, attachments });
 		if (runAfterPrompt) await runAfterPrompt(toolSession, finalText);
 		return reply(result, 202);

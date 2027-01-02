@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CLI_HELP, parseCliArgs, terminalSupportFailure } from "../dist/server/cli.js";
+import { runMcpCommand } from "../dist/server/mcp-server/cli.js";
 import { runSelfUpdate } from "../dist/server/self-update.js";
 import { runServiceCommand } from "../dist/server/service-manager.js";
 
@@ -28,6 +29,11 @@ try {
 		});
 	} else if (args[0] === "service") {
 		await runServiceCommand({
+			packageRoot: root,
+			args: args.slice(1),
+		});
+	} else if (args[0] === "mcp") {
+		await runMcpCommand({
 			packageRoot: root,
 			args: args.slice(1),
 		});

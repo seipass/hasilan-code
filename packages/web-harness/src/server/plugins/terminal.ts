@@ -57,6 +57,7 @@ export function terminalPlugin(options?: TerminalPluginOptions): ServerPlugin {
 				return;
 			}
 			const terminals = new TerminalManager({ getWorkspaceRoot, spawn: native.spawn });
+			ctx.provideService(CORE_SERVICES.terminals, terminals);
 			ctx.scope.onDispose(() => terminals.shutdown());
 			ctx.registerActivityReporter("terminals", () => terminals.runningCount());
 			ctx.registerApi(async (request, response, url, parts) => {

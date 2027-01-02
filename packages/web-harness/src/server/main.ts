@@ -15,7 +15,7 @@ import { removeDaemonEndpoint, writeDaemonEndpoint } from "./daemon-endpoint.ts"
 import { DeviceTokenStore } from "./device-tokens.ts";
 import { EventHub } from "./events.ts";
 import { pickWorkspaceFolder } from "./folder-picker.ts";
-import { createHttpHost, HttpError, readJson, sendJson } from "./http-host.ts";
+import { createHttpHost, getRequestAuthScope, HttpError, readJson, sendJson } from "./http-host.ts";
 import { hydrateProcessEnvironment } from "./login-env.ts";
 import { ModelCatalogService } from "./model-catalog.ts";
 import { createBuiltinPluginCatalog } from "./plugins/builtin-catalog.ts";
@@ -353,8 +353,40 @@ async function createHarness(
 	);
 	const hub = events;
 	hub.registerChannel("plugin-profile", { snapshot: () => plugins.profile });
-	plugins.setProfileChangedListener(() => hub.publish("plugin-profile", "global"));
+	const profileListeners = new Set<() => void>();
+	plugins.setProfileChangedListener(() => {
+		hub.publish("plugin-profile", "global");
+		for (const listener of [...profileListeners]) {
+			try {
+				listener();
+			} catch {
+				// isolate listener errors
+			}
+		}
+	});
 	plugins.services.provide(CORE_SERVICES.events, hub);
+
+	const deviceTokens = new DeviceTokenStore(agentDir);
+	let listeningHost: { origin: string; launchUrl: string; lanLaunchUrls: string[] } | undefined;
+	plugins.services.provide(CORE_SERVICES.hostRuntime, {
+		getOrigin: () => listeningHost?.origin,
+		getLanOrigins: () =>
+			(listeningHost?.lanLaunchUrls ?? []).map((entry) => {
+				try {
+					return new URL(entry).origin;
+				} catch {
+					return entry;
+				}
+			}),
+		getLaunchUrl: () => listeningHost?.launchUrl,
+		getDeviceTokens: () => deviceTokens,
+		getRequestScope: (request) => getRequestAuthScope(request),
+		getPluginProfile: () => plugins.profile,
+		onPluginProfileChanged: (listener) => {
+			profileListeners.add(listener);
+			return () => profileListeners.delete(listener);
+		},
+	});
 
 	registry.subscribe((event) => {
 		if (event.sessionId) {
@@ -377,7 +409,7 @@ async function createHarness(
 		development: options.development,
 		staticDir: hooks.staticDir ?? fileURLToPath(new URL("../client/", import.meta.url)),
 		artifacts,
-		deviceTokens: new DeviceTokenStore(agentDir),
+		deviceTokens,
 		acceptWebSocket: (url) => !shuttingDown && (url.pathname === "/api/events" || !!plugins.webSocketHandler(url)),
 		handleWebSocket: (socket, request, url) => {
 			if (url.pathname === "/api/events") hub.attach(socket);
@@ -474,6 +506,7 @@ async function createHarness(
 						files,
 						artifacts,
 						getSplitClassifier: () => plugins.services.get(CORE_SERVICES.splitClassifier),
+						getSudoAskpass: () => plugins.services.get(CORE_SERVICES.sudoAskpass),
 						closePluginSession: (sessionId) => plugins.closeSession(sessionId),
 						runBeforePrompt: (session, text) => plugins.runBeforePrompt(session, text),
 						runAfterPrompt: (session, text) => plugins.runAfterPrompt(session, text),
@@ -498,6 +531,7 @@ async function createHarness(
 		},
 	});
 	const launch = await host.listen();
+	listeningHost = launch;
 	registry.startHistoryHydration();
 	void Promise.allSettled(registry.listWorkspaces().map((workspace) => files.ignoreHarnessDirectory(workspace.id)));
 

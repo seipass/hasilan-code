@@ -6,11 +6,17 @@ import type { Static, TSchema } from "typebox";
 import { Check } from "typebox/value";
 import { WebSocket, WebSocketServer } from "ws";
 import type { ArtifactStore } from "./artifacts.ts";
-import { type DeviceTokenStore, deviceTokenCreateSchema } from "./device-tokens.ts";
+import { type DeviceTokenScope, type DeviceTokenStore, deviceTokenCreateSchema } from "./device-tokens.ts";
 import { getLanAddresses, getTailscaleAddresses } from "./network.ts";
 import { HttpError, LOOPBACK_HOST, LoopbackSecurity, setSecurityHeaders } from "./security.ts";
 
 export { HttpError } from "./security.ts";
+
+const requestAuthScopes = new WeakMap<IncomingMessage, DeviceTokenScope>();
+
+export function getRequestAuthScope(request: IncomingMessage): DeviceTokenScope | undefined {
+	return requestAuthScopes.get(request);
+}
 
 export interface HttpHostOptions {
 	port?: number;
@@ -272,6 +278,12 @@ export class HttpHost {
 		if (this.security.exchangeLaunchToken(request, response, url)) return;
 		if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
 			const scope = this.security.authorizeApi(request, url.pathname);
+			requestAuthScopes.set(request, scope);
+			if (url.pathname === "/api/mcp") {
+				// Allow long-lived Streamable HTTP SSE streams and wait-mode MCP tool calls.
+				request.setTimeout(0);
+				response.setTimeout(0);
+			}
 			if (
 				this.options.deviceTokens &&
 				(url.pathname === "/api/device-tokens" || url.pathname.startsWith("/api/device-tokens/"))

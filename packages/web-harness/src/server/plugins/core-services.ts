@@ -1,9 +1,12 @@
+import type { IncomingMessage } from "node:http";
 import type { ModelRuntime } from "@hasilan-code/pi-coding-agent";
 import type { CompactionSummaryResponse } from "../../shared/context-window.ts";
+import type { PluginProfile } from "../../shared/plugin-profile.ts";
 import type { AgentWorktrees } from "../agent-worktrees.ts";
 import type { ArtifactStore } from "../artifacts.ts";
 import type { AuthLoginManager } from "../auth-login.ts";
 import type { CustomProviders } from "../custom-providers.ts";
+import type { DeviceTokenScope, DeviceTokenStore } from "../device-tokens.ts";
 import type { EventHub } from "../events.ts";
 import type { AcpRegistryService } from "../external-agents/registry.ts";
 import type { ExternalAgentsService } from "../external-agents/store.ts";
@@ -14,6 +17,7 @@ import type { SessionRegistry } from "../session-registry.ts";
 import type { SplitDecision } from "../session-splitter.ts";
 import type { SurfaceManager } from "../surface-manager.ts";
 import type { TeamManager } from "../team-manager.ts";
+import type { TerminalManager } from "../terminal-manager.ts";
 import type { ComputerManager } from "../tools/computer/index.ts";
 import type { UiPreferencesStore } from "../ui-preferences.ts";
 import type { UpdateChecker } from "../updates.ts";
@@ -59,6 +63,29 @@ export interface CommandSandboxService {
 	wrapCommand(command: string, options: { cwd: string; mode?: Exclude<CommandSandboxMode, "off"> }): Promise<string>;
 }
 
+export type SessionRunOrigin = "gui" | "mcp";
+
+export interface SudoAskpassService {
+	prepareSessionEnv(
+		sessionId: string,
+		cwd: string,
+		baseEnv?: NodeJS.ProcessEnv,
+	): Promise<Record<string, string> | undefined>;
+	setSessionOrigin(sessionId: string, origin: SessionRunOrigin): void;
+	getSessionOrigin(sessionId: string): SessionRunOrigin;
+	clearCachedPassword(sessionId: string): void;
+}
+
+export interface HostRuntimeService {
+	getOrigin(): string | undefined;
+	getLanOrigins(): readonly string[];
+	getLaunchUrl(): string | undefined;
+	getDeviceTokens(): DeviceTokenStore | undefined;
+	getRequestScope(request: IncomingMessage): DeviceTokenScope | undefined;
+	getPluginProfile(): PluginProfile;
+	onPluginProfileChanged(listener: () => void): () => void;
+}
+
 export const CORE_SERVICES = {
 	cwd: createServiceKey<string>("core:cwd"),
 	agentDir: createServiceKey<string>("core:agent-dir"),
@@ -97,6 +124,9 @@ export const CORE_SERVICES = {
 	lspManager: createServiceKey<LspManager>("plugin:lsp:manager"),
 	astBlockResolver: createServiceKey<AstBlockResolver>("plugin:ast-tools:block-resolver"),
 	commandSandbox: createServiceKey<CommandSandboxService>("plugin:sandbox:command"),
+	sudoAskpass: createServiceKey<SudoAskpassService>("plugin:sudo-askpass:service"),
+	terminals: createServiceKey<TerminalManager>("plugin:terminal:manager"),
+	hostRuntime: createServiceKey<HostRuntimeService>("core:host-runtime"),
 } as const;
 
 export function createEnvironmentStatusRegistry(): EnvironmentStatusRegistry {

@@ -32,6 +32,8 @@ import {
 	GOAL_ID,
 	HYAKKI_ID,
 	LAYOUT_SWITCHER_ID,
+	MCP_SERVER_ID,
+	MCP_TOOLS_ID,
 	MULTI_SESSION_TRAY_ID,
 	PLAN_EXECUTION_ID,
 	PLUGIN_MANAGER_ID,
@@ -40,6 +42,7 @@ import {
 	SESSION_ARCHIVE_ID,
 	SESSION_SEARCH_ID,
 	SESSION_SPLIT_ID,
+	SUDO_ASKPASS_ID,
 	TERMINAL_ID,
 	TEXT_TRANSFORM_ID,
 	UPDATES_ID,
@@ -379,5 +382,52 @@ describe("client plugin registry & slots", () => {
 		off2();
 		bus.emit("ping", "after");
 		expect(received).toEqual(["hello"]);
+	});
+
+	it("exposes shared mcp settings tab for mcp-server / mcp-tools and sudo_auth surface renderer for sudo-askpass", () => {
+		const baseProfile: PluginProfile = {
+			activeIds: [],
+			panels: [],
+			clientModules: [],
+			themes: [],
+			plugins: [],
+			persistentSessions: true,
+			application: { kind: "built-in" },
+		};
+		const tabs = [{ id: "mcp" }] as const;
+		expect(resolveActiveSettingsTabs(baseProfile, tabs, BUILTIN_CLIENT_PLUGINS)).toHaveLength(0);
+		expect(
+			resolveActiveSettingsTabs({ ...baseProfile, activeIds: [MCP_SERVER_ID] }, tabs, BUILTIN_CLIENT_PLUGINS).map(
+				(t) => t.id,
+			),
+		).toEqual(["mcp"]);
+		expect(
+			resolveActiveSettingsTabs({ ...baseProfile, activeIds: [MCP_TOOLS_ID] }, tabs, BUILTIN_CLIENT_PLUGINS).map(
+				(t) => t.id,
+			),
+		).toEqual(["mcp"]);
+		expect(
+			resolveActiveSettingsTabContributions(
+				{ ...baseProfile, activeIds: [MCP_SERVER_ID, MCP_TOOLS_ID] },
+				BUILTIN_CLIENT_PLUGINS,
+			).filter((t) => t.id === "mcp"),
+		).toHaveLength(1);
+
+		const sudoSurface = {
+			kind: "plugin_custom" as const,
+			surfaceId: "sudo-1",
+			sessionId: "sess-1",
+			pluginId: SUDO_ASKPASS_ID,
+			surfaceType: "sudo_auth",
+			title: "sudo パスワード入力",
+			status: "pending",
+			payload: { command: "sudo apt update", cwd: "/tmp", attempt: 1, cacheTtlSeconds: 300, timeoutSeconds: 120 },
+			createdAt: "",
+			updatedAt: "",
+		};
+		expect(resolveActiveSurfaceRenderer(sudoSurface, [SUDO_ASKPASS_ID], BUILTIN_CLIENT_PLUGINS)?.pluginId).toBe(
+			SUDO_ASKPASS_ID,
+		);
+		expect(resolveActiveSurfaceRenderer(sudoSurface, [], BUILTIN_CLIENT_PLUGINS)).toBeUndefined();
 	});
 });

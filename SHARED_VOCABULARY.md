@@ -109,6 +109,7 @@
 | **ツールカード** | ファイル読取・編集・コマンド実行の折りたたみカード | read / edit / write / shell / search / browser / computer / team 各ツールの結果表示 | `ToolInspector.tsx`, `tools/*.tsx` |
 | **アクションプランカード** | `/plan` で出る実行計画カード | ステップ一覧の確認・編集・承認・却下 | `ActionPlanCard.tsx` |
 | **外部承認カード** | 外部エージェントの権限確認・追加入力カード | ACP / Codex のコマンド承認・elicitation（質問入力）への応答 | `ExternalApprovalCard.tsx` |
+| **sudo パスワード入力カード** | 会話ログ内の `sudo 認証` カード | AI の `sudo` 実行時にパスワードをマスク入力（任意で会話内 5 分間メモリ保持）し、LLM・履歴へ渡さず `SUDO_ASKPASS` 経由で直接渡すカード | `SudoAskpassCard.tsx`, `server/plugins/sudo-askpass.ts` |
 | **分割提案カード** | ワークツリー分割の提案カード | 作業を別ブランチ・別セッションへ分岐する提案と実行 | `SplitProposalCard.tsx` |
 | **PR ライフサイクルカード** | 会話内の PR 状態カード | コミット・プッシュ・PR 作成・CI・競合解消・マージの一連の状態表示 | `PrLifecycleCard.tsx` |
 | **Goal パネル** | `/goal` 実行中の目標バー | 目標・進捗・一時停止・再開・完了コントロール | `GoalPanel.tsx`, `plugins/goal.tsx` |
@@ -153,7 +154,7 @@
 | **設定ダイアログ** | 左下の `設定` | 11 カテゴリの設定をまとめたモーダル | `SettingsDialog.tsx`, `SettingsDialog.css` |
 | **プロバイダー設定** | 設定 > `プロバイダー` | ネイティブ LLM プロバイダーの OAuth 接続・API キー設定・カスタムプロバイダー追加 | `SettingsDialog.tsx`, `OAuthLogin.tsx`, `CustomProviderForm.tsx` |
 | **外部エージェント設定** | 設定 > `外部エージェント` | ACP ストア（導入/一覧）・インストール済み ACP（プリセット・互換性・Antigravity 更新/利用上限・リモートセッション再開）・Codex App Server（ChatGPT/API キー認証・CODEX_HOME・利用上限・既存スレッド再開）の管理 | `ExternalAgentSettings.tsx` |
-| **MCP 設定** | 設定 > `MCP` | `mcp.json`（グローバル / プロジェクト）の MCP サーバー追加・有効/無効切替・公開方式（`codemode` / `deferred` / `direct` / `hidden`）・削除 | `McpSettings.tsx`, `McpSettings.module.css` |
+| **MCP 設定** | 設定 > `MCP` | 外部 AI から hCode を操作する **MCP サーバー公開**（AI クライアント自動検出・1 クリック登録/解除・汎用コピー・接続テスト・リモート HTTP 設定）および `mcp.json`（グローバル / プロジェクト）の外部 MCP サーバー管理 | `McpSettings.tsx`, `McpServerSection.tsx`, `server/plugins/mcp-server.ts`, `server/plugins/mcp-tools.ts` |
 | **使用量・ストレージ設定** | 設定 > `使用量` | アカウント枠（レート制限）確認とローカル保存容量の確認 | `AccountUsagePanel.tsx`, `StoragePanel.tsx` |
 | **アーカイブ設定** | 設定 > `アーカイブ` | アーカイブ済みセッションの復元 | `SessionArchivePanel.tsx` |
 | **Web 検索設定** | 設定 > `検索` | 既定の検索サービス（Brave / Tavily / Exa / Firecrawl / RustXNG）と API キー | `SettingsDialog.tsx` |

@@ -18,6 +18,7 @@ import {
 } from "../../shared/external-agents.ts";
 import type { ExternalApprovalChoice, ExternalApprovalQuestion } from "../../shared/surfaces.ts";
 import { upsertExternalPlan } from "../plugins/action-plan.ts";
+import type { SudoAskpassService } from "../plugins/core-services.ts";
 import { evaluateProjectPolicy, extractToolTargetPaths, loadProjectPolicy } from "../project-policy.ts";
 import type { ExecutionAdapter, ModelSelection } from "../session-registry.ts";
 import type { SurfaceManager } from "../surface-manager.ts";
@@ -89,6 +90,7 @@ export interface CodexAdapterOptions {
 	onModelRerouted?: (modelId: string) => void;
 	onUsageLimitsUpdated?: (limits: NormalizedCodexUsageLimits) => void;
 	onSubagentsUpdated?: (subagents: readonly ExternalSubagentSummary[]) => void;
+	getSudoAskpass?: () => SudoAskpassService | undefined;
 }
 
 const MAX_MENTION_ITEMS = 10;
@@ -287,11 +289,19 @@ export class CodexAppServerAdapter extends BaseExternalAdapter implements Execut
 		const config = this.options.config;
 		this.cwdRealPath = await realpath(this.options.cwd).catch(() => resolve(this.options.cwd));
 		if (this.disposed) throw new Error("Codex adapter is disposed");
+		const baseEnv = buildCodexProcessEnv(config);
+		const sudoService = this.options.getSudoAskpass?.();
+		const sudoEnv = sudoService
+			? await sudoService
+					.prepareSessionEnv(this.options.sessionId, this.cwdRealPath, { ...process.env, ...baseEnv })
+					.catch(() => undefined)
+			: undefined;
+		const mergedEnv = sudoEnv ? { ...baseEnv, ...sudoEnv } : baseEnv;
 		const transport = new JsonRpcStdioTransport({
 			command: config.command,
 			args: buildCodexAppServerArgs(config.args, config.version),
 			cwd: this.options.cwd,
-			env: buildCodexProcessEnv(config),
+			env: mergedEnv,
 			omitJsonrpcHeader: true,
 			defaultTimeoutMs: 30_000,
 		});

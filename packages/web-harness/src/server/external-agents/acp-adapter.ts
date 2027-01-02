@@ -21,6 +21,7 @@ import {
 } from "../../shared/external-agents.ts";
 import type { ExternalApprovalChoice } from "../../shared/surfaces.ts";
 import { upsertExternalPlan } from "../plugins/action-plan.ts";
+import type { SudoAskpassService } from "../plugins/core-services.ts";
 import { evaluateProjectPolicy, extractToolTargetPaths, loadProjectPolicy } from "../project-policy.ts";
 import type { ExecutionAdapter, ModelSelection } from "../session-registry.ts";
 import type { SurfaceManager } from "../surface-manager.ts";
@@ -156,6 +157,7 @@ export interface AcpAdapterOptions {
 	onCommandsUpdated?: (commands: readonly ExternalSlashCommand[]) => void;
 	onSubagentsUpdated?: (subagents: readonly ExternalSubagentSummary[]) => void;
 	coordinator?: AcpRuntimeCoordinator;
+	getSudoAskpass?: () => SudoAskpassService | undefined;
 }
 
 async function resolveConfinedPath(rootRealPath: string, rawPath: string): Promise<string> {
@@ -590,11 +592,19 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 	private async bootAndConnect(): Promise<void> {
 		this.cwdRealPath = await realpath(this.options.cwd).catch(() => resolve(this.options.cwd));
 		if (this.disposed) throw new Error("ACP adapter is disposed");
+		const baseEnv = this.options.agent.env ? { ...this.options.agent.env } : undefined;
+		const sudoService = this.options.getSudoAskpass?.();
+		const sudoEnv = sudoService
+			? await sudoService
+					.prepareSessionEnv(this.options.sessionId, this.cwdRealPath, { ...process.env, ...baseEnv })
+					.catch(() => undefined)
+			: undefined;
+		const mergedEnv = sudoEnv ? { ...baseEnv, ...sudoEnv } : baseEnv;
 		const transport = new JsonRpcStdioTransport({
 			command: this.options.agent.command,
 			args: this.options.agent.args,
 			cwd: this.cwdRealPath,
-			env: this.options.agent.env,
+			env: mergedEnv,
 			omitJsonrpcHeader: false,
 			defaultTimeoutMs: 60_000,
 		});
@@ -2190,6 +2200,11 @@ export class AcpAgentAdapter extends BaseExternalAdapter implements ExecutionAda
 					env[entry.name] = entry.value;
 				}
 			}
+		}
+		const sudoService = this.options.getSudoAskpass?.();
+		if (sudoService) {
+			const sudoEnv = await sudoService.prepareSessionEnv(this.options.sessionId, cwd, env).catch(() => undefined);
+			if (sudoEnv) Object.assign(env, sudoEnv);
 		}
 		const byteLimit =
 			typeof rec?.outputByteLimit === "number" && rec.outputByteLimit > 0

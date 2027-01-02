@@ -268,6 +268,57 @@ export class TerminalManager {
 			.map((entry) => ({ ...entry.summary }));
 	}
 
+	writeInput(terminalId: string, data: string): void {
+		const entry = this.get(terminalId);
+		if (entry.summary.status !== "running" || entry.closing) {
+			throw new HttpError(409, "Terminal has exited or is closing");
+		}
+		entry.pty.write(data);
+	}
+
+	async resize(terminalId: string, cols: number, rows: number): Promise<TerminalSummary> {
+		validateGeometry(cols, rows);
+		const entry = this.get(terminalId);
+		await this.enqueue(entry, () => {
+			if (entry.closing || entry.summary.status !== "running") {
+				throw new HttpError(409, "Terminal has exited or is closing");
+			}
+			if (entry.summary.cols === cols && entry.summary.rows === rows) return;
+			entry.pty.resize(cols, rows);
+			entry.screen?.resize(cols, rows);
+			entry.summary = { ...entry.summary, cols, rows };
+			this.publish(entry, {
+				type: "resized",
+				generation: entry.summary.generation,
+				seq: ++entry.seq,
+				cols,
+				rows,
+			});
+		});
+		return { ...entry.summary };
+	}
+
+	async readScreen(
+		terminalId: string,
+		options?: { maxChars?: number },
+	): Promise<{ summary: TerminalSummary; output: string; seq: number }> {
+		const entry = this.get(terminalId);
+		let output = "";
+		let seq = entry.seq;
+		let summary = { ...entry.summary };
+		await this.enqueue(entry, () => {
+			const raw =
+				entry.exitedSnapshot?.toString(entry.exitedEncoding) ??
+				entry.serializer?.serialize({ scrollback: 2000 }) ??
+				"";
+			const maxChars = options?.maxChars ?? 65_536;
+			output = raw.length > maxChars ? raw.slice(-maxChars) : raw;
+			seq = entry.seq;
+			summary = { ...entry.summary };
+		});
+		return { summary, output, seq };
+	}
+
 	async close(terminalId: string): Promise<void> {
 		const entry = this.get(terminalId);
 		if (entry.summary.status === "exited") {
