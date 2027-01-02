@@ -1032,6 +1032,8 @@ function addCacheControlToLastConversationMessage(
 ): void {
 	for (let i = messages.length - 1; i >= 0; i--) {
 		const message = messages[i];
+		// Ephemeral messages (runtime meters) are rewritten every turn: never end a cache breakpoint on them.
+		if ((message as unknown as Record<symbol, unknown>)[EPHEMERAL_PARAM]) continue;
 		if (message.role === "user" || message.role === "assistant" || message.role === "tool") {
 			if (addCacheControlToMessage(message, cacheControl)) {
 				return;
@@ -1108,6 +1110,9 @@ function addCacheControlToTextContent(
 	return false;
 }
 
+/** Marks params built from `ephemeral` user messages; symbol keys are not serialized to the wire. */
+const EPHEMERAL_PARAM = Symbol("ephemeral-param");
+
 export function convertMessages(
 	model: Model<"openai-completions">,
 	context: TranscriptContext,
@@ -1181,11 +1186,14 @@ export function convertMessages(
 				params.push({ role: instructionRole, content: sanitizeSurrogates(text) });
 			}
 		} else if (msg.role === "user") {
+			const ephemeral = msg.ephemeral === true;
 			if (typeof msg.content === "string") {
-				params.push({
+				const param: ChatCompletionMessageParam = {
 					role: "user",
 					content: sanitizeSurrogates(msg.content),
-				});
+				};
+				if (ephemeral) Object.assign(param, { [EPHEMERAL_PARAM]: true });
+				params.push(param);
 			} else {
 				const content: ChatCompletionContentPart[] = msg.content
 					.filter((item) => item.type !== "text" || item.text.length > 0)
@@ -1205,10 +1213,12 @@ export function convertMessages(
 						}
 					});
 				if (content.length === 0) continue;
-				params.push({
+				const param: ChatCompletionMessageParam = {
 					role: "user",
 					content,
-				});
+				};
+				if (ephemeral) Object.assign(param, { [EPHEMERAL_PARAM]: true });
+				params.push(param);
 			}
 		} else if (msg.role === "assistant") {
 			// Some providers don't accept null content, use empty string instead

@@ -1501,6 +1501,9 @@ interface ConvertedAnthropicMessages {
 	assistantLevels: Map<number, AnthropicEffort>;
 }
 
+/** Marks params built from `ephemeral` user messages; symbol keys are not serialized to the wire. */
+const EPHEMERAL_PARAM = Symbol("ephemeral-param");
+
 function convertMessages(
 	transformedMessages: Message[],
 	isOAuthToken: boolean,
@@ -1551,12 +1554,15 @@ function convertMessages(
 			}
 			if (blocks.length > 0) pendingSystemMessages.push({ role: "system", content: blocks });
 		} else if (msg.role === "user") {
+			const ephemeral = msg.ephemeral === true;
 			if (typeof msg.content === "string") {
 				if (msg.content.trim().length > 0) {
-					params.push({
+					const param: MessageParam = {
 						role: "user",
 						content: sanitizeSurrogates(msg.content),
-					});
+					};
+					if (ephemeral) Object.assign(param, { [EPHEMERAL_PARAM]: true });
+					params.push(param);
 				}
 			} else {
 				const blocks: ContentBlockParam[] = msg.content.map((item) => {
@@ -1576,10 +1582,12 @@ function convertMessages(
 					return true;
 				});
 				if (filteredBlocks.length === 0) continue;
-				params.push({
+				const param: MessageParam = {
 					role: "user",
 					content: filteredBlocks,
-				});
+				};
+				if (ephemeral) Object.assign(param, { [EPHEMERAL_PARAM]: true });
+				params.push(param);
 			}
 		} else if (msg.role === "assistant") {
 			const blocks: ContentBlockParam[] = [];
@@ -1679,10 +1687,16 @@ function convertMessages(
 
 	flushPendingSystemMessages();
 
-	// Add cache_control to the last user or system message to cache conversation history
+	// Add cache_control to the last user or system message to cache conversation history.
+	// Trailing ephemeral messages (a runtime meter rewritten every turn) are skipped, so the
+	// breakpoint lands on the last durable message whose prefix survives into the next request.
 	if (cacheControl && params.length > 0) {
-		const lastMessage = params[params.length - 1];
-		if (lastMessage.role === "user" || lastMessage.role === "system") {
+		let cacheIndex = params.length - 1;
+		while (cacheIndex >= 0 && (params[cacheIndex] as unknown as Record<symbol, unknown>)[EPHEMERAL_PARAM]) {
+			cacheIndex--;
+		}
+		const lastMessage = cacheIndex >= 0 ? params[cacheIndex] : undefined;
+		if (lastMessage && (lastMessage.role === "user" || lastMessage.role === "system")) {
 			if (Array.isArray(lastMessage.content)) {
 				const lastBlock = lastMessage.content[lastMessage.content.length - 1];
 				if (
