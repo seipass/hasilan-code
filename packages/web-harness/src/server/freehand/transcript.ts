@@ -1088,6 +1088,12 @@ export class FreehandTranscriptManager {
 		return readFileSync(state.path, "utf8");
 	}
 
+	/** Drop in-memory state only; transcript.json and edits.log stay on disk so edits survive a restart. */
+	closeSession(sessionId: string): void {
+		this.sessions.delete(sessionId);
+	}
+
+	/** Remove the session's transcript directory (only when the session itself is deleted). */
 	async cleanupSession(sessionId: string): Promise<void> {
 		const state = this.sessions.get(sessionId);
 		this.sessions.delete(sessionId);

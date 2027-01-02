@@ -191,7 +191,14 @@ export function freehandPlugin(): ServerPlugin {
 				await bridge.revokeSession(sessionId);
 				sessionCredentials.delete(sessionId);
 				sessionCwd.delete(sessionId);
-				await transcripts.cleanupSession(sessionId);
+				// Keep transcript.json + edits.log on disk so transcript edits survive a restart.
+				transcripts.closeSession(sessionId);
+			});
+
+			ctx.registerHooks({
+				onSessionDelete: async ({ sessionId }) => {
+					await transcripts.cleanupSession(sessionId);
+				},
 			});
 
 			ctx.scope.onDispose(async () => {

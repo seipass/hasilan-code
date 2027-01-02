@@ -1429,11 +1429,17 @@ describe("Freehand hardening utilities", () => {
 		parsed.entries = parsed.entries.filter((entry: { index: number }) => entry.index !== 2);
 		await writeFile(filePath, JSON.stringify(parsed, null, 2));
 
+		// closeSession (what a harness restart does) keeps the files; only session deletion removes them.
+		before.closeSession(sessionId);
+		expect(existsSync(filePath)).toBe(true);
+
 		// New manager == new process after a restart: in-memory state is gone, the file is not.
 		const restarted = new FreehandTranscriptManager(agentDir);
 		const result = await restarted.prepareRequest(sessionId, messages);
 		expect(result.feedback?.applied).toBe(true);
 		expect(JSON.stringify(result.messages)).not.toContain("XXXX");
+		await restarted.cleanupSession(sessionId);
+		expect(existsSync(filePath)).toBe(false);
 	});
 
 	it("prints per-group usage when a subcommand is missing", async () => {
