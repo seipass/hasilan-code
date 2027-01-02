@@ -73,11 +73,14 @@ export function freehandPlugin(): ServerPlugin {
 						const env: NodeJS.ProcessEnv = { ...spawnCtx.env };
 						env.HCODE_FREEHAND_TRANSCRIPT = transcripts.getTranscriptPath(sessionId);
 						env.HCODE_SESSION_ID = sessionId;
+						// Never export the bridge token itself: `env` / `ps e` output is mirrored into the transcript.
+						delete env.HCODE_FREEHAND_TOKEN;
+						delete env.HCODE_FREEHAND_TOKEN_FILE;
 						if (creds) {
 							const currentPath = env.PATH ?? process.env.PATH ?? "";
 							env.PATH = currentPath ? `${creds.binDir}${delimiter}${currentPath}` : creds.binDir;
 							env.HCODE_FREEHAND_URL = creds.url;
-							env.HCODE_FREEHAND_TOKEN = creds.token;
+							env.HCODE_FREEHAND_TOKEN_FILE = creds.tokenPath;
 						}
 						return { ...spawnCtx, env };
 					},
@@ -150,7 +153,7 @@ export function freehandPlugin(): ServerPlugin {
 			});
 
 			ctx.onSessionClose(async (sessionId) => {
-				bridge.revokeSession(sessionId);
+				await bridge.revokeSession(sessionId);
 				sessionCredentials.delete(sessionId);
 				await transcripts.cleanupSession(sessionId);
 			});

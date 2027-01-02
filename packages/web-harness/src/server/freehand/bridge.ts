@@ -1,7 +1,7 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { chmod, lstat, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { Goal } from "../../shared/goals.ts";
 import { isValidHarnessModeId } from "../../shared/harness-mode.ts";
 import type { GoalEngine } from "../plugins/goal-engine.ts";
@@ -9,7 +9,7 @@ import type { HarnessModeRegistry } from "../plugins/harness-mode.ts";
 import { HarnessError, type SessionRegistry } from "../session-registry.ts";
 import type { TeamManager } from "../team-manager.ts";
 import { FREEHAND_CLI_SOURCE } from "./cli-source.ts";
-import type { FreehandTranscriptManager } from "./transcript.ts";
+import { type FreehandTranscriptManager, safeFreehandSessionId } from "./transcript.ts";
 
 const MAX_BODY_BYTES = 256 * 1024;
 const DEFAULT_WAIT_TIMEOUT_MS = 150_000;
@@ -29,6 +29,7 @@ export interface FreehandSessionCredentials {
 	readonly cliPath: string;
 	readonly url: string;
 	readonly token: string;
+	readonly tokenPath: string;
 }
 
 function isErrnoCode(error: unknown, code: string): boolean {
@@ -175,6 +176,11 @@ export class FreehandBridge {
 		this.url = `http://127.0.0.1:${addr.port}`;
 	}
 
+	/** Credential file kept out of the bash environment so `env`/`ps e` output cannot leak it. */
+	private tokenPath(sessionId: string): string {
+		return join(this.baseDir, "sessions", safeFreehandSessionId(sessionId), "bridge.token");
+	}
+
 	async issueSessionCredentials(sessionId: string): Promise<FreehandSessionCredentials> {
 		await this.ensureStarted();
 		let token = this.tokensBySession.get(sessionId);
@@ -182,16 +188,26 @@ export class FreehandBridge {
 			token = randomBytes(32).toString("hex");
 			this.tokensBySession.set(sessionId, token);
 		}
+		const tokenPath = this.tokenPath(sessionId);
+		const dir = dirname(tokenPath);
+		await assertNotSymlink(dir, "session directory");
+		await mkdir(dir, { recursive: true, mode: 0o700 });
+		await chmod(dir, 0o700);
+		await assertNotSymlink(tokenPath, "credential file");
+		await writeFile(tokenPath, `${token}\n`, { encoding: "utf8", mode: 0o600 });
+		await chmod(tokenPath, 0o600);
 		return {
 			binDir: this.binDir,
 			cliPath: this.cliPath,
 			url: this.url!,
 			token,
+			tokenPath,
 		};
 	}
 
-	revokeSession(sessionId: string): void {
+	async revokeSession(sessionId: string): Promise<void> {
 		this.tokensBySession.delete(sessionId);
+		await rm(this.tokenPath(sessionId), { force: true }).catch(() => undefined);
 	}
 
 	getUrl(): string | undefined {

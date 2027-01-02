@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -533,8 +533,26 @@ describe("Freehand bridge & plugin integration", () => {
 		});
 		expect(JSON.parse(resetA.stdout)).toMatchObject({ entryCount: 4 });
 
-		// Revoking session A invalidates its token immediately.
-		bridge.revokeSession(sessionA.sessionId);
+		// Bridge credentials live in a 0600 file; the CLI works with only the file path exported.
+		expect(credsA.tokenPath).not.toContain(credsA.token);
+		expect((await stat(credsA.tokenPath)).mode & 0o777).toBe(0o600);
+		expect((await readFile(credsA.tokenPath, "utf8")).trim()).toBe(credsA.token);
+		const viaFile = await runCli(credsA.cliPath, ["goal", "get"], {
+			HCODE_FREEHAND_URL: credsA.url,
+			HCODE_FREEHAND_TOKEN: "",
+			HCODE_FREEHAND_TOKEN_FILE: credsA.tokenPath,
+		});
+		expect(JSON.parse(viaFile.stdout)).toMatchObject({ status: "complete" });
+		const missingFile = await runCli(credsA.cliPath, ["goal", "get"], {
+			HCODE_FREEHAND_URL: credsA.url,
+			HCODE_FREEHAND_TOKEN: "",
+			HCODE_FREEHAND_TOKEN_FILE: join(agentDir, "does-not-exist.token"),
+		}).catch((error: { stderr?: string }) => ({ stderr: error?.stderr ?? String(error) }));
+		expect(String((missingFile as { stderr?: string }).stderr)).toContain("HCODE_FREEHAND_TOKEN_FILE");
+
+		// Revoking session A invalidates its token immediately and removes the credential file.
+		await bridge.revokeSession(sessionA.sessionId);
+		expect(existsSync(credsA.tokenPath)).toBe(false);
 		const revoked = await fetch(`${credsA.url}/goal`, {
 			method: "POST",
 			headers: {
@@ -597,7 +615,7 @@ describe("Freehand bridge & plugin integration", () => {
 						return fauxAssistantMessage(
 							fauxToolCall("bash", {
 								command:
-									'fh context info && fh goal start "Verify Freehand" && fh goal get && fh agent spawn --name helper --role worker --task "Reply OK" && echo "TRANSCRIPT=$HCODE_FREEHAND_TRANSCRIPT"',
+									'fh context info && fh goal start "Verify Freehand" && fh goal get && fh agent spawn --name helper --role worker --task "Reply OK" && echo "TRANSCRIPT=$HCODE_FREEHAND_TRANSCRIPT" && echo "ENV_TOKEN=${HCODE_FREEHAND_TOKEN:-unset}|TOKEN_FILE_SET=${HCODE_FREEHAND_TOKEN_FILE:+yes}"',
 							}),
 							{ stopReason: "toolUse" },
 						);
@@ -685,6 +703,14 @@ describe("Freehand bridge & plugin integration", () => {
 			expect(jsonl).not.toContain(FREEHAND_METER_CUSTOM_TYPE);
 			expect(jsonl).not.toContain("[Freehand Meter]");
 		}
+
+		// The bash environment never carries the bridge token itself (it would leak through `env`/`ps e`).
+		const bashResultText = capturedMessages[1]!
+			.filter((m) => m.role === "toolResult")
+			.map((m) => JSON.stringify(m.content))
+			.join("\n");
+		expect(bashResultText).toContain("ENV_TOKEN=unset|TOKEN_FILE_SET=yes");
+		expect(bashResultText).not.toMatch(/[0-9a-f]{64}/);
 
 		// Goal completed via `fh goal complete`.
 		expect(sessionDesc.goal?.status).toBe("complete");

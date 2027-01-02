@@ -40,9 +40,17 @@ function fail(message, code = 1) {
 
 function callBridge(route, payload) {
 	const baseUrl = process.env.HCODE_FREEHAND_URL;
-	const token = process.env.HCODE_FREEHAND_TOKEN;
+	let token = process.env.HCODE_FREEHAND_TOKEN;
+	const tokenFile = process.env.HCODE_FREEHAND_TOKEN_FILE;
+	if (!token && tokenFile) {
+		try {
+			token = require("node:fs").readFileSync(tokenFile, "utf8").trim();
+		} catch (error) {
+			return Promise.reject(new Error("Failed to read HCODE_FREEHAND_TOKEN_FILE: " + error.message));
+		}
+	}
 	if (!baseUrl || !token) {
-		return Promise.reject(new Error("Missing HCODE_FREEHAND_URL or HCODE_FREEHAND_TOKEN"));
+		return Promise.reject(new Error("Missing HCODE_FREEHAND_URL or Freehand bridge credentials"));
 	}
 	let parsed;
 	try {
