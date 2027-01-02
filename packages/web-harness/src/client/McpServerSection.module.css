@@ -41,6 +41,139 @@
 		color: var(--secondary);
 	}
 
+	.statusPillMuted {
+		border-color: var(--stroke-tertiary);
+		background: var(--surface);
+		color: var(--on-surface-muted);
+	}
+
+	.statusPillError {
+		border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+		background: color-mix(in srgb, var(--danger-container) 65%, var(--surface-panel));
+		color: var(--danger);
+	}
+
+	.tailscaleCard {
+		display: grid;
+		gap: 10px;
+		padding: 12px 14px;
+		border: 1px solid var(--stroke-tertiary);
+		border-radius: var(--radius-md);
+		background: var(--settings-input-bg);
+	}
+
+	.tailscaleCardActive {
+		border-color: color-mix(in srgb, var(--secondary) 45%, var(--stroke-tertiary));
+	}
+
+	.tailscaleHeader {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 10px;
+		flex-wrap: wrap;
+	}
+
+	.tailscaleTitle {
+		margin: 0;
+		font-size: var(--text-sm);
+		font-weight: 600;
+		color: var(--on-surface);
+	}
+
+	.tailscaleMeta {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+		flex-wrap: wrap;
+		font-size: var(--text-xs);
+		color: var(--on-surface-muted);
+	}
+
+	.tailscaleUrlList {
+		display: grid;
+		gap: 6px;
+	}
+
+	.tailscaleUrlRow {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+		padding: 6px 10px;
+		border: 1px solid var(--stroke-tertiary);
+		border-radius: var(--radius-sm);
+		background: var(--surface);
+		flex-wrap: wrap;
+	}
+
+	.tailscaleUrlInfo {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-width: 0;
+		flex: 1 1 200px;
+		flex-wrap: wrap;
+	}
+
+	.tailscaleUrlBadge {
+		padding: 1px 6px;
+		border-radius: var(--radius-pill);
+		font-size: var(--text-2xs);
+		font-weight: 600;
+		border: 1px solid var(--stroke-tertiary);
+		background: var(--settings-input-bg);
+		color: var(--on-surface-secondary);
+		white-space: nowrap;
+	}
+
+	.tailscaleUrlBadgeHttps {
+		border-color: color-mix(in srgb, var(--secondary) 40%, transparent);
+		background: color-mix(in srgb, var(--secondary) 12%, transparent);
+		color: var(--secondary);
+	}
+
+	.tailscaleUrlCode {
+		font-family: var(--font-code);
+		font-size: var(--text-xs);
+		color: var(--on-surface);
+		word-break: break-all;
+	}
+
+	.tailscaleControls {
+		display: flex;
+		align-items: flex-end;
+		gap: 12px;
+		flex-wrap: wrap;
+		padding-top: 4px;
+		border-top: 1px solid var(--stroke-tertiary);
+	}
+
+	.portField {
+		display: grid;
+		gap: 4px;
+		font-size: var(--text-xs);
+		color: var(--on-surface-secondary);
+	}
+
+	.portInputRow {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+	}
+
+	.portInput {
+		width: 88px;
+	}
+
+	.httpsToggleBox {
+		display: grid;
+		gap: 4px;
+		font-size: var(--text-xs);
+		color: var(--on-surface-secondary);
+	}
+
 	.lead {
 		margin: 0;
 		font-size: var(--text-xs);

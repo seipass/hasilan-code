@@ -133,6 +133,15 @@ async function createTestMcpHost() {
 									usesPathBinary: true,
 								},
 							},
+							tailscaleAdapter: {
+								getInterfaceIps: () => [],
+								runTailscale: async () => ({
+									ok: false,
+									stdout: "",
+									stderr: "tailscale command not found",
+									notFound: true,
+								}),
+							},
 						}),
 				},
 			],

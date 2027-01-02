@@ -193,7 +193,7 @@ export function createBuiltinPluginCatalog(
 			meta: {
 				label: "MCP サーバー公開",
 				description:
-					"外部の AI クライアントから hCode を MCP 経由で操作できるようにします（stdio / Streamable HTTP）。",
+					"外部の AI クライアントから hCode を MCP 経由で操作できるようにします（stdio / Streamable HTTP / Tailscale）。",
 				category: "tools",
 			},
 			hotReloadable: true,

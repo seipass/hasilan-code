@@ -1,7 +1,13 @@
 import { spawn } from "node:child_process";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { isMcpClientId, type McpClientId } from "../../shared/mcp-server.ts";
+import {
+	isMcpClientId,
+	isValidTailscaleHttpsPort,
+	type McpClientId,
+	type McpServerStatusResponse,
+	type McpTailscaleStatus,
+} from "../../shared/mcp-server.ts";
 import { getHarnessAgentDir } from "../config.ts";
 import { readDaemonEndpoint } from "../daemon-endpoint.ts";
 import {
@@ -14,7 +20,8 @@ import {
 } from "./client-installer.ts";
 import { MCP_LATEST_VERSION } from "./protocol.ts";
 
-export type McpCliAction = "serve" | "install" | "uninstall" | "status" | "doctor" | "help";
+export type McpCliAction = "serve" | "install" | "uninstall" | "status" | "doctor" | "tailscale" | "help";
+export type McpTailscaleSubAction = "status" | "enable" | "disable";
 
 export interface McpCliOptions {
 	readonly action: McpCliAction;
@@ -25,6 +32,10 @@ export interface McpCliOptions {
 	readonly cwd: string;
 	readonly port: number;
 	readonly autoStart: boolean;
+	readonly tailscaleSubAction?: McpTailscaleSubAction;
+	readonly tailscalePort?: number;
+	readonly tailscaleServeHttps?: boolean;
+	readonly tailscaleHttpsPort?: 443 | 8443 | 10000;
 }
 
 export const MCP_CLI_HELP = `hCode MCP server & AI client setup
@@ -35,20 +46,25 @@ Usage:
   hsc mcp uninstall [<client> | --all]
   hsc mcp status
   hsc mcp doctor
+  hsc mcp tailscale [status | enable | disable] [--port <port>] [--https | --no-https] [--https-port <443|8443|10000>]
 
 Subcommands:
   (default)   Run MCP stdio bridge connected to the local hCode daemon (auto-starts daemon if stopped)
   install     Auto-detect installed AI clients (Claude Code, Codex, Antigravity, Cursor, Gemini CLI,
               Claude Desktop, Windsurf, VS Code) and register hCode in one command
   uninstall   Remove hCode MCP registration from AI client config(s)
-  status      Show running daemon status and detected AI client connections
+  status      Show running daemon status, Tailscale exposure, and detected AI client connections
   doctor      Run an end-to-end MCP initialize + tools/list connectivity check
+  tailscale   Enable, disable, or inspect tailnet-only MCP exposure (live, no restart required)
 
 Options:
-  --url            Connect to an explicit hCode URL (e.g. http://100.x.y.z:3080/api/mcp)
+  --url            Connect to an explicit hCode URL (e.g. http://100.x.y.z:3081/api/mcp)
   --token          Bearer device token (or set HCODE_MCP_TOKEN) for scoped/remote access
   --cwd            Initial workspace directory if auto-starting daemon (default current directory)
-  --port           Port if auto-starting daemon (default 3080)
+  --port           Port for auto-started daemon (default 3080) or Tailscale MCP listener (default 3081)
+  --https          Also expose /api/mcp over Tailscale Serve HTTPS (tailnet-only, blocks Funnel ports)
+  --no-https       Disable Tailscale Serve HTTPS while keeping direct Tailscale HTTP active
+  --https-port     HTTPS port for Tailscale Serve: 8443 (default), 10000, or 443
   --no-auto-start  Fail instead of auto-starting a background daemon when none is running
   --all            Target all known clients (for install / uninstall)
   --help           Show this help
@@ -65,7 +81,13 @@ export function parseMcpCliArgs(
 	if (first === "--help" || first === "-h" || first === "help") {
 		return { action: "help", all: false, cwd: defaultCwd, port: 3080, autoStart: true };
 	}
-	if (first === "install" || first === "uninstall" || first === "status" || first === "doctor") {
+	if (
+		first === "install" ||
+		first === "uninstall" ||
+		first === "status" ||
+		first === "doctor" ||
+		first === "tailscale"
+	) {
 		action = first;
 		index = 1;
 	}
@@ -77,6 +99,11 @@ export function parseMcpCliArgs(
 	let cwd = defaultCwd;
 	let port = 3080;
 	let autoStart = true;
+	let tailscaleSubAction: McpTailscaleSubAction | undefined = action === "tailscale" ? "status" : undefined;
+	let tailscaleSubActionExplicit = false;
+	let tailscalePort: number | undefined;
+	let tailscaleServeHttps: boolean | undefined;
+	let tailscaleHttpsPort: 443 | 8443 | 10000 | undefined;
 
 	for (; index < argv.length; index++) {
 		const arg = argv[index]!;
@@ -91,6 +118,14 @@ export function parseMcpCliArgs(
 			autoStart = false;
 			continue;
 		}
+		if (arg === "--https") {
+			tailscaleServeHttps = true;
+			continue;
+		}
+		if (arg === "--no-https") {
+			tailscaleServeHttps = false;
+			continue;
+		}
 		if (!arg.startsWith("-")) {
 			if ((action === "install" || action === "uninstall") && !clientId) {
 				if (!isMcpClientId(arg)) {
@@ -99,6 +134,14 @@ export function parseMcpCliArgs(
 					);
 				}
 				clientId = arg;
+				continue;
+			}
+			if (action === "tailscale" && !tailscaleSubActionExplicit) {
+				if (arg !== "status" && arg !== "enable" && arg !== "disable") {
+					throw new Error(`Unknown tailscale subcommand "${arg}". Supported: status, enable, disable`);
+				}
+				tailscaleSubAction = arg;
+				tailscaleSubActionExplicit = true;
 				continue;
 			}
 			throw new Error(`Unexpected argument: ${arg}`);
@@ -119,13 +162,37 @@ export function parseMcpCliArgs(
 			if (!/^\d+$/.test(value) || Number(value) < 1 || Number(value) > 65535) {
 				throw new Error("--port must be an integer from 1 to 65535");
 			}
-			port = Number(value);
+			const parsedPort = Number(value);
+			if (action === "tailscale") {
+				tailscalePort = parsedPort;
+			} else {
+				port = parsedPort;
+			}
+		} else if (name === "--https-port") {
+			const parsedHttpsPort = /^\d+$/.test(value) ? Number(value) : Number.NaN;
+			if (!isValidTailscaleHttpsPort(parsedHttpsPort)) {
+				throw new Error("--https-port must be one of 443, 8443, 10000");
+			}
+			tailscaleHttpsPort = parsedHttpsPort;
 		} else {
 			throw new Error(`Unknown mcp option: ${name}`);
 		}
 	}
 
-	return { action, clientId, all, url, token, cwd, port, autoStart };
+	return {
+		action,
+		clientId,
+		all,
+		url,
+		token,
+		cwd,
+		port,
+		autoStart,
+		...(tailscaleSubAction ? { tailscaleSubAction } : {}),
+		...(tailscalePort !== undefined ? { tailscalePort } : {}),
+		...(tailscaleServeHttps !== undefined ? { tailscaleServeHttps } : {}),
+		...(tailscaleHttpsPort !== undefined ? { tailscaleHttpsPort } : {}),
+	};
 }
 
 export interface ResolvedMcpConnection {
@@ -537,6 +604,44 @@ export async function runMcpDoctor(connection: ResolvedMcpConnection): Promise<{
 	}
 }
 
+function printTailscaleStatus(ts: McpTailscaleStatus): void {
+	const state = ts.serveActive
+		? "active (HTTPS + HTTP)"
+		: ts.listening
+			? "active (HTTP)"
+			: ts.enabled
+				? "enabled (not listening)"
+				: "disabled";
+	console.log(`  Tailscale: ${state}`);
+	if (ts.dnsName) console.log(`  MagicDNS:  ${ts.dnsName}`);
+	if (ts.ips.length > 0) console.log(`  IPv4:      ${ts.ips.join(", ")}`);
+	if (ts.urls.length > 0) {
+		console.log("  URLs:");
+		for (const entry of ts.urls) {
+			console.log(`    - [${entry.label}] ${entry.url}`);
+		}
+	}
+	if (ts.error) {
+		console.log(`  Warning:   ${ts.error}`);
+	}
+}
+
+async function fetchDaemonMcpStatus(connection: {
+	readonly origin: string;
+	readonly headers: Record<string, string>;
+}): Promise<McpServerStatusResponse | undefined> {
+	try {
+		const res = await fetch(`${connection.origin}/api/mcp-server/status`, {
+			headers: connection.headers,
+			signal: AbortSignal.timeout(5_000),
+		});
+		if (!res.ok) return undefined;
+		return (await res.json()) as McpServerStatusResponse;
+	} catch {
+		return undefined;
+	}
+}
+
 export async function runMcpCommand(options: {
 	readonly packageRoot: string;
 	readonly args: readonly string[];
@@ -557,6 +662,7 @@ export async function runMcpCommand(options: {
 	if (parsed.action === "status") {
 		const agentDir = options.agentDir ?? getHarnessAgentDir();
 		const running = await probeLocalDaemon(agentDir, parsed.token);
+		const daemonStatus = running ? await fetchDaemonMcpStatus(running) : undefined;
 		const stdio = resolveHcodeMcpLaunchCommand(installerEnv);
 		const clients = await listMcpClientStatuses(installerEnv);
 		console.log("hCode MCP Server Status");
@@ -564,10 +670,61 @@ export async function runMcpCommand(options: {
 			`  Daemon:  ${running ? `running (${running.endpointUrl})` : "not running (will auto-start on connect)"}`,
 		);
 		console.log(`  Command: ${stdio.displayCommand}`);
+		if (daemonStatus) {
+			printTailscaleStatus(daemonStatus.tailscale);
+		}
 		console.log("  Clients:");
 		for (const client of clients) {
 			const state = client.installed ? "connected" : client.detected ? "detected (not connected)" : "not detected";
 			console.log(`    - ${client.id.padEnd(15)} ${state.padEnd(25)} ${client.configPath}`);
+		}
+		return;
+	}
+
+	if (parsed.action === "tailscale") {
+		const sub = parsed.tailscaleSubAction ?? "status";
+		const connection = await connectOrStartDaemon({
+			packageRoot: options.packageRoot,
+			agentDir: options.agentDir,
+			url: parsed.url,
+			token: parsed.token,
+			cwd: parsed.cwd,
+			port: parsed.port,
+			autoStart: parsed.autoStart,
+		});
+		if (sub === "status") {
+			const res = await fetch(`${connection.origin}/api/mcp-server/status`, {
+				headers: connection.headers,
+				signal: AbortSignal.timeout(8_000),
+			});
+			if (!res.ok) {
+				throw new Error(`Failed to fetch MCP Tailscale status: HTTP ${res.status}`);
+			}
+			const status = (await res.json()) as McpServerStatusResponse;
+			console.log("hCode MCP Tailscale Exposure");
+			printTailscaleStatus(status.tailscale);
+			return;
+		}
+		const payload: Record<string, unknown> = { enabled: sub === "enable" };
+		if (parsed.tailscalePort !== undefined) payload.port = parsed.tailscalePort;
+		if (parsed.tailscaleServeHttps !== undefined) payload.serveHttps = parsed.tailscaleServeHttps;
+		if (parsed.tailscaleHttpsPort !== undefined) payload.httpsPort = parsed.tailscaleHttpsPort;
+		const res = await fetch(`${connection.origin}/api/mcp-server/tailscale`, {
+			method: "POST",
+			headers: { ...connection.headers, "Content-Type": "application/json" },
+			body: JSON.stringify(payload),
+			signal: AbortSignal.timeout(15_000),
+		});
+		if (!res.ok) {
+			const errText = await res.text().catch(() => `HTTP ${res.status}`);
+			throw new Error(`Failed to update MCP Tailscale exposure: ${errText}`);
+		}
+		const body = (await res.json()) as { status: McpServerStatusResponse };
+		const ts = body.status.tailscale;
+		console.log(sub === "enable" ? "hCode MCP Tailscale exposure updated" : "hCode MCP Tailscale exposure disabled");
+		printTailscaleStatus(ts);
+		if (sub === "enable" && !ts.listening && !ts.serveActive && ts.error) {
+			throw new Error(ts.error);
 		}
 		return;
 	}

@@ -6,6 +6,7 @@ import {
 	type McpServerStatusResponse,
 	mcpRemoteTokenRequestSchema,
 	mcpServerConfigSchema,
+	mcpTailscaleActionSchema,
 	normalizeMcpServerConfig,
 } from "../../shared/mcp-server.ts";
 import { HttpError, readJson, sendJson } from "../http-host.ts";
@@ -20,6 +21,7 @@ import {
 	uninstallMcpClient,
 } from "../mcp-server/client-installer.ts";
 import { HcodeMcpProtocolServer } from "../mcp-server/protocol.ts";
+import { type TailscaleCliAdapter, TailscaleMcpListener } from "../mcp-server/tailscale.ts";
 import { HcodeMcpToolkit } from "../mcp-server/tools.ts";
 import { PluginConfigValidationError } from "./config-store.ts";
 import { CORE_SERVICES } from "./core-services.ts";
@@ -27,13 +29,15 @@ import { defineServerPlugin, type ServerPlugin } from "./server-profile.ts";
 
 export const MCP_SERVER_META = {
 	label: "MCP サーバー公開",
-	description: "外部の AI クライアントから hCode を MCP 経由で操作できるようにします（stdio / Streamable HTTP）。",
+	description:
+		"外部の AI クライアントから hCode を MCP 経由で操作できるようにします（stdio / Streamable HTTP / Tailscale）。",
 	category: "tools",
 } as const;
 
 export interface McpServerPluginOptions {
 	readonly installerEnv?: ClientInstallerEnv;
 	readonly serverVersion?: string;
+	readonly tailscaleAdapter?: TailscaleCliAdapter;
 }
 
 function isLoopbackRemote(address: string | undefined): boolean {
@@ -62,7 +66,19 @@ export function mcpServerPlugin(options?: McpServerPluginOptions): ServerPlugin 
 				apiClient,
 			});
 			const protocol = new HcodeMcpProtocolServer(toolkit, options?.serverVersion ?? "0.6.0");
-			ctx.scope.onDispose(() => protocol.dispose());
+			const tailscale = new TailscaleMcpListener({
+				getDeviceTokens: () => ctx.getService(CORE_SERVICES.hostRuntime)?.getDeviceTokens(),
+				handleMcpHttp: (request, response, scope) => protocol.handleHttp(request, response, scope),
+				adapter: options?.tailscaleAdapter,
+			});
+			ctx.scope.onDispose(async () => {
+				await tailscale.dispose();
+				protocol.dispose();
+			});
+
+			if (config.tailscaleEnabled) {
+				void tailscale.applyConfig(config);
+			}
 
 			ctx.onServiceAvailable(CORE_SERVICES.hostRuntime, (hostRuntime) =>
 				hostRuntime.onPluginProfileChanged(() => {
@@ -76,14 +92,24 @@ export function mcpServerPlugin(options?: McpServerPluginOptions): ServerPlugin 
 				const lanOrigins = hostRuntime?.getLanOrigins() ?? [];
 				const stdio = resolveHcodeMcpLaunchCommand(options?.installerEnv);
 				const tools = toolkit.listTools();
-				const clients = await listMcpClientStatuses(options?.installerEnv);
+				const [clients, tailscaleStatus] = await Promise.all([
+					listMcpClientStatuses(options?.installerEnv),
+					tailscale.getStatus(),
+				]);
+				const tailscaleUrls = [
+					...new Set([
+						...tailscaleStatus.urls.map((entry) => entry.url),
+						...lanOrigins.map((entry) => `${entry}/api/mcp`),
+					]),
+				];
 				return {
 					httpEnabled: config.httpEnabled,
 					stdio,
 					httpEndpoints: {
 						...(origin ? { local: `${origin}/api/mcp` } : {}),
-						tailscale: lanOrigins.map((entry) => `${entry}/api/mcp`),
+						tailscale: tailscaleUrls,
 					},
+					tailscale: tailscaleStatus,
 					toolCount: tools.length,
 					activeTools: tools.map((tool) => tool.name),
 					clients,
@@ -95,17 +121,16 @@ export function mcpServerPlugin(options?: McpServerPluginOptions): ServerPlugin 
 			ctx.registerConfigHandler({
 				validate(next) {
 					if (!Check(mcpServerConfigSchema, next)) {
-						throw new PluginConfigValidationError(
-							"MCP サーバー設定の形式が正しくありません（httpEnabled: boolean）。",
-						);
+						throw new PluginConfigValidationError("MCP サーバー設定の形式が正しくありません。");
 					}
 					return { ...normalizeMcpServerConfig(next) };
 				},
 				transformGet(stored) {
 					return { ...normalizeMcpServerConfig(stored) };
 				},
-				onChange(next) {
+				async onChange(next) {
 					config = normalizeMcpServerConfig(next);
+					await tailscale.applyConfig(config);
 				},
 			});
 
@@ -142,6 +167,18 @@ export function mcpServerPlugin(options?: McpServerPluginOptions): ServerPlugin 
 					return true;
 				}
 
+				if (parts.length === 3 && parts[2] === "tailscale" && request.method === "POST") {
+					const input = await readJson(request, mcpTailscaleActionSchema);
+					const patch: Record<string, unknown> = {};
+					if (input.enabled !== undefined) patch.tailscaleEnabled = input.enabled;
+					if (input.port !== undefined) patch.tailscalePort = input.port;
+					if (input.serveHttps !== undefined) patch.tailscaleServeHttps = input.serveHttps;
+					if (input.httpsPort !== undefined) patch.tailscaleHttpsPort = input.httpsPort;
+					await ctx.config.patch(patch);
+					sendJson(response, 200, { status: await buildStatus() });
+					return true;
+				}
+
 				if (parts.length === 3 && parts[2] === "remote-token" && request.method === "POST") {
 					const store = hostRuntime?.getDeviceTokens();
 					if (!store) throw new HttpError(503, "デバイストークン管理が利用できません。");
@@ -149,13 +186,26 @@ export function mcpServerPlugin(options?: McpServerPluginOptions): ServerPlugin 
 					const issued = await store.issue(input.name, input.scope);
 					const origin = hostRuntime?.getOrigin();
 					const lanOrigins = hostRuntime?.getLanOrigins() ?? [];
-					const endpoints: { label: string; url: string }[] = [
-						...lanOrigins.map((entry, idx) => ({
-							label: lanOrigins.length > 1 ? `Tailscale / LAN ${idx + 1}` : "Tailscale / LAN",
-							url: `${entry}/api/mcp`,
-						})),
-						...(origin ? [{ label: "ローカル (127.0.0.1)", url: `${origin}/api/mcp` }] : []),
-					];
+					const tailscaleStatus = await tailscale.getStatus();
+					const seenUrls = new Set<string>();
+					const endpoints: { label: string; url: string }[] = [];
+					const pushEndpoint = (label: string, endpointUrl: string) => {
+						if (seenUrls.has(endpointUrl)) return;
+						seenUrls.add(endpointUrl);
+						endpoints.push({ label, url: endpointUrl });
+					};
+					for (const entry of tailscaleStatus.urls) {
+						pushEndpoint(entry.label, entry.url);
+					}
+					for (const [idx, entry] of lanOrigins.entries()) {
+						pushEndpoint(
+							lanOrigins.length > 1 ? `Tailscale / LAN ${idx + 1}` : "Tailscale / LAN",
+							`${entry}/api/mcp`,
+						);
+					}
+					if (origin) {
+						pushEndpoint("ローカル (127.0.0.1)", `${origin}/api/mcp`);
+					}
 					const result: McpRemoteTokenResponse = {
 						token: issued.token,
 						record: {

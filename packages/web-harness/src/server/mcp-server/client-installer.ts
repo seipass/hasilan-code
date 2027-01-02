@@ -453,6 +453,7 @@ export function buildRemoteHttpSnippets(
 		),
 		claudeCodeCommand: `claude mcp add --transport http ${MCP_SERVER_NAME} ${quoteDisplayArg(url)} --header ${quoteDisplayArg(`Authorization: Bearer ${token}`)}`,
 		codexToml: `[mcp_servers.${MCP_SERVER_NAME}]\nurl = ${escapeTomlString(url)}\nhttp_headers = { Authorization = ${escapeTomlString(`Bearer ${token}`)} }\n`,
+		stdioBridgeCommand: `hsc mcp --url ${quoteDisplayArg(url)} --token ${quoteDisplayArg(token)}`,
 	}));
 }
 

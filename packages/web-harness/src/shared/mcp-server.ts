@@ -2,22 +2,60 @@ import { type Static, Type } from "typebox";
 
 export const MCP_SERVER_NAME = "hasilan-code";
 
+export const DEFAULT_MCP_TAILSCALE_PORT = 3081;
+export const DEFAULT_MCP_TAILSCALE_HTTPS_PORT = 8443;
+export const ALLOWED_TAILSCALE_HTTPS_PORTS = [443, 8443, 10000] as const;
+
 export const mcpServerConfigSchema = Type.Object(
 	{
-		httpEnabled: Type.Boolean(),
+		httpEnabled: Type.Optional(Type.Boolean()),
+		tailscaleEnabled: Type.Optional(Type.Boolean()),
+		tailscalePort: Type.Optional(Type.Integer({ minimum: 1, maximum: 65535 })),
+		tailscaleServeHttps: Type.Optional(Type.Boolean()),
+		tailscaleHttpsPort: Type.Optional(Type.Union([Type.Literal(443), Type.Literal(8443), Type.Literal(10000)])),
 	},
 	{ additionalProperties: false },
 );
 
-export type McpServerConfig = Static<typeof mcpServerConfigSchema>;
+export type McpServerConfigInput = Static<typeof mcpServerConfigSchema>;
+
+export interface McpServerConfig {
+	readonly httpEnabled: boolean;
+	readonly tailscaleEnabled: boolean;
+	readonly tailscalePort: number;
+	readonly tailscaleServeHttps: boolean;
+	readonly tailscaleHttpsPort: 443 | 8443 | 10000;
+}
+
+export function isValidTailscaleHttpsPort(value: unknown): value is 443 | 8443 | 10000 {
+	return value === 443 || value === 8443 || value === 10000;
+}
 
 export function normalizeMcpServerConfig(raw: unknown): McpServerConfig {
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-		return { httpEnabled: true };
+		return {
+			httpEnabled: true,
+			tailscaleEnabled: false,
+			tailscalePort: DEFAULT_MCP_TAILSCALE_PORT,
+			tailscaleServeHttps: false,
+			tailscaleHttpsPort: DEFAULT_MCP_TAILSCALE_HTTPS_PORT,
+		};
 	}
 	const rec = raw as Record<string, unknown>;
+	const rawPort =
+		typeof rec.tailscalePort === "number" && Number.isInteger(rec.tailscalePort)
+			? rec.tailscalePort
+			: DEFAULT_MCP_TAILSCALE_PORT;
+	const clampedPort = rawPort >= 1 && rawPort <= 65535 ? rawPort : DEFAULT_MCP_TAILSCALE_PORT;
+	const httpsPort = isValidTailscaleHttpsPort(rec.tailscaleHttpsPort)
+		? rec.tailscaleHttpsPort
+		: DEFAULT_MCP_TAILSCALE_HTTPS_PORT;
 	return {
 		httpEnabled: rec.httpEnabled !== false,
+		tailscaleEnabled: rec.tailscaleEnabled === true,
+		tailscalePort: clampedPort,
+		tailscaleServeHttps: rec.tailscaleServeHttps === true,
+		tailscaleHttpsPort: httpsPort,
 	};
 }
 
@@ -56,6 +94,28 @@ export interface McpClientStatus {
 	readonly error?: string;
 }
 
+export interface McpTailscaleEndpoint {
+	readonly label: string;
+	readonly url: string;
+	readonly protocol: "http" | "https";
+}
+
+export interface McpTailscaleStatus {
+	readonly cliInstalled: boolean;
+	readonly detected: boolean;
+	readonly running: boolean;
+	readonly ips: readonly string[];
+	readonly dnsName?: string;
+	readonly enabled: boolean;
+	readonly listening: boolean;
+	readonly port: number;
+	readonly serveHttps: boolean;
+	readonly httpsPort: 443 | 8443 | 10000;
+	readonly serveActive: boolean;
+	readonly urls: readonly McpTailscaleEndpoint[];
+	readonly error?: string;
+}
+
 export interface McpServerStatusResponse {
 	readonly httpEnabled: boolean;
 	readonly stdio: McpStdioLaunchCommand;
@@ -63,6 +123,7 @@ export interface McpServerStatusResponse {
 		readonly local?: string;
 		readonly tailscale: readonly string[];
 	};
+	readonly tailscale: McpTailscaleStatus;
 	readonly toolCount: number;
 	readonly activeTools: readonly string[];
 	readonly clients: readonly McpClientStatus[];
@@ -97,6 +158,7 @@ export interface McpRemoteHttpSnippet {
 	readonly genericHttpJson: string;
 	readonly claudeCodeCommand: string;
 	readonly codexToml: string;
+	readonly stdioBridgeCommand: string;
 }
 
 export interface McpRemoteTokenResponse {
@@ -109,3 +171,15 @@ export interface McpRemoteTokenResponse {
 	};
 	readonly snippets: readonly McpRemoteHttpSnippet[];
 }
+
+export const mcpTailscaleActionSchema = Type.Object(
+	{
+		enabled: Type.Optional(Type.Boolean()),
+		port: Type.Optional(Type.Integer({ minimum: 1, maximum: 65535 })),
+		serveHttps: Type.Optional(Type.Boolean()),
+		httpsPort: Type.Optional(Type.Union([Type.Literal(443), Type.Literal(8443), Type.Literal(10000)])),
+	},
+	{ additionalProperties: false },
+);
+
+export type McpTailscaleAction = Static<typeof mcpTailscaleActionSchema>;

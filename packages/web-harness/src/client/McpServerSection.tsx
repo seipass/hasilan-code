@@ -4,6 +4,7 @@ import type {
 	McpRemoteTokenResponse,
 	McpServerStatusResponse,
 	McpServerTestResult,
+	McpTailscaleAction,
 } from "../shared/mcp-server.ts";
 import { api, command, errorMessage } from "./api.ts";
 import { Icon } from "./Icon.tsx";
@@ -11,6 +12,7 @@ import styles from "./McpServerSection.module.css";
 import { Select } from "./Select.tsx";
 
 type RemoteTokenScope = "read-only" | "approve-only" | "full";
+type TailscaleHttpsPort = 443 | 8443 | 10000;
 
 export function McpServerSection({
 	busy,
@@ -26,6 +28,7 @@ export function McpServerSection({
 	const [status, setStatus] = useState<McpServerStatusResponse>();
 	const [loading, setLoading] = useState(true);
 	const [localBusy, setLocalBusy] = useState(false);
+	const [tailscaleBusy, setTailscaleBusy] = useState(false);
 	const [busyClientId, setBusyClientId] = useState<string>();
 	const [loadError, setLoadError] = useState<string>();
 	const [testResult, setTestResult] = useState<McpServerTestResult>();
@@ -33,7 +36,8 @@ export function McpServerSection({
 	const [copiedKey, setCopiedKey] = useState<string>();
 	const copyTimerRef = useRef<number | undefined>(undefined);
 
-	const [remoteName, setRemoteName] = useState("MCP リモート");
+	const [tsPortDraft, setTsPortDraft] = useState("3081");
+	const [remoteName, setRemoteName] = useState("Tailscale AI");
 	const [remoteScope, setRemoteScope] = useState<RemoteTokenScope>("full");
 	const [issuedRemote, setIssuedRemote] = useState<McpRemoteTokenResponse>();
 
@@ -43,20 +47,28 @@ export function McpServerSection({
 		};
 	}, []);
 
-	const loadStatus = useCallback(async (signal?: AbortSignal) => {
-		setLoading(true);
-		setLoadError(undefined);
-		try {
-			const res = await api<McpServerStatusResponse>("/api/mcp-server/status", { signal });
-			if (signal?.aborted) return;
-			setStatus(res);
-		} catch (reason: unknown) {
-			if (signal?.aborted) return;
-			setLoadError(errorMessage(reason));
-		} finally {
-			if (!signal?.aborted) setLoading(false);
-		}
+	const syncPortFromStatus = useCallback((next: McpServerStatusResponse) => {
+		setTsPortDraft(String(next.tailscale.port));
 	}, []);
+
+	const loadStatus = useCallback(
+		async (signal?: AbortSignal) => {
+			setLoading(true);
+			setLoadError(undefined);
+			try {
+				const res = await api<McpServerStatusResponse>("/api/mcp-server/status", { signal });
+				if (signal?.aborted) return;
+				setStatus(res);
+				syncPortFromStatus(res);
+			} catch (reason: unknown) {
+				if (signal?.aborted) return;
+				setLoadError(errorMessage(reason));
+			} finally {
+				if (!signal?.aborted) setLoading(false);
+			}
+		},
+		[syncPortFromStatus],
+	);
 
 	useEffect(() => {
 		const controller = new AbortController();
@@ -95,6 +107,7 @@ export function McpServerSection({
 				"POST",
 			);
 			setStatus(res.status);
+			syncPortFromStatus(res.status);
 			onNotice(
 				client.installed
 					? `${client.label} から hCode MCP の登録を解除しました。`
@@ -126,12 +139,48 @@ export function McpServerSection({
 		}
 	}
 
+	async function handleUpdateTailscale(action: McpTailscaleAction, successNotice?: string) {
+		setTailscaleBusy(true);
+		try {
+			const res = await command<{ status: McpServerStatusResponse }>("/api/mcp-server/tailscale", action, "POST");
+			setStatus(res.status);
+			syncPortFromStatus(res.status);
+			if (res.status.tailscale.error) {
+				onError(res.status.tailscale.error);
+			} else if (successNotice) {
+				onNotice(successNotice);
+			}
+		} catch (reason: unknown) {
+			onError(`Tailscale 公開設定の更新に失敗しました: ${errorMessage(reason)}`);
+		} finally {
+			setTailscaleBusy(false);
+		}
+	}
+
+	async function handleApplyTailscalePort() {
+		const trimmed = tsPortDraft.trim();
+		const parsed = /^\d+$/.test(trimmed) ? Number(trimmed) : Number.NaN;
+		if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) {
+			onError("ポート番号は 1〜65535 の整数で指定してください。");
+			return;
+		}
+		await handleUpdateTailscale({ port: parsed }, `Tailscale MCP 公開ポートを ${parsed} に更新しました。`);
+	}
+
+	async function handleRefreshTailscale() {
+		if (status?.tailscale.enabled) {
+			await handleUpdateTailscale({}, "Tailscale の接続状態を再検出しました。");
+			return;
+		}
+		await loadStatus();
+	}
+
 	async function handleToggleHttp(nextEnabled: boolean) {
 		setLocalBusy(true);
 		try {
 			await command("/api/plugin-config/mcp-server", { httpEnabled: nextEnabled }, "PATCH");
 			setStatus((current) => (current ? { ...current, httpEnabled: nextEnabled } : current));
-			onNotice(`MCP HTTP エンドポイント（/api/mcp）を${nextEnabled ? "有効" : "無効"}にしました。`);
+			onNotice(`ローカル MCP HTTP エンドポイント（/api/mcp）を${nextEnabled ? "有効" : "無効"}にしました。`);
 		} catch (reason: unknown) {
 			onError(`HTTP 公開設定の更新に失敗しました: ${errorMessage(reason)}`);
 		} finally {
@@ -162,10 +211,14 @@ export function McpServerSection({
 		}
 	}
 
-	const disabled = busy || localBusy;
+	const disabled = busy || localBusy || tailscaleBusy;
 	const clients = status?.clients ?? [];
 	const detectedClients = clients.filter((c) => c.detected || c.installed);
 	const undetectedClients = clients.filter((c) => !c.detected && !c.installed);
+	const ts = status?.tailscale;
+	const tailscaleActive = Boolean(ts && (ts.listening || ts.serveActive));
+	const showRemoteGeneratorInline = Boolean(ts?.enabled && ts.urls.length > 0);
+	const portDirty = Boolean(ts && tsPortDraft.trim() !== String(ts.port));
 
 	const renderClientRow = (client: McpClientStatus) => {
 		const working = busyClientId === client.id;
@@ -197,6 +250,113 @@ export function McpServerSection({
 		);
 	};
 
+	const renderRemoteTokenSection = () => (
+		<>
+			<form className={styles.remoteForm} onSubmit={(event) => void handleIssueRemoteToken(event)}>
+				<label className={styles.remoteField}>
+					<span>トークン名</span>
+					<input
+						type="text"
+						value={remoteName}
+						maxLength={120}
+						disabled={disabled}
+						onChange={(event) => setRemoteName(event.currentTarget.value)}
+					/>
+				</label>
+				<label className={styles.remoteField}>
+					<span>権限スコープ</span>
+					<Select
+						aria-label="リモート MCP トークン権限"
+						value={remoteScope}
+						disabled={disabled}
+						onChange={(value) => setRemoteScope(value as RemoteTokenScope)}
+					>
+						<option value="full">フルアクセス</option>
+						<option value="read-only">読み取り専用</option>
+						<option value="approve-only">承認のみ</option>
+					</Select>
+				</label>
+				<button type="submit" className="appearance-primary-btn" disabled={disabled}>
+					トークン発行＆接続設定を生成
+				</button>
+			</form>
+
+			{issuedRemote && (
+				<div className={styles.snippetCard}>
+					<div className={styles.snippetHeader}>
+						<span>発行済み: {issuedRemote.record.name}</span>
+						<button type="button" onClick={() => setIssuedRemote(undefined)}>
+							閉じる
+						</button>
+					</div>
+					<p className={styles.snippetWarning}>
+						トークンはこの画面でのみ表示されます。接続したい AI クライアント用の設定をコピーして貼り付けてください。
+					</p>
+					{issuedRemote.snippets.map((snippet) => (
+						<div key={snippet.url} className={styles.remoteBlock}>
+							<div className={styles.copyBar}>
+								<span>{snippet.label}</span>
+								<button
+									type="button"
+									onClick={() =>
+										copyText(snippet.genericHttpJson, `${snippet.label} HTTP JSON`, `http-json:${snippet.url}`)
+									}
+								>
+									<Icon name={copiedKey === `http-json:${snippet.url}` ? "check" : "copy"} size="inline" /> JSON コピー
+								</button>
+								<button
+									type="button"
+									onClick={() =>
+										copyText(
+											snippet.claudeCodeCommand,
+											`${snippet.label} Claude Code コマンド`,
+											`http-claude:${snippet.url}`,
+										)
+									}
+								>
+									<Icon name={copiedKey === `http-claude:${snippet.url}` ? "check" : "copy"} size="inline" /> Claude Code
+								</button>
+								<button
+									type="button"
+									onClick={() =>
+										copyText(snippet.codexToml, `${snippet.label} Codex TOML`, `http-codex:${snippet.url}`)
+									}
+								>
+									<Icon name={copiedKey === `http-codex:${snippet.url}` ? "check" : "copy"} size="inline" /> Codex TOML
+								</button>
+								<button
+									type="button"
+									onClick={() =>
+										copyText(
+											snippet.stdioBridgeCommand,
+											`${snippet.label} hsc mcp ブリッジコマンド`,
+											`http-bridge:${snippet.url}`,
+										)
+									}
+								>
+									<Icon name={copiedKey === `http-bridge:${snippet.url}` ? "check" : "copy"} size="inline" /> hsc mcp ブリッジ
+								</button>
+							</div>
+							<pre className={styles.codePreview}>{snippet.genericHttpJson}</pre>
+						</div>
+					))}
+				</div>
+			)}
+		</>
+	);
+
+	const tailscalePill = ts
+		? ts.serveActive
+			? { text: "HTTPS 公開中", className: styles.statusPill }
+			: ts.listening
+				? { text: "公開中", className: styles.statusPill }
+				: ts.enabled
+					? { text: "起動エラー", className: `${styles.statusPill} ${styles.statusPillError}` }
+					: ts.detected
+						? { text: "停止中", className: `${styles.statusPill} ${styles.statusPillMuted}` }
+						: { text: "Tailscale 未検出", className: `${styles.statusPill} ${styles.statusPillMuted}` }
+		: undefined;
+
 	return (
 		<section className={`settings-section ${styles.section}`} aria-label="hCode MCP サーバー公開">
 			<div className={styles.headerRow}>
@@ -205,11 +365,7 @@ export function McpServerSection({
 					{status && <span className={styles.statusPill}>稼働中 · {status.toolCount} ツール</span>}
 				</div>
 				<div className={styles.copyBar}>
-					<button
-						type="button"
-						disabled={disabled || testing}
-						onClick={() => void handleRunTest()}
-					>
+					<button type="button" disabled={disabled || testing} onClick={() => void handleRunTest()}>
 						<Icon name="check" size="inline" /> {testing ? "テスト中…" : "接続テスト"}
 					</button>
 				</div>
@@ -268,6 +424,149 @@ export function McpServerSection({
 							</button>
 						</div>
 
+						{ts && (
+							<div
+								className={`${styles.tailscaleCard} ${tailscaleActive ? styles.tailscaleCardActive : ""}`}
+								aria-label="Tailscale MCP 公開"
+							>
+								<div className={styles.tailscaleHeader}>
+									<div className={styles.titleGroup}>
+										<h5 className={styles.tailscaleTitle}>Tailscale 公開（Tailnet 限定）</h5>
+										{tailscalePill && <span className={tailscalePill.className}>{tailscalePill.text}</span>}
+									</div>
+									<label className="settings-toggle">
+										<span>{tailscaleBusy ? "切替中…" : ts.enabled ? "公開中" : "停止中"}</span>
+										<input
+											type="checkbox"
+											aria-label="Tailscale で MCP サーバーを公開"
+											checked={ts.enabled}
+											disabled={disabled}
+											onChange={(event) => {
+												const nextEnabled = event.currentTarget.checked;
+												void handleUpdateTailscale(
+													{ enabled: nextEnabled },
+													nextEnabled ? "Tailscale MCP 公開を有効にしました。" : "Tailscale MCP 公開を停止しました。",
+												);
+											}}
+										/>
+									</label>
+								</div>
+
+								<div className={styles.tailscaleMeta}>
+									<span>
+										{ts.detected
+											? `再起動不要で /api/mcp のみを Tailnet に公開します（デバイストークン認証必須）。${ts.dnsName ? ` MagicDNS: ${ts.dnsName}` : ts.ips[0] ? ` IP: ${ts.ips[0]}` : ""}`
+											: "Tailscale（100.64.0.0/10）が未検出です。Tailscale に接続してからオンにしてください。"}
+									</span>
+									<button type="button" disabled={disabled} onClick={() => void handleRefreshTailscale()}>
+										<Icon name="refresh" size="inline" /> 再検出
+									</button>
+								</div>
+
+								{ts.error && (
+									<p className={styles.errorBox} role="alert">
+										{ts.error}
+									</p>
+								)}
+
+								{ts.urls.length > 0 && (
+									<div className={styles.tailscaleUrlList} aria-label="Tailscale MCP 公開 URL">
+										{ts.urls.map((entry) => (
+											<div key={entry.url} className={styles.tailscaleUrlRow}>
+												<div className={styles.tailscaleUrlInfo}>
+													<span
+														className={`${styles.tailscaleUrlBadge} ${entry.protocol === "https" ? styles.tailscaleUrlBadgeHttps : ""}`}
+													>
+														{entry.label}
+													</span>
+													<code className={styles.tailscaleUrlCode}>{entry.url}</code>
+												</div>
+												<button
+													type="button"
+													disabled={disabled}
+													onClick={() => copyText(entry.url, entry.label, `ts-url:${entry.url}`)}
+												>
+													<Icon name={copiedKey === `ts-url:${entry.url}` ? "check" : "copy"} size="inline" />{" "}
+													{copiedKey === `ts-url:${entry.url}` ? "コピー済み" : "URL コピー"}
+												</button>
+											</div>
+										))}
+									</div>
+								)}
+
+								<div className={styles.tailscaleControls}>
+									<label className={styles.portField}>
+										<span>HTTP ポート</span>
+										<div className={styles.portInputRow}>
+											<input
+												type="number"
+												min={1}
+												max={65535}
+												className={styles.portInput}
+												aria-label="Tailscale MCP HTTP ポート"
+												value={tsPortDraft}
+												disabled={disabled}
+												onChange={(event) => setTsPortDraft(event.currentTarget.value)}
+											/>
+											{portDirty && (
+												<button
+													type="button"
+													disabled={disabled}
+													onClick={() => void handleApplyTailscalePort()}
+												>
+													適用
+												</button>
+											)}
+										</div>
+									</label>
+
+									<div className={styles.httpsToggleBox}>
+										<span>HTTPS 公開（tailscale serve）</span>
+										<label className="settings-toggle">
+											<span>{ts.serveHttps ? "有効" : "無効"}</span>
+											<input
+												type="checkbox"
+												aria-label="Tailscale Serve HTTPS を有効化"
+												checked={ts.serveHttps}
+												disabled={disabled || !ts.cliInstalled || !ts.dnsName}
+												onChange={(event) => {
+													const nextHttps = event.currentTarget.checked;
+													void handleUpdateTailscale(
+														{ serveHttps: nextHttps, ...(nextHttps && !ts.enabled ? { enabled: true } : {}) },
+														nextHttps
+															? "Tailscale HTTPS 公開（tailscale serve）を有効にしました。"
+															: "Tailscale HTTPS 公開を無効にしました。",
+													);
+												}}
+											/>
+										</label>
+									</div>
+
+									<label className={styles.portField}>
+										<span>HTTPS ポート</span>
+										<Select
+											aria-label="Tailscale HTTPS ポート"
+											value={String(ts.httpsPort)}
+											disabled={disabled || !ts.cliInstalled || !ts.dnsName}
+											onChange={(value) => {
+												const nextPort = Number(value) as TailscaleHttpsPort;
+												void handleUpdateTailscale(
+													{ httpsPort: nextPort },
+													`Tailscale HTTPS ポートを ${nextPort} に変更しました。`,
+												);
+											}}
+										>
+											<option value="8443">8443（推奨）</option>
+											<option value="10000">10000</option>
+											<option value="443">443</option>
+										</Select>
+									</label>
+								</div>
+
+								{showRemoteGeneratorInline && renderRemoteTokenSection()}
+							</div>
+						)}
+
 						{undetectedClients.length > 0 && (
 							<details className="settings-reconnect">
 								<summary>その他の対応クライアント（未検出 {undetectedClients.length} 件）</summary>
@@ -281,10 +580,12 @@ export function McpServerSection({
 						</details>
 
 						<details className="settings-reconnect">
-							<summary>リモート接続（HTTP / Tailscale）・詳細設定</summary>
+							<summary>詳細設定（ローカル HTTP エンドポイント・デバイストークン管理）</summary>
 							<div className={styles.remoteBlock}>
 								<div className={styles.remoteToggleRow}>
-									<span>HTTP エンドポイント（<code>/api/mcp</code>）を公開する</span>
+									<span>
+										ローカル HTTP エンドポイント（<code>/api/mcp</code>）を公開する
+									</span>
 									<label className="settings-toggle">
 										<span>{status.httpEnabled ? "有効" : "無効"}</span>
 										<input
@@ -310,87 +611,7 @@ export function McpServerSection({
 									))}
 								</div>
 
-								<form className={styles.remoteForm} onSubmit={(event) => void handleIssueRemoteToken(event)}>
-									<label className={styles.remoteField}>
-										<span>トークン名</span>
-										<input
-											type="text"
-											value={remoteName}
-											maxLength={120}
-											disabled={disabled}
-											onChange={(event) => setRemoteName(event.currentTarget.value)}
-										/>
-									</label>
-									<label className={styles.remoteField}>
-										<span>権限スコープ</span>
-										<Select
-											aria-label="リモート MCP トークン権限"
-											value={remoteScope}
-											disabled={disabled}
-											onChange={(value) => setRemoteScope(value as RemoteTokenScope)}
-										>
-											<option value="full">フルアクセス</option>
-											<option value="read-only">読み取り専用</option>
-											<option value="approve-only">承認のみ</option>
-										</Select>
-									</label>
-									<button type="submit" disabled={disabled}>
-										トークン発行＆設定生成
-									</button>
-								</form>
-
-								{issuedRemote && (
-									<div className={styles.snippetCard}>
-										<div className={styles.snippetHeader}>
-											<span>発行済み: {issuedRemote.record.name}</span>
-											<button
-												type="button"
-												onClick={() => setIssuedRemote(undefined)}
-											>
-												閉じる
-											</button>
-										</div>
-										<p className={styles.snippetWarning}>
-											トークンはこの画面でのみ表示されます。必要な設定をコピーして貼り付けてください。
-										</p>
-										{issuedRemote.snippets.map((snippet) => (
-											<div key={snippet.url} className={styles.remoteBlock}>
-												<div className={styles.copyBar}>
-													<span>{snippet.label}</span>
-													<button
-														type="button"
-														onClick={() =>
-															copyText(snippet.genericHttpJson, `${snippet.label} HTTP JSON`, `http-json:${snippet.url}`)
-														}
-													>
-														<Icon name={copiedKey === `http-json:${snippet.url}` ? "check" : "copy"} size="inline" /> JSON コピー
-													</button>
-													<button
-														type="button"
-														onClick={() =>
-															copyText(
-																snippet.claudeCodeCommand,
-																`${snippet.label} Claude Code コマンド`,
-																`http-claude:${snippet.url}`,
-															)
-														}
-													>
-														<Icon name={copiedKey === `http-claude:${snippet.url}` ? "check" : "copy"} size="inline" /> Claude Code
-													</button>
-													<button
-														type="button"
-														onClick={() =>
-															copyText(snippet.codexToml, `${snippet.label} Codex TOML`, `http-codex:${snippet.url}`)
-														}
-													>
-														<Icon name={copiedKey === `http-codex:${snippet.url}` ? "check" : "copy"} size="inline" /> Codex TOML
-													</button>
-												</div>
-												<pre className={styles.codePreview}>{snippet.genericHttpJson}</pre>
-											</div>
-										))}
-									</div>
-								)}
+								{!showRemoteGeneratorInline && renderRemoteTokenSection()}
 
 								{onOpenRemoteSettings && (
 									<div>
