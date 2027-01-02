@@ -370,6 +370,9 @@ describe("Freehand prompt & meter", () => {
 		expect(prompt).toContain("fh goal get | start");
 		expect(prompt).toContain("fh agent spawn");
 		expect(prompt).toContain("fh context info");
+		expect(prompt).toContain("fh workspace list | use <path>");
+		expect(prompt).toContain("Subagent completion notices");
+		expect(prompt).toContain("overflows the context window");
 		expect(prompt).toContain("Nothing else is prescribed.");
 
 		const meter = formatFreehandMeter({

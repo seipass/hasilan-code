@@ -34,6 +34,8 @@ export function buildFreehandSystemPrompt(cwd: string): string {
 		"- `fh workspace list | use <path>`",
 		"",
 		"Each turn ends with a `[Freehand Meter]` line: context usage, cumulative cost, entry count and index range, current working directory, goal status and running subagents. Auto-compaction is disabled, so when the meter warns about context usage, compact before the next request.",
+		"If a request still overflows the context window the turn fails and an active goal is paused; nothing compacts for you, so repair the transcript (or run `fh context drop`/`reset`) before continuing.",
+		"Subagent completion notices arrive as plain user entries; once handled, summarize or drop them like any other entry.",
 		"Nothing else is prescribed. How you explore, verify, manage context, set goals, or delegate to subagents is up to you.",
 	].join("\n");
 }
