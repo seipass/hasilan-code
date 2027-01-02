@@ -200,6 +200,37 @@ describe("openai-completions cacheControlFormat", () => {
 		expect((toolMessage.content as TextPart[])[0]?.cache_control).toEqual({ type: "ephemeral" });
 	});
 
+	it("keeps the Anthropic cache breakpoint off a trailing ephemeral message", async () => {
+		const model: Model<"openai-completions"> = {
+			id: "custom-qwen",
+			name: "Custom Qwen",
+			api: "openai-completions",
+			provider: "openrouter",
+			baseUrl: "https://example.com/v1",
+			reasoning: true,
+			input: ["text"],
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+			contextWindow: 128000,
+			maxTokens: 32000,
+			compat: { cacheControlFormat: "anthropic" },
+		};
+		const ephemeral = { role: "user" as const, content: "RUNTIME_METER", timestamp: 3, ephemeral: true };
+		const params = await capturePayload(model, undefined, [
+			{ role: "user", content: "Hello", timestamp: 1 },
+			{ role: "assistant", content: [{ type: "text", text: "Hi" }], timestamp: 2 } as never,
+			ephemeral,
+		]);
+		const last = params.messages[params.messages.length - 1];
+		expect(JSON.stringify(last.content)).toContain("RUNTIME_METER");
+		expect(Array.isArray(last.content) ? (last.content as TextPart[])[0]?.cache_control : undefined).toBeUndefined();
+		// The breakpoint moves back to the last durable message, which stays in the next request's prefix.
+		const previous = params.messages[params.messages.length - 2];
+		expect(JSON.stringify(previous.content)).toContain("Hi");
+		expect(Array.isArray(previous.content) ? (previous.content as TextPart[])[0]?.cache_control : undefined).toEqual({
+			type: "ephemeral",
+		});
+	});
+
 	it("omits Anthropic-style cache markers when cacheRetention is none", async () => {
 		const model: Model<"openai-completions"> = {
 			id: "custom-qwen",

@@ -158,6 +158,7 @@ export function uiPreferenceLimit(key: string): number | undefined {
 	)
 		return 4096;
 	if (/^pi-web-dismissed-goal:[a-zA-Z0-9_-]+$/.test(key)) return 128;
+	if (/^pi-web-dismissed-questionnaire:[a-zA-Z0-9_-]+$/.test(key)) return 128;
 	if (/^plugin:[a-z0-9][a-z0-9._-]{0,127}:[a-zA-Z0-9._:-]{1,128}$/.test(key)) return 65_536;
 	if (/^pi-web-draft:(?:new:)?[a-zA-Z0-9_-]+$/.test(key)) return 1_000_000;
 	if (/^pi-web-attachments:(?:new:)?[a-zA-Z0-9_-]+$/.test(key)) return ATTACHMENT_LIMITS.requestBytes - 4096;
@@ -205,6 +206,8 @@ export function validUiPreference(key: string, value: unknown): value is string 
 		if (key === "pi-web-right-width") return typeof parsed === "number" && parsed >= 320 && parsed <= 10_000;
 		if (key === "pi-web-chat-width") return typeof parsed === "number" && parsed >= 320 && parsed <= 3000;
 		if (key.startsWith("pi-web-dismissed-goal:"))
+			return parsed === null || (typeof parsed === "string" && /^[a-f0-9]{16}$/.test(parsed));
+		if (key.startsWith("pi-web-dismissed-questionnaire:"))
 			return parsed === null || (typeof parsed === "string" && /^[a-f0-9]{16}$/.test(parsed));
 		if (key.startsWith("plugin:")) return true;
 		if (key === "pi-web-right-tab") return typeof parsed === "string" && /^[a-z0-9][a-z0-9._-]{0,127}$/.test(parsed);

@@ -12,6 +12,21 @@ export interface DetectedQuestionnaire {
 	options: QuestionnaireOption[];
 }
 
+/** Stable identity of a questionnaire across re-projections and reloads (messageId is not stable). */
+export function questionnaireFingerprint(questionnaire: DetectedQuestionnaire): string {
+	const text = [
+		questionnaire.prompt,
+		...questionnaire.options.map((o) => `${o.key}\u0000${o.label}\u0000${o.description ?? ""}`),
+	].join("\n");
+	let hash = 0x811c9dc5;
+	for (let i = 0; i < text.length; i += 1) {
+		hash ^= text.charCodeAt(i);
+		hash = Math.imul(hash, 0x01000193);
+	}
+	const part = (hash >>> 0).toString(16).padStart(8, "0");
+	return `${part}${part.split("").reverse().join("")}`;
+}
+
 function assistantText(message: ChatMessage): string {
 	if (typeof message.content === "string") return message.content;
 	if (!Array.isArray(message.content)) return "";
@@ -29,7 +44,7 @@ function assistantText(message: ChatMessage): string {
 		.join("\n");
 }
 
-const QUESTION_CUE = /[?？]|どれ|どちら|選んで|お選び|いかが|選択|方針|案|option|choose|prefer|which/i;
+const QUESTION_CUE = /[?？]|どれ|どちら|どっち|選んで|お選び|選択して|いかが|which|choose|prefer/i;
 const OPTION_LINE = /^\s*(?:[-*]\s+)?(?:(\d+)[.)]|([A-F])[.)])\s+(.+)$/;
 
 function findTopLevelColon(text: string): number {
@@ -132,18 +147,9 @@ export function extractQuestionnaire(messages: readonly ChatMessage[]): Detected
 			break;
 		}
 	}
-	if (!QUESTION_CUE.test(prompt)) {
-		const trailing = [...lines].reverse().find((line) => {
-			const trimmed = line.trim();
-			return trimmed && !OPTION_LINE.test(trimmed) && QUESTION_CUE.test(trimmed);
-		});
-		if (trailing)
-			prompt = trailing
-				.trim()
-				.replace(/^#+\s*/, "")
-				.replace(/\*\*/g, "");
-	}
-	if (!prompt) prompt = "選択肢を選んで回答";
+	// The line right above the options must actually ask something: otherwise ordinary
+	// numbered lists (progress summaries, checklists) get mistaken for a quick-choice bar.
+	if (!prompt || !QUESTION_CUE.test(prompt)) return undefined;
 
 	return {
 		messageId: last.messageId,

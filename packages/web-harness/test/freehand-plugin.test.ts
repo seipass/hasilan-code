@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -20,7 +20,18 @@ import { ModelRuntime } from "@hasilan-code/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
 import { AuthStorage } from "../../coding-agent/src/core/auth-storage.ts";
 import { FreehandBridge } from "../src/server/freehand/bridge.ts";
-import { appendFreehandMeter, buildFreehandSystemPrompt, formatFreehandMeter } from "../src/server/freehand/prompt.ts";
+import {
+	collectDescendantSessionIds,
+	computeEntryCacheTotals,
+	computeLastTurnCache,
+	computeSessionTreeCost,
+} from "../src/server/freehand/cost.ts";
+import {
+	appendFreehandMeter,
+	buildFreehandSystemPrompt,
+	formatFreehandMeter,
+	freehandCacheColdMs,
+} from "../src/server/freehand/prompt.ts";
 import {
 	FREEHAND_METER_CUSTOM_TYPE,
 	FreehandTranscriptManager,
@@ -369,7 +380,15 @@ describe("Freehand prompt & meter", () => {
 		expect(prompt).toContain("fh goal get | start");
 		expect(prompt).toContain("fh agent spawn");
 		expect(prompt).toContain("fh context info");
+		expect(prompt).toContain("fh workspace list | use <path>");
+		expect(prompt).toContain("Subagent completion notices");
+		expect(prompt).toContain("overflows the context window");
 		expect(prompt).toContain("Nothing else is prescribed.");
+		expect(prompt).toContain("fh view <path>");
+		expect(prompt).toContain("batch independent commands");
+		const childPrompt = buildFreehandSystemPrompt("/tmp/work", { child: true });
+		expect(childPrompt).not.toContain("fh goal");
+		expect(childPrompt).toContain("freehand subagent");
 
 		const meter = formatFreehandMeter({
 			contextTokens: 12340,
@@ -533,8 +552,61 @@ describe("Freehand bridge & plugin integration", () => {
 		});
 		expect(JSON.parse(resetA.stdout)).toMatchObject({ entryCount: 4 });
 
-		// Revoking session A invalidates its token immediately.
-		bridge.revokeSession(sessionA.sessionId);
+		// Bridge credentials live in a 0600 file; the CLI works with only the file path exported.
+		expect(credsA.tokenPath).not.toContain(credsA.token);
+		expect((await stat(credsA.tokenPath)).mode & 0o777).toBe(0o600);
+		expect((await readFile(credsA.tokenPath, "utf8")).trim()).toBe(credsA.token);
+		const viaFile = await runCli(credsA.cliPath, ["goal", "get"], {
+			HCODE_FREEHAND_URL: credsA.url,
+			HCODE_FREEHAND_TOKEN: "",
+			HCODE_FREEHAND_TOKEN_FILE: credsA.tokenPath,
+		});
+		expect(JSON.parse(viaFile.stdout)).toMatchObject({ status: "complete" });
+		const missingFile = await runCli(credsA.cliPath, ["goal", "get"], {
+			HCODE_FREEHAND_URL: credsA.url,
+			HCODE_FREEHAND_TOKEN: "",
+			HCODE_FREEHAND_TOKEN_FILE: join(agentDir, "does-not-exist.token"),
+		}).catch((error: { stderr?: string }) => ({ stderr: error?.stderr ?? String(error) }));
+		expect(String((missingFile as { stderr?: string }).stderr)).toContain("HCODE_FREEHAND_TOKEN_FILE");
+
+		// `fh view <path>` queues an image for the next request; bad files are rejected.
+		const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+		await writeFile(join(workspacePath, "pic.png"), pngBytes);
+		await writeFile(join(workspacePath, "notes.txt"), "not an image");
+		const view = await runCli(credsA.cliPath, ["view", "pic.png"], {
+			HCODE_FREEHAND_URL: credsA.url,
+			HCODE_FREEHAND_TOKEN: credsA.token,
+		});
+		expect(JSON.parse(view.stdout)).toMatchObject({ queued: true, mimeType: "image/png", bytes: pngBytes.length });
+		const pendingViews = bridge.takePendingViews(sessionA.sessionId);
+		expect(pendingViews).toHaveLength(1);
+		expect(pendingViews[0]).toMatchObject({ mimeType: "image/png", data: pngBytes.toString("base64") });
+		expect(bridge.takePendingViews(sessionA.sessionId)).toHaveLength(0);
+		const badView = await runCli(credsA.cliPath, ["view", "notes.txt"], {
+			HCODE_FREEHAND_URL: credsA.url,
+			HCODE_FREEHAND_TOKEN: credsA.token,
+		}).catch((error: { stderr?: string }) => error);
+		expect(String(badView.stderr)).toContain("Unsupported image");
+
+		// Child sessions get fh minus goal commands.
+		const childHelp = await runCli(credsA.cliPath, ["help"], {
+			HCODE_FREEHAND_CHILD: "1",
+			HCODE_FREEHAND_URL: credsA.url,
+			HCODE_FREEHAND_TOKEN: credsA.token,
+		});
+		expect(childHelp.stdout).not.toContain("fh goal");
+		expect(childHelp.stdout).toContain("fh view <path>");
+		const childGoal = await runCli(credsA.cliPath, ["goal", "get"], {
+			HCODE_FREEHAND_CHILD: "1",
+			HCODE_FREEHAND_URL: credsA.url,
+			HCODE_FREEHAND_TOKEN: credsA.token,
+		}).catch((error: { stderr?: string; code?: number }) => error);
+		expect(String(childGoal.stderr)).toContain("only available on the root session");
+		expect(childGoal.code).toBe(2);
+
+		// Revoking session A invalidates its token immediately and removes the credential file.
+		await bridge.revokeSession(sessionA.sessionId);
+		expect(existsSync(credsA.tokenPath)).toBe(false);
 		const revoked = await fetch(`${credsA.url}/goal`, {
 			method: "POST",
 			headers: {
@@ -597,7 +669,7 @@ describe("Freehand bridge & plugin integration", () => {
 						return fauxAssistantMessage(
 							fauxToolCall("bash", {
 								command:
-									'fh context info && fh goal start "Verify Freehand" && fh goal get && fh agent spawn --name helper --role worker --task "Reply OK" && echo "TRANSCRIPT=$HCODE_FREEHAND_TRANSCRIPT"',
+									'fh context info && fh goal start "Verify Freehand" && fh goal get && fh agent spawn --name helper --role worker --task "Reply OK" && echo "TRANSCRIPT=$HCODE_FREEHAND_TRANSCRIPT" && echo "ENV_TOKEN=${HCODE_FREEHAND_TOKEN:-unset}|TOKEN_FILE_SET=${HCODE_FREEHAND_TOKEN_FILE:+yes}"',
 							}),
 							{ stopReason: "toolUse" },
 						);
@@ -685,6 +757,14 @@ describe("Freehand bridge & plugin integration", () => {
 			expect(jsonl).not.toContain(FREEHAND_METER_CUSTOM_TYPE);
 			expect(jsonl).not.toContain("[Freehand Meter]");
 		}
+
+		// The bash environment never carries the bridge token itself (it would leak through `env`/`ps e`).
+		const bashResultText = capturedMessages[1]!
+			.filter((m) => m.role === "toolResult")
+			.map((m) => JSON.stringify(m.content))
+			.join("\n");
+		expect(bashResultText).toContain("ENV_TOKEN=unset|TOKEN_FILE_SET=yes");
+		expect(bashResultText).not.toMatch(/[0-9a-f]{64}/);
 
 		// Goal completed via `fh goal complete`.
 		expect(sessionDesc.goal?.status).toBe("complete");
@@ -842,13 +922,13 @@ describe("Freehand bridge & plugin integration", () => {
 		expect(continuationTurnText).toContain("[Freehand Meter]");
 	});
 
-	it("starts fh agent spawn --mode standard in standard mode without clamping tools to bash and preserves role in list", async () => {
+	it("always spawns freehand children with a reduced fh CLI and rejects --mode", async () => {
 		const childTools: string[][] = [];
 		const listOutputs: string[] = [];
 		let rootStep = 0;
 
 		const isChildRequest = (messages: AgentMessage[]) =>
-			messages.some((m) => m.role === "user" && JSON.stringify(m.content).includes("Standard mode check"));
+			messages.some((m) => m.role === "user" && JSON.stringify(m.content).includes("Freehand child check"));
 
 		const f = await createFullFixture([
 			...Array.from(
@@ -861,18 +941,9 @@ describe("Freehand bridge & plugin integration", () => {
 								.map((t) => t.name)
 								.sort(),
 						);
-						return fauxAssistantMessage("Standard child ok");
+						return fauxAssistantMessage("Freehand child ok");
 					}
 					const step = rootStep++;
-					if (step === 0) {
-						return fauxAssistantMessage(
-							fauxToolCall("bash", {
-								command:
-									'fh agent spawn --name std-child --role "code reviewer" --mode standard --task "Standard mode check" && fh agent list',
-							}),
-							{ stopReason: "toolUse" },
-						);
-					}
 					const tr = msgs.findLast((m) => m.role === "toolResult");
 					if (tr?.role === "toolResult") {
 						listOutputs.push(
@@ -882,13 +953,30 @@ describe("Freehand bridge & plugin integration", () => {
 								.join("\n"),
 						);
 					}
+					if (step === 0) {
+						return fauxAssistantMessage(
+							fauxToolCall("bash", {
+								command:
+									'fh agent spawn --name fh-child --role "code reviewer" --task "Freehand child check" && fh agent list',
+							}),
+							{ stopReason: "toolUse" },
+						);
+					}
+					if (step === 1) {
+						return fauxAssistantMessage(
+							fauxToolCall("bash", {
+								command: "fh agent spawn --name bad --role r --mode standard --task x",
+							}),
+							{ stopReason: "toolUse" },
+						);
+					}
 					return fauxAssistantMessage("Done");
 				},
 			),
 		]);
 
 		const admission = await f.teams.prompt(f.session.sessionId, {
-			text: "Spawn a standard-mode child",
+			text: "Spawn a freehand child",
 			mode: "prompt",
 		});
 		for (let i = 0; i < 400; i++) {
@@ -897,20 +985,20 @@ describe("Freehand bridge & plugin integration", () => {
 			await new Promise((r) => setTimeout(r, 25));
 		}
 
-		const child = f.registry.state.agents.find((a) => a.name === "std-child");
+		const child = f.registry.state.agents.find((a) => a.name === "fh-child");
 		expect(child).toBeDefined();
 		const childDesc = f.registry.descriptor(child!.sessionId);
-		expect(childDesc.harnessMode).toBe("standard");
-		expect(childDesc.tools).toBeUndefined();
+		expect(childDesc.harnessMode).toBe(FREEHAND_ID);
+		expect(childDesc.tools).toEqual(["bash"]);
 		const childRun = f.teams.latestRun(child!);
 		for (let i = 0; i < 400; i++) {
 			if (!childRun || ["completed", "failed", "cancelled", "interrupted"].includes(childRun.status)) break;
 			await new Promise((r) => setTimeout(r, 25));
 		}
-		expect(childTools[0]).toContain("read");
-		expect(childTools[0]).toContain("bash");
-		expect(childTools[0]).toContain("edit");
+		expect(childTools[0]).toEqual(["bash"]);
 		expect(listOutputs[0]).toContain('"role": "code reviewer"');
+		// --mode is gone: the spawn CLI rejects it.
+		expect(listOutputs[1]).toContain("Unknown flag for agent spawn: --mode");
 	});
 
 	it("completes bridge.dispose() promptly even while fh agent wait is in flight", async () => {
@@ -989,5 +1077,456 @@ describe("Freehand bridge & plugin integration", () => {
 
 		expect(observedAborted).toBe(true);
 		expect(disposeElapsed).toBeLessThan(2000);
+	});
+});
+
+function baseMeterStats() {
+	return {
+		contextTokens: 100,
+		contextWindow: 1000,
+		cumulativeCostUsd: 0.1,
+		elapsedMs: 1000,
+		entryCount: 4,
+		goalStatus: "active",
+		runningSubagents: 0,
+	};
+}
+
+describe("Freehand hardening utilities", () => {
+	it("prices the whole session tree, including subagent sessions", () => {
+		const registry = {
+			state: {
+				sessions: [
+					{ sessionId: "root" },
+					{ sessionId: "child", parentSessionId: "root" },
+					{ sessionId: "grandchild", parentSessionId: "child" },
+					{ sessionId: "unrelated" },
+				],
+			},
+			getSessionUsageView(sessionId: string) {
+				if (sessionId === "root") return { liveUsage: { snapshot: () => [{ cost: 1.5 }] } };
+				if (sessionId === "child") return { liveUsage: { snapshot: () => [{ cost: 0.25 }] } };
+				return { liveUsage: undefined };
+			},
+			getSessionEntries(sessionId: string) {
+				if (sessionId === "grandchild") {
+					return [
+						{ type: "message", message: { role: "assistant", usage: { cost: { total: 0.5 } } } },
+						{ type: "message", message: { role: "user" } },
+					];
+				}
+				return [];
+			},
+		};
+		const result = computeSessionTreeCost(registry, "root", []);
+		expect(result.totalUsd).toBeCloseTo(2.25, 5);
+		expect(result.subagentUsd).toBeCloseTo(0.75, 5);
+		expect(collectDescendantSessionIds(registry.state.sessions, "root").sort()).toEqual(["child", "grandchild"]);
+		// Registry-less fallback keeps working from the visible messages.
+		const fallback = computeSessionTreeCost(undefined, "root", [
+			{ role: "assistant", usage: { cost: { total: 0.4 } } } as unknown as AgentMessage,
+		]);
+		expect(fallback.totalUsd).toBeCloseTo(0.4, 5);
+		expect(fallback.subagentUsd).toBe(0);
+	});
+
+	it("shows the index range, subagent cost, cwd and context pressure in the meter", () => {
+		const base = {
+			contextTokens: 100,
+			contextWindow: 1000,
+			cumulativeCostUsd: 0.1,
+			elapsedMs: 1000,
+			entryCount: 12,
+			cwd: "/repo",
+			goalStatus: "active",
+			runningSubagents: 0,
+		};
+		const meter = formatFreehandMeter(base);
+		expect(meter).toContain("entries: 12 (0..11)");
+		expect(meter).toContain("cwd: /repo");
+		expect(meter).not.toContain("[Freehand Context]");
+		expect(formatFreehandMeter({ ...base, subagentCostUsd: 0.02 })).toContain("(subagents $0.0200)");
+		expect(formatFreehandMeter({ ...base, contextTokens: 750 })).toContain("75.0% of the window");
+		expect(formatFreehandMeter({ ...base, contextTokens: 900 })).toContain("compact before the next request");
+		expect(formatFreehandMeter({ ...base, turns: 7 })).toContain("turns: 7 | ");
+		expect(formatFreehandMeter({ ...base, entryCount: 0 })).toContain("entries: 0 |");
+	});
+
+	it("rejects out-of-range drops, summarizes heavy entries, reports repairs and audits edits", async () => {
+		const agentDir = await makeTempDir();
+		const manager = new FreehandTranscriptManager(agentDir);
+		const sessionId = "session-hardening";
+		const messages: AgentMessage[] = [
+			{ role: "user", content: "hello", timestamp: 1 },
+			makeAssistantMessage([{ type: "toolCall", id: "c1", name: "bash", arguments: { command: "cat big" } }]),
+			makeToolResult("c1", "X".repeat(400)),
+			{ role: "user", content: "next", timestamp: 2 },
+		];
+		await manager.prepareRequest(sessionId, messages);
+		const info = await manager.getInfo(sessionId);
+		expect(info.indexRange).toEqual([0, 3]);
+		expect(info.heaviestEntries[0]).toMatchObject({ index: 2, role: "toolResult", chars: 400 });
+		expect(info.heaviestEntries).toHaveLength(4);
+
+		await expect(manager.drop(sessionId, 9, 10)).rejects.toThrow(/out of bounds/i);
+
+		// Break a tool pair on disk: the repair is reported and written to the audit log.
+		const filePath = manager.getTranscriptPath(sessionId);
+		const parsed = JSON.parse(await readFile(filePath, "utf8"));
+		parsed.entries = parsed.entries.filter((entry: { index: number }) => entry.index !== 2);
+		await writeFile(filePath, JSON.stringify(parsed, null, 2));
+		const prepared = await manager.prepareRequest(sessionId, messages);
+		expect(prepared.feedback?.applied).toBe(true);
+		expect(prepared.feedback?.repairs?.join(" ")).toContain("toolCall(s) without a toolResult");
+		const editsLog = await readFile(join(agentDir, "freehand", "sessions", sessionId, "edits.log"), "utf8");
+		expect(editsLog).toContain("edit applied:");
+		expect(editsLog).toContain("repairs:");
+	});
+
+	it("reports prompt-cache hit rate and estimates the re-prefill cost of transcript edits", async () => {
+		const cached = computeLastTurnCache([
+			{ role: "user", content: "hi", timestamp: 1 } as unknown as AgentMessage,
+			{
+				role: "assistant",
+				content: [{ type: "text", text: "hello" }],
+				usage: {
+					input: 2000,
+					output: 100,
+					cacheRead: 100000,
+					cacheWrite: 8000,
+					totalTokens: 110100,
+					cost: { input: 0.006, output: 0.001, cacheRead: 0.03, cacheWrite: 0.024, total: 0.061 },
+				},
+			} as unknown as AgentMessage,
+		]);
+		expect(cached).toBeDefined();
+		expect(cached!.hitRate).toBeCloseTo(100000 / 110000, 5);
+		// cache reads at $0.3/M instead of $3/M: 100k tokens cost $0.03 instead of $0.30.
+		expect(cached!.savedUsd).toBeCloseTo(0.27, 5);
+		const meter = formatFreehandMeter({
+			contextTokens: 100,
+			contextWindow: 1000,
+			cumulativeCostUsd: 0.061,
+			elapsedMs: 1,
+			entryCount: 2,
+			goalStatus: "active",
+			runningSubagents: 0,
+			cache: cached,
+		});
+		expect(meter).toContain("cache: 90.9% hit (read 100k, write 8k, fresh 2k, saved $0.2700 net)");
+		// Providers that report no cache tokens are labelled n/a instead of a misleading 0% hit rate.
+		const uncached = computeLastTurnCache([
+			{
+				role: "assistant",
+				content: [{ type: "text", text: "hi" }],
+				usage: {
+					input: 5000,
+					output: 10,
+					cacheRead: 0,
+					cacheWrite: 0,
+					totalTokens: 5010,
+					cost: { input: 0.015, output: 0.001, cacheRead: 0, cacheWrite: 0, total: 0.016 },
+				},
+			} as unknown as AgentMessage,
+		]);
+		expect(uncached?.reported).toBe(false);
+		expect(
+			formatFreehandMeter({
+				contextTokens: 100,
+				contextWindow: 1000,
+				cumulativeCostUsd: 0.016,
+				elapsedMs: 1,
+				entryCount: 1,
+				goalStatus: "none",
+				runningSubagents: 0,
+				cache: uncached,
+			}),
+		).toContain("cache: n/a (provider reported no cache tokens; fresh 5k)");
+		// Previous-turn hit rate, cold-cache hint and net savings (cache write premium subtracted).
+		const twoTurns: AgentMessage[] = [
+			{
+				role: "assistant",
+				content: [{ type: "text", text: "a" }],
+				usage: {
+					input: 0,
+					output: 10,
+					cacheRead: 9000,
+					cacheWrite: 1000,
+					totalTokens: 10010,
+					cost: { input: 0, output: 0, cacheRead: 0.001, cacheWrite: 0, total: 0 },
+				},
+			} as unknown as AgentMessage,
+			{
+				role: "assistant",
+				content: [{ type: "text", text: "b" }],
+				usage: {
+					input: 2000,
+					output: 10,
+					cacheRead: 20000,
+					cacheWrite: 8000,
+					totalTokens: 30010,
+					cost: { input: 0.006, output: 0, cacheRead: 0.006, cacheWrite: 0.03, total: 0 },
+				},
+			} as unknown as AgentMessage,
+		];
+		const cache2 = computeLastTurnCache(twoTurns)!;
+		expect(cache2.hitRate).toBeCloseTo(20000 / 30000, 5);
+		expect(cache2.previousHitRate).toBeCloseTo(9000 / 10000, 5);
+		// write premium: 8000 tokens * $3/M = $0.024 expected, paid $0.03 → $0.006 extra.
+		// gross saved: 20000*token price ($0.06) - $0.006 paid; write premium $0.03 - $0.024 = $0.006.
+		expect(cache2.savedUsd).toBeCloseTo(0.054, 6);
+		expect(cache2.netSavedUsd).toBeCloseTo(0.048, 6);
+		const cold = formatFreehandMeter({
+			contextTokens: 100,
+			contextWindow: 1000,
+			cumulativeCostUsd: 0.1,
+			elapsedMs: 1,
+			entryCount: 4,
+			goalStatus: "active",
+			runningSubagents: 0,
+			cache: cache2,
+			cacheIdleMs: 12 * 60_000,
+		});
+		expect(cold).toContain("prev 90.0%");
+		// 1h retention keeps the cache warm much longer than the 5m default.
+		expect(freehandCacheColdMs({} as NodeJS.ProcessEnv)).toBe(5 * 60_000);
+		expect(freehandCacheColdMs({ PI_CACHE_RETENTION: "long" } as NodeJS.ProcessEnv)).toBe(60 * 60_000);
+		const warmLong = formatFreehandMeter({
+			contextTokens: 100,
+			contextWindow: 1000,
+			cumulativeCostUsd: 0.1,
+			elapsedMs: 1,
+			entryCount: 4,
+			goalStatus: "active",
+			runningSubagents: 0,
+			cache: cache2,
+			cacheIdleMs: 12 * 60_000,
+			cacheColdMs: freehandCacheColdMs({ PI_CACHE_RETENTION: "long" } as NodeJS.ProcessEnv),
+		});
+		expect(warmLong).not.toContain("likely cold");
+		// Session-wide cache totals survive compaction because they come from persisted entries.
+		const totals = computeEntryCacheTotals([
+			{
+				type: "message",
+				message: { role: "assistant", usage: twoTurns[1] && (twoTurns[1] as { usage?: unknown }).usage },
+			},
+			{ type: "message", message: { role: "user" } },
+			{ type: "message", message: { role: "assistant", usage: (twoTurns[0] as { usage?: unknown }).usage } },
+		]);
+		expect(totals.turns).toBe(2);
+		expect(totals.readTokens).toBe(20000 + 9000);
+		expect(totals.writeTokens).toBe(8000 + 1000);
+		expect(totals.netSavedUsd).toBeGreaterThan(0);
+		expect(cold).toContain("likely cold after 12m idle");
+		expect(cold).toContain("saved $");
+		// Re-prefill estimate carries a dollar figure when the price is known.
+		expect(
+			formatFreehandMeter({
+				...baseMeterStats(),
+				cache: cache2,
+				feedback: {
+					applied: true,
+					entriesBefore: 4,
+					entriesAfter: 3,
+					charsDelta: -100,
+					invalidatedFrom: 1,
+					rePrefillTokens: 2000,
+				},
+			}),
+		).toContain("(~$0.0060)");
+
+		// A middle edit invalidates the cached prefix; a tail-only edit does not.
+		const agentDir = await makeTempDir();
+		const manager = new FreehandTranscriptManager(agentDir);
+		const sessionId = "session-cache";
+		const messages: AgentMessage[] = [
+			{ role: "user", content: "one", timestamp: 1 },
+			makeAssistantMessage([{ type: "toolCall", id: "k1", name: "bash", arguments: { command: "ls" } }]),
+			makeToolResult("k1", "Y".repeat(2000)),
+			{ role: "user", content: "two", timestamp: 2 },
+			{ role: "user", content: "three", timestamp: 3 },
+		];
+		await manager.prepareRequest(sessionId, messages);
+		const filePath = manager.getTranscriptPath(sessionId);
+		const midEdit = JSON.parse(await readFile(filePath, "utf8"));
+		midEdit.entries = midEdit.entries.filter((entry: { index: number }) => entry.index !== 2);
+		await writeFile(filePath, JSON.stringify(midEdit, null, 2));
+		const appliedMid = await manager.prepareRequest(sessionId, messages);
+		// Dropping the toolResult also strips its toolCall from entry 1, so the prefix diverges there.
+		expect(appliedMid.feedback?.invalidatedFrom).toBe(1);
+		expect(appliedMid.feedback?.repairs?.join(" ")).toContain("toolCall(s) without a toolResult");
+		expect(appliedMid.feedback?.rePrefillTokens).toBeGreaterThan(0);
+		expect(formatFreehandMeter({ ...baseMeterStats(), feedback: appliedMid.feedback })).toContain(
+			"prefix cache invalidated from entry 1",
+		);
+
+		const tailEdit = JSON.parse(await readFile(filePath, "utf8"));
+		tailEdit.entries = tailEdit.entries.slice(0, 3);
+		await writeFile(filePath, JSON.stringify(tailEdit, null, 2));
+		const appliedTail = await manager.prepareRequest(sessionId, messages);
+		expect(appliedTail.feedback?.applied).toBe(true);
+		expect(appliedTail.feedback?.invalidatedFrom).toBeNull();
+		expect(formatFreehandMeter({ ...baseMeterStats(), feedback: appliedTail.feedback })).toContain(
+			"prefix cache intact",
+		);
+	});
+
+	it("labels a zero-cache turn as a miss (not n/a) when the session used cache earlier", () => {
+		const cachedTurn = {
+			role: "assistant",
+			content: [{ type: "text", text: "a" }],
+			usage: {
+				input: 500,
+				output: 10,
+				cacheRead: 9000,
+				cacheWrite: 0,
+				totalTokens: 9510,
+				cost: { input: 0.0001, output: 0, cacheRead: 0.0001, cacheWrite: 0, total: 0 },
+			},
+		} as unknown as AgentMessage;
+		const missedTurn = {
+			role: "assistant",
+			content: [{ type: "text", text: "b" }],
+			usage: {
+				input: 12000,
+				output: 10,
+				cacheRead: 0,
+				cacheWrite: 0,
+				totalTokens: 12010,
+				cost: { input: 0.002, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			},
+		} as unknown as AgentMessage;
+		const stats = computeLastTurnCache([cachedTurn, missedTurn])!;
+		expect(stats.reported).toBe(true);
+		expect(stats.hitRate).toBe(0);
+		expect(
+			formatFreehandMeter({
+				contextTokens: 100,
+				contextWindow: 1000,
+				cumulativeCostUsd: 0.1,
+				elapsedMs: 1,
+				entryCount: 2,
+				goalStatus: "active",
+				runningSubagents: 0,
+				cache: stats,
+			}),
+		).toContain("cache: 0.0% hit (prev 94.7%)");
+	});
+
+	it("keeps on-disk transcript edits across a simulated restart", async () => {
+		const agentDir = await makeTempDir();
+		const sessionId = "session-restart";
+		const messages: AgentMessage[] = [
+			{ role: "user", content: "one", timestamp: 1 },
+			makeAssistantMessage([{ type: "toolCall", id: "r1", name: "bash", arguments: { command: "ls" } }]),
+			makeToolResult("r1", "X".repeat(2000)),
+			{ role: "user", content: "two", timestamp: 2 },
+		];
+		const before = new FreehandTranscriptManager(agentDir);
+		await before.prepareRequest(sessionId, messages);
+		const filePath = before.getTranscriptPath(sessionId);
+		const parsed = JSON.parse(await readFile(filePath, "utf8"));
+		parsed.entries = parsed.entries.filter((entry: { index: number }) => entry.index !== 2);
+		await writeFile(filePath, JSON.stringify(parsed, null, 2));
+
+		// closeSession (what a harness restart does) keeps the files; only session deletion removes them.
+		before.closeSession(sessionId);
+		expect(existsSync(filePath)).toBe(true);
+
+		// New manager == new process after a restart: in-memory state is gone, the file is not.
+		const restarted = new FreehandTranscriptManager(agentDir);
+		const result = await restarted.prepareRequest(sessionId, messages);
+		expect(result.feedback?.applied).toBe(true);
+		expect(JSON.stringify(result.messages)).not.toContain("XXXX");
+		await restarted.cleanupSession(sessionId);
+		expect(existsSync(filePath)).toBe(false);
+	});
+
+	it("prints per-group usage when a subcommand is missing", async () => {
+		const cliPath = await (async () => {
+			const agentDir = await makeTempDir();
+			const transcripts = new FreehandTranscriptManager(agentDir);
+			const bridge = new FreehandBridge({
+				agentDir,
+				transcripts,
+				getRegistry: () => undefined,
+				getTeams: () => undefined,
+				getGoalEngine: () => undefined,
+				getHarnessModes: () => undefined,
+			});
+			cleanups.push(() => bridge.dispose());
+			const creds = await bridge.issueSessionCredentials("usage-session");
+			return creds.cliPath;
+		})();
+		const result = await runCli(cliPath, ["context"], {}).catch((error: { stderr?: string; code?: number }) => error);
+		expect(String(result.stderr)).toContain("Usage:");
+		expect(String(result.stderr)).toContain("fh context drop <from>..<to>");
+		expect(result.code).toBe(2);
+		const help = await runCli(cliPath, ["help"], {});
+		expect(help.stdout).toContain("fh workspace use <path>");
+		expect(help.stdout).toContain("indexes from 'fh context info'");
+	});
+
+	it("lists workspaces and switches the bash working directory through fh workspace", async () => {
+		let step = 0;
+		const seen: AgentMessage[][] = [];
+		const f = await createFullFixture(
+			Array.from(
+				{ length: 5 },
+				() => (context: Parameters<Extract<FauxResponseStep, (...args: never[]) => unknown>>[0]) => {
+					seen.push(context.messages as unknown as AgentMessage[]);
+					const current = step++;
+					if (current === 0) {
+						return fauxAssistantMessage(
+							fauxToolCall("bash", { command: "mkdir -p sub && fh workspace use sub && pwd" }),
+							{ stopReason: "toolUse" },
+						);
+					}
+					if (current === 1) {
+						return fauxAssistantMessage(fauxToolCall("bash", { command: "pwd && fh workspace list" }), {
+							stopReason: "toolUse",
+						});
+					}
+					if (current === 2) {
+						return fauxAssistantMessage(
+							fauxToolCall("bash", { command: "fh workspace use /definitely/not/a/dir-9d1c" }),
+							{ stopReason: "toolUse" },
+						);
+					}
+					return fauxAssistantMessage("workspace done");
+				},
+			),
+		);
+		const admission = await f.teams.prompt(f.session.sessionId, {
+			text: "Check workspace switching",
+			mode: "prompt",
+		});
+		for (let i = 0; i < 400; i++) {
+			const run = f.teams.runById(admission.runId);
+			if (["completed", "failed", "cancelled", "interrupted"].includes(run.status)) {
+				expect(run.status).toBe("completed");
+				break;
+			}
+			await new Promise((r) => setTimeout(r, 25));
+		}
+		const toolText = (index: number) =>
+			seen[index]!.filter((m) => m.role === "toolResult")
+				.map((m) => JSON.stringify(m.content))
+				.join("\n");
+		// `fh workspace use sub` reports the new cwd (the following bash call runs in it).
+		const useResult = toolText(1);
+		expect(useResult).toContain(join(f.workspacePath, "sub"));
+		expect(useResult).toContain("previousCwd");
+		// The next bash call starts in the new directory, and `fh workspace list` reports it.
+		const nextCall = toolText(2);
+		expect(nextCall).toContain(join(f.workspacePath, "sub"));
+		expect(nextCall).toContain("workspaces");
+		// A bad directory is rejected and does not move the working directory.
+		expect(toolText(3)).toContain("Directory not found");
+		const finalMeter = seen[3]!
+			.filter((m) => m.role === "custom" || m.role === "user")
+			.map((m) => JSON.stringify(m.content))
+			.join("\n");
+		expect(finalMeter).toContain(`cwd: ${join(f.workspacePath, "sub")}`);
 	});
 });

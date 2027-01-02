@@ -174,6 +174,9 @@ export function convertToLlm(messages: AgentMessage[]): Message[] {
 						role: "user",
 						content,
 						timestamp: m.timestamp,
+						// Hidden custom messages (runtime meters, reminders) are regenerated every request,
+						// so prompt-cache breakpoints must not end on them.
+						...(m.display === false ? { ephemeral: true } : {}),
 					};
 				}
 				case "branchSummary":

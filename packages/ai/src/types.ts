@@ -610,6 +610,12 @@ export interface UserMessage {
 	role: "user";
 	content: string | (TextContent | ImageContent)[];
 	timestamp: number; // Unix timestamp in milliseconds
+	/**
+	 * Regenerated on every request (runtime meters, reminders). Provider adapters must not end a
+	 * prompt-cache breakpoint on an ephemeral message: its text changes next turn, so caching the
+	 * prefix up to it would never match again.
+	 */
+	ephemeral?: boolean;
 }
 
 export interface AssistantMessage {

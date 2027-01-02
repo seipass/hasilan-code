@@ -22,7 +22,7 @@ import { MotionItems, Presence, useLayoutMotion } from "./Motion.tsx";
 import { PrDockTray } from "./PrDockTray.tsx";
 import { usePluginProfile } from "./plugins/profile.tsx";
 import { usePreferenceState, usePreferenceText } from "./preferences.ts";
-import { extractQuestionnaire } from "./questionnaire.ts";
+import { extractQuestionnaire, questionnaireFingerprint } from "./questionnaire.ts";
 import { QuestionnaireToolbar } from "./QuestionnaireToolbar.tsx";
 import { SessionOverview } from "./SessionOverview.tsx";
 import { COMPOSER_COMMANDS, type ComposerCommandEntry } from "./slash-command.ts";
@@ -112,7 +112,10 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 	const [mentionDismissed, setMentionDismissed] = useState(false);
 	const [mentionIndex, setMentionIndex] = useState(0);
 	const [mentionResult, setMentionResult] = useState<{ workspaceId: string; query: string; entries: MentionFileEntry[] }>();
-	const [dismissedQuestionnaireId, setDismissedQuestionnaireId] = useState<string>();
+	const [dismissedQuestionnaire, setDismissedQuestionnaire] = usePreferenceState<string | null>(
+		`pi-web-dismissed-questionnaire:${draftKey}`,
+		null,
+	);
 	const [workspaceCandidates, setWorkspaceCandidates] = useState<ConversationCandidate[]>();
 	const [workspaceIndex, setWorkspaceIndex] = useState(0);
 	const [editingInput, setEditingInput] = useState<{ inputId: string; text: string }>();
@@ -377,9 +380,9 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 	const questionnaire = useMemo(() => {
 		if (surface || busy || empty || !session || session.availability !== "ready") return undefined;
 		const detected = extractQuestionnaire(session.messages);
-		if (!detected || detected.messageId === dismissedQuestionnaireId) return undefined;
+		if (!detected || questionnaireFingerprint(detected) === dismissedQuestionnaire) return undefined;
 		return detected;
-	}, [surface, busy, empty, session, dismissedQuestionnaireId]);
+	}, [surface, busy, empty, session, dismissedQuestionnaire]);
 	async function submitQuickReply(reply: string) {
 		if (!connected || sending || submitting.current || session?.availability === "missing") return;
 		submitting.current = true;
@@ -387,7 +390,7 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 		setError(undefined);
 		try {
 			await onSend(reply, "prompt", []);
-			if (questionnaire) setDismissedQuestionnaireId(questionnaire.messageId);
+			if (questionnaire) setDismissedQuestionnaire(questionnaireFingerprint(questionnaire));
 			setFollowRequest((value) => value + 1);
 		} catch (reason) {
 			setError(errorMessage(reason));
@@ -528,7 +531,7 @@ export function ChatPane({ session, parentSessionTitle, team, loading = false, w
 			<Presence show={!!goalControl}><div className="motion-contents">{goalControl}</div></Presence>
 			<Presence show={!!swarmControl}><div className="motion-contents">{swarmControl}</div></Presence>
 			{composerHeader}
-			<Presence show={!!questionnaire} collapse>{questionnaire && <QuestionnaireToolbar questionnaire={questionnaire} disabled={sending || !connected} onSubmit={(reply) => { void submitQuickReply(reply); }} onDismiss={() => setDismissedQuestionnaireId(questionnaire.messageId)} />}</Presence>
+			<Presence show={!!questionnaire} collapse>{questionnaire && <QuestionnaireToolbar questionnaire={questionnaire} disabled={sending || !connected} onSubmit={(reply) => { void submitQuickReply(reply); }} onDismiss={() => setDismissedQuestionnaire(questionnaireFingerprint(questionnaire))} />}</Presence>
 			<form className={`composer command-picker-anchor${canRouteWorkspace ? " composer-home" : ""}${shownWidth <= 440 ? " is-compact" : ""}${dragging ? " is-dragging" : ""}`} aria-busy={sending || reading} onSubmit={(event) => { event.preventDefault(); void submit(); }} onDragOver={(event) => {
 				if (!event.dataTransfer.types.includes("Files")) return;
 				event.preventDefault(); event.dataTransfer.dropEffect = sending || reading ? "none" : "copy"; setDragging(!sending && !reading);

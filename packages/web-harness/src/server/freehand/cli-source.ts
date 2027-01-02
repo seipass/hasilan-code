@@ -18,7 +18,7 @@ const HELP_TEXT = [
 	"  fh goal pause",
 	"  fh goal drop",
 	"",
-	"  fh agent spawn --name <n> --role <r> --task <t> [--mode freehand|standard|minimal] [--model p/id]",
+	"  fh agent spawn --name <n> --role <r> --task <t> [--model p/id]",
 	"  fh agent list",
 	"  fh agent wait <id...> [--any] [--timeout <s>]",
 	"  fh agent result <id>",
@@ -26,12 +26,63 @@ const HELP_TEXT = [
 	"  fh agent cancel <id>",
 	"",
 	"  fh context info",
+	"      Show the transcript file, its entry count, the valid index range, and the heaviest entries.",
 	"  fh context prune --keep-last <N>",
+	"      Replace the content of every toolResult entry except the last N entries with a [pruned: ...] stub.",
+	"      <N> counts entries (not turns) from the end of the transcript file.",
 	"  fh context drop <from>..<to> [--summary <text>]",
+	"      Remove entries <from>..<to> (inclusive, indexes from 'fh context info'), optionally replacing",
+	"      the range with a single summary user entry. Edits apply on the next turn.",
 	"  fh context reset",
+	"      Restore the original session history, discarding every transcript edit.",
+	"",
+	"  fh workspace list",
+	"  fh workspace use <path>",
+	"      List workspaces / switch the working directory used by following bash calls.",
+	"",
+	"  fh view <path>",
+	"      Attach an image file from disk (png/jpeg/gif/webp, max 10 MB) to the next request so you can see it.",
 	"",
 	"  fh help",
 ].join("\\n");
+
+const USAGE = {
+	goal: [
+		"Usage:",
+		"  fh goal get",
+		"  fh goal start <objective>",
+		"  fh goal complete <reason>",
+		"  fh goal block <reason>",
+		"  fh goal pause",
+		"  fh goal drop",
+	].join("\\n"),
+	agent: [
+		"Usage:",
+		"  fh agent spawn --name <n> --role <r> --task <t> [--model p/id]",
+		"  fh agent list",
+		"  fh agent wait <id...> [--any] [--timeout <s>]",
+		"  fh agent result <id>",
+		"  fh agent send <id> <message>",
+		"  fh agent cancel <id>",
+	].join("\\n"),
+	context: [
+		"Usage:",
+		"  fh context info",
+		"  fh context prune --keep-last <N>",
+		"  fh context drop <from>..<to> [--summary <text>]",
+		"  fh context reset",
+	].join("\\n"),
+	workspace: ["Usage:", "  fh workspace list", "  fh workspace use <path>"].join("\\n"),
+	view: ["Usage:", "  fh view <path>"].join("\\n"),
+};
+
+const IS_CHILD = process.env.HCODE_FREEHAND_CHILD === "1";
+
+function helpText() {
+	return HELP_TEXT.split("\\n")
+		.filter((line) => !IS_CHILD || !line.startsWith("  fh goal"))
+		.join("\\n");
+}
 
 function fail(message, code = 1) {
 	process.stderr.write(message + "\\n");
@@ -40,9 +91,17 @@ function fail(message, code = 1) {
 
 function callBridge(route, payload) {
 	const baseUrl = process.env.HCODE_FREEHAND_URL;
-	const token = process.env.HCODE_FREEHAND_TOKEN;
+	let token = process.env.HCODE_FREEHAND_TOKEN;
+	const tokenFile = process.env.HCODE_FREEHAND_TOKEN_FILE;
+	if (!token && tokenFile) {
+		try {
+			token = require("node:fs").readFileSync(tokenFile, "utf8").trim();
+		} catch (error) {
+			return Promise.reject(new Error("Failed to read HCODE_FREEHAND_TOKEN_FILE: " + error.message));
+		}
+	}
 	if (!baseUrl || !token) {
-		return Promise.reject(new Error("Missing HCODE_FREEHAND_URL or HCODE_FREEHAND_TOKEN"));
+		return Promise.reject(new Error("Missing HCODE_FREEHAND_URL or Freehand bridge credentials"));
 	}
 	let parsed;
 	try {
@@ -113,9 +172,6 @@ function parseSpawnArgs(args) {
 		} else if (arg === "--responsibility") {
 			out.responsibility = takeFlagValue(args, i, arg);
 			i++;
-		} else if (arg === "--mode") {
-			out.mode = takeFlagValue(args, i, arg);
-			i++;
 		} else if (arg === "--model") {
 			out.model = takeFlagValue(args, i, arg);
 			i++;
@@ -124,7 +180,7 @@ function parseSpawnArgs(args) {
 		}
 	}
 	if (!out.name || !out.role || !out.task) {
-		fail("Usage: fh agent spawn --name <n> --role <r> --task <t> [--mode freehand|standard|minimal] [--model p/id]", 2);
+		fail("Usage: fh agent spawn --name <n> --role <r> --task <t> [--model p/id]", 2);
 	}
 	return out;
 }
@@ -216,12 +272,13 @@ async function main() {
 	const rest = argv.slice(2);
 
 	if (!group || group === "help" || group === "--help" || group === "-h") {
-		process.stdout.write(HELP_TEXT + "\\n");
+		process.stdout.write(helpText() + "\\n");
 		return;
 	}
 
 	let result;
 	if (group === "goal") {
+		if (IS_CHILD) fail("fh goal is only available on the root session.", 2);
 		if (sub === "get") {
 			result = await callBridge("/goal", { op: "get" });
 		} else if (sub === "start") {
@@ -241,7 +298,7 @@ async function main() {
 		} else if (sub === "drop") {
 			result = await callBridge("/goal", { op: "drop" });
 		} else {
-			fail("Unknown goal subcommand: " + (sub || "(missing)"), 2);
+			fail((sub ? "Unknown goal subcommand: " + sub : "Missing goal subcommand") + "\\n" + USAGE.goal, 2);
 		}
 	} else if (group === "agent") {
 		if (sub === "spawn") {
@@ -264,7 +321,7 @@ async function main() {
 			if (!agentId) fail("Usage: fh agent cancel <id>", 2);
 			result = await callBridge("/agent", { op: "cancel", agentId });
 		} else {
-			fail("Unknown agent subcommand: " + (sub || "(missing)"), 2);
+			fail((sub ? "Unknown agent subcommand: " + sub : "Missing agent subcommand") + "\\n" + USAGE.agent, 2);
 		}
 	} else if (group === "context") {
 		if (sub === "info") {
@@ -276,7 +333,21 @@ async function main() {
 		} else if (sub === "reset") {
 			result = await callBridge("/context", { op: "reset" });
 		} else {
-			fail("Unknown context subcommand: " + (sub || "(missing)"), 2);
+			fail((sub ? "Unknown context subcommand: " + sub : "Missing context subcommand") + "\\n" + USAGE.context, 2);
+		}
+	} else if (group === "view") {
+		const target = argv.slice(1).join(" ").trim();
+		if (!target) fail(USAGE.view, 2);
+		result = await callBridge("/view", { op: "view", path: target });
+	} else if (group === "workspace") {
+		if (sub === "list") {
+			result = await callBridge("/workspace", { op: "list" });
+		} else if (sub === "use") {
+			const target = rest.join(" ").trim();
+			if (!target) fail(USAGE.workspace, 2);
+			result = await callBridge("/workspace", { op: "use", path: target });
+		} else {
+			fail((sub ? "Unknown workspace subcommand: " + sub : "Missing workspace subcommand") + "\\n" + USAGE.workspace, 2);
 		}
 	} else {
 		fail("Unknown command group: " + group + ". Run 'fh help' for usage.", 2);

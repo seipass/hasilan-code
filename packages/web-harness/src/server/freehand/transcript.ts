@@ -1,11 +1,12 @@
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { lstat, mkdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { appendFile, lstat, mkdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import type { AgentMessage } from "@hasilan-code/pi-agent-core";
 import type { AssistantMessage, ImageContent, TextContent, ToolCall, ToolResultMessage } from "@hasilan-code/pi-ai";
 
 export const FREEHAND_METER_CUSTOM_TYPE = "freehand-runtime-meter";
+export const FREEHAND_VIEW_CUSTOM_TYPE = "freehand-viewed-images";
 export const RUNTIME_CONTEXT_CUSTOM_TYPE = "harness-runtime-context";
 
 const TRANSCRIPT_VERSION = 1;
@@ -42,6 +43,12 @@ export interface TranscriptFeedback {
 	entriesBefore?: number;
 	entriesAfter?: number;
 	error?: string;
+	/** Human-readable notes describing toolCall/toolResult pairs that had to be repaired. */
+	repairs?: string[];
+	/** First edited entry whose content changed, or null when the edit only touched the tail (prefix cache intact). */
+	invalidatedFrom?: number | null;
+	/** Rough number of tokens the next request has to re-prefill because of `invalidatedFrom`. */
+	rePrefillTokens?: number;
 }
 
 export interface PrepareTranscriptResult {
@@ -53,9 +60,20 @@ export interface PrepareTranscriptResult {
 export interface TranscriptInfo {
 	path: string;
 	entryCount: number;
+	/** Inclusive index range the model can pass to `fh context drop`, or null when the file is empty. */
+	indexRange: [number, number] | null;
 	totalChars: number;
 	edited: boolean;
+	/** Largest entries by character count so the model can pick what to compact without reading the file. */
+	heaviestEntries: TranscriptEntrySummary[];
 	lastError?: string;
+}
+
+export interface TranscriptEntrySummary {
+	index: number;
+	role: EditableTranscriptEntry["role"];
+	chars: number;
+	preview: string;
 }
 
 export interface PruneResult {
@@ -118,7 +136,9 @@ export function safeFreehandSessionId(sessionId: string): string {
 function isEphemeralMessage(message: AgentMessage): boolean {
 	return (
 		message.role === "custom" &&
-		(message.customType === FREEHAND_METER_CUSTOM_TYPE || message.customType === RUNTIME_CONTEXT_CUSTOM_TYPE)
+		(message.customType === FREEHAND_METER_CUSTOM_TYPE ||
+			message.customType === RUNTIME_CONTEXT_CUSTOM_TYPE ||
+			message.customType === FREEHAND_VIEW_CUSTOM_TYPE)
 	);
 }
 
@@ -213,6 +233,38 @@ function serializeMessages(messages: readonly AgentMessage[]): {
 		originals.push(message);
 	}
 	return { systemMessages, entries, originals };
+}
+
+function entryChars(entry: EditableTranscriptEntry): number {
+	let total = entry.content.length;
+	if (entry.toolCalls) {
+		for (const tc of entry.toolCalls) total += tc.name.length + (tc.command?.length ?? 0);
+	}
+	return total;
+}
+
+function summarizeEntries(entries: readonly EditableTranscriptEntry[], limit = 5): TranscriptEntrySummary[] {
+	return entries
+		.map((entry) => ({
+			index: entry.index,
+			role: entry.role,
+			chars: entryChars(entry),
+			preview: entry.content.replace(/\s+/g, " ").trim().slice(0, 60),
+		}))
+		.sort((a, b) => b.chars - a.chars || a.index - b.index)
+		.slice(0, limit);
+}
+
+/** Index of the first entry whose content differs, or null when only the tail changed (prefix cache intact). */
+function firstPrefixDivergence(
+	before: readonly EditableTranscriptEntry[],
+	after: readonly EditableTranscriptEntry[],
+): number | null {
+	const shared = Math.min(before.length, after.length);
+	for (let i = 0; i < shared; i++) {
+		if (!entryContentEqual(before[i]!, after[i]!)) return i;
+	}
+	return null;
 }
 
 function countEntryChars(entries: readonly EditableTranscriptEntry[]): number {
@@ -557,7 +609,18 @@ function orphanToolResultToUser(message: ToolResultMessage): AgentMessage | unde
  * Guarantees every assistant `toolCall` is immediately followed by a matching `toolResult`
  * and no orphaned `toolResult` remains, preventing provider 400 errors after transcript edits.
  */
+export interface ToolPairRepairResult {
+	messages: AgentMessage[];
+	/** One note per repaired structure, e.g. `dropped orphan toolResult for unknown call`. */
+	repairs: string[];
+}
+
 export function repairToolPairs(messages: readonly AgentMessage[]): AgentMessage[] {
+	return repairToolPairsWithReport(messages).messages;
+}
+
+export function repairToolPairsWithReport(messages: readonly AgentMessage[]): ToolPairRepairResult {
+	const repairs: string[] = [];
 	const repaired: AgentMessage[] = [];
 	let i = 0;
 	while (i < messages.length) {
@@ -565,6 +628,7 @@ export function repairToolPairs(messages: readonly AgentMessage[]): AgentMessage
 		if (current.role === "toolResult") {
 			const note = orphanToolResultToUser(current);
 			if (note) repaired.push(note);
+			repairs.push(`orphaned toolResult (${current.toolName || "unknown"}) converted to a user note`);
 			i++;
 			continue;
 		}
@@ -595,13 +659,23 @@ export function repairToolPairs(messages: readonly AgentMessage[]): AgentMessage
 				}
 			}
 			const seenCallIds = new Set<string>();
+			let droppedDuplicate = 0;
+			let droppedUnmatched = 0;
 			const keptContent = current.content.filter((part) => {
 				if (part.type !== "toolCall") return true;
-				if (seenCallIds.has(part.id)) return false;
-				if (!matchedResults.has(part.id)) return false;
+				if (seenCallIds.has(part.id)) {
+					droppedDuplicate++;
+					return false;
+				}
+				if (!matchedResults.has(part.id)) {
+					droppedUnmatched++;
+					return false;
+				}
 				seenCallIds.add(part.id);
 				return true;
 			});
+			if (droppedDuplicate > 0) repairs.push(`${droppedDuplicate} duplicate toolCall id(s) removed`);
+			if (droppedUnmatched > 0) repairs.push(`${droppedUnmatched} toolCall(s) without a toolResult removed`);
 			const stripped = keptContent.length !== current.content.length;
 			const finalAssistant = stripped ? { ...current, content: keptContent } : current;
 			if (finalAssistant.content.length > 0) {
@@ -616,13 +690,16 @@ export function repairToolPairs(messages: readonly AgentMessage[]): AgentMessage
 				const note = orphanToolResultToUser(orphan);
 				if (note) repaired.push(note);
 			}
+			if (orphanResults.length > 0) {
+				repairs.push(`${orphanResults.length} unmatched toolResult(s) converted to user notes`);
+			}
 			i = runEnd;
 			continue;
 		}
 		repaired.push(current);
 		i++;
 	}
-	return repaired;
+	return { messages: repaired, repairs };
 }
 
 async function assertNoSymlinkComponent(targetPath: string, label: string): Promise<boolean> {
@@ -646,6 +723,17 @@ async function atomicWriteFile(filePath: string, content: string): Promise<void>
 	} catch (error) {
 		await rm(tmpPath, { force: true }).catch(() => undefined);
 		throw error;
+	}
+}
+
+async function appendEditLog(dir: string, line: string): Promise<void> {
+	try {
+		await appendFile(join(dir, "edits.log"), `${new Date().toISOString()} ${line}\n`, {
+			encoding: "utf8",
+			mode: 0o600,
+		});
+	} catch {
+		// The audit log is diagnostic only; never fail a request because it could not be written.
 	}
 }
 
@@ -748,6 +836,21 @@ export class FreehandTranscriptManager {
 			state.rawBaselineCount = 0;
 		}
 
+		// Fresh process (e.g. after a harness restart): rebuild the baseline from the raw messages so that
+		// edits already sitting in transcript.json are still applied instead of being overwritten.
+		if (
+			state.lastWrittenHash === undefined &&
+			state.effectiveBaseline === undefined &&
+			state.rawBaselineCount === 0
+		) {
+			const fresh = serializeMessages(filteredRaw);
+			state.baselineSystem = fresh.systemMessages;
+			state.baselineEditable = fresh.entries;
+			state.baselineOriginals = fresh.originals;
+			state.rawBaselineCount = filteredRaw.length;
+			state.lastWrittenHash = sha256(this.formatFile(state.sessionId, fresh.entries));
+		}
+
 		const newRaw = filteredRaw.slice(state.rawBaselineCount);
 		let effectiveMessages: AgentMessage[];
 
@@ -769,10 +872,16 @@ export class FreehandTranscriptManager {
 				const charsBefore = countEntryChars(state.baselineEditable);
 				const mapped = applyEditedEntries(parsed.entries, state.baselineEditable, state.baselineOriginals);
 				const combined = [...state.baselineSystem, ...mapped, ...newRaw];
-				effectiveMessages = repairToolPairs(combined);
+				const repair = repairToolPairsWithReport(combined);
+				effectiveMessages = repair.messages;
 				const afterSerialized = serializeMessages(effectiveMessages);
 				const entriesAfter = afterSerialized.entries.length;
 				const charsAfter = countEntryChars(afterSerialized.entries);
+				const invalidatedFrom = firstPrefixDivergence(state.baselineEditable, afterSerialized.entries);
+				const rePrefillTokens =
+					invalidatedFrom === null
+						? 0
+						: Math.ceil(countEntryChars(afterSerialized.entries.slice(invalidatedFrom)) / 4);
 				state.effectiveBaseline = effectiveMessages;
 				state.edited = true;
 				state.lastError = undefined;
@@ -781,16 +890,30 @@ export class FreehandTranscriptManager {
 					charsDelta: charsAfter - charsBefore,
 					entriesBefore,
 					entriesAfter,
+					invalidatedFrom,
+					rePrefillTokens,
+					...(repair.repairs.length > 0 ? { repairs: repair.repairs } : {}),
 				};
+				void appendEditLog(
+					state.dir,
+					`edit applied: ${entriesBefore} -> ${entriesAfter} entries, ${charsAfter - charsBefore} chars, ${
+						invalidatedFrom === null
+							? "prefix cache intact"
+							: `prefix cache invalidated from entry ${invalidatedFrom} (~${rePrefillTokens} tokens)`
+					}${repair.repairs.length > 0 ? `, repairs: ${repair.repairs.join("; ")}` : ""}`,
+				);
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);
 				state.lastError = message;
 				preserveBrokenFile = true;
 				feedback = { error: message };
 				const fallbackBase = state.effectiveBaseline ?? state.rawBaseline;
-				effectiveMessages = repairToolPairs(
+				const fallbackRepair = repairToolPairsWithReport(
 					fallbackBase.length > 0 ? [...fallbackBase, ...newRaw] : [...filteredRaw],
 				);
+				effectiveMessages = fallbackRepair.messages;
+				if (fallbackRepair.repairs.length > 0) feedback = { ...feedback, repairs: fallbackRepair.repairs };
+				void appendEditLog(state.dir, `edit rejected: ${message}`);
 			}
 		} else if (state.effectiveBaseline !== undefined) {
 			effectiveMessages = repairToolPairs([...state.effectiveBaseline, ...newRaw]);
@@ -840,8 +963,10 @@ export class FreehandTranscriptManager {
 			return {
 				path: state.path,
 				entryCount: 0,
+				indexRange: null,
 				totalChars: 0,
 				edited: state.edited,
+				heaviestEntries: [],
 				...(state.lastError ? { lastError: state.lastError } : {}),
 			};
 		}
@@ -853,16 +978,20 @@ export class FreehandTranscriptManager {
 			return {
 				path: state.path,
 				entryCount: parsed.entries.length,
+				indexRange: parsed.entries.length > 0 ? [0, parsed.entries.length - 1] : null,
 				totalChars: countEntryChars(parsed.entries),
 				edited: state.edited || diskEdited,
+				heaviestEntries: summarizeEntries(parsed.entries),
 				...(state.lastError ? { lastError: state.lastError } : {}),
 			};
 		} catch (error) {
 			return {
 				path: state.path,
 				entryCount: state.baselineEditable.length,
+				indexRange: state.baselineEditable.length > 0 ? [0, state.baselineEditable.length - 1] : null,
 				totalChars: countEntryChars(state.baselineEditable),
 				edited: true,
+				heaviestEntries: summarizeEntries(state.baselineEditable),
 				lastError: error instanceof Error ? error.message : String(error),
 			};
 		}
@@ -912,8 +1041,11 @@ export class FreehandTranscriptManager {
 		}
 		const raw = await readFile(state.path, "utf8");
 		const parsed = parseTranscriptFile(raw);
-		if (parsed.entries.length === 0 || from >= parsed.entries.length) {
-			return { removedCount: 0, remainingCount: parsed.entries.length };
+		if (from >= parsed.entries.length) {
+			const valid = parsed.entries.length > 0 ? `0..${parsed.entries.length - 1}` : "none (transcript is empty)";
+			throw new Error(
+				`Range ${from}..${to} is out of bounds: transcript has ${parsed.entries.length} entries (valid: ${valid})`,
+			);
 		}
 		const clampedTo = Math.min(to, parsed.entries.length - 1);
 		const before = parsed.entries.slice(0, from);
@@ -956,6 +1088,12 @@ export class FreehandTranscriptManager {
 		return readFileSync(state.path, "utf8");
 	}
 
+	/** Drop in-memory state only; transcript.json and edits.log stay on disk so edits survive a restart. */
+	closeSession(sessionId: string): void {
+		this.sessions.delete(sessionId);
+	}
+
+	/** Remove the session's transcript directory (only when the session itself is deleted). */
 	async cleanupSession(sessionId: string): Promise<void> {
 		const state = this.sessions.get(sessionId);
 		this.sessions.delete(sessionId);
