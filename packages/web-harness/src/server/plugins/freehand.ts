@@ -142,6 +142,7 @@ export function freehandPlugin(): ServerPlugin {
 							prepareRequest: async (messages) => {
 								const now = Date.now();
 								const gap = now - lastTickAt;
+								const cacheIdleMs = gap;
 								// Idle gaps (waiting for the user) are not working time; only short gaps accumulate.
 								if (gap > 0 && gap < IDLE_GAP_MS) activeMs += gap;
 								lastTickAt = now;
@@ -168,6 +169,7 @@ export function freehandPlugin(): ServerPlugin {
 									goalStatus: goal ? goal.status : "none",
 									runningSubagents: countRunningSubagents(sessionId),
 									cache: computeLastTurnCache(messages),
+									cacheIdleMs,
 									feedback: prepared.feedback,
 								});
 								const views = bridge.takePendingViews(sessionId);

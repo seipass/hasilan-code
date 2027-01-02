@@ -1207,7 +1207,98 @@ describe("Freehand hardening utilities", () => {
 			runningSubagents: 0,
 			cache: cached,
 		});
-		expect(meter).toContain("cache: 90.9% hit (read 100k, write 8k, fresh 2k, saved $0.2700)");
+		expect(meter).toContain("cache: 90.9% hit (read 100k, write 8k, fresh 2k, saved $0.2700 net)");
+		// Providers that report no cache tokens are labelled n/a instead of a misleading 0% hit rate.
+		const uncached = computeLastTurnCache([
+			{
+				role: "assistant",
+				content: [{ type: "text", text: "hi" }],
+				usage: {
+					input: 5000,
+					output: 10,
+					cacheRead: 0,
+					cacheWrite: 0,
+					totalTokens: 5010,
+					cost: { input: 0.015, output: 0.001, cacheRead: 0, cacheWrite: 0, total: 0.016 },
+				},
+			} as unknown as AgentMessage,
+		]);
+		expect(uncached?.reported).toBe(false);
+		expect(
+			formatFreehandMeter({
+				contextTokens: 100,
+				contextWindow: 1000,
+				cumulativeCostUsd: 0.016,
+				elapsedMs: 1,
+				entryCount: 1,
+				goalStatus: "none",
+				runningSubagents: 0,
+				cache: uncached,
+			}),
+		).toContain("cache: n/a (provider reported no cache tokens; fresh 5k)");
+		// Previous-turn hit rate, cold-cache hint and net savings (cache write premium subtracted).
+		const twoTurns: AgentMessage[] = [
+			{
+				role: "assistant",
+				content: [{ type: "text", text: "a" }],
+				usage: {
+					input: 0,
+					output: 10,
+					cacheRead: 9000,
+					cacheWrite: 1000,
+					totalTokens: 10010,
+					cost: { input: 0, output: 0, cacheRead: 0.001, cacheWrite: 0, total: 0 },
+				},
+			} as unknown as AgentMessage,
+			{
+				role: "assistant",
+				content: [{ type: "text", text: "b" }],
+				usage: {
+					input: 2000,
+					output: 10,
+					cacheRead: 20000,
+					cacheWrite: 8000,
+					totalTokens: 30010,
+					cost: { input: 0.006, output: 0, cacheRead: 0.006, cacheWrite: 0.03, total: 0 },
+				},
+			} as unknown as AgentMessage,
+		];
+		const cache2 = computeLastTurnCache(twoTurns)!;
+		expect(cache2.hitRate).toBeCloseTo(20000 / 30000, 5);
+		expect(cache2.previousHitRate).toBeCloseTo(9000 / 10000, 5);
+		// write premium: 8000 tokens * $3/M = $0.024 expected, paid $0.03 → $0.006 extra.
+		// gross saved: 20000*token price ($0.06) - $0.006 paid; write premium $0.03 - $0.024 = $0.006.
+		expect(cache2.savedUsd).toBeCloseTo(0.054, 6);
+		expect(cache2.netSavedUsd).toBeCloseTo(0.048, 6);
+		const cold = formatFreehandMeter({
+			contextTokens: 100,
+			contextWindow: 1000,
+			cumulativeCostUsd: 0.1,
+			elapsedMs: 1,
+			entryCount: 4,
+			goalStatus: "active",
+			runningSubagents: 0,
+			cache: cache2,
+			cacheIdleMs: 12 * 60_000,
+		});
+		expect(cold).toContain("prev 90.0%");
+		expect(cold).toContain("likely cold after 12m idle");
+		expect(cold).toContain("saved $");
+		// Re-prefill estimate carries a dollar figure when the price is known.
+		expect(
+			formatFreehandMeter({
+				...baseMeterStats(),
+				cache: cache2,
+				feedback: {
+					applied: true,
+					entriesBefore: 4,
+					entriesAfter: 3,
+					charsDelta: -100,
+					invalidatedFrom: 1,
+					rePrefillTokens: 2000,
+				},
+			}),
+		).toContain("(~$0.0060)");
 
 		// A middle edit invalidates the cached prefix; a tail-only edit does not.
 		const agentDir = await makeTempDir();

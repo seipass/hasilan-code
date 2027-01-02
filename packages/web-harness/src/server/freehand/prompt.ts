@@ -19,12 +19,16 @@ export interface FreehandMeterStats {
 	runningSubagents: number;
 	/** Prompt-cache accounting for the previous turn, when the provider reports it. */
 	cache?: FreehandCacheStats;
+	/** Milliseconds since the previous request (idle time); a long idle means the prompt cache is cold. */
+	cacheIdleMs?: number;
 	feedback?: TranscriptFeedback;
 }
 
 /** Context-window ratios (0..1) at which the meter starts demanding compaction. */
 export const FREEHAND_CONTEXT_WARN_RATIO = 0.7;
 export const FREEHAND_CONTEXT_CRITICAL_RATIO = 0.85;
+/** Idle time after which a prompt cache is assumed cold (Anthropic default TTL is 5 minutes). */
+export const FREEHAND_CACHE_COLD_MS = 5 * 60 * 1000;
 
 export function buildFreehandSystemPrompt(cwd: string, options?: { child?: boolean }): string {
 	const child = options?.child === true;
@@ -130,9 +134,17 @@ export function formatFreehandMeter(stats: FreehandMeterStats): string {
 		stats.entryCount > 0 ? `${stats.entryCount} (0..${stats.entryCount - 1})` : `${stats.entryCount}`;
 	const cwdLabel = stats.cwd ? ` | cwd: ${stats.cwd}` : "";
 	const cache = stats.cache;
-	const cacheLabel = cache
-		? ` | cache: ${(cache.hitRate * 100).toFixed(1)}% hit (read ${formatCompact(cache.cacheReadTokens)}, write ${formatCompact(cache.cacheWriteTokens)}, fresh ${formatCompact(cache.freshTokens)}, saved $${cache.savedUsd.toFixed(4)})`
-		: "";
+	let cacheLabel = "";
+	if (cache) {
+		cacheLabel = cache.reported
+			? ` | cache: ${(cache.hitRate * 100).toFixed(1)}% hit${
+					cache.previousHitRate !== undefined ? ` (prev ${(cache.previousHitRate * 100).toFixed(1)}%)` : ""
+				} (read ${formatCompact(cache.cacheReadTokens)}, write ${formatCompact(cache.cacheWriteTokens)}, fresh ${formatCompact(cache.freshTokens)}, saved $${cache.netSavedUsd.toFixed(4)} net)`
+			: ` | cache: n/a (provider reported no cache tokens; fresh ${formatCompact(cache.freshTokens)})`;
+	}
+	if (stats.cacheIdleMs !== undefined && stats.cacheIdleMs >= FREEHAND_CACHE_COLD_MS && cache?.reported) {
+		cacheLabel += ` — likely cold after ${Math.round(stats.cacheIdleMs / 60_000)}m idle; editing now is cheap`;
+	}
 	const lines = [
 		`[Freehand Meter] context: ${contextLabel} | cost: ${costLabel} | ${turnsLabel}elapsed: ${elapsedLabel} | entries: ${entriesLabel}${cwdLabel}${cacheLabel} | goal: ${stats.goalStatus} | subagents: ${stats.runningSubagents} running`,
 	];
@@ -159,8 +171,13 @@ export function formatFreehandMeter(stats: FreehandMeterStats): string {
 			fb.invalidatedFrom === undefined || fb.invalidatedFrom === null
 				? "prefix cache intact (tail-only edit)"
 				: `prefix cache invalidated from entry ${fb.invalidatedFrom} (~${formatNumber(fb.rePrefillTokens ?? 0)} tokens to re-prefill)`;
+		const price = stats.cache?.inputPricePerToken;
+		const rePrefillNote =
+			price !== undefined && (fb.rePrefillTokens ?? 0) > 0
+				? ` (~$${(price * (fb.rePrefillTokens ?? 0)).toFixed(4)})`
+				: "";
 		lines.push(
-			`[Freehand Context] applied transcript edit: ${fb.entriesBefore ?? "?"} -> ${fb.entriesAfter ?? "?"} entries (${formatSignedNumber(fb.charsDelta ?? 0)} chars) — ${cacheNote}`,
+			`[Freehand Context] applied transcript edit: ${fb.entriesBefore ?? "?"} -> ${fb.entriesAfter ?? "?"} entries (${formatSignedNumber(fb.charsDelta ?? 0)} chars) — ${cacheNote}${rePrefillNote}`,
 		);
 	}
 	if (fb?.repairs && fb.repairs.length > 0) {

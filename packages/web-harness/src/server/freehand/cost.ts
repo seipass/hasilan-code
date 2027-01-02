@@ -101,36 +101,65 @@ export interface FreehandCacheStats {
 	freshTokens: number;
 	/** Share of the prompt served from the provider's prefix cache (0..1). */
 	hitRate: number;
-	/** Dollars saved by cache reads compared with paying the full input price for those tokens. */
+	/** False when the provider reported no cache tokens at all (cache unsupported or unreported). */
+	reported: boolean;
+	/** Gross dollars saved by cache reads against the full input price. */
 	savedUsd: number;
+	/** `savedUsd` minus the cache-write premium (e.g. Anthropic 1.25x writes). */
+	netSavedUsd: number;
+	/** Hit rate of the turn before the last one, to show the effect of an edit. */
+	previousHitRate?: number;
+	/** Full input price per token from this turn, used to price re-prefills. */
+	inputPricePerToken?: number;
 }
 
 /**
  * Prompt-cache accounting for the most recent assistant turn, when the provider reported it.
- * Providers that do not cache report zero cache tokens, which surfaces as a 0% hit rate.
+ * Providers that do not cache report no cache tokens, which is surfaced as `reported: false`
+ * instead of a misleading 0% hit rate.
  */
 export function computeLastTurnCache(messages: readonly AgentMessage[]): FreehandCacheStats | undefined {
+	let last: AgentMessage | undefined;
+	let previous: AgentMessage | undefined;
 	for (let index = messages.length - 1; index >= 0; index--) {
 		const message = messages[index]!;
-		if (message.role !== "assistant") continue;
-		const usage = message.usage;
-		if (!usage) return undefined;
-		const freshTokens = usage.input ?? 0;
-		const cacheReadTokens = usage.cacheRead ?? 0;
-		const cacheWriteTokens = usage.cacheWrite ?? 0;
-		const promptTokens = freshTokens + cacheReadTokens + cacheWriteTokens;
-		if (promptTokens <= 0) return undefined;
-		const fullInputPricePerToken = freshTokens > 0 && usage.cost ? usage.cost.input / freshTokens : 0;
-		const cacheReadCost = usage.cost?.cacheRead ?? 0;
-		const savedUsd = Math.max(0, cacheReadTokens * fullInputPricePerToken - cacheReadCost);
-		return {
-			promptTokens,
-			cacheReadTokens,
-			cacheWriteTokens,
-			freshTokens,
-			hitRate: cacheReadTokens / promptTokens,
-			savedUsd,
-		};
+		if (message.role !== "assistant" || !message.usage) continue;
+		if (!last) last = message;
+		else {
+			previous = message;
+			break;
+		}
 	}
-	return undefined;
+	if (!last || last.role !== "assistant") return undefined;
+	const usage = last.usage;
+	const freshTokens = usage.input ?? 0;
+	const cacheReadTokens = usage.cacheRead ?? 0;
+	const cacheWriteTokens = usage.cacheWrite ?? 0;
+	const promptTokens = freshTokens + cacheReadTokens + cacheWriteTokens;
+	if (promptTokens <= 0) return undefined;
+	const inputPricePerToken = freshTokens > 0 && usage.cost ? usage.cost.input / freshTokens : undefined;
+	const cacheReadCost = usage.cost?.cacheRead ?? 0;
+	const cacheWriteCost = usage.cost?.cacheWrite ?? 0;
+	const savedUsd =
+		inputPricePerToken !== undefined ? Math.max(0, cacheReadTokens * inputPricePerToken - cacheReadCost) : 0;
+	const writePremium =
+		inputPricePerToken !== undefined ? Math.max(0, cacheWriteCost - cacheWriteTokens * inputPricePerToken) : 0;
+	let previousHitRate: number | undefined;
+	if (previous?.role === "assistant" && previous.usage) {
+		const prevPrompt =
+			(previous.usage.input ?? 0) + (previous.usage.cacheRead ?? 0) + (previous.usage.cacheWrite ?? 0);
+		if (prevPrompt > 0) previousHitRate = (previous.usage.cacheRead ?? 0) / prevPrompt;
+	}
+	return {
+		promptTokens,
+		cacheReadTokens,
+		cacheWriteTokens,
+		freshTokens,
+		hitRate: cacheReadTokens / promptTokens,
+		reported: cacheReadTokens > 0 || cacheWriteTokens > 0,
+		savedUsd,
+		netSavedUsd: Math.max(0, savedUsd - writePremium),
+		...(previousHitRate !== undefined ? { previousHitRate } : {}),
+		...(inputPricePerToken !== undefined ? { inputPricePerToken } : {}),
+	};
 }
