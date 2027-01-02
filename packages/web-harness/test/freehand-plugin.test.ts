@@ -20,6 +20,7 @@ import { ModelRuntime } from "@hasilan-code/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
 import { AuthStorage } from "../../coding-agent/src/core/auth-storage.ts";
 import { FreehandBridge } from "../src/server/freehand/bridge.ts";
+import { collectDescendantSessionIds, computeSessionTreeCost } from "../src/server/freehand/cost.ts";
 import { appendFreehandMeter, buildFreehandSystemPrompt, formatFreehandMeter } from "../src/server/freehand/prompt.ts";
 import {
 	FREEHAND_METER_CUSTOM_TYPE,
@@ -1015,5 +1016,184 @@ describe("Freehand bridge & plugin integration", () => {
 
 		expect(observedAborted).toBe(true);
 		expect(disposeElapsed).toBeLessThan(2000);
+	});
+});
+
+describe("Freehand hardening utilities", () => {
+	it("prices the whole session tree, including subagent sessions", () => {
+		const registry = {
+			state: {
+				sessions: [
+					{ sessionId: "root" },
+					{ sessionId: "child", parentSessionId: "root" },
+					{ sessionId: "grandchild", parentSessionId: "child" },
+					{ sessionId: "unrelated" },
+				],
+			},
+			getSessionUsageView(sessionId: string) {
+				if (sessionId === "root") return { liveUsage: { snapshot: () => [{ cost: 1.5 }] } };
+				if (sessionId === "child") return { liveUsage: { snapshot: () => [{ cost: 0.25 }] } };
+				return { liveUsage: undefined };
+			},
+			getSessionEntries(sessionId: string) {
+				if (sessionId === "grandchild") {
+					return [
+						{ type: "message", message: { role: "assistant", usage: { cost: { total: 0.5 } } } },
+						{ type: "message", message: { role: "user" } },
+					];
+				}
+				return [];
+			},
+		};
+		const result = computeSessionTreeCost(registry, "root", []);
+		expect(result.totalUsd).toBeCloseTo(2.25, 5);
+		expect(result.subagentUsd).toBeCloseTo(0.75, 5);
+		expect(collectDescendantSessionIds(registry.state.sessions, "root").sort()).toEqual(["child", "grandchild"]);
+		// Registry-less fallback keeps working from the visible messages.
+		const fallback = computeSessionTreeCost(undefined, "root", [
+			{ role: "assistant", usage: { cost: { total: 0.4 } } } as unknown as AgentMessage,
+		]);
+		expect(fallback.totalUsd).toBeCloseTo(0.4, 5);
+		expect(fallback.subagentUsd).toBe(0);
+	});
+
+	it("shows the index range, subagent cost, cwd and context pressure in the meter", () => {
+		const base = {
+			contextTokens: 100,
+			contextWindow: 1000,
+			cumulativeCostUsd: 0.1,
+			elapsedMs: 1000,
+			entryCount: 12,
+			cwd: "/repo",
+			goalStatus: "active",
+			runningSubagents: 0,
+		};
+		const meter = formatFreehandMeter(base);
+		expect(meter).toContain("entries: 12 (0..11)");
+		expect(meter).toContain("cwd: /repo");
+		expect(meter).not.toContain("[Freehand Context]");
+		expect(formatFreehandMeter({ ...base, subagentCostUsd: 0.02 })).toContain("(subagents $0.0200)");
+		expect(formatFreehandMeter({ ...base, contextTokens: 750 })).toContain("75.0% of the window");
+		expect(formatFreehandMeter({ ...base, contextTokens: 900 })).toContain("compact before the next request");
+		expect(formatFreehandMeter({ ...base, entryCount: 0 })).toContain("entries: 0 |");
+	});
+
+	it("rejects out-of-range drops, summarizes heavy entries, reports repairs and audits edits", async () => {
+		const agentDir = await makeTempDir();
+		const manager = new FreehandTranscriptManager(agentDir);
+		const sessionId = "session-hardening";
+		const messages: AgentMessage[] = [
+			{ role: "user", content: "hello", timestamp: 1 },
+			makeAssistantMessage([{ type: "toolCall", id: "c1", name: "bash", arguments: { command: "cat big" } }]),
+			makeToolResult("c1", "X".repeat(400)),
+			{ role: "user", content: "next", timestamp: 2 },
+		];
+		await manager.prepareRequest(sessionId, messages);
+		const info = await manager.getInfo(sessionId);
+		expect(info.indexRange).toEqual([0, 3]);
+		expect(info.heaviestEntries[0]).toMatchObject({ index: 2, role: "toolResult", chars: 400 });
+		expect(info.heaviestEntries).toHaveLength(4);
+
+		await expect(manager.drop(sessionId, 9, 10)).rejects.toThrow(/out of bounds/i);
+
+		// Break a tool pair on disk: the repair is reported and written to the audit log.
+		const filePath = manager.getTranscriptPath(sessionId);
+		const parsed = JSON.parse(await readFile(filePath, "utf8"));
+		parsed.entries = parsed.entries.filter((entry: { index: number }) => entry.index !== 2);
+		await writeFile(filePath, JSON.stringify(parsed, null, 2));
+		const prepared = await manager.prepareRequest(sessionId, messages);
+		expect(prepared.feedback?.applied).toBe(true);
+		expect(prepared.feedback?.repairs?.join(" ")).toContain("toolCall(s) without a toolResult");
+		const editsLog = await readFile(join(agentDir, "freehand", "sessions", sessionId, "edits.log"), "utf8");
+		expect(editsLog).toContain("edit applied:");
+		expect(editsLog).toContain("repairs:");
+	});
+
+	it("prints per-group usage when a subcommand is missing", async () => {
+		const cliPath = await (async () => {
+			const agentDir = await makeTempDir();
+			const transcripts = new FreehandTranscriptManager(agentDir);
+			const bridge = new FreehandBridge({
+				agentDir,
+				transcripts,
+				getRegistry: () => undefined,
+				getTeams: () => undefined,
+				getGoalEngine: () => undefined,
+				getHarnessModes: () => undefined,
+			});
+			cleanups.push(() => bridge.dispose());
+			const creds = await bridge.issueSessionCredentials("usage-session");
+			return creds.cliPath;
+		})();
+		const result = await runCli(cliPath, ["context"], {}).catch((error: { stderr?: string; code?: number }) => error);
+		expect(String(result.stderr)).toContain("Usage:");
+		expect(String(result.stderr)).toContain("fh context drop <from>..<to>");
+		expect(result.code).toBe(2);
+		const help = await runCli(cliPath, ["help"], {});
+		expect(help.stdout).toContain("fh workspace use <path>");
+		expect(help.stdout).toContain("indexes from 'fh context info'");
+	});
+
+	it("lists workspaces and switches the bash working directory through fh workspace", async () => {
+		let step = 0;
+		const seen: AgentMessage[][] = [];
+		const f = await createFullFixture(
+			Array.from(
+				{ length: 5 },
+				() => (context: Parameters<Extract<FauxResponseStep, (...args: never[]) => unknown>>[0]) => {
+					seen.push(context.messages as unknown as AgentMessage[]);
+					const current = step++;
+					if (current === 0) {
+						return fauxAssistantMessage(
+							fauxToolCall("bash", { command: "mkdir -p sub && fh workspace use sub && pwd" }),
+							{ stopReason: "toolUse" },
+						);
+					}
+					if (current === 1) {
+						return fauxAssistantMessage(fauxToolCall("bash", { command: "pwd && fh workspace list" }), {
+							stopReason: "toolUse",
+						});
+					}
+					if (current === 2) {
+						return fauxAssistantMessage(
+							fauxToolCall("bash", { command: "fh workspace use /definitely/not/a/dir-9d1c" }),
+							{ stopReason: "toolUse" },
+						);
+					}
+					return fauxAssistantMessage("workspace done");
+				},
+			),
+		);
+		const admission = await f.teams.prompt(f.session.sessionId, {
+			text: "Check workspace switching",
+			mode: "prompt",
+		});
+		for (let i = 0; i < 400; i++) {
+			const run = f.teams.runById(admission.runId);
+			if (["completed", "failed", "cancelled", "interrupted"].includes(run.status)) {
+				expect(run.status).toBe("completed");
+				break;
+			}
+			await new Promise((r) => setTimeout(r, 25));
+		}
+		const toolText = (index: number) =>
+			seen[index]!.filter((m) => m.role === "toolResult")
+				.map((m) => JSON.stringify(m.content))
+				.join("\n");
+		// `fh workspace use sub` reports the new cwd (the following bash call runs in it).
+		const useResult = toolText(1);
+		expect(useResult).toContain(join(f.workspacePath, "sub"));
+		expect(useResult).toContain("previousCwd");
+		// The next bash call starts in the new directory, and `fh workspace list` reports it.
+		const nextCall = toolText(2);
+		expect(nextCall).toContain(join(f.workspacePath, "sub"));
+		expect(nextCall).toContain("workspaces");
+		// A bad directory is rejected and does not move the working directory.
+		expect(toolText(3)).toContain("Directory not found");
+		const finalMeter = seen[3]!
+			.filter((m) => m.role === "custom" || m.role === "user")
+			.map((m) => JSON.stringify(m.content))
+			.join("\n");
+		expect(finalMeter).toContain(`cwd: ${join(f.workspacePath, "sub")}`);
 	});
 });

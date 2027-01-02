@@ -5,12 +5,20 @@ export interface FreehandMeterStats {
 	contextTokens: number | null;
 	contextWindow: number | null;
 	cumulativeCostUsd: number;
+	/** Portion of `cumulativeCostUsd` spent by subagent sessions. */
+	subagentCostUsd?: number;
 	elapsedMs: number;
 	entryCount: number;
+	/** Working directory used by the next bash call, when it can differ from the system prompt. */
+	cwd?: string;
 	goalStatus: string;
 	runningSubagents: number;
 	feedback?: TranscriptFeedback;
 }
+
+/** Context-window ratios (0..1) at which the meter starts demanding compaction. */
+export const FREEHAND_CONTEXT_WARN_RATIO = 0.7;
+export const FREEHAND_CONTEXT_CRITICAL_RATIO = 0.85;
 
 export function buildFreehandSystemPrompt(cwd: string): string {
 	return [
@@ -23,7 +31,9 @@ export function buildFreehandSystemPrompt(cwd: string): string {
 		"- `fh goal get | start <objective> | complete <reason> | block <reason> | pause | drop`",
 		"- `fh agent spawn --name <n> --role <r> --task <t> [--mode freehand|standard|minimal] [--model p/id] | list | wait <id...> [--any] [--timeout s] | result <id> | send <id> <msg> | cancel <id>`",
 		"- `fh context info | prune --keep-last <N> | drop <from>..<to> [--summary <text>] | reset`",
+		"- `fh workspace list | use <path>`",
 		"",
+		"Each turn ends with a `[Freehand Meter]` line: context usage, cumulative cost, entry count and index range, current working directory, goal status and running subagents. Auto-compaction is disabled, so when the meter warns about context usage, compact before the next request.",
 		"Nothing else is prescribed. How you explore, verify, manage context, set goals, or delegate to subagents is up to you.",
 	].join("\n");
 }
@@ -50,11 +60,31 @@ export function formatFreehandMeter(stats: FreehandMeterStats): string {
 	} else {
 		contextLabel = "unknown";
 	}
-	const costLabel = `$${stats.cumulativeCostUsd.toFixed(4)}`;
+	const subagentCost = stats.subagentCostUsd ?? 0;
+	const costLabel =
+		subagentCost > 0
+			? `$${stats.cumulativeCostUsd.toFixed(4)} (subagents $${subagentCost.toFixed(4)})`
+			: `$${stats.cumulativeCostUsd.toFixed(4)}`;
 	const elapsedLabel = `${(Math.max(0, stats.elapsedMs) / 1000).toFixed(1)}s`;
+	const entriesLabel =
+		stats.entryCount > 0 ? `${stats.entryCount} (0..${stats.entryCount - 1})` : `${stats.entryCount}`;
+	const cwdLabel = stats.cwd ? ` | cwd: ${stats.cwd}` : "";
 	const lines = [
-		`[Freehand Meter] context: ${contextLabel} | cost: ${costLabel} | elapsed: ${elapsedLabel} | entries: ${stats.entryCount} | goal: ${stats.goalStatus} | subagents: ${stats.runningSubagents} running`,
+		`[Freehand Meter] context: ${contextLabel} | cost: ${costLabel} | elapsed: ${elapsedLabel} | entries: ${entriesLabel}${cwdLabel} | goal: ${stats.goalStatus} | subagents: ${stats.runningSubagents} running`,
 	];
+	const ratio =
+		stats.contextTokens !== null && stats.contextWindow !== null && stats.contextWindow > 0
+			? stats.contextTokens / stats.contextWindow
+			: null;
+	if (ratio !== null && ratio >= FREEHAND_CONTEXT_CRITICAL_RATIO) {
+		lines.push(
+			`[Freehand Context] context is at ${(ratio * 100).toFixed(1)}% of the window and auto-compaction is disabled — compact before the next request: \`fh context info\` to find the heaviest entries, then \`fh context drop <from>..<to> --summary "..."\` or \`fh context prune --keep-last <N>\`.`,
+		);
+	} else if (ratio !== null && ratio >= FREEHAND_CONTEXT_WARN_RATIO) {
+		lines.push(
+			`[Freehand Context] context is at ${(ratio * 100).toFixed(1)}% of the window — summarize or drop finished entries soon (\`fh context info\` lists the heaviest entries).`,
+		);
+	}
 	const fb = stats.feedback;
 	if (fb?.error) {
 		lines.push(
@@ -64,6 +94,9 @@ export function formatFreehandMeter(stats: FreehandMeterStats): string {
 		lines.push(
 			`[Freehand Context] applied transcript edit: ${fb.entriesBefore ?? "?"} -> ${fb.entriesAfter ?? "?"} entries (${formatSignedNumber(fb.charsDelta ?? 0)} chars)`,
 		);
+	}
+	if (fb?.repairs && fb.repairs.length > 0) {
+		lines.push(`[Freehand Context] repaired transcript structure: ${fb.repairs.join("; ")}`);
 	}
 	return lines.join("\n");
 }

@@ -1,5 +1,5 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { chmod, lstat, mkdir, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { Goal } from "../../shared/goals.ts";
@@ -22,6 +22,9 @@ export interface FreehandBridgeDependencies {
 	readonly getTeams: () => TeamManager | undefined;
 	readonly getGoalEngine: () => GoalEngine | undefined;
 	readonly getHarnessModes: () => HarnessModeRegistry | undefined;
+	/** Current working directory override for a session's bash tool, when it differs from the descriptor cwd. */
+	readonly getSessionCwd?: (sessionId: string) => string | undefined;
+	readonly setSessionCwd?: (sessionId: string, cwd: string) => void;
 }
 
 export interface FreehandSessionCredentials {
@@ -258,6 +261,9 @@ export class FreehandBridge {
 						break;
 					case "/context":
 						result = await this.handleContext(sessionId, body);
+						break;
+					case "/workspace":
+						result = await this.handleWorkspace(sessionId, body);
 						break;
 					default:
 						sendJsonResponse(response, 404, { error: `Unknown bridge route: ${url.pathname}` });
@@ -498,6 +504,35 @@ export class FreehandBridge {
 			return teams.stopSubtree(target.sessionId, sessionId);
 		}
 		throw new HarnessError(`Unknown agent op: ${String(op)}`, 400);
+	}
+
+	private async handleWorkspace(sessionId: string, body: Record<string, unknown>): Promise<unknown> {
+		const { registry } = this.requireRegistryAndTeams();
+		const currentCwd = this.deps.getSessionCwd?.(sessionId) ?? registry.descriptor(sessionId).cwd;
+		if (body.op === "list") {
+			const workspaces = registry.listWorkspaces().map((workspace) => ({
+				id: workspace.id,
+				path: registry.getWorkspaceRoot(workspace.id),
+			}));
+			return { cwd: currentCwd, workspaces };
+		}
+		if (body.op === "use") {
+			const raw = nonEmptyString(body.path, "path");
+			const target = isAbsolute(raw) ? resolve(raw) : resolve(currentCwd, raw);
+			let info: Awaited<ReturnType<typeof stat>>;
+			try {
+				info = await stat(target);
+			} catch {
+				throw new HarnessError(`Directory not found: ${target}`, 400);
+			}
+			if (!info.isDirectory()) {
+				throw new HarnessError(`Not a directory: ${target}`, 400);
+			}
+			const canonical = await realpath(target);
+			this.deps.setSessionCwd?.(sessionId, canonical);
+			return { cwd: canonical, previousCwd: currentCwd };
+		}
+		throw new HarnessError("Unknown workspace op; use list or use", 400);
 	}
 
 	private async handleContext(sessionId: string, body: Record<string, unknown>): Promise<unknown> {

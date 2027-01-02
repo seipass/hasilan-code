@@ -1,5 +1,4 @@
 import { delimiter } from "node:path";
-import type { AgentMessage } from "@hasilan-code/pi-agent-core";
 import {
 	createBashToolDefinition,
 	createLocalBashOperations,
@@ -8,6 +7,7 @@ import {
 import { FREEHAND_ID, NATIVE_PI_RUNTIME_ID } from "../../shared/plugin-profile.ts";
 import { createHarnessSettings } from "../config.ts";
 import { FreehandBridge, type FreehandSessionCredentials } from "../freehand/bridge.ts";
+import { computeSessionTreeCost } from "../freehand/cost.ts";
 import { appendFreehandMeter, buildFreehandSystemPrompt, formatFreehandMeter } from "../freehand/prompt.ts";
 import { FreehandTranscriptManager } from "../freehand/transcript.ts";
 import { CORE_SERVICES } from "./core-services.ts";
@@ -21,16 +21,6 @@ export const FREEHAND_META = {
 	category: "workspace",
 } as const;
 
-function computeCumulativeCost(messages: readonly AgentMessage[]): number {
-	let total = 0;
-	for (const message of messages) {
-		if (message.role === "assistant") {
-			total += message.usage.cost.total;
-		}
-	}
-	return total;
-}
-
 export function freehandPlugin(): ServerPlugin {
 	return defineServerPlugin({
 		apiVersion: 2,
@@ -39,6 +29,7 @@ export function freehandPlugin(): ServerPlugin {
 		hotReloadable: true,
 		activate(ctx) {
 			const transcripts = new FreehandTranscriptManager(ctx.agentDir);
+			const sessionCwd = new Map<string, string>();
 			const bridge = new FreehandBridge({
 				agentDir: ctx.agentDir,
 				transcripts,
@@ -46,6 +37,10 @@ export function freehandPlugin(): ServerPlugin {
 				getTeams: () => ctx.getService(CORE_SERVICES.teams),
 				getGoalEngine: () => ctx.getService(CORE_SERVICES.goalEngine),
 				getHarnessModes: () => ctx.getService(CORE_SERVICES.harnessModes),
+				getSessionCwd: (sessionId) => sessionCwd.get(sessionId),
+				setSessionCwd: (sessionId, cwd) => {
+					sessionCwd.set(sessionId, cwd);
+				},
 			});
 			const sessionCredentials = new Map<string, FreehandSessionCredentials>();
 
@@ -87,7 +82,9 @@ export function freehandPlugin(): ServerPlugin {
 				});
 				const wrappedExecute: typeof base.execute = async (toolCallId, params, signal, onUpdate, extCtx) => {
 					await ensureCredentials(sessionId);
-					return base.execute(toolCallId, params, signal, onUpdate, extCtx);
+					const activeCwd = sessionCwd.get(sessionId);
+					const nextCtx = activeCwd && extCtx ? { ...extCtx, cwd: activeCwd } : extCtx;
+					return base.execute(toolCallId, params, signal, onUpdate, nextCtx);
 				};
 				return {
 					...base,
@@ -135,12 +132,19 @@ export function freehandPlugin(): ServerPlugin {
 								const prepared = await transcripts.prepareRequest(sessionId, messages);
 								const usage = runtimeCtx.getContextUsage();
 								const goal = runtimeCtx.runtimeGoal();
+								const cost = computeSessionTreeCost(
+									ctx.getService(CORE_SERVICES.registry),
+									sessionId,
+									messages,
+								);
 								const meter = formatFreehandMeter({
 									contextTokens: usage?.tokens ?? null,
 									contextWindow: usage?.contextWindow ?? runtimeCtx.model.contextWindow ?? null,
-									cumulativeCostUsd: computeCumulativeCost(messages),
+									cumulativeCostUsd: cost.totalUsd,
+									subagentCostUsd: cost.subagentUsd,
 									elapsedMs: Date.now() - startedAtMs,
 									entryCount: prepared.entryCount,
+									cwd: sessionCwd.get(sessionId) ?? runtimeCtx.descriptor.cwd,
 									goalStatus: goal ? goal.status : "none",
 									runningSubagents: countRunningSubagents(sessionId),
 									feedback: prepared.feedback,
@@ -155,6 +159,7 @@ export function freehandPlugin(): ServerPlugin {
 			ctx.onSessionClose(async (sessionId) => {
 				await bridge.revokeSession(sessionId);
 				sessionCredentials.delete(sessionId);
+				sessionCwd.delete(sessionId);
 				await transcripts.cleanupSession(sessionId);
 			});
 
