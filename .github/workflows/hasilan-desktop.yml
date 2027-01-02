@@ -59,7 +59,9 @@ jobs:
       - run: npm run build:hasilan
       - run: npm run build:desktop
       - run: npm run check
-      - run: node --test apps/desktop/test/host.test.ts apps/desktop/test/launch.test.mjs
+      - name: Run desktop unit and startup tests
+        shell: bash
+        run: ${{ matrix.smoke_prefix }} node --test apps/desktop/test/host.test.ts apps/desktop/test/launch.test.mjs
       - name: Smoke test unpackaged desktop host
         shell: bash
         run: ${{ matrix.smoke_prefix }} npm run smoke:desktop

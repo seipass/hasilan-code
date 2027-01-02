@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -239,7 +239,7 @@ describe("sudo-askpass plugin & bridge", () => {
 			const surface = await waitForPendingSurface(surfaces, "sess-1");
 			const payload = parseSudoAuthPayload(surface.payload);
 			expect(payload.command).toBe("sudo apt-get update");
-			expect(payload.cwd).toBe(workspace);
+			expect(await realpath(payload.cwd)).toBe(await realpath(workspace));
 			expect(payload.attempt).toBe(1);
 
 			surfaces.handleAction("sess-1", surface.surfaceId, {

@@ -510,7 +510,13 @@ describe("external-agents T3 Code parity upgrades", () => {
 			expect(adapter.getExternalSubagents()).toHaveLength(1);
 			expect(adapter.getExternalSubagents()[0]?.status).toBe("completed");
 			const msgs = manager.getEntries().filter((e) => e.type === "message");
-			const assistantText = JSON.stringify(msgs);
+			const assistantText = msgs
+				.flatMap((entry) =>
+					entry.message.role === "assistant"
+						? entry.message.content.flatMap((part) => (part.type === "text" ? [part.text] : []))
+						: [],
+				)
+				.join("\n");
 			expect(assistantText).toContain("sandbox=readOnly");
 			expect(assistantText).toContain(`home=${customHome}`);
 
