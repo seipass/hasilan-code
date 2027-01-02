@@ -22,10 +22,16 @@ import { AuthStorage } from "../../coding-agent/src/core/auth-storage.ts";
 import { FreehandBridge } from "../src/server/freehand/bridge.ts";
 import {
 	collectDescendantSessionIds,
+	computeEntryCacheTotals,
 	computeLastTurnCache,
 	computeSessionTreeCost,
 } from "../src/server/freehand/cost.ts";
-import { appendFreehandMeter, buildFreehandSystemPrompt, formatFreehandMeter } from "../src/server/freehand/prompt.ts";
+import {
+	appendFreehandMeter,
+	buildFreehandSystemPrompt,
+	formatFreehandMeter,
+	freehandCacheColdMs,
+} from "../src/server/freehand/prompt.ts";
 import {
 	FREEHAND_METER_CUSTOM_TYPE,
 	FreehandTranscriptManager,
@@ -1282,6 +1288,35 @@ describe("Freehand hardening utilities", () => {
 			cacheIdleMs: 12 * 60_000,
 		});
 		expect(cold).toContain("prev 90.0%");
+		// 1h retention keeps the cache warm much longer than the 5m default.
+		expect(freehandCacheColdMs({} as NodeJS.ProcessEnv)).toBe(5 * 60_000);
+		expect(freehandCacheColdMs({ PI_CACHE_RETENTION: "long" } as NodeJS.ProcessEnv)).toBe(60 * 60_000);
+		const warmLong = formatFreehandMeter({
+			contextTokens: 100,
+			contextWindow: 1000,
+			cumulativeCostUsd: 0.1,
+			elapsedMs: 1,
+			entryCount: 4,
+			goalStatus: "active",
+			runningSubagents: 0,
+			cache: cache2,
+			cacheIdleMs: 12 * 60_000,
+			cacheColdMs: freehandCacheColdMs({ PI_CACHE_RETENTION: "long" } as NodeJS.ProcessEnv),
+		});
+		expect(warmLong).not.toContain("likely cold");
+		// Session-wide cache totals survive compaction because they come from persisted entries.
+		const totals = computeEntryCacheTotals([
+			{
+				type: "message",
+				message: { role: "assistant", usage: twoTurns[1] && (twoTurns[1] as { usage?: unknown }).usage },
+			},
+			{ type: "message", message: { role: "user" } },
+			{ type: "message", message: { role: "assistant", usage: (twoTurns[0] as { usage?: unknown }).usage } },
+		]);
+		expect(totals.turns).toBe(2);
+		expect(totals.readTokens).toBe(20000 + 9000);
+		expect(totals.writeTokens).toBe(8000 + 1000);
+		expect(totals.netSavedUsd).toBeGreaterThan(0);
 		expect(cold).toContain("likely cold after 12m idle");
 		expect(cold).toContain("saved $");
 		// Re-prefill estimate carries a dollar figure when the price is known.

@@ -21,6 +21,8 @@ export interface FreehandMeterStats {
 	cache?: FreehandCacheStats;
 	/** Milliseconds since the previous request (idle time); a long idle means the prompt cache is cold. */
 	cacheIdleMs?: number;
+	/** Idle time that counts as a cold cache for this provider's retention (default 5m). */
+	cacheColdMs?: number;
 	feedback?: TranscriptFeedback;
 }
 
@@ -29,6 +31,12 @@ export const FREEHAND_CONTEXT_WARN_RATIO = 0.7;
 export const FREEHAND_CONTEXT_CRITICAL_RATIO = 0.85;
 /** Idle time after which a prompt cache is assumed cold (Anthropic default TTL is 5 minutes). */
 export const FREEHAND_CACHE_COLD_MS = 5 * 60 * 1000;
+export const FREEHAND_CACHE_COLD_MS_LONG = 60 * 60 * 1000;
+
+/** Cold threshold from the provider's cache retention (PI_CACHE_RETENTION=long uses the 1h TTL). */
+export function freehandCacheColdMs(env: NodeJS.ProcessEnv = process.env): number {
+	return env.PI_CACHE_RETENTION === "long" ? FREEHAND_CACHE_COLD_MS_LONG : FREEHAND_CACHE_COLD_MS;
+}
 
 export function buildFreehandSystemPrompt(cwd: string, options?: { child?: boolean }): string {
 	const child = options?.child === true;
@@ -142,7 +150,11 @@ export function formatFreehandMeter(stats: FreehandMeterStats): string {
 				} (read ${formatCompact(cache.cacheReadTokens)}, write ${formatCompact(cache.cacheWriteTokens)}, fresh ${formatCompact(cache.freshTokens)}, saved $${cache.netSavedUsd.toFixed(4)} net)`
 			: ` | cache: n/a (provider reported no cache tokens; fresh ${formatCompact(cache.freshTokens)})`;
 	}
-	if (stats.cacheIdleMs !== undefined && stats.cacheIdleMs >= FREEHAND_CACHE_COLD_MS && cache?.reported) {
+	if (
+		stats.cacheIdleMs !== undefined &&
+		stats.cacheIdleMs >= (stats.cacheColdMs ?? FREEHAND_CACHE_COLD_MS) &&
+		cache?.reported
+	) {
 		cacheLabel += ` — likely cold after ${Math.round(stats.cacheIdleMs / 60_000)}m idle; editing now is cheap`;
 	}
 	const lines = [

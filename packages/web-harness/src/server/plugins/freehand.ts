@@ -13,6 +13,7 @@ import {
 	appendFreehandViews,
 	buildFreehandSystemPrompt,
 	formatFreehandMeter,
+	freehandCacheColdMs,
 } from "../freehand/prompt.ts";
 import { FreehandTranscriptManager } from "../freehand/transcript.ts";
 import { CORE_SERVICES } from "./core-services.ts";
@@ -170,6 +171,7 @@ export function freehandPlugin(): ServerPlugin {
 									runningSubagents: countRunningSubagents(sessionId),
 									cache: computeLastTurnCache(messages),
 									cacheIdleMs,
+									cacheColdMs: freehandCacheColdMs(),
 									feedback: prepared.feedback,
 								});
 								const views = bridge.takePendingViews(sessionId);

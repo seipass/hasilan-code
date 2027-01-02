@@ -163,3 +163,51 @@ export function computeLastTurnCache(messages: readonly AgentMessage[]): Freehan
 		...(inputPricePerToken !== undefined ? { inputPricePerToken } : {}),
 	};
 }
+
+export interface FreehandCacheTotals {
+	turns: number;
+	readTokens: number;
+	writeTokens: number;
+	freshTokens: number;
+	/** Net dollars saved by caching (reads saved minus write premiums), when the provider reports costs. */
+	netSavedUsd: number;
+}
+
+/** Session-wide cache accounting over persisted entries, so compacted history still counts. */
+export function computeEntryCacheTotals(entries: readonly unknown[]): FreehandCacheTotals {
+	let turns = 0;
+	let readTokens = 0;
+	let writeTokens = 0;
+	let freshTokens = 0;
+	let savedUsd = 0;
+	for (const raw of entries) {
+		if (!raw || typeof raw !== "object") continue;
+		const entry = raw as { type?: string; message?: unknown };
+		if (entry.type !== "message" || !entry.message) continue;
+		const message = entry.message as {
+			role?: string;
+			usage?: {
+				input?: number;
+				cacheRead?: number;
+				cacheWrite?: number;
+				cost?: { input?: number; cacheRead?: number; cacheWrite?: number };
+			};
+		};
+		if (message.role !== "assistant" || !message.usage) continue;
+		const usage = message.usage;
+		const input = usage.input ?? 0;
+		const read = usage.cacheRead ?? 0;
+		const write = usage.cacheWrite ?? 0;
+		turns++;
+		readTokens += read;
+		writeTokens += write;
+		freshTokens += input;
+		const price = input > 0 && usage.cost?.input ? usage.cost.input / input : undefined;
+		if (price !== undefined) {
+			const gross = read * price - (usage.cost?.cacheRead ?? 0);
+			const premium = Math.max(0, (usage.cost?.cacheWrite ?? 0) - write * price);
+			savedUsd += gross - premium;
+		}
+	}
+	return { turns, readTokens, writeTokens, freshTokens, netSavedUsd: Math.max(0, savedUsd) };
+}

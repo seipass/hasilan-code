@@ -11,6 +11,7 @@ import { HarnessError, type SessionRegistry } from "../session-registry.ts";
 import type { TeamManager } from "../team-manager.ts";
 import { imageMime } from "../workspace-files.ts";
 import { FREEHAND_CLI_SOURCE } from "./cli-source.ts";
+import { computeEntryCacheTotals } from "./cost.ts";
 import { type FreehandTranscriptManager, safeFreehandSessionId } from "./transcript.ts";
 
 const MAX_BODY_BYTES = 256 * 1024;
@@ -570,7 +571,9 @@ export class FreehandBridge {
 	private async handleContext(sessionId: string, body: Record<string, unknown>): Promise<unknown> {
 		const op = body.op;
 		if (op === "info") {
-			return this.deps.transcripts.getInfo(sessionId);
+			const info = await this.deps.transcripts.getInfo(sessionId);
+			const entries = this.deps.getRegistry()?.getSessionEntries(sessionId) ?? [];
+			return { ...info, cacheTotals: computeEntryCacheTotals(entries) };
 		}
 		if (op === "prune") {
 			const keepLast = body.keepLast;
