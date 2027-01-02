@@ -446,6 +446,119 @@ describe("McpSettings UX & API contract", () => {
 		expect(freshBody.enabled).toBeUndefined();
 		expect(freshBody.timeout).toBeUndefined();
 	});
+
+	it("shows a 2-tab switcher when both server and client sections are enabled and updates exposure mode in 1 click", async () => {
+		const serverStatus = {
+			httpEnabled: true,
+			oauth: {
+				enabled: true,
+				allowDynamicRegistration: true,
+				clientCount: 0,
+				activeGrantCount: 0,
+				clients: [],
+				pendingRequests: [],
+			},
+			stdio: { command: "hsc", args: ["mcp"], displayCommand: "hsc mcp", usesPathBinary: true },
+			httpEndpoints: { local: "http://127.0.0.1:3080/api/mcp", tailscale: [] },
+			tailscale: {
+				cliInstalled: true,
+				detected: true,
+				running: true,
+				ips: ["100.64.0.10"],
+				dnsName: "desktop.tailce7734.ts.net",
+				enabled: false,
+				listening: false,
+				port: 3081,
+				serveHttps: false,
+				funnel: false,
+				httpsPort: 8443 as const,
+				serveActive: false,
+				funnelActive: false,
+				serveOAuthReady: false,
+				serveMountPaths: [],
+				urls: [],
+			},
+			toolCount: 14,
+			activeTools: ["hcode_workspace"],
+			clients: [
+				{
+					id: "claude-code",
+					label: "Claude Code",
+					description: "Claude Code",
+					configPath: "/home/u/.claude.json",
+					format: "json",
+					detected: true,
+					installed: false,
+				},
+			],
+			genericStdioJson: '{"mcpServers":{"hasilan-code":{"command":"hsc","args":["mcp"]}}}',
+			genericCliCommand: "hsc mcp",
+		};
+
+		mockFetchImpl = (url, method, body) => {
+			if (url === "/api/mcp/servers" && method === "GET") return mockResponse(sampleResponse);
+			if (url === "/api/mcp-server/status" && method === "GET") return mockResponse(serverStatus);
+			if (url === "/api/mcp-server/tailscale" && method === "POST") {
+				const input = (body ?? {}) as Record<string, unknown>;
+				return mockResponse({
+					status: {
+						...serverStatus,
+						tailscale: {
+							...serverStatus.tailscale,
+							enabled: Boolean(input.enabled),
+							serveHttps: Boolean(input.serveHttps),
+							funnel: Boolean(input.funnel),
+							httpsPort: (input.httpsPort as 443 | 8443 | 10000) ?? 443,
+							serveActive: Boolean(input.serveHttps),
+							funnelActive: Boolean(input.funnel),
+							serveOAuthReady: Boolean(input.funnel),
+							urls: input.funnel
+								? [
+										{
+											label: "Tailscale Funnel HTTPS（インターネット公開）",
+											url: "https://desktop.tailce7734.ts.net/api/mcp",
+											protocol: "https",
+										},
+									]
+								: [],
+						},
+					},
+				});
+			}
+			return mockResponse({ error: `unexpected ${method} ${url}` }, 404);
+		};
+
+		const harness = createHarness(() => (
+			<McpSettings busy={false} showServerSection showClientSection onNotice={vi.fn()} onError={vi.fn()} />
+		));
+		await harness.flush();
+
+		// Starts on "hCode を公開" tab with 3 exposure mode radio cards
+		const funnelRadio = findButton(
+			harness.getTree(),
+			(el, text) => el.props.role === "radio" && text.includes("インターネット公開"),
+		);
+		expect(funnelRadio).toBeDefined();
+		(funnelRadio!.props.onClick as () => void)();
+		await harness.flush();
+
+		expect(fetchLog).toContainEqual({
+			url: "/api/mcp-server/tailscale",
+			method: "POST",
+			body: { enabled: true, serveHttps: true, funnel: true, httpsPort: 443 },
+		});
+		expect(textContent(harness.getTree())).toContain("https://desktop.tailce7734.ts.net/api/mcp");
+
+		// Switch to "外部 MCP ツール" tab shows mcp.json servers
+		const clientTab = findButton(
+			harness.getTree(),
+			(el, text) => el.props.role === "tab" && text.includes("外部 MCP ツール"),
+		);
+		expect(clientTab).toBeDefined();
+		(clientTab!.props.onClick as () => void)();
+		await harness.flush();
+		expect(textContent(harness.getTree())).toContain("有効 1 / 1 件");
+	});
 });
 
 describe("MemorySettings UX", () => {

@@ -152,6 +152,7 @@ export function McpSettings({
 	showClientSection?: boolean;
 	onOpenRemoteSettings?: () => void;
 }) {
+	const [activeTab, setActiveTab] = useState<"server" | "client">(showServerSection ? "server" : "client");
 	const [data, setData] = useState<McpServersResponse>();
 	const [loading, setLoading] = useState(true);
 	const [localBusy, setLocalBusy] = useState(false);
@@ -404,11 +405,44 @@ export function McpSettings({
 	const servers = data?.servers ?? [];
 	const enabledCount = servers.filter((server) => server.enabled).length;
 	const configErrors = data?.errors ?? [];
+	const showSwitcher = showServerSection && showClientSection;
+	const effectiveTab = !showServerSection ? "client" : !showClientSection ? "server" : activeTab;
 
 	return (
 		<>
 			<h3>MCP 設定</h3>
-			{showServerSection && (
+			{showSwitcher && (
+				<div className={styles.modeSwitchBar} role="tablist" aria-label="MCP 設定カテゴリ">
+					<button
+						type="button"
+						role="tab"
+						aria-selected={effectiveTab === "server"}
+						className={`${styles.modeSwitchTab} ${effectiveTab === "server" ? styles.modeSwitchTabActive : ""}`}
+						onClick={() => setActiveTab("server")}
+					>
+						<span className={styles.modeSwitchTitle}>hCode を公開</span>
+						<span className={styles.modeSwitchDesc}>他の AI・ChatGPT・Gemini から hCode を操作</span>
+					</button>
+					<button
+						type="button"
+						role="tab"
+						aria-selected={effectiveTab === "client"}
+						className={`${styles.modeSwitchTab} ${effectiveTab === "client" ? styles.modeSwitchTabActive : ""}`}
+						onClick={() => setActiveTab("client")}
+					>
+						<span className={styles.modeSwitchTitle}>
+							外部 MCP ツール
+							{data && (
+								<span className={styles.badge}>
+									{enabledCount} / {servers.length}
+								</span>
+							)}
+						</span>
+						<span className={styles.modeSwitchDesc}>hCode が使う外部サーバー（mcp.json）</span>
+					</button>
+				</div>
+			)}
+			{showServerSection && effectiveTab === "server" && (
 				<McpServerSection
 					busy={busy}
 					onNotice={onNotice}
@@ -416,7 +450,7 @@ export function McpSettings({
 					onOpenRemoteSettings={onOpenRemoteSettings}
 				/>
 			)}
-			{showClientSection && (
+			{showClientSection && effectiveTab === "client" && (
 				<>
 					<p className="settings-description">
 						<code>mcp.json</code> で管理する外部 MCP サーバーを追加・切り替えします。プロジェクト設定は{" "}

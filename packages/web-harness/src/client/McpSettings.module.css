@@ -1,6 +1,58 @@
 @layer base, components, theme, motion-reset, motion-allow, overrides;
 
 @layer components {
+	.modeSwitchBar {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 6px;
+		padding: 4px;
+		margin: 0 0 16px;
+		border: 1px solid var(--stroke-quaternary);
+		border-radius: var(--radius-md);
+		background: var(--settings-card-bg);
+	}
+
+	@media (max-width: 560px) {
+		.modeSwitchBar {
+			grid-template-columns: 1fr;
+		}
+	}
+
+	.modeSwitchTab {
+		display: grid;
+		gap: 2px;
+		padding: 9px 12px;
+		border: 1px solid transparent;
+		border-radius: var(--radius-sm);
+		background: transparent;
+		text-align: left;
+		cursor: pointer;
+		transition: background-color 120ms ease, border-color 120ms ease;
+	}
+
+	.modeSwitchTab:hover {
+		background: var(--cursor-bg-secondary);
+	}
+
+	.modeSwitchTabActive {
+		border-color: var(--stroke-tertiary);
+		background: var(--surface);
+	}
+
+	.modeSwitchTitle {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		font-size: var(--text-xs);
+		font-weight: 600;
+		color: var(--on-surface);
+	}
+
+	.modeSwitchDesc {
+		font-size: var(--text-2xs);
+		color: var(--on-surface-muted);
+	}
+
 	.headerRow {
 		display: flex;
 		align-items: center;
