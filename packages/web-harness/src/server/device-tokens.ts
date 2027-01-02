@@ -26,6 +26,13 @@ export interface DeviceTokenRecord {
 	scope: DeviceTokenScope;
 	createdAt: string;
 	lastUsedAt?: string;
+	expiresAt?: string;
+	source?: "manual" | "oauth";
+}
+
+export interface IssueDeviceTokenOptions {
+	readonly expiresAt?: string;
+	readonly source?: "manual" | "oauth";
 }
 
 interface StoredDeviceToken extends DeviceTokenRecord {
@@ -74,6 +81,8 @@ function parseStoredTokens(raw: unknown): StoredDeviceToken[] {
 				tokenHash: item.tokenHash,
 				createdAt: item.createdAt,
 				...(typeof item.lastUsedAt === "string" ? { lastUsedAt: item.lastUsedAt } : {}),
+				...(typeof item.expiresAt === "string" ? { expiresAt: item.expiresAt } : {}),
+				...(item.source === "manual" || item.source === "oauth" ? { source: item.source } : {}),
 			});
 		}
 	}
@@ -152,7 +161,15 @@ export class DeviceTokenStore {
 		return this.tokens.map(({ tokenHash: _hash, ...meta }) => ({ ...meta }));
 	}
 
-	async issue(name: string, scope: DeviceTokenScope): Promise<{ token: string; record: DeviceTokenRecord }> {
+	has(id: string): boolean {
+		return this.tokens.some((entry) => entry.id === id);
+	}
+
+	async issue(
+		name: string,
+		scope: DeviceTokenScope,
+		options?: IssueDeviceTokenOptions,
+	): Promise<{ token: string; record: DeviceTokenRecord }> {
 		const trimmed = name.trim();
 		if (!trimmed) throw new Error("デバイス名を入力してください。");
 		const token = `hct_${randomBytes(32).toString("base64url")}`;
@@ -162,6 +179,8 @@ export class DeviceTokenStore {
 			scope,
 			tokenHash: hashToken(token),
 			createdAt: new Date().toISOString(),
+			...(options?.expiresAt ? { expiresAt: options.expiresAt } : {}),
+			...(options?.source ? { source: options.source } : {}),
 		};
 		this.tokens.push(stored);
 		await this.persist();
@@ -179,10 +198,31 @@ export class DeviceTokenStore {
 			}
 		}
 		if (!matched) return undefined;
+		if (matched.expiresAt) {
+			const expiryMs = Date.parse(matched.expiresAt);
+			if (Number.isFinite(expiryMs) && expiryMs <= Date.now()) {
+				return undefined;
+			}
+		}
 		matched.lastUsedAt = new Date().toISOString();
 		void this.persist().catch(() => {});
 		const { tokenHash: _hash, ...record } = matched;
 		return record;
+	}
+
+	async revokeByRawToken(rawToken: string): Promise<string | undefined> {
+		if (!rawToken.startsWith("hct_") || rawToken.length < 20) return undefined;
+		const digest = hashToken(rawToken);
+		let matchedIndex = -1;
+		for (let i = 0; i < this.tokens.length; i++) {
+			if (equalHex(this.tokens[i].tokenHash, digest)) {
+				matchedIndex = i;
+			}
+		}
+		if (matchedIndex === -1) return undefined;
+		const [removed] = this.tokens.splice(matchedIndex, 1);
+		await this.persist();
+		return removed.id;
 	}
 
 	async revoke(id: string): Promise<boolean> {

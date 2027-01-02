@@ -1,6 +1,7 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import type {
 	McpClientStatus,
+	McpOAuthPendingSummary,
 	McpRemoteTokenResponse,
 	McpServerStatusResponse,
 	McpServerTestResult,
@@ -40,6 +41,8 @@ export function McpServerSection({
 	const [remoteName, setRemoteName] = useState("Tailscale AI");
 	const [remoteScope, setRemoteScope] = useState<RemoteTokenScope>("full");
 	const [issuedRemote, setIssuedRemote] = useState<McpRemoteTokenResponse>();
+	const [oauthBusyId, setOauthBusyId] = useState<string>();
+	const [oauthScopeDrafts, setOauthScopeDrafts] = useState<Record<string, RemoteTokenScope>>({});
 
 	useEffect(() => {
 		return () => {
@@ -75,6 +78,23 @@ export function McpServerSection({
 		void loadStatus(controller.signal);
 		return () => controller.abort();
 	}, [loadStatus]);
+
+	const oauthEnabled = status?.oauth.enabled === true;
+	useEffect(() => {
+		if (!oauthEnabled) return;
+		let cancelled = false;
+		const timer = window.setInterval(() => {
+			void api<McpServerStatusResponse>("/api/mcp-server/status")
+				.then((next) => {
+					if (!cancelled) setStatus(next);
+				})
+				.catch(() => undefined);
+		}, 3_000);
+		return () => {
+			cancelled = true;
+			window.clearInterval(timer);
+		};
+	}, [oauthEnabled]);
 
 	const copyText = useCallback(
 		(text: string, label: string, key: string) => {
@@ -185,6 +205,41 @@ export function McpServerSection({
 			onError(`HTTP 公開設定の更新に失敗しました: ${errorMessage(reason)}`);
 		} finally {
 			setLocalBusy(false);
+		}
+	}
+
+	async function handleToggleOAuth(nextEnabled: boolean) {
+		setLocalBusy(true);
+		try {
+			await command("/api/plugin-config/mcp-server", { oauthEnabled: nextEnabled }, "PATCH");
+			await loadStatus();
+			onNotice(`MCP OAuth 2.1 認可を${nextEnabled ? "有効" : "無効"}にしました。`);
+		} catch (reason: unknown) {
+			onError(`OAuth 2.1 設定の更新に失敗しました: ${errorMessage(reason)}`);
+		} finally {
+			setLocalBusy(false);
+		}
+	}
+
+	async function handleOAuthDecision(req: McpOAuthPendingSummary, decision: "approve" | "deny") {
+		setOauthBusyId(req.id);
+		try {
+			const scope = oauthScopeDrafts[req.id] ?? req.requestedScope;
+			const res = await command<{ status: McpServerStatusResponse }>(
+				`/api/mcp-server/oauth/pending/${encodeURIComponent(req.id)}/decision`,
+				{ decision, ...(decision === "approve" ? { scope } : {}) },
+				"POST",
+			);
+			setStatus(res.status);
+			onNotice(
+				decision === "approve"
+					? `OAuth 接続リクエスト "${req.clientName}"（${req.userCode}）を承認しました。`
+					: `OAuth 接続リクエスト "${req.clientName}"（${req.userCode}）を拒否しました。`,
+			);
+		} catch (reason: unknown) {
+			onError(`OAuth 接続リクエストの処理に失敗しました: ${errorMessage(reason)}`);
+		} finally {
+			setOauthBusyId(undefined);
 		}
 	}
 
@@ -399,6 +454,61 @@ export function McpServerSection({
 			) : (
 				status && (
 					<>
+						{status.oauth.pendingRequests.length > 0 && (
+							<div className={styles.oauthPendingList} aria-label="承認待ちの OAuth 接続リクエスト">
+								{status.oauth.pendingRequests.map((req) => {
+									const working = oauthBusyId === req.id;
+									const selectedScope = oauthScopeDrafts[req.id] ?? req.requestedScope;
+									return (
+										<div key={req.id} className={styles.oauthPendingCard}>
+											<div className={styles.oauthPendingHeader}>
+												<div className={styles.titleGroup}>
+													<span className={styles.clientLabel}>OAuth 接続リクエスト: {req.clientName}</span>
+													<span className={styles.oauthCodeBadge}>{req.userCode}</span>
+												</div>
+											</div>
+											<span className={styles.clientPath}>リダイレクト先: {req.redirectUri}</span>
+											<div className={styles.oauthActions}>
+												<label className={styles.remoteField}>
+													<span>付与する権限</span>
+													<Select
+														aria-label={`${req.clientName} に付与する OAuth 権限`}
+														value={selectedScope}
+														disabled={disabled || working}
+														onChange={(value) =>
+															setOauthScopeDrafts((current) => ({
+																...current,
+																[req.id]: value as RemoteTokenScope,
+															}))
+														}
+													>
+														<option value="full">フルアクセス</option>
+														<option value="approve-only">承認のみ</option>
+														<option value="read-only">読み取り専用</option>
+													</Select>
+												</label>
+												<button
+													type="button"
+													className="appearance-primary-btn"
+													disabled={disabled || working}
+													onClick={() => void handleOAuthDecision(req, "approve")}
+												>
+													{working ? "処理中…" : "承認する"}
+												</button>
+												<button
+													type="button"
+													disabled={disabled || working}
+													onClick={() => void handleOAuthDecision(req, "deny")}
+												>
+													拒否
+												</button>
+											</div>
+										</div>
+									);
+								})}
+							</div>
+						)}
+
 						{detectedClients.length > 0 && (
 							<div className={styles.clientList} aria-label="検出された AI クライアント">
 								{detectedClients.map(renderClientRow)}
@@ -433,6 +543,9 @@ export function McpServerSection({
 									<div className={styles.titleGroup}>
 										<h5 className={styles.tailscaleTitle}>Tailscale 公開（Tailnet 限定）</h5>
 										{tailscalePill && <span className={tailscalePill.className}>{tailscalePill.text}</span>}
+										{status.oauth.enabled && (ts.listening || ts.serveOAuthReady) && (
+											<span className={styles.statusPill}>OAuth 2.1 対応</span>
+										)}
 									</div>
 									<label className="settings-toggle">
 										<span>{tailscaleBusy ? "切替中…" : ts.enabled ? "公開中" : "停止中"}</span>
@@ -580,7 +693,7 @@ export function McpServerSection({
 						</details>
 
 						<details className="settings-reconnect">
-							<summary>詳細設定（ローカル HTTP エンドポイント・デバイストークン管理）</summary>
+							<summary>詳細設定（ローカル HTTP・OAuth 2.1・デバイストークン管理）</summary>
 							<div className={styles.remoteBlock}>
 								<div className={styles.remoteToggleRow}>
 									<span>
@@ -594,6 +707,23 @@ export function McpServerSection({
 											checked={status.httpEnabled}
 											disabled={disabled}
 											onChange={(event) => void handleToggleHttp(event.currentTarget.checked)}
+										/>
+									</label>
+								</div>
+
+								<div className={styles.remoteToggleRow}>
+									<span>
+										OAuth 2.1 + PKCE 認可を有効にする（登録済みクライアント {status.oauth.clientCount} 件・有効グラント{" "}
+										{status.oauth.activeGrantCount} 件）
+									</span>
+									<label className="settings-toggle">
+										<span>{status.oauth.enabled ? "有効" : "無効"}</span>
+										<input
+											type="checkbox"
+											aria-label="MCP OAuth 2.1 認可を有効化"
+											checked={status.oauth.enabled}
+											disabled={disabled}
+											onChange={(event) => void handleToggleOAuth(event.currentTarget.checked)}
 										/>
 									</label>
 								</div>

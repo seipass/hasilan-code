@@ -154,7 +154,7 @@
 | **設定ダイアログ** | 左下の `設定` | 11 カテゴリの設定をまとめたモーダル | `SettingsDialog.tsx`, `SettingsDialog.css` |
 | **プロバイダー設定** | 設定 > `プロバイダー` | ネイティブ LLM プロバイダーの OAuth 接続・API キー設定・カスタムプロバイダー追加 | `SettingsDialog.tsx`, `OAuthLogin.tsx`, `CustomProviderForm.tsx` |
 | **外部エージェント設定** | 設定 > `外部エージェント` | ACP ストア（導入/一覧）・インストール済み ACP（プリセット・互換性・Antigravity 更新/利用上限・リモートセッション再開）・Codex App Server（ChatGPT/API キー認証・CODEX_HOME・利用上限・既存スレッド再開）の管理 | `ExternalAgentSettings.tsx` |
-| **MCP 設定** | 設定 > `MCP` | 外部 AI から hCode を操作する **MCP サーバー公開**（AI クライアント自動検出・1 クリック登録/解除・汎用コピー・接続テスト・Tailscale 公開（Tailnet 限定 HTTP / `tailscale serve` HTTPS）・リモートトークン発行）および `mcp.json`（グローバル / プロジェクト）の外部 MCP サーバー管理 | `McpSettings.tsx`, `McpServerSection.tsx`, `server/plugins/mcp-server.ts`, `server/mcp-server/tailscale.ts`, `server/plugins/mcp-tools.ts` |
+| **MCP 設定** | 設定 > `MCP` | 外部 AI から hCode を操作する **MCP サーバー公開**（AI クライアント自動検出・1 クリック登録/解除・汎用コピー・接続テスト・Tailscale 公開（Tailnet 限定 HTTP / `tailscale serve` HTTPS）・OAuth 2.1 + PKCE 接続承認・リモートトークン発行）および `mcp.json`（グローバル / プロジェクト）の外部 MCP サーバー管理 | `McpSettings.tsx`, `McpServerSection.tsx`, `server/plugins/mcp-server.ts`, `server/mcp-server/tailscale.ts`, `server/mcp-server/oauth.ts`, `server/plugins/mcp-tools.ts` |
 | **使用量・ストレージ設定** | 設定 > `使用量` | アカウント枠（レート制限）確認とローカル保存容量の確認 | `AccountUsagePanel.tsx`, `StoragePanel.tsx` |
 | **アーカイブ設定** | 設定 > `アーカイブ` | アーカイブ済みセッションの復元 | `SessionArchivePanel.tsx` |
 | **Web 検索設定** | 設定 > `検索` | 既定の検索サービス（Brave / Tavily / Exa / Firecrawl / RustXNG）と API キー | `SettingsDialog.tsx` |

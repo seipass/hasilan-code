@@ -20,8 +20,9 @@ import {
 } from "./client-installer.ts";
 import { MCP_LATEST_VERSION } from "./protocol.ts";
 
-export type McpCliAction = "serve" | "install" | "uninstall" | "status" | "doctor" | "tailscale" | "help";
+export type McpCliAction = "serve" | "install" | "uninstall" | "status" | "doctor" | "tailscale" | "oauth" | "help";
 export type McpTailscaleSubAction = "status" | "enable" | "disable";
+export type McpOAuthSubAction = "list" | "approve" | "deny";
 
 export interface McpCliOptions {
 	readonly action: McpCliAction;
@@ -36,6 +37,9 @@ export interface McpCliOptions {
 	readonly tailscalePort?: number;
 	readonly tailscaleServeHttps?: boolean;
 	readonly tailscaleHttpsPort?: 443 | 8443 | 10000;
+	readonly oauthSubAction?: McpOAuthSubAction;
+	readonly oauthTarget?: string;
+	readonly oauthScope?: "read-only" | "approve-only" | "full";
 }
 
 export const MCP_CLI_HELP = `hCode MCP server & AI client setup
@@ -47,15 +51,17 @@ Usage:
   hsc mcp status
   hsc mcp doctor
   hsc mcp tailscale [status | enable | disable] [--port <port>] [--https | --no-https] [--https-port <443|8443|10000>]
+  hsc mcp oauth [list | approve <code-or-id> [--scope full|read-only|approve-only] | deny <code-or-id>]
 
 Subcommands:
   (default)   Run MCP stdio bridge connected to the local hCode daemon (auto-starts daemon if stopped)
   install     Auto-detect installed AI clients (Claude Code, Codex, Antigravity, Cursor, Gemini CLI,
               Claude Desktop, Windsurf, VS Code) and register hCode in one command
   uninstall   Remove hCode MCP registration from AI client config(s)
-  status      Show running daemon status, Tailscale exposure, and detected AI client connections
+  status      Show running daemon status, Tailscale exposure, OAuth state, and detected AI clients
   doctor      Run an end-to-end MCP initialize + tools/list connectivity check
   tailscale   Enable, disable, or inspect tailnet-only MCP exposure (live, no restart required)
+  oauth       List, approve, or deny pending MCP OAuth 2.1 authorization requests
 
 Options:
   --url            Connect to an explicit hCode URL (e.g. http://100.x.y.z:3081/api/mcp)
@@ -65,6 +71,7 @@ Options:
   --https          Also expose /api/mcp over Tailscale Serve HTTPS (tailnet-only, blocks Funnel ports)
   --no-https       Disable Tailscale Serve HTTPS while keeping direct Tailscale HTTP active
   --https-port     HTTPS port for Tailscale Serve: 8443 (default), 10000, or 443
+  --scope          Override granted scope when running 'hsc mcp oauth approve' (full|read-only|approve-only)
   --no-auto-start  Fail instead of auto-starting a background daemon when none is running
   --all            Target all known clients (for install / uninstall)
   --help           Show this help
@@ -86,7 +93,8 @@ export function parseMcpCliArgs(
 		first === "uninstall" ||
 		first === "status" ||
 		first === "doctor" ||
-		first === "tailscale"
+		first === "tailscale" ||
+		first === "oauth"
 	) {
 		action = first;
 		index = 1;
@@ -104,6 +112,10 @@ export function parseMcpCliArgs(
 	let tailscalePort: number | undefined;
 	let tailscaleServeHttps: boolean | undefined;
 	let tailscaleHttpsPort: 443 | 8443 | 10000 | undefined;
+	let oauthSubAction: McpOAuthSubAction | undefined = action === "oauth" ? "list" : undefined;
+	let oauthSubActionExplicit = false;
+	let oauthTarget: string | undefined;
+	let oauthScope: "read-only" | "approve-only" | "full" | undefined;
 
 	for (; index < argv.length; index++) {
 		const arg = argv[index]!;
@@ -144,6 +156,20 @@ export function parseMcpCliArgs(
 				tailscaleSubActionExplicit = true;
 				continue;
 			}
+			if (action === "oauth") {
+				if (!oauthSubActionExplicit) {
+					if (arg !== "list" && arg !== "approve" && arg !== "deny") {
+						throw new Error(`Unknown oauth subcommand "${arg}". Supported: list, approve, deny`);
+					}
+					oauthSubAction = arg;
+					oauthSubActionExplicit = true;
+					continue;
+				}
+				if ((oauthSubAction === "approve" || oauthSubAction === "deny") && !oauthTarget) {
+					oauthTarget = arg;
+					continue;
+				}
+			}
 			throw new Error(`Unexpected argument: ${arg}`);
 		}
 		const eq = arg.indexOf("=");
@@ -174,9 +200,18 @@ export function parseMcpCliArgs(
 				throw new Error("--https-port must be one of 443, 8443, 10000");
 			}
 			tailscaleHttpsPort = parsedHttpsPort;
+		} else if (name === "--scope") {
+			if (value !== "full" && value !== "read-only" && value !== "approve-only") {
+				throw new Error("--scope must be one of full, read-only, approve-only");
+			}
+			oauthScope = value;
 		} else {
 			throw new Error(`Unknown mcp option: ${name}`);
 		}
+	}
+
+	if (action === "oauth" && (oauthSubAction === "approve" || oauthSubAction === "deny") && !oauthTarget) {
+		throw new Error(`hsc mcp oauth ${oauthSubAction} requires a request code or ID`);
 	}
 
 	return {
@@ -192,6 +227,9 @@ export function parseMcpCliArgs(
 		...(tailscalePort !== undefined ? { tailscalePort } : {}),
 		...(tailscaleServeHttps !== undefined ? { tailscaleServeHttps } : {}),
 		...(tailscaleHttpsPort !== undefined ? { tailscaleHttpsPort } : {}),
+		...(oauthSubAction ? { oauthSubAction } : {}),
+		...(oauthTarget ? { oauthTarget } : {}),
+		...(oauthScope ? { oauthScope } : {}),
 	};
 }
 
@@ -672,6 +710,10 @@ export async function runMcpCommand(options: {
 		console.log(`  Command: ${stdio.displayCommand}`);
 		if (daemonStatus) {
 			printTailscaleStatus(daemonStatus.tailscale);
+			const oauth = daemonStatus.oauth;
+			console.log(
+				`  OAuth 2.1: ${oauth.enabled ? "enabled" : "disabled"} (${oauth.activeGrantCount} active grants, ${oauth.pendingRequests.length} pending)`,
+			);
 		}
 		console.log("  Clients:");
 		for (const client of clients) {
@@ -726,6 +768,65 @@ export async function runMcpCommand(options: {
 		if (sub === "enable" && !ts.listening && !ts.serveActive && ts.error) {
 			throw new Error(ts.error);
 		}
+		return;
+	}
+
+	if (parsed.action === "oauth") {
+		const sub = parsed.oauthSubAction ?? "list";
+		const connection = await connectOrStartDaemon({
+			packageRoot: options.packageRoot,
+			agentDir: options.agentDir,
+			url: parsed.url,
+			token: parsed.token,
+			cwd: parsed.cwd,
+			port: parsed.port,
+			autoStart: parsed.autoStart,
+		});
+		if (sub === "list") {
+			const res = await fetch(`${connection.origin}/api/mcp-server/status`, {
+				headers: connection.headers,
+				signal: AbortSignal.timeout(8_000),
+			});
+			if (!res.ok) {
+				throw new Error(`Failed to fetch MCP OAuth status: HTTP ${res.status}`);
+			}
+			const status = (await res.json()) as McpServerStatusResponse;
+			const oauth = status.oauth;
+			console.log(`hCode MCP OAuth 2.1 (${oauth.enabled ? "enabled" : "disabled"})`);
+			console.log(`  Registered clients: ${oauth.clientCount}`);
+			console.log(`  Active grants:      ${oauth.activeGrantCount}`);
+			if (oauth.pendingRequests.length === 0) {
+				console.log("  Pending requests:   none");
+				return;
+			}
+			console.log("  Pending requests:");
+			for (const req of oauth.pendingRequests) {
+				console.log(`    - [${req.userCode}] ${req.clientName} (${req.requestedScope}) -> ${req.redirectUri}`);
+			}
+			return;
+		}
+		const target = parsed.oauthTarget!;
+		const res = await fetch(
+			`${connection.origin}/api/mcp-server/oauth/pending/${encodeURIComponent(target)}/decision`,
+			{
+				method: "POST",
+				headers: { ...connection.headers, "Content-Type": "application/json" },
+				body: JSON.stringify({
+					decision: sub === "approve" ? "approve" : "deny",
+					...(parsed.oauthScope ? { scope: parsed.oauthScope } : {}),
+				}),
+				signal: AbortSignal.timeout(8_000),
+			},
+		);
+		if (!res.ok) {
+			const errText = await res.text().catch(() => `HTTP ${res.status}`);
+			throw new Error(`Failed to ${sub} OAuth request "${target}": ${errText}`);
+		}
+		console.log(
+			sub === "approve"
+				? `Approved OAuth request ${target}${parsed.oauthScope ? ` (scope: ${parsed.oauthScope})` : ""}.`
+				: `Denied OAuth request ${target}.`,
+		);
 		return;
 	}
 

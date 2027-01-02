@@ -474,6 +474,7 @@ describe("mcp-server Tailscale exposure", () => {
 		try {
 			await listener.applyConfig({
 				httpEnabled: true,
+				oauthEnabled: false,
 				tailscaleEnabled: true,
 				tailscalePort: tsPort,
 				tailscaleServeHttps: false,
@@ -516,6 +517,7 @@ describe("mcp-server Tailscale exposure", () => {
 			// 1. Attempting HTTPS Serve on Funnel-enabled port 443 MUST be blocked without calling `tailscale serve --bg`
 			await listener.applyConfig({
 				httpEnabled: true,
+				oauthEnabled: false,
 				tailscaleEnabled: true,
 				tailscalePort: tsPort,
 				tailscaleServeHttps: true,
@@ -530,6 +532,7 @@ describe("mcp-server Tailscale exposure", () => {
 			// 2. Enabling HTTPS Serve on safe port 8443 starts loopback backend and registers targeted --set-path=/api/mcp
 			await listener.applyConfig({
 				httpEnabled: true,
+				oauthEnabled: false,
 				tailscaleEnabled: true,
 				tailscalePort: tsPort,
 				tailscaleServeHttps: true,

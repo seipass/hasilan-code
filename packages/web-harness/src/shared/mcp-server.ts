@@ -9,6 +9,7 @@ export const ALLOWED_TAILSCALE_HTTPS_PORTS = [443, 8443, 10000] as const;
 export const mcpServerConfigSchema = Type.Object(
 	{
 		httpEnabled: Type.Optional(Type.Boolean()),
+		oauthEnabled: Type.Optional(Type.Boolean()),
 		tailscaleEnabled: Type.Optional(Type.Boolean()),
 		tailscalePort: Type.Optional(Type.Integer({ minimum: 1, maximum: 65535 })),
 		tailscaleServeHttps: Type.Optional(Type.Boolean()),
@@ -21,6 +22,7 @@ export type McpServerConfigInput = Static<typeof mcpServerConfigSchema>;
 
 export interface McpServerConfig {
 	readonly httpEnabled: boolean;
+	readonly oauthEnabled: boolean;
 	readonly tailscaleEnabled: boolean;
 	readonly tailscalePort: number;
 	readonly tailscaleServeHttps: boolean;
@@ -35,6 +37,7 @@ export function normalizeMcpServerConfig(raw: unknown): McpServerConfig {
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
 		return {
 			httpEnabled: true,
+			oauthEnabled: true,
 			tailscaleEnabled: false,
 			tailscalePort: DEFAULT_MCP_TAILSCALE_PORT,
 			tailscaleServeHttps: false,
@@ -52,6 +55,7 @@ export function normalizeMcpServerConfig(raw: unknown): McpServerConfig {
 		: DEFAULT_MCP_TAILSCALE_HTTPS_PORT;
 	return {
 		httpEnabled: rec.httpEnabled !== false,
+		oauthEnabled: rec.oauthEnabled !== false,
 		tailscaleEnabled: rec.tailscaleEnabled === true,
 		tailscalePort: clampedPort,
 		tailscaleServeHttps: rec.tailscaleServeHttps === true,
@@ -112,12 +116,42 @@ export interface McpTailscaleStatus {
 	readonly serveHttps: boolean;
 	readonly httpsPort: 443 | 8443 | 10000;
 	readonly serveActive: boolean;
+	readonly serveOAuthReady: boolean;
 	readonly urls: readonly McpTailscaleEndpoint[];
 	readonly error?: string;
 }
 
+export interface McpOAuthPendingSummary {
+	readonly id: string;
+	readonly userCode: string;
+	readonly clientId: string;
+	readonly clientName: string;
+	readonly redirectUri: string;
+	readonly requestedScope: "read-only" | "approve-only" | "full";
+	readonly createdAt: string;
+	readonly expiresAt: string;
+}
+
+export interface McpOAuthStatus {
+	readonly enabled: boolean;
+	readonly clientCount: number;
+	readonly activeGrantCount: number;
+	readonly pendingRequests: readonly McpOAuthPendingSummary[];
+}
+
+export const mcpOAuthDecisionSchema = Type.Object(
+	{
+		decision: Type.Union([Type.Literal("approve"), Type.Literal("deny")]),
+		scope: Type.Optional(Type.Union([Type.Literal("read-only"), Type.Literal("approve-only"), Type.Literal("full")])),
+	},
+	{ additionalProperties: false },
+);
+
+export type McpOAuthDecision = Static<typeof mcpOAuthDecisionSchema>;
+
 export interface McpServerStatusResponse {
 	readonly httpEnabled: boolean;
+	readonly oauth: McpOAuthStatus;
 	readonly stdio: McpStdioLaunchCommand;
 	readonly httpEndpoints: {
 		readonly local?: string;

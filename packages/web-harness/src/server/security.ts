@@ -161,6 +161,14 @@ export class LoopbackSecurity {
 		throw new HttpError(401, "Authentication required; open the launch URL");
 	}
 
+	tryAuthenticate(request: IncomingMessage): DeviceTokenScope | undefined {
+		try {
+			return this.requireAuthentication(request);
+		} catch {
+			return undefined;
+		}
+	}
+
 	requireOrigin(request: IncomingMessage): void {
 		if (singleHeader(request, "origin") !== this.requestOrigin(request))
 			throw new HttpError(403, "Origin is not allowed");

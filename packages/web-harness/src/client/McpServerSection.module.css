@@ -356,4 +356,45 @@
 		color: var(--danger);
 		font-size: var(--text-xs);
 	}
+
+	.oauthPendingList {
+		display: grid;
+		gap: 8px;
+	}
+
+	.oauthPendingCard {
+		display: grid;
+		gap: 8px;
+		padding: 12px 14px;
+		border: 1px solid color-mix(in srgb, var(--primary) 50%, var(--stroke-tertiary));
+		border-radius: var(--radius-md);
+		background: color-mix(in srgb, var(--primary) 8%, var(--settings-input-bg));
+	}
+
+	.oauthPendingHeader {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+		flex-wrap: wrap;
+	}
+
+	.oauthCodeBadge {
+		padding: 2px 8px;
+		border-radius: var(--radius-sm);
+		font-family: var(--font-code);
+		font-size: var(--text-sm);
+		font-weight: 700;
+		letter-spacing: 0.08em;
+		border: 1px solid color-mix(in srgb, var(--primary) 45%, transparent);
+		background: var(--surface);
+		color: var(--primary);
+	}
+
+	.oauthActions {
+		display: flex;
+		align-items: flex-end;
+		gap: 8px;
+		flex-wrap: wrap;
+	}
 }

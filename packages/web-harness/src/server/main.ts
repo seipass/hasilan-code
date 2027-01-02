@@ -19,7 +19,7 @@ import { createHttpHost, getRequestAuthScope, HttpError, readJson, sendJson } fr
 import { hydrateProcessEnvironment } from "./login-env.ts";
 import { ModelCatalogService } from "./model-catalog.ts";
 import { createBuiltinPluginCatalog } from "./plugins/builtin-catalog.ts";
-import { CORE_SERVICES, createEnvironmentStatusRegistry } from "./plugins/core-services.ts";
+import { CORE_SERVICES, createEnvironmentStatusRegistry, createPublicHttpRegistry } from "./plugins/core-services.ts";
 import { createExecutionRuntimeRegistry } from "./plugins/execution-runtime.ts";
 import { loadServerProfile } from "./plugins/server-profile.ts";
 import { pluginSession } from "./plugins/session.ts";
@@ -243,6 +243,7 @@ async function createHarness(
 	const agentWorktrees = new AgentWorktrees(agentDir);
 	const isolatedFiles = new WorkspaceFiles();
 	const environmentStatus = createEnvironmentStatusRegistry();
+	const publicHttp = createPublicHttpRegistry();
 	const executionRuntimes = createExecutionRuntimeRegistry();
 	const uiPreferences = await UiPreferencesStore.open(agentDir);
 
@@ -259,6 +260,7 @@ async function createHarness(
 				services.provide(CORE_SERVICES.isolatedFiles, isolatedFiles);
 				services.provide(CORE_SERVICES.agentWorktrees, agentWorktrees);
 				services.provide(CORE_SERVICES.environmentStatus, environmentStatus);
+				services.provide(CORE_SERVICES.publicHttp, publicHttp);
 				services.provide(CORE_SERVICES.executionRuntimes, executionRuntimes);
 				services.provide(CORE_SERVICES.uiPreferences, uiPreferences);
 				services.provide(CORE_SERVICES.getDeviceId, () => agentSettings.getOrCreateDeviceId());
@@ -410,6 +412,11 @@ async function createHarness(
 		staticDir: hooks.staticDir ?? fileURLToPath(new URL("../client/", import.meta.url)),
 		artifacts,
 		deviceTokens,
+		handlePublicRequest: (request, response, url, getAuthenticatedScope) => {
+			if (shuttingDown) return false;
+			return publicHttp.handleRequest(request, response, url, getAuthenticatedScope);
+		},
+		getUnauthorizedChallenge: (request, url) => publicHttp.getUnauthorizedChallenge(request, url),
 		acceptWebSocket: (url) => !shuttingDown && (url.pathname === "/api/events" || !!plugins.webSocketHandler(url)),
 		handleWebSocket: (socket, request, url) => {
 			if (url.pathname === "/api/events") hub.attach(socket);

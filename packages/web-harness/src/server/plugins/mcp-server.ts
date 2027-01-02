@@ -4,6 +4,7 @@ import {
 	type McpRemoteTokenResponse,
 	type McpServerConfig,
 	type McpServerStatusResponse,
+	mcpOAuthDecisionSchema,
 	mcpRemoteTokenRequestSchema,
 	mcpServerConfigSchema,
 	mcpTailscaleActionSchema,
@@ -20,6 +21,7 @@ import {
 	resolveHcodeMcpLaunchCommand,
 	uninstallMcpClient,
 } from "../mcp-server/client-installer.ts";
+import { McpOAuthServer } from "../mcp-server/oauth.ts";
 import { HcodeMcpProtocolServer } from "../mcp-server/protocol.ts";
 import { type TailscaleCliAdapter, TailscaleMcpListener } from "../mcp-server/tailscale.ts";
 import { HcodeMcpToolkit } from "../mcp-server/tools.ts";
@@ -66,13 +68,20 @@ export function mcpServerPlugin(options?: McpServerPluginOptions): ServerPlugin 
 				apiClient,
 			});
 			const protocol = new HcodeMcpProtocolServer(toolkit, options?.serverVersion ?? "0.6.0");
+			const oauth = new McpOAuthServer({
+				agentDir: ctx.agentDir,
+				getDeviceTokens: () => ctx.getService(CORE_SERVICES.hostRuntime)?.getDeviceTokens(),
+				isEnabled: () => config.oauthEnabled,
+			});
 			const tailscale = new TailscaleMcpListener({
 				getDeviceTokens: () => ctx.getService(CORE_SERVICES.hostRuntime)?.getDeviceTokens(),
 				handleMcpHttp: (request, response, scope) => protocol.handleHttp(request, response, scope),
+				oauth,
 				adapter: options?.tailscaleAdapter,
 			});
 			ctx.scope.onDispose(async () => {
 				await tailscale.dispose();
+				oauth.dispose();
 				protocol.dispose();
 			});
 
@@ -83,6 +92,21 @@ export function mcpServerPlugin(options?: McpServerPluginOptions): ServerPlugin 
 			ctx.onServiceAvailable(CORE_SERVICES.hostRuntime, (hostRuntime) =>
 				hostRuntime.onPluginProfileChanged(() => {
 					protocol.notifyToolsListChanged();
+				}),
+			);
+
+			ctx.onServiceAvailable(CORE_SERVICES.publicHttp, (publicHttp) =>
+				publicHttp.register(ctx.pluginId, {
+					handleRequest: (request, response, url, getAuthenticatedScope) =>
+						oauth.handleRequest(request, response, url, {
+							publicOrigin: url.origin,
+							getAuthenticatedScope,
+							isHttps: url.protocol === "https:",
+						}),
+					getUnauthorizedChallenge: (_request, url) =>
+						url.pathname === "/api/mcp" && config.httpEnabled
+							? oauth.getWwwAuthenticateHeader(url.origin)
+							: undefined,
 				}),
 			);
 
@@ -104,6 +128,7 @@ export function mcpServerPlugin(options?: McpServerPluginOptions): ServerPlugin 
 				];
 				return {
 					httpEnabled: config.httpEnabled,
+					oauth: oauth.getStatus(),
 					stdio,
 					httpEndpoints: {
 						...(origin ? { local: `${origin}/api/mcp` } : {}),
@@ -176,6 +201,23 @@ export function mcpServerPlugin(options?: McpServerPluginOptions): ServerPlugin 
 					if (input.httpsPort !== undefined) patch.tailscaleHttpsPort = input.httpsPort;
 					await ctx.config.patch(patch);
 					sendJson(response, 200, { status: await buildStatus() });
+					return true;
+				}
+
+				if (
+					parts.length === 6 &&
+					parts[2] === "oauth" &&
+					parts[3] === "pending" &&
+					parts[5] === "decision" &&
+					request.method === "POST"
+				) {
+					const idOrCode = decodeURIComponent(parts[4]);
+					const input = await readJson(request, mcpOAuthDecisionSchema);
+					const decided = oauth.decidePending(idOrCode, input.decision, input.scope);
+					if (!decided) {
+						throw new HttpError(404, "指定された OAuth 承認リクエストが見つからないか、期限切れです。");
+					}
+					sendJson(response, 200, { request: decided, status: await buildStatus() });
 					return true;
 				}
 

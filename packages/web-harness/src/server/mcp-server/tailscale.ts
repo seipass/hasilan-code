@@ -11,6 +11,7 @@ import {
 import type { DeviceTokenScope, DeviceTokenStore } from "../device-tokens.ts";
 import { HttpError, sendJson } from "../http-host.ts";
 import { getTailscaleAddresses, isTailscaleAddress } from "../network.ts";
+import { isMcpOAuthPath, type McpOAuthServer } from "./oauth.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -41,6 +42,7 @@ export interface TailscaleEnvironment {
 	readonly ips: readonly string[];
 	readonly dnsName?: string;
 	readonly funnelPorts: ReadonlySet<number>;
+	readonly rootOccupiedPorts: ReadonlySet<number>;
 	readonly serveStatusError?: string;
 }
 
@@ -144,26 +146,44 @@ export function createDefaultTailscaleAdapter(): TailscaleCliAdapter {
 	};
 }
 
-function parseFunnelPorts(stdout: string): Set<number> {
-	const ports = new Set<number>();
-	if (!stdout.trim()) return ports;
+function parseServeStatus(stdout: string): {
+	funnelPorts: Set<number>;
+	rootOccupiedPorts: Set<number>;
+} {
+	const funnelPorts = new Set<number>();
+	const rootOccupiedPorts = new Set<number>();
+	if (!stdout.trim()) return { funnelPorts, rootOccupiedPorts };
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(stdout) as unknown;
 	} catch {
-		return ports;
+		return { funnelPorts, rootOccupiedPorts };
 	}
-	if (!isObjectRecord(parsed) || !isObjectRecord(parsed.AllowFunnel)) return ports;
-	for (const [hostPort, allowed] of Object.entries(parsed.AllowFunnel)) {
-		if (allowed !== true) continue;
-		const colonIdx = hostPort.lastIndexOf(":");
-		if (colonIdx === -1) continue;
-		const portNum = Number(hostPort.slice(colonIdx + 1));
-		if (Number.isInteger(portNum) && portNum >= 1 && portNum <= 65535) {
-			ports.add(portNum);
+	if (!isObjectRecord(parsed)) return { funnelPorts, rootOccupiedPorts };
+	if (isObjectRecord(parsed.AllowFunnel)) {
+		for (const [hostPort, allowed] of Object.entries(parsed.AllowFunnel)) {
+			if (allowed !== true) continue;
+			const colonIdx = hostPort.lastIndexOf(":");
+			if (colonIdx === -1) continue;
+			const portNum = Number(hostPort.slice(colonIdx + 1));
+			if (Number.isInteger(portNum) && portNum >= 1 && portNum <= 65535) {
+				funnelPorts.add(portNum);
+			}
 		}
 	}
-	return ports;
+	if (isObjectRecord(parsed.Web)) {
+		for (const [hostPort, entry] of Object.entries(parsed.Web)) {
+			if (!isObjectRecord(entry) || !isObjectRecord(entry.Handlers)) continue;
+			if (!("/" in entry.Handlers)) continue;
+			const colonIdx = hostPort.lastIndexOf(":");
+			if (colonIdx === -1) continue;
+			const portNum = Number(hostPort.slice(colonIdx + 1));
+			if (Number.isInteger(portNum) && portNum >= 1 && portNum <= 65535) {
+				rootOccupiedPorts.add(portNum);
+			}
+		}
+	}
+	return { funnelPorts, rootOccupiedPorts };
 }
 
 export async function detectTailscaleEnvironment(
@@ -206,12 +226,15 @@ export async function detectTailscaleEnvironment(
 	const detected = ips.length > 0 || (cliInstalled && running);
 
 	let funnelPorts = new Set<number>();
+	let rootOccupiedPorts = new Set<number>();
 	let serveStatusError: string | undefined;
 
 	if (options?.includeServeStatus && cliInstalled && running) {
 		const serveStatusRes = await adapter.runTailscale(["serve", "status", "--json"]);
 		if (serveStatusRes.ok) {
-			funnelPorts = parseFunnelPorts(serveStatusRes.stdout);
+			const parsedServe = parseServeStatus(serveStatusRes.stdout);
+			funnelPorts = parsedServe.funnelPorts;
+			rootOccupiedPorts = parsedServe.rootOccupiedPorts;
 		} else {
 			serveStatusError = formatServePermissionError(serveStatusRes.stderr);
 		}
@@ -225,6 +248,7 @@ export async function detectTailscaleEnvironment(
 		ips,
 		...(dnsName ? { dnsName } : {}),
 		funnelPorts,
+		rootOccupiedPorts,
 		...(serveStatusError ? { serveStatusError } : {}),
 	};
 }
@@ -268,6 +292,7 @@ export interface TailscaleMcpListenerOptions {
 		response: ServerResponse,
 		scope: DeviceTokenScope,
 	) => Promise<void>;
+	readonly oauth?: McpOAuthServer;
 	readonly adapter?: TailscaleCliAdapter;
 }
 
@@ -278,6 +303,7 @@ export class TailscaleMcpListener {
 		response: ServerResponse,
 		scope: DeviceTokenScope,
 	) => Promise<void>;
+	private readonly oauth?: McpOAuthServer;
 	private readonly adapter: TailscaleCliAdapter;
 
 	private applyChain: Promise<void> = Promise.resolve();
@@ -285,6 +311,7 @@ export class TailscaleMcpListener {
 
 	private currentConfig: McpServerConfig = {
 		httpEnabled: true,
+		oauthEnabled: true,
 		tailscaleEnabled: false,
 		tailscalePort: DEFAULT_MCP_TAILSCALE_PORT,
 		tailscaleServeHttps: false,
@@ -302,6 +329,7 @@ export class TailscaleMcpListener {
 	private serveLoopbackServer?: Server;
 	private serveLoopbackPort?: number;
 	private registeredServePort?: 443 | 8443 | 10000;
+	private registeredServeMountPath?: "/" | "/api/mcp";
 	private serveDnsName?: string;
 	private serveAllowedHosts = new Set<string>();
 	private serveAllowedOrigins = new Set<string>();
@@ -310,6 +338,7 @@ export class TailscaleMcpListener {
 	constructor(options: TailscaleMcpListenerOptions) {
 		this.getDeviceTokens = options.getDeviceTokens;
 		this.handleMcpHttp = options.handleMcpHttp;
+		this.oauth = options.oauth;
 		this.adapter = options.adapter ?? createDefaultTailscaleAdapter();
 	}
 
@@ -414,6 +443,27 @@ export class TailscaleMcpListener {
 			throw new HttpError(403, "許可されていない Host ヘッダーです。");
 		}
 
+		const publicOrigin =
+			mode === "serve" && this.serveDnsName && this.registeredServePort !== undefined
+				? `https://${formatPortHost(this.serveDnsName, this.registeredServePort, 443)}`
+				: `http://${rawHost}`;
+
+		let parsedUrl: URL;
+		try {
+			parsedUrl = new URL(request.url ?? "/", publicOrigin);
+		} catch {
+			throw new HttpError(400, "不正なリクエスト URL です。");
+		}
+
+		if (this.oauth && isMcpOAuthPath(parsedUrl.pathname)) {
+			const handled = await this.oauth.handleRequest(request, response, parsedUrl, {
+				publicOrigin,
+				getAuthenticatedScope: () => undefined,
+				isHttps: mode === "serve",
+			});
+			if (handled) return;
+		}
+
 		const rawOrigin = request.headers.origin?.trim().toLowerCase();
 		if (rawOrigin) {
 			const allowedOrigins = mode === "direct" ? this.directAllowedOrigins : this.serveAllowedOrigins;
@@ -422,13 +472,11 @@ export class TailscaleMcpListener {
 			}
 		}
 
-		let pathname: string;
-		try {
-			pathname = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
-		} catch {
-			throw new HttpError(400, "不正なリクエスト URL です。");
-		}
-		const pathAllowed = mode === "direct" ? pathname === MCP_PATH : pathname === MCP_PATH || pathname === "/";
+		const pathname = parsedUrl.pathname;
+		const pathAllowed =
+			mode === "direct"
+				? pathname === MCP_PATH
+				: pathname === MCP_PATH || (this.registeredServeMountPath === MCP_PATH && pathname === "/");
 		if (!pathAllowed) {
 			throw new HttpError(404, "Not found");
 		}
@@ -437,7 +485,8 @@ export class TailscaleMcpListener {
 		const store = this.getDeviceTokens();
 		const record = token && store ? store.verify(token) : undefined;
 		if (!record) {
-			response.setHeader("WWW-Authenticate", 'Bearer realm="hCode MCP"');
+			const challenge = this.oauth ? this.oauth.getWwwAuthenticateHeader(publicOrigin) : 'Bearer realm="hCode MCP"';
+			response.setHeader("WWW-Authenticate", challenge);
 			throw new HttpError(401, "有効なデバイストークン（Authorization: Bearer hct_...）が必要です。");
 		}
 
@@ -464,15 +513,17 @@ export class TailscaleMcpListener {
 
 	private async stopServeProxy(): Promise<void> {
 		const registeredPort = this.registeredServePort;
+		const registeredMountPath = this.registeredServeMountPath ?? MCP_PATH;
 		this.registeredServePort = undefined;
+		this.registeredServeMountPath = undefined;
 		this.serveDnsName = undefined;
 		this.serveAllowedHosts.clear();
 		this.serveAllowedOrigins.clear();
 
 		if (registeredPort !== undefined) {
-			// Targeted teardown of ONLY our /api/mcp mount — never `tailscale serve reset`.
+			// Targeted teardown of ONLY our registered mount — never `tailscale serve reset`.
 			await this.adapter
-				.runTailscale(["serve", `--https=${registeredPort}`, `--set-path=${MCP_PATH}`, "off"])
+				.runTailscale(["serve", `--https=${registeredPort}`, `--set-path=${registeredMountPath}`, "off"])
 				.catch(() => undefined);
 		}
 
@@ -559,8 +610,12 @@ export class TailscaleMcpListener {
 			return;
 		}
 
+		const desiredMountPath: "/" | "/api/mcp" =
+			next.oauthEnabled && !env.rootOccupiedPorts.has(next.tailscaleHttpsPort) ? "/" : MCP_PATH;
+
 		if (
 			this.registeredServePort === next.tailscaleHttpsPort &&
+			this.registeredServeMountPath === desiredMountPath &&
 			this.serveLoopbackServer?.listening &&
 			this.serveLoopbackPort !== undefined &&
 			this.serveDnsName === env.dnsName
@@ -584,20 +639,27 @@ export class TailscaleMcpListener {
 		this.serveLoopbackServer = loopback;
 		this.serveLoopbackPort = loopbackPort;
 		this.serveDnsName = env.dnsName;
+		this.registeredServePort = next.tailscaleHttpsPort;
+		this.registeredServeMountPath = desiredMountPath;
 		this.updateServeAllowLists(env.dnsName, next.tailscaleHttpsPort, loopbackPort);
+
+		const targetUrl =
+			desiredMountPath === "/" ? `http://127.0.0.1:${loopbackPort}` : `http://127.0.0.1:${loopbackPort}${MCP_PATH}`;
 
 		const res = await this.adapter.runTailscale([
 			"serve",
 			"--bg",
 			"--yes",
 			`--https=${next.tailscaleHttpsPort}`,
-			`--set-path=${MCP_PATH}`,
-			`http://127.0.0.1:${loopbackPort}${MCP_PATH}`,
+			`--set-path=${desiredMountPath}`,
+			targetUrl,
 		]);
 		if (!res.ok) {
 			this.serveLoopbackServer = undefined;
 			this.serveLoopbackPort = undefined;
 			this.serveDnsName = undefined;
+			this.registeredServePort = undefined;
+			this.registeredServeMountPath = undefined;
 			this.serveAllowedHosts.clear();
 			this.serveAllowedOrigins.clear();
 			await closeServer(loopback).catch(() => undefined);
@@ -605,7 +667,6 @@ export class TailscaleMcpListener {
 			return;
 		}
 
-		this.registeredServePort = next.tailscaleHttpsPort;
 		this.serveError = undefined;
 	}
 
@@ -616,6 +677,7 @@ export class TailscaleMcpListener {
 		const urls: McpTailscaleEndpoint[] = [];
 
 		const serveActive = this.registeredServePort !== undefined && Boolean(this.serveLoopbackServer?.listening);
+		const serveOAuthReady = serveActive && this.currentConfig.oauthEnabled && this.registeredServeMountPath === "/";
 		const serveDns = this.serveDnsName ?? env.dnsName;
 		if (serveActive && serveDns && this.registeredServePort !== undefined) {
 			urls.push({
@@ -658,6 +720,7 @@ export class TailscaleMcpListener {
 			serveHttps: this.currentConfig.tailscaleServeHttps,
 			httpsPort: this.currentConfig.tailscaleHttpsPort,
 			serveActive,
+			serveOAuthReady,
 			urls,
 			...(error ? { error } : {}),
 		};

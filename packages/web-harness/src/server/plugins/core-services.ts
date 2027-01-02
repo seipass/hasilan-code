@@ -1,4 +1,4 @@
-import type { IncomingMessage } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ModelRuntime } from "@hasilan-code/pi-coding-agent";
 import type { CompactionSummaryResponse } from "../../shared/context-window.ts";
 import type { PluginProfile } from "../../shared/plugin-profile.ts";
@@ -76,6 +76,27 @@ export interface SudoAskpassService {
 	clearCachedPassword(sessionId: string): void;
 }
 
+export interface PublicHttpHandler {
+	handleRequest(
+		request: IncomingMessage,
+		response: ServerResponse,
+		url: URL,
+		getAuthenticatedScope: () => DeviceTokenScope | undefined,
+	): boolean | Promise<boolean>;
+	getUnauthorizedChallenge?(request: IncomingMessage, url: URL): string | undefined;
+}
+
+export interface PublicHttpRegistry {
+	register(id: string, handler: PublicHttpHandler): () => void;
+	handleRequest(
+		request: IncomingMessage,
+		response: ServerResponse,
+		url: URL,
+		getAuthenticatedScope: () => DeviceTokenScope | undefined,
+	): Promise<boolean>;
+	getUnauthorizedChallenge(request: IncomingMessage, url: URL): string | undefined;
+}
+
 export interface HostRuntimeService {
 	getOrigin(): string | undefined;
 	getLanOrigins(): readonly string[];
@@ -127,7 +148,35 @@ export const CORE_SERVICES = {
 	sudoAskpass: createServiceKey<SudoAskpassService>("plugin:sudo-askpass:service"),
 	terminals: createServiceKey<TerminalManager>("plugin:terminal:manager"),
 	hostRuntime: createServiceKey<HostRuntimeService>("core:host-runtime"),
+	publicHttp: createServiceKey<PublicHttpRegistry>("core:public-http"),
 } as const;
+
+export function createPublicHttpRegistry(): PublicHttpRegistry {
+	const handlers = new Map<string, PublicHttpHandler>();
+	return {
+		register(id, handler) {
+			handlers.set(id, handler);
+			return () => {
+				if (handlers.get(id) === handler) handlers.delete(id);
+			};
+		},
+		async handleRequest(request, response, url, getAuthenticatedScope) {
+			for (const handler of [...handlers.values()]) {
+				if (await handler.handleRequest(request, response, url, getAuthenticatedScope)) {
+					return true;
+				}
+			}
+			return false;
+		},
+		getUnauthorizedChallenge(request, url) {
+			for (const handler of [...handlers.values()]) {
+				const challenge = handler.getUnauthorizedChallenge?.(request, url);
+				if (challenge) return challenge;
+			}
+			return undefined;
+		},
+	};
+}
 
 export function createEnvironmentStatusRegistry(): EnvironmentStatusRegistry {
 	const providers = new Map<string, () => Promise<EnvironmentStatusItem>>();

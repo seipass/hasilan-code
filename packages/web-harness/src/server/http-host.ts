@@ -26,6 +26,13 @@ export interface HttpHostOptions {
 	staticDir?: string;
 	artifacts?: ArtifactStore;
 	deviceTokens?: DeviceTokenStore;
+	handlePublicRequest?: (
+		request: IncomingMessage,
+		response: ServerResponse,
+		url: URL,
+		getAuthenticatedScope: () => DeviceTokenScope | undefined,
+	) => boolean | Promise<boolean>;
+	getUnauthorizedChallenge?: (request: IncomingMessage, url: URL) => string | undefined;
 	handleApi?: (request: IncomingMessage, response: ServerResponse, url: URL) => boolean | Promise<boolean>;
 	handleWebSocket?: (socket: WebSocket, request: IncomingMessage, url: URL) => void;
 	acceptWebSocket?: (url: URL) => boolean;
@@ -276,8 +283,22 @@ export class HttpHost {
 		this.security.checkHost(request);
 		const url = this.security.parseUrl(request);
 		if (this.security.exchangeLaunchToken(request, response, url)) return;
+		if (
+			await this.options.handlePublicRequest?.(request, response, url, () => this.security.tryAuthenticate(request))
+		) {
+			return;
+		}
 		if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
-			const scope = this.security.authorizeApi(request, url.pathname);
+			let scope: DeviceTokenScope;
+			try {
+				scope = this.security.authorizeApi(request, url.pathname);
+			} catch (error) {
+				if (error instanceof HttpError && error.status === 401) {
+					const challenge = this.options.getUnauthorizedChallenge?.(request, url);
+					if (challenge) response.setHeader("WWW-Authenticate", challenge);
+				}
+				throw error;
+			}
 			requestAuthScopes.set(request, scope);
 			if (url.pathname === "/api/mcp") {
 				// Allow long-lived Streamable HTTP SSE streams and wait-mode MCP tool calls.
