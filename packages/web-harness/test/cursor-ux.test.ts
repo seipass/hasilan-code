@@ -89,6 +89,30 @@ describe("questionnaire extraction", () => {
 		]);
 	});
 
+	it("ignores numbered summary lists that are not choices", () => {
+		const messages: ChatMessage[] = [
+			{
+				messageId: "m5",
+				role: "assistant",
+				partial: false,
+				content:
+					"## 見つけたバグ\n\n1. **cache: n/a の誤判定**: 再起動直後のターンで誤表示される\n2. **再起動で transcript 編集が消える**: 起動時に raw から作り直される\n\nどちらもユニットテスト追加（21 passed）。もう一度再起動してテストしますか？",
+			},
+		];
+		expect(extractQuestionnaire(messages)).toBeUndefined();
+		// A heading above the list is not a question either, even if a later line has a question mark.
+		expect(
+			extractQuestionnaire([
+				{
+					messageId: "m6",
+					role: "assistant",
+					partial: false,
+					content: "## まだやっていない（将来案）\n\n1. 未着手A\n2. 未着手B\n\nどうしますか？",
+				},
+			]),
+		).toBeUndefined();
+	});
+
 	it("ignores partial messages, user messages, and code blocks", () => {
 		expect(
 			extractQuestionnaire([

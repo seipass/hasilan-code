@@ -44,7 +44,7 @@ function assistantText(message: ChatMessage): string {
 		.join("\n");
 }
 
-const QUESTION_CUE = /[?？]|どれ|どちら|選んで|お選び|いかが|選択|方針|案|option|choose|prefer|which/i;
+const QUESTION_CUE = /[?？]|どれ|どちら|どっち|選んで|お選び|選択して|いかが|which|choose|prefer/i;
 const OPTION_LINE = /^\s*(?:[-*]\s+)?(?:(\d+)[.)]|([A-F])[.)])\s+(.+)$/;
 
 function findTopLevelColon(text: string): number {
@@ -147,18 +147,9 @@ export function extractQuestionnaire(messages: readonly ChatMessage[]): Detected
 			break;
 		}
 	}
-	if (!QUESTION_CUE.test(prompt)) {
-		const trailing = [...lines].reverse().find((line) => {
-			const trimmed = line.trim();
-			return trimmed && !OPTION_LINE.test(trimmed) && QUESTION_CUE.test(trimmed);
-		});
-		if (trailing)
-			prompt = trailing
-				.trim()
-				.replace(/^#+\s*/, "")
-				.replace(/\*\*/g, "");
-	}
-	if (!prompt) prompt = "選択肢を選んで回答";
+	// The line right above the options must actually ask something: otherwise ordinary
+	// numbered lists (progress summaries, checklists) get mistaken for a quick-choice bar.
+	if (!prompt || !QUESTION_CUE.test(prompt)) return undefined;
 
 	return {
 		messageId: last.messageId,
