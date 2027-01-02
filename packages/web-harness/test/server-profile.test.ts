@@ -85,7 +85,7 @@ it("bounds previews, rejects invalid settings, and revokes removed workspace acc
 	} finally {
 		await restarted.shutdown();
 	}
-});
+}, 20_000);
 
 it("closes the HTTP host and runs remaining cleanup when teams and auth stall", async () => {
 	vi.stubEnv("HASILAN_CODE_AGENT_DIR", dir);

@@ -359,8 +359,11 @@ describe("external-agents T3 Code parity upgrades", () => {
 			expect(pending?.loginId).toBe(started.loginId);
 
 			// Wait for the fake app-server to emit account/login/completed
-			await new Promise((r) => setTimeout(r, 320));
-			const finished = await manager.getStatus(started.loginId!);
+			let finished = await manager.getStatus(started.loginId!);
+			for (let attempt = 0; attempt < 100 && finished.status !== "authenticated"; attempt++) {
+				await new Promise((r) => setTimeout(r, 50));
+				finished = await manager.getStatus(started.loginId!);
+			}
 			expect(finished.status).toBe("authenticated");
 			expect(finished.accountEmail).toBe("oauth-user@example.com");
 			expect(authenticatedEmails).toContain("oauth-user@example.com");
@@ -514,10 +517,15 @@ describe("external-agents T3 Code parity upgrades", () => {
 			// Switch to ask mode and trigger a file_change approval; verify diffPreview + paths arrive on surface
 			adapter.setApprovalMode("ask");
 			const promptPromise = adapter.prompt("TRIGGER_FILE_APPROVAL");
-			await new Promise((r) => setTimeout(r, 150));
-			const pendingSurfaces = surfaces
+			let pendingSurfaces = surfaces
 				.list("s-codex")
 				.filter((s) => s.kind === "external_approval" && s.status === "pending");
+			for (let attempt = 0; attempt < 100 && pendingSurfaces.length === 0; attempt++) {
+				await new Promise((r) => setTimeout(r, 50));
+				pendingSurfaces = surfaces
+					.list("s-codex")
+					.filter((s) => s.kind === "external_approval" && s.status === "pending");
+			}
 			expect(pendingSurfaces).toHaveLength(1);
 			const approval = pendingSurfaces[0];
 			if (approval?.kind === "external_approval") {
