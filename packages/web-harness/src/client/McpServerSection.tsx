@@ -1,6 +1,8 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import type {
 	McpClientStatus,
+	McpOAuthClientSummary,
+	McpOAuthCreateClientResponse,
 	McpOAuthPendingSummary,
 	McpRemoteTokenResponse,
 	McpServerStatusResponse,
@@ -14,6 +16,7 @@ import { Select } from "./Select.tsx";
 
 type RemoteTokenScope = "read-only" | "approve-only" | "full";
 type TailscaleHttpsPort = 443 | 8443 | 10000;
+type OAuthPreset = "chatgpt" | "gemini" | "custom";
 
 export function McpServerSection({
 	busy,
@@ -43,6 +46,10 @@ export function McpServerSection({
 	const [issuedRemote, setIssuedRemote] = useState<McpRemoteTokenResponse>();
 	const [oauthBusyId, setOauthBusyId] = useState<string>();
 	const [oauthScopeDrafts, setOauthScopeDrafts] = useState<Record<string, RemoteTokenScope>>({});
+	const [oauthPreset, setOauthPreset] = useState<OAuthPreset>("chatgpt");
+	const [oauthClientName, setOauthClientName] = useState("ChatGPT");
+	const [oauthCustomRedirect, setOauthCustomRedirect] = useState("");
+	const [createdOAuthClient, setCreatedOAuthClient] = useState<McpOAuthCreateClientResponse>();
 
 	useEffect(() => {
 		return () => {
@@ -218,6 +225,72 @@ export function McpServerSection({
 			onError(`OAuth 2.1 設定の更新に失敗しました: ${errorMessage(reason)}`);
 		} finally {
 			setLocalBusy(false);
+		}
+	}
+
+	async function handleToggleDcr(nextAllowed: boolean) {
+		setLocalBusy(true);
+		try {
+			await command("/api/plugin-config/mcp-server", { oauthAllowDynamicRegistration: nextAllowed }, "PATCH");
+			await loadStatus();
+			onNotice(`動的クライアント登録（DCR）を${nextAllowed ? "許可" : "無効化"}しました。`);
+		} catch (reason: unknown) {
+			onError(`DCR 設定の更新に失敗しました: ${errorMessage(reason)}`);
+		} finally {
+			setLocalBusy(false);
+		}
+	}
+
+	async function handleCreateOAuthClient(event: FormEvent<HTMLFormElement>) {
+		event.preventDefault();
+		const trimmedName = oauthClientName.trim();
+		if (!trimmedName) {
+			onError("OAuth クライアント名を入力してください。");
+			return;
+		}
+		const extraRedirects = oauthCustomRedirect
+			.split(/[\r\n,]+/)
+			.map((s) => s.trim())
+			.filter(Boolean);
+		if (oauthPreset === "custom" && extraRedirects.length === 0) {
+			onError("カスタムプリセットではリダイレクト URI を 1 件以上入力してください。");
+			return;
+		}
+		setLocalBusy(true);
+		try {
+			const res = await command<McpOAuthCreateClientResponse>(
+				"/api/mcp-server/oauth/clients",
+				{
+					name: trimmedName,
+					preset: oauthPreset,
+					...(extraRedirects.length > 0 ? { redirectUris: extraRedirects } : {}),
+				},
+				"POST",
+			);
+			setCreatedOAuthClient(res);
+			setStatus(res.status);
+			onNotice(`OAuth クライアント "${res.clientName}" を発行しました。`);
+		} catch (reason: unknown) {
+			onError(`OAuth クライアントの発行に失敗しました: ${errorMessage(reason)}`);
+		} finally {
+			setLocalBusy(false);
+		}
+	}
+
+	async function handleDeleteOAuthClient(client: McpOAuthClientSummary) {
+		setOauthBusyId(client.clientId);
+		try {
+			const res = await command<{ status: McpServerStatusResponse }>(
+				`/api/mcp-server/oauth/clients/${encodeURIComponent(client.clientId)}`,
+				undefined,
+				"DELETE",
+			);
+			setStatus(res.status);
+			onNotice(`OAuth クライアント "${client.clientName}" と紐づくトークンを削除しました。`);
+		} catch (reason: unknown) {
+			onError(`OAuth クライアントの削除に失敗しました: ${errorMessage(reason)}`);
+		} finally {
+			setOauthBusyId(undefined);
 		}
 	}
 
@@ -400,16 +473,145 @@ export function McpServerSection({
 		</>
 	);
 
+	const renderOAuthClientManager = () => (
+		<div className={styles.remoteBlock}>
+			<form className={styles.remoteForm} onSubmit={(event) => void handleCreateOAuthClient(event)}>
+				<label className={styles.remoteField}>
+					<span>プリセット</span>
+					<Select
+						aria-label="OAuth クライアントプリセット"
+						value={oauthPreset}
+						disabled={disabled}
+						onChange={(value) => {
+							const next = value as OAuthPreset;
+							setOauthPreset(next);
+							if (next === "chatgpt") setOauthClientName("ChatGPT");
+							else if (next === "gemini") setOauthClientName("Gemini");
+						}}
+					>
+						<option value="chatgpt">ChatGPT (Web)</option>
+						<option value="gemini">Gemini (Web)</option>
+						<option value="custom">カスタム</option>
+					</Select>
+				</label>
+				<label className={styles.remoteField}>
+					<span>クライアント名</span>
+					<input
+						type="text"
+						value={oauthClientName}
+						maxLength={80}
+						disabled={disabled}
+						onChange={(event) => setOauthClientName(event.currentTarget.value)}
+					/>
+				</label>
+				<label className={styles.remoteField}>
+					<span>追加リダイレクト URI（任意）</span>
+					<input
+						type="text"
+						value={oauthCustomRedirect}
+						placeholder="https://chatgpt.com/connector/oauth/..."
+						disabled={disabled}
+						onChange={(event) => setOauthCustomRedirect(event.currentTarget.value)}
+					/>
+				</label>
+				<button type="submit" disabled={disabled}>
+					OAuth クライアント発行
+				</button>
+			</form>
+
+			{createdOAuthClient && (
+				<div className={styles.snippetCard}>
+					<div className={styles.snippetHeader}>
+						<span>発行済み OAuth クライアント: {createdOAuthClient.clientName}</span>
+						<button type="button" onClick={() => setCreatedOAuthClient(undefined)}>
+							閉じる
+						</button>
+					</div>
+					<p className={styles.snippetWarning}>
+						Client Secret はこの画面でのみ表示されます。ChatGPT / Gemini の手動 OAuth 設定へ貼り付けてください。
+					</p>
+					<div className={styles.copyBar}>
+						{createdOAuthClient.mcpUrl && (
+							<button
+								type="button"
+								onClick={() => copyText(createdOAuthClient.mcpUrl!, "MCP URL", "oauth-created-mcp")}
+							>
+								<Icon name={copiedKey === "oauth-created-mcp" ? "check" : "copy"} size="inline" /> MCP URL
+							</button>
+						)}
+						<button
+							type="button"
+							onClick={() => copyText(createdOAuthClient.clientId, "Client ID", "oauth-created-id")}
+						>
+							<Icon name={copiedKey === "oauth-created-id" ? "check" : "copy"} size="inline" /> Client ID
+						</button>
+						<button
+							type="button"
+							onClick={() => copyText(createdOAuthClient.clientSecret, "Client Secret", "oauth-created-secret")}
+						>
+							<Icon name={copiedKey === "oauth-created-secret" ? "check" : "copy"} size="inline" /> Client Secret
+						</button>
+						{createdOAuthClient.authorizationUrl && (
+							<button
+								type="button"
+								onClick={() =>
+									copyText(createdOAuthClient.authorizationUrl!, "Authorization URL", "oauth-created-auth")
+								}
+							>
+								<Icon name={copiedKey === "oauth-created-auth" ? "check" : "copy"} size="inline" /> Authorization URL
+							</button>
+						)}
+						{createdOAuthClient.tokenUrl && (
+							<button
+								type="button"
+								onClick={() => copyText(createdOAuthClient.tokenUrl!, "Token URL", "oauth-created-token")}
+							>
+								<Icon name={copiedKey === "oauth-created-token" ? "check" : "copy"} size="inline" /> Token URL
+							</button>
+						)}
+					</div>
+					<pre className={styles.codePreview}>
+						{`MCP URL:           ${createdOAuthClient.mcpUrl ?? "(未公開)"}\nClient ID:         ${createdOAuthClient.clientId}\nClient Secret:     ${createdOAuthClient.clientSecret}\nAuthorization URL: ${createdOAuthClient.authorizationUrl ?? "(未公開)"}\nToken URL:         ${createdOAuthClient.tokenUrl ?? "(未公開)"}\nRedirect URIs:     ${createdOAuthClient.redirectUris.join(", ")}`}
+					</pre>
+				</div>
+			)}
+
+			{status && status.oauth.clients.length > 0 && (
+				<div className={styles.tailscaleUrlList} aria-label="登録済み OAuth クライアント">
+					{status.oauth.clients.map((client) => (
+						<div key={client.clientId} className={styles.oauthClientRow}>
+							<div className={styles.clientInfo}>
+								<span className={styles.clientLabel}>
+									{client.clientName} (<code>{client.clientId}</code>)
+								</span>
+								<span className={styles.clientPath}>{client.redirectUris.join(", ")}</span>
+							</div>
+							<button
+								type="button"
+								disabled={disabled || oauthBusyId === client.clientId}
+								onClick={() => void handleDeleteOAuthClient(client)}
+							>
+								{oauthBusyId === client.clientId ? "削除中…" : "削除"}
+							</button>
+						</div>
+					))}
+				</div>
+			)}
+		</div>
+	);
+
 	const tailscalePill = ts
-		? ts.serveActive
-			? { text: "HTTPS 公開中", className: styles.statusPill }
-			: ts.listening
-				? { text: "公開中", className: styles.statusPill }
-				: ts.enabled
-					? { text: "起動エラー", className: `${styles.statusPill} ${styles.statusPillError}` }
-					: ts.detected
-						? { text: "停止中", className: `${styles.statusPill} ${styles.statusPillMuted}` }
-						: { text: "Tailscale 未検出", className: `${styles.statusPill} ${styles.statusPillMuted}` }
+		? ts.funnelActive
+			? { text: "Funnel 公開中（インターネット）", className: `${styles.statusPill} ${styles.statusPillWarn}` }
+			: ts.serveActive
+				? { text: "HTTPS 公開中", className: styles.statusPill }
+				: ts.listening
+					? { text: "公開中", className: styles.statusPill }
+					: ts.enabled
+						? { text: "起動エラー", className: `${styles.statusPill} ${styles.statusPillError}` }
+						: ts.detected
+							? { text: "停止中", className: `${styles.statusPill} ${styles.statusPillMuted}` }
+							: { text: "Tailscale 未検出", className: `${styles.statusPill} ${styles.statusPillMuted}` }
 		: undefined;
 
 	return (
@@ -468,6 +670,11 @@ export function McpServerSection({
 												</div>
 											</div>
 											<span className={styles.clientPath}>リダイレクト先: {req.redirectUri}</span>
+											{!req.trustedRedirect && (
+												<p className={styles.errorBox} role="alert">
+													警告: 既知の AI クライアント（ChatGPT / Gemini / Claude / ローカル）以外のドメインです。心当たりがない場合は拒否してください。
+												</p>
+											)}
 											<div className={styles.oauthActions}>
 												<label className={styles.remoteField}>
 													<span>付与する権限</span>
@@ -541,7 +748,9 @@ export function McpServerSection({
 							>
 								<div className={styles.tailscaleHeader}>
 									<div className={styles.titleGroup}>
-										<h5 className={styles.tailscaleTitle}>Tailscale 公開（Tailnet 限定）</h5>
+										<h5 className={styles.tailscaleTitle}>
+											{ts.funnelActive ? "Tailscale Funnel 公開（インターネット公開）" : "Tailscale 公開（Tailnet 限定）"}
+										</h5>
 										{tailscalePill && <span className={tailscalePill.className}>{tailscalePill.text}</span>}
 										{status.oauth.enabled && (ts.listening || ts.serveOAuthReady) && (
 											<span className={styles.statusPill}>OAuth 2.1 対応</span>
@@ -607,6 +816,15 @@ export function McpServerSection({
 									</div>
 								)}
 
+								{ts.funnelActive && (
+									<p className={styles.funnelNotice}>
+										インターネット公開中（Bearer 認証・OAuth 所有者承認・レート制限で保護）。
+										{ts.httpsPort === 443
+											? "ポート 443 の既存 / サービスを保ったまま /api/mcp と /oauth のみを共存公開しています。"
+											: `現在ポート ${ts.httpsPort} で公開中です。ChatGPT が非標準ポートを拒否する場合は HTTPS ポートを 443 に変更してください（既存 / サービスとは自動共存します）。`}
+									</p>
+								)}
+
 								<div className={styles.tailscaleControls}>
 									<label className={styles.portField}>
 										<span>HTTP ポート</span>
@@ -634,7 +852,7 @@ export function McpServerSection({
 									</label>
 
 									<div className={styles.httpsToggleBox}>
-										<span>HTTPS 公開（tailscale serve）</span>
+										<span>HTTPS 公開（Tailnet / serve）</span>
 										<label className="settings-toggle">
 											<span>{ts.serveHttps ? "有効" : "無効"}</span>
 											<input
@@ -645,10 +863,39 @@ export function McpServerSection({
 												onChange={(event) => {
 													const nextHttps = event.currentTarget.checked;
 													void handleUpdateTailscale(
-														{ serveHttps: nextHttps, ...(nextHttps && !ts.enabled ? { enabled: true } : {}) },
+														{
+															serveHttps: nextHttps,
+															...(!nextHttps ? { funnel: false } : {}),
+															...(nextHttps && !ts.enabled ? { enabled: true } : {}),
+														},
 														nextHttps
 															? "Tailscale HTTPS 公開（tailscale serve）を有効にしました。"
 															: "Tailscale HTTPS 公開を無効にしました。",
+													);
+												}}
+											/>
+										</label>
+									</div>
+
+									<div className={styles.httpsToggleBox}>
+										<span>インターネット公開（Funnel）</span>
+										<label className="settings-toggle">
+											<span>{ts.funnel ? "有効" : "無効"}</span>
+											<input
+												type="checkbox"
+												aria-label="Tailscale Funnel インターネット公開を有効化"
+												checked={ts.funnel}
+												disabled={disabled || !ts.cliInstalled || !ts.dnsName}
+												onChange={(event) => {
+													const nextFunnel = event.currentTarget.checked;
+													void handleUpdateTailscale(
+														{
+															funnel: nextFunnel,
+															...(nextFunnel ? { enabled: true, serveHttps: true } : {}),
+														},
+														nextFunnel
+															? "Tailscale Funnel（インターネット公開）を有効にしました。ChatGPT / Gemini Web から接続できます。"
+															: "Tailscale Funnel を無効化し、Tailnet 限定に戻しました。",
 													);
 												}}
 											/>
@@ -669,12 +916,19 @@ export function McpServerSection({
 												);
 											}}
 										>
-											<option value="8443">8443（推奨）</option>
+											<option value="8443">8443（Tailnet 推奨）</option>
+											<option value="443">443（ChatGPT / Gemini 推奨）</option>
 											<option value="10000">10000</option>
-											<option value="443">443</option>
 										</Select>
 									</label>
 								</div>
+
+								{ts.funnelActive && (
+									<details className="settings-reconnect" open>
+										<summary>ChatGPT / Gemini Web 接続（OAuth クライアント発行・管理）</summary>
+										{renderOAuthClientManager()}
+									</details>
+								)}
 
 								{showRemoteGeneratorInline && renderRemoteTokenSection()}
 							</div>
@@ -727,6 +981,22 @@ export function McpServerSection({
 										/>
 									</label>
 								</div>
+
+								<div className={styles.remoteToggleRow}>
+									<span>動的クライアント登録（DCR: /oauth/register）を許可する（接続後はオフでロック可能）</span>
+									<label className="settings-toggle">
+										<span>{status.oauth.allowDynamicRegistration ? "許可" : "無効"}</span>
+										<input
+											type="checkbox"
+											aria-label="動的クライアント登録（DCR）を許可"
+											checked={status.oauth.allowDynamicRegistration}
+											disabled={disabled || !status.oauth.enabled}
+											onChange={(event) => void handleToggleDcr(event.currentTarget.checked)}
+										/>
+									</label>
+								</div>
+
+								{!ts?.funnelActive && renderOAuthClientManager()}
 
 								<div className={styles.endpointList}>
 									{status.httpEndpoints.local && (

@@ -36,6 +36,7 @@ export interface McpCliOptions {
 	readonly tailscaleSubAction?: McpTailscaleSubAction;
 	readonly tailscalePort?: number;
 	readonly tailscaleServeHttps?: boolean;
+	readonly tailscaleFunnel?: boolean;
 	readonly tailscaleHttpsPort?: 443 | 8443 | 10000;
 	readonly oauthSubAction?: McpOAuthSubAction;
 	readonly oauthTarget?: string;
@@ -50,7 +51,7 @@ Usage:
   hsc mcp uninstall [<client> | --all]
   hsc mcp status
   hsc mcp doctor
-  hsc mcp tailscale [status | enable | disable] [--port <port>] [--https | --no-https] [--https-port <443|8443|10000>]
+  hsc mcp tailscale [status | enable | disable] [--port <port>] [--https | --no-https] [--funnel | --no-funnel] [--https-port <443|8443|10000>]
   hsc mcp oauth [list | approve <code-or-id> [--scope full|read-only|approve-only] | deny <code-or-id>]
 
 Subcommands:
@@ -60,7 +61,7 @@ Subcommands:
   uninstall   Remove hCode MCP registration from AI client config(s)
   status      Show running daemon status, Tailscale exposure, OAuth state, and detected AI clients
   doctor      Run an end-to-end MCP initialize + tools/list connectivity check
-  tailscale   Enable, disable, or inspect tailnet-only MCP exposure (live, no restart required)
+  tailscale   Enable, disable, or inspect Tailscale / Funnel MCP exposure (live, no restart required)
   oauth       List, approve, or deny pending MCP OAuth 2.1 authorization requests
 
 Options:
@@ -70,7 +71,9 @@ Options:
   --port           Port for auto-started daemon (default 3080) or Tailscale MCP listener (default 3081)
   --https          Also expose /api/mcp over Tailscale Serve HTTPS (tailnet-only, blocks Funnel ports)
   --no-https       Disable Tailscale Serve HTTPS while keeping direct Tailscale HTTP active
-  --https-port     HTTPS port for Tailscale Serve: 8443 (default), 10000, or 443
+  --funnel         Expose MCP + OAuth publicly over Tailscale Funnel HTTPS (for ChatGPT / Gemini Web)
+  --no-funnel      Disable public Funnel exposure (return to tailnet-only Serve)
+  --https-port     HTTPS port for Tailscale Serve/Funnel: 8443 (default), 10000, or 443
   --scope          Override granted scope when running 'hsc mcp oauth approve' (full|read-only|approve-only)
   --no-auto-start  Fail instead of auto-starting a background daemon when none is running
   --all            Target all known clients (for install / uninstall)
@@ -111,6 +114,7 @@ export function parseMcpCliArgs(
 	let tailscaleSubActionExplicit = false;
 	let tailscalePort: number | undefined;
 	let tailscaleServeHttps: boolean | undefined;
+	let tailscaleFunnel: boolean | undefined;
 	let tailscaleHttpsPort: 443 | 8443 | 10000 | undefined;
 	let oauthSubAction: McpOAuthSubAction | undefined = action === "oauth" ? "list" : undefined;
 	let oauthSubActionExplicit = false;
@@ -136,6 +140,15 @@ export function parseMcpCliArgs(
 		}
 		if (arg === "--no-https") {
 			tailscaleServeHttps = false;
+			continue;
+		}
+		if (arg === "--funnel") {
+			tailscaleFunnel = true;
+			tailscaleServeHttps = true;
+			continue;
+		}
+		if (arg === "--no-funnel") {
+			tailscaleFunnel = false;
 			continue;
 		}
 		if (!arg.startsWith("-")) {
@@ -226,6 +239,7 @@ export function parseMcpCliArgs(
 		...(tailscaleSubAction ? { tailscaleSubAction } : {}),
 		...(tailscalePort !== undefined ? { tailscalePort } : {}),
 		...(tailscaleServeHttps !== undefined ? { tailscaleServeHttps } : {}),
+		...(tailscaleFunnel !== undefined ? { tailscaleFunnel } : {}),
 		...(tailscaleHttpsPort !== undefined ? { tailscaleHttpsPort } : {}),
 		...(oauthSubAction ? { oauthSubAction } : {}),
 		...(oauthTarget ? { oauthTarget } : {}),
@@ -643,16 +657,19 @@ export async function runMcpDoctor(connection: ResolvedMcpConnection): Promise<{
 }
 
 function printTailscaleStatus(ts: McpTailscaleStatus): void {
-	const state = ts.serveActive
-		? "active (HTTPS + HTTP)"
-		: ts.listening
-			? "active (HTTP)"
-			: ts.enabled
-				? "enabled (not listening)"
-				: "disabled";
+	const state = ts.funnelActive
+		? "active (Funnel Public HTTPS + Tailnet HTTP)"
+		: ts.serveActive
+			? "active (Tailnet HTTPS + HTTP)"
+			: ts.listening
+				? "active (Tailnet HTTP)"
+				: ts.enabled
+					? "enabled (not listening)"
+					: "disabled";
 	console.log(`  Tailscale: ${state}`);
 	if (ts.dnsName) console.log(`  MagicDNS:  ${ts.dnsName}`);
 	if (ts.ips.length > 0) console.log(`  IPv4:      ${ts.ips.join(", ")}`);
+	if (ts.serveMountPaths.length > 0) console.log(`  Mounts:    ${ts.serveMountPaths.join(", ")}`);
 	if (ts.urls.length > 0) {
 		console.log("  URLs:");
 		for (const entry of ts.urls) {
@@ -750,6 +767,7 @@ export async function runMcpCommand(options: {
 		const payload: Record<string, unknown> = { enabled: sub === "enable" };
 		if (parsed.tailscalePort !== undefined) payload.port = parsed.tailscalePort;
 		if (parsed.tailscaleServeHttps !== undefined) payload.serveHttps = parsed.tailscaleServeHttps;
+		if (parsed.tailscaleFunnel !== undefined) payload.funnel = parsed.tailscaleFunnel;
 		if (parsed.tailscaleHttpsPort !== undefined) payload.httpsPort = parsed.tailscaleHttpsPort;
 		const res = await fetch(`${connection.origin}/api/mcp-server/tailscale`, {
 			method: "POST",

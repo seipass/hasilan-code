@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
-import type { McpOAuthPendingSummary, McpOAuthStatus } from "../../shared/mcp-server.ts";
+import type { McpOAuthClientSummary, McpOAuthPendingSummary, McpOAuthStatus } from "../../shared/mcp-server.ts";
 import type { DeviceTokenScope, DeviceTokenStore } from "../device-tokens.ts";
 import { HttpError, sendJson } from "../http-host.ts";
 import { isTailscaleAddress } from "../network.ts";
@@ -14,13 +14,89 @@ const OAUTH_PENDING_TTL_MS = 10 * 60 * 1000;
 const OAUTH_AUTH_CODE_TTL_MS = 5 * 60 * 1000;
 const MAX_REGISTERED_CLIENTS = 200;
 const MAX_REFRESH_GRANTS = 500;
+const MAX_PENDING_AUTHORIZATIONS = 20;
 const MAX_OAUTH_BODY_BYTES = 64 * 1024;
 const PENDING_COOKIE_NAME = "hcode_oauth_pending";
 
 const SUPPORTED_SCOPES = ["mcp:full", "mcp:read-only", "mcp:approve-only"] as const;
 const FORBIDDEN_REDIRECT_SCHEMES = new Set(["javascript:", "data:", "vbscript:", "file:", "blob:", "about:"]);
+const TRUSTED_WEB_AI_HOSTS = new Set([
+	"chatgpt.com",
+	"chat.openai.com",
+	"gemini.google.com",
+	"vertexaisearch.cloud.google.com",
+	"claude.ai",
+]);
+const TRUSTED_NATIVE_SCHEMES = new Set(["cursor:", "vscode:", "claude:", "antigravity:", "windsurf:"]);
 const PKCE_VERIFIER_RE = /^[A-Za-z0-9._~-]{43,128}$/;
 const PKCE_CHALLENGE_RE = /^[A-Za-z0-9_-]{43,128}$/;
+
+export const OAUTH_CLIENT_PRESETS = {
+	chatgpt: [
+		"https://chatgpt.com/connector_platform_oauth_redirect",
+		"https://chat.openai.com/connector_platform_oauth_redirect",
+	],
+	gemini: ["https://vertexaisearch.cloud.google.com/oauth-redirect", "https://gemini.google.com/oauth-redirect"],
+} as const;
+
+/** Bounded in-memory sliding-window rate limiter to protect public Funnel endpoints from abuse. */
+export class SlidingWindowLimiter {
+	private readonly windowMs: number;
+	private readonly maxHits: number;
+	private readonly maxKeys: number;
+	private readonly buckets = new Map<string, number[]>();
+
+	constructor(windowMs: number, maxHits: number, maxKeys = 1024) {
+		this.windowMs = windowMs;
+		this.maxHits = maxHits;
+		this.maxKeys = maxKeys;
+	}
+
+	check(key: string, now = Date.now()): { readonly allowed: boolean; readonly retryAfterSec: number } {
+		const cutoff = now - this.windowMs;
+		const existing = this.buckets.get(key);
+		const recent = existing ? existing.filter((ts) => ts > cutoff) : [];
+		if (recent.length >= this.maxHits) {
+			const retryAfterMs = Math.max(1_000, recent[0]! + this.windowMs - now);
+			this.buckets.set(key, recent);
+			return { allowed: false, retryAfterSec: Math.ceil(retryAfterMs / 1000) };
+		}
+		recent.push(now);
+		if (!this.buckets.has(key) && this.buckets.size >= this.maxKeys) {
+			const oldestKey = this.buckets.keys().next().value;
+			if (oldestKey !== undefined) this.buckets.delete(oldestKey);
+		}
+		this.buckets.set(key, recent);
+		return { allowed: true, retryAfterSec: 0 };
+	}
+
+	prune(now = Date.now()): void {
+		const cutoff = now - this.windowMs;
+		for (const [key, list] of this.buckets) {
+			const recent = list.filter((ts) => ts > cutoff);
+			if (recent.length === 0) this.buckets.delete(key);
+			else this.buckets.set(key, recent);
+		}
+	}
+
+	clear(): void {
+		this.buckets.clear();
+	}
+}
+
+export function extractClientRateKey(request: IncomingMessage): string {
+	const xff = request.headers["x-forwarded-for"];
+	const raw = Array.isArray(xff) ? xff[0] : xff;
+	if (raw) {
+		const parts = raw
+			.split(",")
+			.map((p) => p.trim())
+			.filter(Boolean);
+		const hop = parts[0];
+		if (hop) return hop;
+	}
+	return request.socket.remoteAddress ?? "unknown";
+}
 
 type TokenEndpointAuthMethod = "none" | "client_secret_post" | "client_secret_basic";
 
@@ -60,7 +136,7 @@ interface PendingOAuthAuthorization {
 	readonly redirectUri: string;
 	readonly requestedScope: DeviceTokenScope;
 	readonly state?: string;
-	readonly codeChallenge: string;
+	readonly codeChallenge?: string;
 	readonly resource?: string;
 	readonly origin: string;
 	readonly createdAt: number;
@@ -75,7 +151,7 @@ interface IssuedAuthCode {
 	readonly clientName: string;
 	readonly redirectUri: string;
 	readonly scope: DeviceTokenScope;
-	readonly codeChallenge: string;
+	readonly codeChallenge?: string;
 	readonly resource?: string;
 	readonly expiresAt: number;
 	consumed: boolean;
@@ -93,6 +169,7 @@ export interface McpOAuthServerOptions {
 	readonly agentDir: string;
 	readonly getDeviceTokens: () => DeviceTokenStore | undefined;
 	readonly isEnabled: () => boolean;
+	readonly isDynamicRegistrationAllowed?: () => boolean;
 }
 
 function sha256Hex(value: string): string {
@@ -190,7 +267,32 @@ export function isAllowedOAuthRedirectUri(rawUri: string): boolean {
 	return /^[a-z][a-z0-9+.-]*:$/.test(proto);
 }
 
-function isAllowedCorsOrigin(originHeader: string | undefined, publicOrigin: string): string | undefined {
+export function isTrustedOAuthRedirectUri(rawUri: string): boolean {
+	let parsed: URL;
+	try {
+		parsed = new URL(rawUri);
+	} catch {
+		return false;
+	}
+	const proto = parsed.protocol.toLowerCase();
+	if (TRUSTED_NATIVE_SCHEMES.has(proto)) return true;
+	const host = parsed.hostname.toLowerCase();
+	if (proto === "https:" && TRUSTED_WEB_AI_HOSTS.has(host)) return true;
+	if (
+		(proto === "http:" || proto === "https:") &&
+		(host === "127.0.0.1" ||
+			host === "localhost" ||
+			host === "[::1]" ||
+			host === "::1" ||
+			isTailscaleAddress(host) ||
+			host.endsWith(".ts.net"))
+	) {
+		return true;
+	}
+	return false;
+}
+
+export function isAllowedCorsOrigin(originHeader: string | undefined, publicOrigin: string): string | undefined {
 	if (!originHeader) return undefined;
 	const trimmed = originHeader.trim();
 	if (trimmed === publicOrigin) return trimmed;
@@ -202,6 +304,9 @@ function isAllowedCorsOrigin(originHeader: string | undefined, publicOrigin: str
 	}
 	if (parsed.origin !== trimmed) return undefined;
 	const host = parsed.hostname.toLowerCase();
+	if (parsed.protocol === "https:" && TRUSTED_WEB_AI_HOSTS.has(host)) {
+		return trimmed;
+	}
 	if (
 		(parsed.protocol === "http:" || parsed.protocol === "https:") &&
 		(host === "127.0.0.1" ||
@@ -214,6 +319,18 @@ function isAllowedCorsOrigin(originHeader: string | undefined, publicOrigin: str
 		return trimmed;
 	}
 	return undefined;
+}
+
+export function buildMcpCorsHeaders(request: IncomingMessage, publicOrigin: string): Record<string, string> {
+	const allowed = isAllowedCorsOrigin(request.headers.origin, publicOrigin);
+	if (!allowed) return {};
+	return {
+		"Access-Control-Allow-Origin": allowed,
+		Vary: "Origin",
+		"Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+		"Access-Control-Allow-Headers": "Content-Type, Authorization, Accept, MCP-Protocol-Version, MCP-Session-Id",
+		"Access-Control-Expose-Headers": "MCP-Session-Id, WWW-Authenticate",
+	};
 }
 
 function isMatchingResourceIndicator(resource: string | undefined, publicOrigin: string): boolean {
@@ -414,6 +531,11 @@ function renderConsentPage(options: {
     <div>リダイレクト先: <code>${escapeHtml(pending.redirectUri)}</code></div>
     <div>要求権限: <strong>${escapeHtml(scopeLabel(pending.requestedScope))}</strong></div>
   </div>
+  ${
+		!isTrustedOAuthRedirectUri(pending.redirectUri)
+			? `<div class="error" role="alert">警告: リダイレクト先ドメインは既知の AI クライアント（ChatGPT / Gemini / Claude / ローカル）に一致しません。心当たりのない接続要求は「拒否」してください。</div>`
+			: ""
+  }
   ${errorMessage ? `<div class="error" role="alert">${escapeHtml(errorMessage)}</div>` : ""}
   ${
 		!ownerAuthenticated
@@ -535,12 +657,18 @@ function parseStoredFile(raw: unknown): { clients: StoredOAuthClient[]; grants: 
 	return { clients, grants };
 }
 
-export function isMcpOAuthPath(pathname: string): boolean {
+function normalizeOAuthPath(pathname: string): string {
+	return pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
+}
+
+export function isMcpOAuthPath(rawPathname: string): boolean {
+	const pathname = normalizeOAuthPath(rawPathname);
 	return (
 		pathname === "/.well-known/oauth-protected-resource" ||
 		pathname === "/.well-known/oauth-protected-resource/api/mcp" ||
 		pathname === "/.well-known/oauth-authorization-server" ||
 		pathname === "/.well-known/oauth-authorization-server/api/mcp" ||
+		pathname === "/.well-known/openid-configuration" ||
 		pathname === "/oauth/register" ||
 		pathname === "/oauth/authorize" ||
 		pathname === "/oauth/authorize/pending" ||
@@ -555,10 +683,16 @@ export class McpOAuthServer {
 	private readonly filePath: string;
 	private readonly getDeviceTokens: () => DeviceTokenStore | undefined;
 	private readonly isEnabled: () => boolean;
+	private readonly isDynamicRegistrationAllowed: () => boolean;
 	private clients = new Map<string, StoredOAuthClient>();
 	private grants = new Map<string, StoredOAuthRefreshGrant>();
 	private readonly pending = new Map<string, PendingOAuthAuthorization>();
 	private readonly authCodes = new Map<string, IssuedAuthCode>();
+	private readonly registerLimiter = new SlidingWindowLimiter(10 * 60_000, 10);
+	private readonly registerGlobalLimiter = new SlidingWindowLimiter(10 * 60_000, 30, 4);
+	private readonly authorizeLimiter = new SlidingWindowLimiter(5 * 60_000, 20);
+	private readonly tokenLimiter = new SlidingWindowLimiter(5 * 60_000, 40);
+	private readonly ownerTokenFailLimiter = new SlidingWindowLimiter(15 * 60_000, 5);
 	private persistChain: Promise<void> = Promise.resolve();
 	private readonly pruneTimer: ReturnType<typeof setInterval>;
 
@@ -566,6 +700,7 @@ export class McpOAuthServer {
 		this.filePath = join(options.agentDir, "web-harness", "mcp-oauth.json");
 		this.getDeviceTokens = options.getDeviceTokens;
 		this.isEnabled = options.isEnabled;
+		this.isDynamicRegistrationAllowed = options.isDynamicRegistrationAllowed ?? (() => true);
 		this.loadSync();
 		this.pruneTimer = setInterval(() => this.pruneExpired(), 60_000);
 		this.pruneTimer.unref();
@@ -618,6 +753,11 @@ export class McpOAuthServer {
 				removedGrant = true;
 			}
 		}
+		this.registerLimiter.prune(now);
+		this.registerGlobalLimiter.prune(now);
+		this.authorizeLimiter.prune(now);
+		this.tokenLimiter.prune(now);
+		this.ownerTokenFailLimiter.prune(now);
 		if (removedGrant) void this.persist().catch(() => undefined);
 	}
 
@@ -639,17 +779,86 @@ export class McpOAuthServer {
 				clientId: entry.clientId,
 				clientName: entry.clientName,
 				redirectUri: entry.redirectUri,
+				trustedRedirect: isTrustedOAuthRedirectUri(entry.redirectUri),
 				requestedScope: entry.requestedScope,
 				createdAt: new Date(entry.createdAt).toISOString(),
 				expiresAt: new Date(entry.expiresAt).toISOString(),
 			});
 		}
+		const clients: McpOAuthClientSummary[] = [...this.clients.values()].map((client) => ({
+			clientId: client.clientId,
+			clientName: client.clientName,
+			redirectUris: [...client.redirectUris],
+			tokenEndpointAuthMethod: client.tokenEndpointAuthMethod,
+			createdAt: client.createdAt,
+		}));
 		return {
 			enabled: this.isEnabled(),
+			allowDynamicRegistration: this.isDynamicRegistrationAllowed(),
 			clientCount: this.clients.size,
 			activeGrantCount: this.grants.size,
+			clients,
 			pendingRequests,
 		};
+	}
+
+	async createStaticClient(options: { readonly name: string; readonly redirectUris: readonly string[] }): Promise<{
+		readonly clientId: string;
+		readonly clientSecret: string;
+		readonly clientName: string;
+		readonly redirectUris: readonly string[];
+	}> {
+		const trimmedName = options.name.trim().slice(0, 80);
+		if (!trimmedName) {
+			throw new HttpError(400, "クライアント名を入力してください。");
+		}
+		const normalizedUris = [...new Set(options.redirectUris.map((u) => u.trim()).filter(Boolean))];
+		if (normalizedUris.length === 0 || normalizedUris.length > 10) {
+			throw new HttpError(400, "有効なリダイレクト URI を 1〜10 件指定してください。");
+		}
+		for (const uri of normalizedUris) {
+			if (!isAllowedOAuthRedirectUri(uri)) {
+				throw new HttpError(400, `許可されていないリダイレクト URI です: ${uri}`);
+			}
+		}
+		if (this.clients.size >= MAX_REGISTERED_CLIENTS) {
+			const oldestKey = this.clients.keys().next().value;
+			if (oldestKey) this.clients.delete(oldestKey);
+		}
+		const clientId = `hcc_${randomBytes(16).toString("base64url")}`;
+		const clientSecret = `hcs_${randomBytes(24).toString("base64url")}`;
+		const record: StoredOAuthClient = {
+			clientId,
+			clientSecretHash: sha256Hex(clientSecret),
+			clientName: trimmedName,
+			redirectUris: normalizedUris,
+			tokenEndpointAuthMethod: "client_secret_post",
+			createdAt: new Date().toISOString(),
+		};
+		this.clients.set(clientId, record);
+		await this.persist();
+		return {
+			clientId,
+			clientSecret,
+			clientName: trimmedName,
+			redirectUris: normalizedUris,
+		};
+	}
+
+	async deleteClient(clientId: string): Promise<boolean> {
+		if (!this.clients.delete(clientId)) return false;
+		const store = this.getDeviceTokens();
+		for (const [id, grant] of this.grants) {
+			if (grant.clientId === clientId) {
+				this.grants.delete(id);
+				await store?.revoke(grant.deviceTokenId).catch(() => undefined);
+			}
+		}
+		for (const [id, entry] of this.pending) {
+			if (entry.clientId === clientId) this.pending.delete(id);
+		}
+		await this.persist();
+		return true;
 	}
 
 	private mintAuthCode(pending: PendingOAuthAuthorization, scope: DeviceTokenScope): string {
@@ -661,7 +870,7 @@ export class McpOAuthServer {
 			clientName: pending.clientName,
 			redirectUri: pending.redirectUri,
 			scope,
-			codeChallenge: pending.codeChallenge,
+			...(pending.codeChallenge ? { codeChallenge: pending.codeChallenge } : {}),
 			...(pending.resource ? { resource: pending.resource } : {}),
 			expiresAt: Date.now() + OAUTH_AUTH_CODE_TTL_MS,
 			consumed: false,
@@ -710,6 +919,7 @@ export class McpOAuthServer {
 			clientId: target.clientId,
 			clientName: target.clientName,
 			redirectUri: target.redirectUri,
+			trustedRedirect: isTrustedOAuthRedirectUri(target.redirectUri),
 			requestedScope: scopeOverride ?? target.requestedScope,
 			createdAt: new Date(target.createdAt).toISOString(),
 			expiresAt: new Date(target.expiresAt).toISOString(),
@@ -775,7 +985,7 @@ export class McpOAuthServer {
 		url: URL,
 		context: OAuthRequestContext,
 	): Promise<boolean> {
-		const { pathname } = url;
+		const pathname = normalizeOAuthPath(url.pathname);
 		if (!isMcpOAuthPath(pathname)) return false;
 		if (!this.isEnabled()) return false;
 
@@ -811,10 +1021,11 @@ export class McpOAuthServer {
 			return true;
 		}
 
-		// 2. RFC 8414 Authorization Server Metadata
+		// 2. RFC 8414 Authorization Server Metadata (+ OIDC discovery alias for web connectors)
 		if (
 			pathname === "/.well-known/oauth-authorization-server" ||
-			pathname === "/.well-known/oauth-authorization-server/api/mcp"
+			pathname === "/.well-known/oauth-authorization-server/api/mcp" ||
+			pathname === "/.well-known/openid-configuration"
 		) {
 			const cors = this.buildCorsHeaders(request, context.publicOrigin);
 			if (method === "OPTIONS") {
@@ -832,7 +1043,9 @@ export class McpOAuthServer {
 					issuer: context.publicOrigin,
 					authorization_endpoint: `${context.publicOrigin}/oauth/authorize`,
 					token_endpoint: `${context.publicOrigin}/oauth/token`,
-					registration_endpoint: `${context.publicOrigin}/oauth/register`,
+					...(this.isDynamicRegistrationAllowed()
+						? { registration_endpoint: `${context.publicOrigin}/oauth/register` }
+						: {}),
 					revocation_endpoint: `${context.publicOrigin}/oauth/revoke`,
 					response_types_supported: ["code"],
 					response_modes_supported: ["query"],
@@ -879,7 +1092,7 @@ export class McpOAuthServer {
 		// 5. Authorization Endpoint (GET initiates, POST submits consent form)
 		if (pathname === "/oauth/authorize") {
 			if (method === "GET") {
-				this.handleAuthorizeGet(response, url, context);
+				this.handleAuthorizeGet(request, response, url, context);
 				return true;
 			}
 			if (method === "POST") {
@@ -939,6 +1152,21 @@ export class McpOAuthServer {
 		response: ServerResponse,
 		cors: Record<string, string>,
 	): Promise<void> {
+		if (!this.isDynamicRegistrationAllowed()) {
+			sendOAuthError(response, 403, "access_denied", "Dynamic client registration is disabled", cors);
+			return;
+		}
+		const rateKey = extractClientRateKey(request);
+		const ipLimit = this.registerLimiter.check(rateKey);
+		const globalLimit = this.registerGlobalLimiter.check("global");
+		if (!ipLimit.allowed || !globalLimit.allowed) {
+			const retry = Math.max(ipLimit.retryAfterSec, globalLimit.retryAfterSec);
+			sendOAuthError(response, 429, "temporarily_unavailable", "Too many registration requests", {
+				...cors,
+				"Retry-After": String(retry),
+			});
+			return;
+		}
 		const raw = await readBoundedBody(request);
 		let parsed: unknown;
 		try {
@@ -1035,7 +1263,39 @@ export class McpOAuthServer {
 		);
 	}
 
-	private handleAuthorizeGet(response: ServerResponse, url: URL, context: OAuthRequestContext): void {
+	private handleAuthorizeGet(
+		request: IncomingMessage,
+		response: ServerResponse,
+		url: URL,
+		context: OAuthRequestContext,
+	): void {
+		const rateKey = extractClientRateKey(request);
+		const authLimit = this.authorizeLimiter.check(rateKey);
+		if (!authLimit.allowed) {
+			sendOAuthHtml(
+				response,
+				429,
+				renderSimpleErrorPage(
+					"リクエストが多すぎます",
+					"短時間に多数の認可リクエストが行われました。しばらく待ってから再度お試しください。",
+				),
+				{ "Retry-After": String(authLimit.retryAfterSec) },
+			);
+			return;
+		}
+		if (this.pending.size >= MAX_PENDING_AUTHORIZATIONS) {
+			sendOAuthHtml(
+				response,
+				429,
+				renderSimpleErrorPage(
+					"承認待ちリクエストの上限に達しました",
+					"hCode の「設定 > MCP」で既存の承認待ちリクエストを処理してから再度お試しください。",
+				),
+				{ "Retry-After": "30" },
+			);
+			return;
+		}
+
 		const clientId = url.searchParams.get("client_id")?.trim() ?? "";
 		const redirectUri = url.searchParams.get("redirect_uri")?.trim() ?? "";
 		const client = this.clients.get(clientId);
@@ -1072,9 +1332,12 @@ export class McpOAuthServer {
 			redirectError("unsupported_response_type", "Only response_type=code is supported");
 			return;
 		}
-		if (codeChallengeMethod !== "S256" || !PKCE_CHALLENGE_RE.test(codeChallenge)) {
-			redirectError("invalid_request", "PKCE with code_challenge_method=S256 is required");
-			return;
+		const isPublicClient = client.tokenEndpointAuthMethod === "none";
+		if (isPublicClient || codeChallenge || codeChallengeMethod) {
+			if (codeChallengeMethod !== "S256" || !PKCE_CHALLENGE_RE.test(codeChallenge)) {
+				redirectError("invalid_request", "PKCE with code_challenge_method=S256 is required");
+				return;
+			}
 		}
 		if (!isMatchingResourceIndicator(resource, context.publicOrigin)) {
 			redirectError("invalid_target", "Requested resource does not match this MCP server");
@@ -1093,7 +1356,7 @@ export class McpOAuthServer {
 			redirectUri,
 			requestedScope,
 			...(state !== undefined ? { state } : {}),
-			codeChallenge,
+			...(codeChallenge ? { codeChallenge } : {}),
 			...(resource ? { resource } : {}),
 			origin: context.publicOrigin,
 			createdAt: now,
@@ -1223,6 +1486,20 @@ export class McpOAuthServer {
 		}
 
 		if (!verifiedOwner) {
+			const rateKey = extractClientRateKey(request);
+			const failLimit = this.ownerTokenFailLimiter.check(rateKey);
+			if (!failLimit.allowed) {
+				sendOAuthHtml(
+					response,
+					429,
+					renderSimpleErrorPage(
+						"認証試行回数が上限を超えました",
+						"しばらく待ってから再度お試しいただくか、hCode 本体の「設定 > MCP」から承認してください。",
+					),
+					{ "Retry-After": String(failLimit.retryAfterSec) },
+				);
+				return;
+			}
 			sendOAuthHtml(
 				response,
 				403,
@@ -1251,6 +1528,15 @@ export class McpOAuthServer {
 		response: ServerResponse,
 		cors: Record<string, string>,
 	): Promise<void> {
+		const rateKey = extractClientRateKey(request);
+		const tokenLimit = this.tokenLimiter.check(rateKey);
+		if (!tokenLimit.allowed) {
+			sendOAuthError(response, 429, "temporarily_unavailable", "Too many token requests", {
+				...cors,
+				"Retry-After": String(tokenLimit.retryAfterSec),
+			});
+			return;
+		}
 		const params = await readFormOrJsonParams(request);
 		const authResult = this.authenticateClient(request, params);
 		if (authResult.kind === "error") {
@@ -1269,14 +1555,8 @@ export class McpOAuthServer {
 			const rawCode = params.code?.trim() ?? "";
 			const redirectUri = params.redirect_uri?.trim() ?? "";
 			const codeVerifier = params.code_verifier?.trim() ?? "";
-			if (!rawCode || !redirectUri || !codeVerifier) {
-				sendOAuthError(
-					response,
-					400,
-					"invalid_request",
-					"code, redirect_uri, and code_verifier are required",
-					cors,
-				);
+			if (!rawCode || !redirectUri) {
+				sendOAuthError(response, 400, "invalid_request", "code and redirect_uri are required", cors);
 				return;
 			}
 			const codeRecord = this.authCodes.get(sha256Hex(rawCode));
@@ -1307,14 +1587,17 @@ export class McpOAuthServer {
 				);
 				return;
 			}
-			if (!PKCE_VERIFIER_RE.test(codeVerifier)) {
-				sendOAuthError(response, 400, "invalid_grant", "Invalid PKCE code_verifier format", cors);
-				return;
-			}
-			const computedChallenge = sha256Base64Url(codeVerifier);
-			if (!safeEqualString(computedChallenge, codeRecord.codeChallenge)) {
-				sendOAuthError(response, 400, "invalid_grant", "PKCE code_verifier verification failed", cors);
-				return;
+			const pkceRequired = client.tokenEndpointAuthMethod === "none" || Boolean(codeRecord.codeChallenge);
+			if (pkceRequired) {
+				if (!codeVerifier || !codeRecord.codeChallenge || !PKCE_VERIFIER_RE.test(codeVerifier)) {
+					sendOAuthError(response, 400, "invalid_grant", "Valid PKCE code_verifier is required", cors);
+					return;
+				}
+				const computedChallenge = sha256Base64Url(codeVerifier);
+				if (!safeEqualString(computedChallenge, codeRecord.codeChallenge)) {
+					sendOAuthError(response, 400, "invalid_grant", "PKCE code_verifier verification failed", cors);
+					return;
+				}
 			}
 			if (params.resource && codeRecord.resource && params.resource.trim() !== codeRecord.resource) {
 				sendOAuthError(response, 400, "invalid_target", "Requested resource does not match authorization", cors);
@@ -1470,5 +1753,10 @@ export class McpOAuthServer {
 		clearInterval(this.pruneTimer);
 		this.pending.clear();
 		this.authCodes.clear();
+		this.registerLimiter.clear();
+		this.registerGlobalLimiter.clear();
+		this.authorizeLimiter.clear();
+		this.tokenLimiter.clear();
+		this.ownerTokenFailLimiter.clear();
 	}
 }

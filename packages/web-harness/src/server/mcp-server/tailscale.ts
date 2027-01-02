@@ -11,12 +11,26 @@ import {
 import type { DeviceTokenScope, DeviceTokenStore } from "../device-tokens.ts";
 import { HttpError, sendJson } from "../http-host.ts";
 import { getTailscaleAddresses, isTailscaleAddress } from "../network.ts";
-import { isMcpOAuthPath, type McpOAuthServer } from "./oauth.ts";
+import {
+	buildMcpCorsHeaders,
+	extractClientRateKey,
+	isAllowedCorsOrigin,
+	isMcpOAuthPath,
+	type McpOAuthServer,
+	SlidingWindowLimiter,
+} from "./oauth.ts";
 
 const execFileAsync = promisify(execFile);
 
 const TAILSCALE_COMMAND_TIMEOUT_MS = 8_000;
 const MCP_PATH = "/api/mcp";
+const OAUTH_COEXIST_SUBPATH_MOUNTS = [
+	"/api/mcp",
+	"/oauth",
+	"/.well-known/oauth-protected-resource",
+	"/.well-known/oauth-authorization-server",
+	"/.well-known/openid-configuration",
+] as const;
 
 export interface TailscaleCommandResult {
 	readonly ok: boolean;
@@ -312,9 +326,11 @@ export class TailscaleMcpListener {
 	private currentConfig: McpServerConfig = {
 		httpEnabled: true,
 		oauthEnabled: true,
+		oauthAllowDynamicRegistration: true,
 		tailscaleEnabled: false,
 		tailscalePort: DEFAULT_MCP_TAILSCALE_PORT,
 		tailscaleServeHttps: false,
+		tailscaleFunnel: false,
 		tailscaleHttpsPort: DEFAULT_MCP_TAILSCALE_HTTPS_PORT,
 	};
 
@@ -329,11 +345,15 @@ export class TailscaleMcpListener {
 	private serveLoopbackServer?: Server;
 	private serveLoopbackPort?: number;
 	private registeredServePort?: 443 | 8443 | 10000;
-	private registeredServeMountPath?: "/" | "/api/mcp";
+	private registeredServeMode?: "serve" | "funnel";
+	private registeredServeMountPaths: string[] = [];
 	private serveDnsName?: string;
 	private serveAllowedHosts = new Set<string>();
 	private serveAllowedOrigins = new Set<string>();
 	private serveError?: string;
+
+	private readonly invalidTokenLimiter = new SlidingWindowLimiter(15 * 60_000, 20);
+	private readonly unauthProbeLimiter = new SlidingWindowLimiter(5 * 60_000, 60);
 
 	constructor(options: TailscaleMcpListenerOptions) {
 		this.getDeviceTokens = options.getDeviceTokens;
@@ -464,27 +484,48 @@ export class TailscaleMcpListener {
 			if (handled) return;
 		}
 
+		const pathname = parsedUrl.pathname.length > 1 ? parsedUrl.pathname.replace(/\/+$/, "") : parsedUrl.pathname;
+		const pathAllowed =
+			mode === "direct"
+				? pathname === MCP_PATH
+				: pathname === MCP_PATH ||
+					(this.registeredServeMountPaths.length === 1 &&
+						this.registeredServeMountPaths[0] === MCP_PATH &&
+						pathname === "/");
+		if (!pathAllowed) {
+			throw new HttpError(404, "Not found");
+		}
+
+		const mcpCors = buildMcpCorsHeaders(request, publicOrigin);
 		const rawOrigin = request.headers.origin?.trim().toLowerCase();
 		if (rawOrigin) {
 			const allowedOrigins = mode === "direct" ? this.directAllowedOrigins : this.serveAllowedOrigins;
-			if (!allowedOrigins.has(rawOrigin)) {
+			const corsAllowed = Boolean(isAllowedCorsOrigin(request.headers.origin, publicOrigin));
+			if (!allowedOrigins.has(rawOrigin) && !corsAllowed) {
 				throw new HttpError(403, "許可されていない Origin ヘッダーです。");
 			}
 		}
 
-		const pathname = parsedUrl.pathname;
-		const pathAllowed =
-			mode === "direct"
-				? pathname === MCP_PATH
-				: pathname === MCP_PATH || (this.registeredServeMountPath === MCP_PATH && pathname === "/");
-		if (!pathAllowed) {
-			throw new HttpError(404, "Not found");
+		if ((request.method ?? "GET").toUpperCase() === "OPTIONS") {
+			response.writeHead(204, mcpCors);
+			response.end();
+			return;
+		}
+
+		for (const [headerName, headerValue] of Object.entries(mcpCors)) {
+			response.setHeader(headerName, headerValue);
 		}
 
 		const token = extractBearerToken(request);
 		const store = this.getDeviceTokens();
 		const record = token && store ? store.verify(token) : undefined;
 		if (!record) {
+			const rateKey = extractClientRateKey(request);
+			const limit = token ? this.invalidTokenLimiter.check(rateKey) : this.unauthProbeLimiter.check(rateKey);
+			if (!limit.allowed) {
+				response.setHeader("Retry-After", String(limit.retryAfterSec));
+				throw new HttpError(429, "認証エラー回数が上限を超えました。しばらく待ってから再度お試しください。");
+			}
 			const challenge = this.oauth ? this.oauth.getWwwAuthenticateHeader(publicOrigin) : 'Bearer realm="hCode MCP"';
 			response.setHeader("WWW-Authenticate", challenge);
 			throw new HttpError(401, "有効なデバイストークン（Authorization: Bearer hct_...）が必要です。");
@@ -513,18 +554,27 @@ export class TailscaleMcpListener {
 
 	private async stopServeProxy(): Promise<void> {
 		const registeredPort = this.registeredServePort;
-		const registeredMountPath = this.registeredServeMountPath ?? MCP_PATH;
+		const registeredMode = this.registeredServeMode ?? "serve";
+		const mountPaths = [...this.registeredServeMountPaths];
 		this.registeredServePort = undefined;
-		this.registeredServeMountPath = undefined;
+		this.registeredServeMode = undefined;
+		this.registeredServeMountPaths = [];
 		this.serveDnsName = undefined;
 		this.serveAllowedHosts.clear();
 		this.serveAllowedOrigins.clear();
 
-		if (registeredPort !== undefined) {
-			// Targeted teardown of ONLY our registered mount — never `tailscale serve reset`.
-			await this.adapter
-				.runTailscale(["serve", `--https=${registeredPort}`, `--set-path=${registeredMountPath}`, "off"])
-				.catch(() => undefined);
+		if (registeredPort !== undefined && mountPaths.length > 0) {
+			// Targeted teardown of ONLY our registered paths — never `tailscale serve/funnel reset`.
+			// When we mounted `/` via funnel, `tailscale funnel --https=<port> --set-path=/ off` disables Funnel on that port.
+			// When we mounted subpaths on a shared port (e.g. :443 alongside an existing `/`), `tailscale serve ... off`
+			// removes ONLY our subpaths without disabling Funnel on the pre-existing `/` service.
+			const ownsRoot = mountPaths.length === 1 && mountPaths[0] === "/";
+			const teardownCmd = ownsRoot && registeredMode === "funnel" ? "funnel" : "serve";
+			for (const mountPath of mountPaths) {
+				await this.adapter
+					.runTailscale([teardownCmd, `--https=${registeredPort}`, `--set-path=${mountPath}`, "off"])
+					.catch(() => undefined);
+			}
 		}
 
 		const loopback = this.serveLoopbackServer;
@@ -545,8 +595,9 @@ export class TailscaleMcpListener {
 			return;
 		}
 
+		const wantHttps = next.tailscaleServeHttps || next.tailscaleFunnel;
 		const env = await detectTailscaleEnvironment(this.adapter, {
-			includeServeStatus: next.tailscaleServeHttps,
+			includeServeStatus: wantHttps,
 		});
 
 		// 1. Direct Tailscale IPv4 MCP-only HTTP listener
@@ -581,16 +632,18 @@ export class TailscaleMcpListener {
 			}
 		}
 
-		// 2. Optional Tailscale Serve HTTPS (tailnet-only, strictly refuses Funnel-enabled ports)
-		if (!next.tailscaleServeHttps) {
+		// 2. Optional Tailscale Serve HTTPS (tailnet-only) or Tailscale Funnel HTTPS (explicit public internet opt-in)
+		if (!wantHttps) {
 			this.serveError = undefined;
 			await this.stopServeProxy();
 			return;
 		}
 
+		const desiredMode: "serve" | "funnel" = next.tailscaleFunnel ? "funnel" : "serve";
+
 		if (!env.cliInstalled) {
 			await this.stopServeProxy();
-			this.serveError = "tailscale CLI が見つからないため HTTPS 公開（tailscale serve）を利用できません。";
+			this.serveError = `tailscale CLI が見つからないため HTTPS 公開（tailscale ${desiredMode}）を利用できません。`;
 			return;
 		}
 		if (!env.running || !env.dnsName) {
@@ -604,18 +657,36 @@ export class TailscaleMcpListener {
 			this.serveError = env.serveStatusError;
 			return;
 		}
-		if (env.funnelPorts.has(next.tailscaleHttpsPort)) {
+		if (desiredMode === "serve" && env.funnelPorts.has(next.tailscaleHttpsPort)) {
 			await this.stopServeProxy();
-			this.serveError = `ポート ${next.tailscaleHttpsPort} では Tailscale Funnel（インターネット公開）が有効なため、セキュリティ保護により MCP HTTPS 公開をブロックしました。ポート 8443 または 10000 を選択してください。`;
+			this.serveError = `ポート ${next.tailscaleHttpsPort} では Tailscale Funnel（インターネット公開）が有効なため、Tailnet 限定モードのセキュリティ保護によりブロックしました。インターネット公開を許可する場合は「Tailscale Funnel」を有効にするか、ポート 8443 または 10000 を選択してください。`;
 			return;
 		}
 
-		const desiredMountPath: "/" | "/api/mcp" =
-			next.oauthEnabled && !env.rootOccupiedPorts.has(next.tailscaleHttpsPort) ? "/" : MCP_PATH;
+		const rootOccupiedByOther =
+			env.rootOccupiedPorts.has(next.tailscaleHttpsPort) &&
+			!(
+				this.registeredServePort === next.tailscaleHttpsPort &&
+				this.registeredServeMountPaths.length === 1 &&
+				this.registeredServeMountPaths[0] === "/"
+			);
+
+		const desiredMountPaths: string[] = !next.oauthEnabled
+			? [MCP_PATH]
+			: !rootOccupiedByOther
+				? ["/"]
+				: desiredMode === "funnel"
+					? [...OAUTH_COEXIST_SUBPATH_MOUNTS]
+					: [MCP_PATH];
+
+		const sameMounts =
+			this.registeredServePort === next.tailscaleHttpsPort &&
+			this.registeredServeMode === desiredMode &&
+			this.registeredServeMountPaths.length === desiredMountPaths.length &&
+			this.registeredServeMountPaths.every((p, idx) => p === desiredMountPaths[idx]);
 
 		if (
-			this.registeredServePort === next.tailscaleHttpsPort &&
-			this.registeredServeMountPath === desiredMountPath &&
+			sameMounts &&
 			this.serveLoopbackServer?.listening &&
 			this.serveLoopbackPort !== undefined &&
 			this.serveDnsName === env.dnsName
@@ -632,7 +703,7 @@ export class TailscaleMcpListener {
 			loopbackPort = await listenServer(loopback, "127.0.0.1", 0);
 		} catch (error) {
 			await closeServer(loopback).catch(() => undefined);
-			this.serveError = `Tailscale Serve 用ローカル待受の起動に失敗しました: ${error instanceof Error ? error.message : String(error)}`;
+			this.serveError = `Tailscale ${desiredMode === "funnel" ? "Funnel" : "Serve"} 用ローカル待受の起動に失敗しました: ${error instanceof Error ? error.message : String(error)}`;
 			return;
 		}
 
@@ -640,31 +711,46 @@ export class TailscaleMcpListener {
 		this.serveLoopbackPort = loopbackPort;
 		this.serveDnsName = env.dnsName;
 		this.registeredServePort = next.tailscaleHttpsPort;
-		this.registeredServeMountPath = desiredMountPath;
+		this.registeredServeMode = desiredMode;
+		this.registeredServeMountPaths = [...desiredMountPaths];
 		this.updateServeAllowLists(env.dnsName, next.tailscaleHttpsPort, loopbackPort);
 
-		const targetUrl =
-			desiredMountPath === "/" ? `http://127.0.0.1:${loopbackPort}` : `http://127.0.0.1:${loopbackPort}${MCP_PATH}`;
-
-		const res = await this.adapter.runTailscale([
-			"serve",
-			"--bg",
-			"--yes",
-			`--https=${next.tailscaleHttpsPort}`,
-			`--set-path=${desiredMountPath}`,
-			targetUrl,
-		]);
-		if (!res.ok) {
-			this.serveLoopbackServer = undefined;
-			this.serveLoopbackPort = undefined;
-			this.serveDnsName = undefined;
-			this.registeredServePort = undefined;
-			this.registeredServeMountPath = undefined;
-			this.serveAllowedHosts.clear();
-			this.serveAllowedOrigins.clear();
-			await closeServer(loopback).catch(() => undefined);
-			this.serveError = formatServePermissionError(res.stderr);
-			return;
+		const mountedSoFar: string[] = [];
+		for (const mountPath of desiredMountPaths) {
+			const targetUrl =
+				mountPath === "/" ? `http://127.0.0.1:${loopbackPort}` : `http://127.0.0.1:${loopbackPort}${mountPath}`;
+			const res = await this.adapter.runTailscale([
+				desiredMode,
+				"--bg",
+				"--yes",
+				`--https=${next.tailscaleHttpsPort}`,
+				`--set-path=${mountPath}`,
+				targetUrl,
+			]);
+			if (!res.ok) {
+				// Roll back any paths we just mounted in this attempt without touching unrelated paths.
+				const rollbackCmd = mountPath === "/" && desiredMode === "funnel" ? "funnel" : "serve";
+				for (const prev of mountedSoFar) {
+					await this.adapter
+						.runTailscale([rollbackCmd, `--https=${next.tailscaleHttpsPort}`, `--set-path=${prev}`, "off"])
+						.catch(() => undefined);
+				}
+				this.serveLoopbackServer = undefined;
+				this.serveLoopbackPort = undefined;
+				this.serveDnsName = undefined;
+				this.registeredServePort = undefined;
+				this.registeredServeMode = undefined;
+				this.registeredServeMountPaths = [];
+				this.serveAllowedHosts.clear();
+				this.serveAllowedOrigins.clear();
+				await closeServer(loopback).catch(() => undefined);
+				this.serveError =
+					desiredMode === "funnel" && res.stderr.toLowerCase().includes("funnel")
+						? `Tailscale Funnel の有効化に失敗しました: ${res.stderr.trim()}（Tailscale 管理コンソールの ACL で Funnel を許可してください）`
+						: formatServePermissionError(res.stderr);
+				return;
+			}
+			mountedSoFar.push(mountPath);
 		}
 
 		this.serveError = undefined;
@@ -677,11 +763,17 @@ export class TailscaleMcpListener {
 		const urls: McpTailscaleEndpoint[] = [];
 
 		const serveActive = this.registeredServePort !== undefined && Boolean(this.serveLoopbackServer?.listening);
-		const serveOAuthReady = serveActive && this.currentConfig.oauthEnabled && this.registeredServeMountPath === "/";
+		const funnelActive = serveActive && this.registeredServeMode === "funnel";
+		const hasOAuthMounts =
+			this.registeredServeMountPaths.includes("/") ||
+			(this.registeredServeMountPaths.includes("/oauth") &&
+				this.registeredServeMountPaths.includes("/.well-known/oauth-protected-resource") &&
+				this.registeredServeMountPaths.includes("/.well-known/oauth-authorization-server"));
+		const serveOAuthReady = serveActive && this.currentConfig.oauthEnabled && hasOAuthMounts;
 		const serveDns = this.serveDnsName ?? env.dnsName;
 		if (serveActive && serveDns && this.registeredServePort !== undefined) {
 			urls.push({
-				label: "Tailscale HTTPS (MagicDNS)",
+				label: funnelActive ? "Tailscale Funnel HTTPS（インターネット公開）" : "Tailscale HTTPS (MagicDNS)",
 				url: `https://${formatPortHost(serveDns, this.registeredServePort, 443)}${MCP_PATH}`,
 				protocol: "https",
 			});
@@ -717,10 +809,13 @@ export class TailscaleMcpListener {
 			enabled: this.currentConfig.tailscaleEnabled,
 			listening,
 			port: this.directPort ?? this.currentConfig.tailscalePort,
-			serveHttps: this.currentConfig.tailscaleServeHttps,
+			serveHttps: this.currentConfig.tailscaleServeHttps || this.currentConfig.tailscaleFunnel,
+			funnel: this.currentConfig.tailscaleFunnel,
 			httpsPort: this.currentConfig.tailscaleHttpsPort,
 			serveActive,
+			funnelActive,
 			serveOAuthReady,
+			serveMountPaths: [...this.registeredServeMountPaths],
 			urls,
 			...(error ? { error } : {}),
 		};
@@ -728,6 +823,8 @@ export class TailscaleMcpListener {
 
 	async dispose(): Promise<void> {
 		this.disposed = true;
+		this.invalidTokenLimiter.clear();
+		this.unauthProbeLimiter.clear();
 		const task = this.applyChain.then(async () => {
 			await this.stopServeProxy();
 			await this.stopDirectServer();

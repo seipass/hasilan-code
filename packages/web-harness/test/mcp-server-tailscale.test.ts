@@ -475,9 +475,11 @@ describe("mcp-server Tailscale exposure", () => {
 			await listener.applyConfig({
 				httpEnabled: true,
 				oauthEnabled: false,
+				oauthAllowDynamicRegistration: true,
 				tailscaleEnabled: true,
 				tailscalePort: tsPort,
 				tailscaleServeHttps: false,
+				tailscaleFunnel: false,
 				tailscaleHttpsPort: 8443,
 			});
 			const res = await rawHttpRequest({
@@ -518,9 +520,11 @@ describe("mcp-server Tailscale exposure", () => {
 			await listener.applyConfig({
 				httpEnabled: true,
 				oauthEnabled: false,
+				oauthAllowDynamicRegistration: true,
 				tailscaleEnabled: true,
 				tailscalePort: tsPort,
 				tailscaleServeHttps: true,
+				tailscaleFunnel: false,
 				tailscaleHttpsPort: 443,
 			});
 			const blockedStatus = await listener.getStatus();
@@ -533,9 +537,11 @@ describe("mcp-server Tailscale exposure", () => {
 			await listener.applyConfig({
 				httpEnabled: true,
 				oauthEnabled: false,
+				oauthAllowDynamicRegistration: true,
 				tailscaleEnabled: true,
 				tailscalePort: tsPort,
 				tailscaleServeHttps: true,
+				tailscaleFunnel: false,
 				tailscaleHttpsPort: 8443,
 			});
 			const activeStatus = await listener.getStatus();
@@ -626,13 +632,14 @@ describe("mcp-server Tailscale exposure", () => {
 			tailscaleSubAction: "status",
 		});
 		expect(
-			parseMcpCliArgs(["tailscale", "enable", "--port", "3090", "--https", "--https-port", "10000"]),
+			parseMcpCliArgs(["tailscale", "enable", "--port", "3090", "--https", "--funnel", "--https-port", "443"]),
 		).toMatchObject({
 			action: "tailscale",
 			tailscaleSubAction: "enable",
 			tailscalePort: 3090,
 			tailscaleServeHttps: true,
-			tailscaleHttpsPort: 10000,
+			tailscaleFunnel: true,
+			tailscaleHttpsPort: 443,
 		});
 		expect(parseMcpCliArgs(["tailscale", "disable"])).toMatchObject({
 			action: "tailscale",

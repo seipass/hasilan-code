@@ -747,9 +747,11 @@ describe("mcp-server OAuth 2.1 + PKCE", () => {
 			await listener.applyConfig({
 				httpEnabled: true,
 				oauthEnabled: true,
+				oauthAllowDynamicRegistration: true,
 				tailscaleEnabled: true,
 				tailscalePort: tsPort,
 				tailscaleServeHttps: true,
+				tailscaleFunnel: false,
 				tailscaleHttpsPort: 10000,
 			});
 			const status = await listener.getStatus();
@@ -764,6 +766,212 @@ describe("mcp-server OAuth 2.1 + PKCE", () => {
 			await listener.dispose();
 			oauth.dispose();
 		}
+	});
+
+	it("supports Tailscale Funnel on port 443 without clobbering existing /, handles ChatGPT/Gemini CORS, static confidential clients, and brute-force rate limiting", async () => {
+		const env = await createOAuthTestHost();
+		try {
+			const ownerToken = (await env.deviceTokens.issue("owner-funnel", "full")).token;
+			const tsPort = await reserveFreePort();
+
+			// 1. Enable Funnel on port 443 (where / is occupied by 127.0.0.1:3000)
+			const enableRes = await fetch(`${env.origin}/api/mcp-server/tailscale`, {
+				method: "POST",
+				headers: { Authorization: `Bearer ${ownerToken}`, "Content-Type": "application/json" },
+				body: JSON.stringify({ enabled: true, port: tsPort, funnel: true, httpsPort: 443 }),
+			});
+			expect(enableRes.status).toBe(200);
+			const enabled = (await enableRes.json()) as { status: McpServerStatusResponse };
+			expect(enabled.status.tailscale.funnelActive).toBe(true);
+			expect(enabled.status.tailscale.serveOAuthReady).toBe(true);
+			expect(enabled.status.tailscale.urls[0]?.url).toBe("https://devbox.tailce7734.ts.net/api/mcp");
+			expect(enabled.status.tailscale.serveMountPaths).toEqual([
+				"/api/mcp",
+				"/oauth",
+				"/.well-known/oauth-protected-resource",
+				"/.well-known/oauth-authorization-server",
+				"/.well-known/openid-configuration",
+			]);
+			// MUST NEVER mount `--set-path=/` on port 443 when another service owns `/`!
+			expect(env.tsInvocations.some((args) => args[0] === "funnel" && args.includes("--set-path=/"))).toBe(false);
+
+			// 2. ChatGPT & Gemini CORS preflight + OIDC discovery alias + trailing slash normalization
+			const tsHost = `devbox.tailce7734.ts.net:${tsPort}`;
+			const preflight = await rawHttpRequest({
+				port: tsPort,
+				method: "OPTIONS",
+				path: "/api/mcp/",
+				headers: { Host: tsHost, Origin: "https://chatgpt.com" },
+			});
+			expect(preflight.status).toBe(204);
+			expect(preflight.headers["access-control-allow-origin"]).toBe("https://chatgpt.com");
+			expect(String(preflight.headers["access-control-expose-headers"] ?? "")).toContain("WWW-Authenticate");
+
+			const oidc = await rawHttpRequest({
+				port: tsPort,
+				method: "GET",
+				path: "/.well-known/openid-configuration",
+				headers: { Host: tsHost, Origin: "https://gemini.google.com" },
+			});
+			expect(oidc.status).toBe(200);
+			expect(oidc.headers["access-control-allow-origin"]).toBe("https://gemini.google.com");
+
+			// 3. Create static Confidential OAuth Client for Gemini preset (works without PKCE when client_secret is verified)
+			const createClientRes = await fetch(`${env.origin}/api/mcp-server/oauth/clients`, {
+				method: "POST",
+				headers: { Authorization: `Bearer ${ownerToken}`, "Content-Type": "application/json" },
+				body: JSON.stringify({ name: "Gemini Web", preset: "gemini" }),
+			});
+			expect(createClientRes.status).toBe(201);
+			const created = (await createClientRes.json()) as {
+				clientId: string;
+				clientSecret: string;
+				mcpUrl: string;
+				authorizationUrl: string;
+				tokenUrl: string;
+				redirectUris: string[];
+			};
+			expect(created.mcpUrl).toBe("https://devbox.tailce7734.ts.net/api/mcp");
+			expect(created.redirectUris).toContain("https://vertexaisearch.cloud.google.com/oauth-redirect");
+
+			// Confidential client authorize WITHOUT PKCE -> owner approves -> token exchange with client_secret succeeds
+			const authInit = await rawHttpRequest({
+				port: tsPort,
+				method: "GET",
+				path: `/oauth/authorize?${new URLSearchParams({
+					response_type: "code",
+					client_id: created.clientId,
+					redirect_uri: "https://vertexaisearch.cloud.google.com/oauth-redirect",
+					scope: "mcp:read-only",
+					state: "gem-1",
+				}).toString()}`,
+				headers: { Host: tsHost },
+			});
+			expect(authInit.status).toBe(303);
+			const pendingCookie = extractSetCookiePair(authInit.headers["set-cookie"], "hcode_oauth_pending") ?? "";
+			const pendingId = new URL(String(authInit.headers.location), "http://127.0.0.1").searchParams.get("id")!;
+
+			const statusBefore = (await (
+				await fetch(`${env.origin}/api/mcp-server/status`, {
+					headers: { Authorization: `Bearer ${ownerToken}` },
+				})
+			).json()) as McpServerStatusResponse;
+			expect(statusBefore.oauth.pendingRequests[0]?.trustedRedirect).toBe(true);
+
+			await fetch(`${env.origin}/api/mcp-server/oauth/pending/${encodeURIComponent(pendingId)}/decision`, {
+				method: "POST",
+				headers: { Authorization: `Bearer ${ownerToken}`, "Content-Type": "application/json" },
+				body: JSON.stringify({ decision: "approve", scope: "read-only" }),
+			});
+			const poll = await rawHttpRequest({
+				port: tsPort,
+				method: "GET",
+				path: `/oauth/authorize/status?id=${encodeURIComponent(pendingId)}`,
+				headers: { Host: tsHost, Cookie: pendingCookie },
+			});
+			const code = new URL((JSON.parse(poll.body) as { redirectTarget: string }).redirectTarget).searchParams.get(
+				"code",
+			)!;
+
+			// Wrong client_secret rejected
+			const badSecret = await rawHttpRequest({
+				port: tsPort,
+				method: "POST",
+				path: "/oauth/token",
+				headers: { Host: tsHost, "Content-Type": "application/x-www-form-urlencoded" },
+				body: new URLSearchParams({
+					grant_type: "authorization_code",
+					client_id: created.clientId,
+					client_secret: "hcs_wrong",
+					code,
+					redirect_uri: "https://vertexaisearch.cloud.google.com/oauth-redirect",
+				}).toString(),
+			});
+			expect(badSecret.status).toBe(401);
+
+			// Valid client_secret succeeds
+			const goodSecret = await rawHttpRequest({
+				port: tsPort,
+				method: "POST",
+				path: "/oauth/token",
+				headers: { Host: tsHost, "Content-Type": "application/x-www-form-urlencoded" },
+				body: new URLSearchParams({
+					grant_type: "authorization_code",
+					client_id: created.clientId,
+					client_secret: created.clientSecret,
+					code,
+					redirect_uri: "https://vertexaisearch.cloud.google.com/oauth-redirect",
+				}).toString(),
+			});
+			expect(goodSecret.status).toBe(200);
+			const issuedToken = (JSON.parse(goodSecret.body) as { access_token: string }).access_token;
+
+			// 4. Deleting client immediately revokes its issued access token!
+			const delRes = await fetch(
+				`${env.origin}/api/mcp-server/oauth/clients/${encodeURIComponent(created.clientId)}`,
+				{
+					method: "DELETE",
+					headers: { Authorization: `Bearer ${ownerToken}` },
+				},
+			);
+			expect(delRes.status).toBe(200);
+
+			const revokedCheck = await rawHttpRequest({
+				port: tsPort,
+				method: "POST",
+				path: "/api/mcp",
+				headers: {
+					Host: tsHost,
+					Authorization: `Bearer ${issuedToken}`,
+					"Content-Type": "application/json",
+				},
+				body: JSON.stringify({ jsonrpc: "2.0", id: 9, method: "ping" }),
+			});
+			expect(revokedCheck.status).toBe(401);
+
+			// 5. Brute-force invalid Bearer tokens trigger 429 Too Many Requests with Retry-After!
+			let saw429 = false;
+			for (let i = 0; i < 25; i++) {
+				const probe = await rawHttpRequest({
+					port: tsPort,
+					method: "POST",
+					path: "/api/mcp",
+					headers: {
+						Host: tsHost,
+						"X-Forwarded-For": "203.0.113.99",
+						Authorization: "Bearer hct_invalid_bruteforce_attempt_000000",
+						"Content-Type": "application/json",
+					},
+					body: JSON.stringify({ jsonrpc: "2.0", id: i, method: "ping" }),
+				});
+				if (probe.status === 429) {
+					saw429 = true;
+					expect(probe.headers["retry-after"]).toBeDefined();
+					break;
+				}
+			}
+			expect(saw429).toBe(true);
+		} finally {
+			await env.close();
+		}
+
+		// Targeted subpath teardown via `tailscale serve --https=443 --set-path=... off` (preserves `/` Funnel on 443!)
+		expect(
+			env.tsInvocations.some(
+				(args) =>
+					args[0] === "serve" &&
+					args[1] === "--https=443" &&
+					args[2] === "--set-path=/api/mcp" &&
+					args[3] === "off",
+			),
+		).toBe(true);
+		expect(
+			env.tsInvocations.some(
+				(args) =>
+					args[0] === "serve" && args[1] === "--https=443" && args[2] === "--set-path=/oauth" && args[3] === "off",
+			),
+		).toBe(true);
+		expect(env.tsInvocations.some((args) => args.includes("reset"))).toBe(false);
 	});
 
 	it("parses hsc mcp oauth CLI subcommands cleanly", () => {

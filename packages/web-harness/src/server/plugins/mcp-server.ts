@@ -1,9 +1,11 @@
 import { Check } from "typebox/value";
 import {
 	isMcpClientId,
+	type McpOAuthCreateClientResponse,
 	type McpRemoteTokenResponse,
 	type McpServerConfig,
 	type McpServerStatusResponse,
+	mcpOAuthCreateClientSchema,
 	mcpOAuthDecisionSchema,
 	mcpRemoteTokenRequestSchema,
 	mcpServerConfigSchema,
@@ -21,7 +23,7 @@ import {
 	resolveHcodeMcpLaunchCommand,
 	uninstallMcpClient,
 } from "../mcp-server/client-installer.ts";
-import { McpOAuthServer } from "../mcp-server/oauth.ts";
+import { McpOAuthServer, OAUTH_CLIENT_PRESETS } from "../mcp-server/oauth.ts";
 import { HcodeMcpProtocolServer } from "../mcp-server/protocol.ts";
 import { type TailscaleCliAdapter, TailscaleMcpListener } from "../mcp-server/tailscale.ts";
 import { HcodeMcpToolkit } from "../mcp-server/tools.ts";
@@ -72,6 +74,7 @@ export function mcpServerPlugin(options?: McpServerPluginOptions): ServerPlugin 
 				agentDir: ctx.agentDir,
 				getDeviceTokens: () => ctx.getService(CORE_SERVICES.hostRuntime)?.getDeviceTokens(),
 				isEnabled: () => config.oauthEnabled,
+				isDynamicRegistrationAllowed: () => config.oauthAllowDynamicRegistration,
 			});
 			const tailscale = new TailscaleMcpListener({
 				getDeviceTokens: () => ctx.getService(CORE_SERVICES.hostRuntime)?.getDeviceTokens(),
@@ -198,9 +201,54 @@ export function mcpServerPlugin(options?: McpServerPluginOptions): ServerPlugin 
 					if (input.enabled !== undefined) patch.tailscaleEnabled = input.enabled;
 					if (input.port !== undefined) patch.tailscalePort = input.port;
 					if (input.serveHttps !== undefined) patch.tailscaleServeHttps = input.serveHttps;
+					if (input.funnel !== undefined) {
+						patch.tailscaleFunnel = input.funnel;
+						if (input.funnel) patch.tailscaleServeHttps = true;
+					}
 					if (input.httpsPort !== undefined) patch.tailscaleHttpsPort = input.httpsPort;
 					await ctx.config.patch(patch);
 					sendJson(response, 200, { status: await buildStatus() });
+					return true;
+				}
+
+				if (parts.length === 4 && parts[2] === "oauth" && parts[3] === "clients" && request.method === "POST") {
+					const input = await readJson(request, mcpOAuthCreateClientSchema);
+					const presetUris =
+						input.preset === "chatgpt"
+							? [...OAUTH_CLIENT_PRESETS.chatgpt]
+							: input.preset === "gemini"
+								? [...OAUTH_CLIENT_PRESETS.gemini]
+								: [];
+					const redirectUris = [...new Set([...presetUris, ...(input.redirectUris ?? [])])];
+					const created = await oauth.createStaticClient({
+						name: input.name,
+						redirectUris,
+					});
+					const status = await buildStatus();
+					const primaryUrl = status.tailscale.urls[0]?.url ?? status.httpEndpoints.local;
+					const publicOrigin = primaryUrl ? new URL(primaryUrl).origin : undefined;
+					const result: McpOAuthCreateClientResponse = {
+						...created,
+						...(primaryUrl ? { mcpUrl: primaryUrl } : {}),
+						...(publicOrigin
+							? {
+									authorizationUrl: `${publicOrigin}/oauth/authorize`,
+									tokenUrl: `${publicOrigin}/oauth/token`,
+								}
+							: {}),
+						status,
+					};
+					sendJson(response, 201, result);
+					return true;
+				}
+
+				if (parts.length === 5 && parts[2] === "oauth" && parts[3] === "clients" && request.method === "DELETE") {
+					const clientId = decodeURIComponent(parts[4]);
+					const deleted = await oauth.deleteClient(clientId);
+					if (!deleted) {
+						throw new HttpError(404, "指定された OAuth クライアントが見つかりません。");
+					}
+					sendJson(response, 200, { deleted: true, status: await buildStatus() });
 					return true;
 				}
 

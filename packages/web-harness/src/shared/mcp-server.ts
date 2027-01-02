@@ -10,9 +10,11 @@ export const mcpServerConfigSchema = Type.Object(
 	{
 		httpEnabled: Type.Optional(Type.Boolean()),
 		oauthEnabled: Type.Optional(Type.Boolean()),
+		oauthAllowDynamicRegistration: Type.Optional(Type.Boolean()),
 		tailscaleEnabled: Type.Optional(Type.Boolean()),
 		tailscalePort: Type.Optional(Type.Integer({ minimum: 1, maximum: 65535 })),
 		tailscaleServeHttps: Type.Optional(Type.Boolean()),
+		tailscaleFunnel: Type.Optional(Type.Boolean()),
 		tailscaleHttpsPort: Type.Optional(Type.Union([Type.Literal(443), Type.Literal(8443), Type.Literal(10000)])),
 	},
 	{ additionalProperties: false },
@@ -23,9 +25,11 @@ export type McpServerConfigInput = Static<typeof mcpServerConfigSchema>;
 export interface McpServerConfig {
 	readonly httpEnabled: boolean;
 	readonly oauthEnabled: boolean;
+	readonly oauthAllowDynamicRegistration: boolean;
 	readonly tailscaleEnabled: boolean;
 	readonly tailscalePort: number;
 	readonly tailscaleServeHttps: boolean;
+	readonly tailscaleFunnel: boolean;
 	readonly tailscaleHttpsPort: 443 | 8443 | 10000;
 }
 
@@ -38,9 +42,11 @@ export function normalizeMcpServerConfig(raw: unknown): McpServerConfig {
 		return {
 			httpEnabled: true,
 			oauthEnabled: true,
+			oauthAllowDynamicRegistration: true,
 			tailscaleEnabled: false,
 			tailscalePort: DEFAULT_MCP_TAILSCALE_PORT,
 			tailscaleServeHttps: false,
+			tailscaleFunnel: false,
 			tailscaleHttpsPort: DEFAULT_MCP_TAILSCALE_HTTPS_PORT,
 		};
 	}
@@ -56,9 +62,11 @@ export function normalizeMcpServerConfig(raw: unknown): McpServerConfig {
 	return {
 		httpEnabled: rec.httpEnabled !== false,
 		oauthEnabled: rec.oauthEnabled !== false,
+		oauthAllowDynamicRegistration: rec.oauthAllowDynamicRegistration !== false,
 		tailscaleEnabled: rec.tailscaleEnabled === true,
 		tailscalePort: clampedPort,
 		tailscaleServeHttps: rec.tailscaleServeHttps === true,
+		tailscaleFunnel: rec.tailscaleFunnel === true,
 		tailscaleHttpsPort: httpsPort,
 	};
 }
@@ -114,9 +122,12 @@ export interface McpTailscaleStatus {
 	readonly listening: boolean;
 	readonly port: number;
 	readonly serveHttps: boolean;
+	readonly funnel: boolean;
 	readonly httpsPort: 443 | 8443 | 10000;
 	readonly serveActive: boolean;
+	readonly funnelActive: boolean;
 	readonly serveOAuthReady: boolean;
+	readonly serveMountPaths: readonly string[];
 	readonly urls: readonly McpTailscaleEndpoint[];
 	readonly error?: string;
 }
@@ -127,16 +138,49 @@ export interface McpOAuthPendingSummary {
 	readonly clientId: string;
 	readonly clientName: string;
 	readonly redirectUri: string;
+	readonly trustedRedirect: boolean;
 	readonly requestedScope: "read-only" | "approve-only" | "full";
 	readonly createdAt: string;
 	readonly expiresAt: string;
 }
 
+export interface McpOAuthClientSummary {
+	readonly clientId: string;
+	readonly clientName: string;
+	readonly redirectUris: readonly string[];
+	readonly tokenEndpointAuthMethod: "none" | "client_secret_post" | "client_secret_basic";
+	readonly createdAt: string;
+}
+
 export interface McpOAuthStatus {
 	readonly enabled: boolean;
+	readonly allowDynamicRegistration: boolean;
 	readonly clientCount: number;
 	readonly activeGrantCount: number;
+	readonly clients: readonly McpOAuthClientSummary[];
 	readonly pendingRequests: readonly McpOAuthPendingSummary[];
+}
+
+export const mcpOAuthCreateClientSchema = Type.Object(
+	{
+		name: Type.String({ minLength: 1, maxLength: 80 }),
+		preset: Type.Optional(Type.Union([Type.Literal("chatgpt"), Type.Literal("gemini"), Type.Literal("custom")])),
+		redirectUris: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 2048 }), { maxItems: 10 })),
+	},
+	{ additionalProperties: false },
+);
+
+export type McpOAuthCreateClientRequest = Static<typeof mcpOAuthCreateClientSchema>;
+
+export interface McpOAuthCreateClientResponse {
+	readonly clientId: string;
+	readonly clientSecret: string;
+	readonly clientName: string;
+	readonly redirectUris: readonly string[];
+	readonly mcpUrl?: string;
+	readonly authorizationUrl?: string;
+	readonly tokenUrl?: string;
+	readonly status: McpServerStatusResponse;
 }
 
 export const mcpOAuthDecisionSchema = Type.Object(
@@ -211,6 +255,7 @@ export const mcpTailscaleActionSchema = Type.Object(
 		enabled: Type.Optional(Type.Boolean()),
 		port: Type.Optional(Type.Integer({ minimum: 1, maximum: 65535 })),
 		serveHttps: Type.Optional(Type.Boolean()),
+		funnel: Type.Optional(Type.Boolean()),
 		httpsPort: Type.Optional(Type.Union([Type.Literal(443), Type.Literal(8443), Type.Literal(10000)])),
 	},
 	{ additionalProperties: false },
