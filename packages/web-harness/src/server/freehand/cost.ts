@@ -92,3 +92,45 @@ export function computeSessionTreeCost(
 	}
 	return { totalUsd: own + subagentUsd, subagentUsd };
 }
+
+export interface FreehandCacheStats {
+	/** Prompt tokens billed on the most recent turn: fresh input + cache reads + cache writes. */
+	promptTokens: number;
+	cacheReadTokens: number;
+	cacheWriteTokens: number;
+	freshTokens: number;
+	/** Share of the prompt served from the provider's prefix cache (0..1). */
+	hitRate: number;
+	/** Dollars saved by cache reads compared with paying the full input price for those tokens. */
+	savedUsd: number;
+}
+
+/**
+ * Prompt-cache accounting for the most recent assistant turn, when the provider reported it.
+ * Providers that do not cache report zero cache tokens, which surfaces as a 0% hit rate.
+ */
+export function computeLastTurnCache(messages: readonly AgentMessage[]): FreehandCacheStats | undefined {
+	for (let index = messages.length - 1; index >= 0; index--) {
+		const message = messages[index]!;
+		if (message.role !== "assistant") continue;
+		const usage = message.usage;
+		if (!usage) return undefined;
+		const freshTokens = usage.input ?? 0;
+		const cacheReadTokens = usage.cacheRead ?? 0;
+		const cacheWriteTokens = usage.cacheWrite ?? 0;
+		const promptTokens = freshTokens + cacheReadTokens + cacheWriteTokens;
+		if (promptTokens <= 0) return undefined;
+		const fullInputPricePerToken = freshTokens > 0 && usage.cost ? usage.cost.input / freshTokens : 0;
+		const cacheReadCost = usage.cost?.cacheRead ?? 0;
+		const savedUsd = Math.max(0, cacheReadTokens * fullInputPricePerToken - cacheReadCost);
+		return {
+			promptTokens,
+			cacheReadTokens,
+			cacheWriteTokens,
+			freshTokens,
+			hitRate: cacheReadTokens / promptTokens,
+			savedUsd,
+		};
+	}
+	return undefined;
+}

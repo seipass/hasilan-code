@@ -20,7 +20,11 @@ import { ModelRuntime } from "@hasilan-code/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
 import { AuthStorage } from "../../coding-agent/src/core/auth-storage.ts";
 import { FreehandBridge } from "../src/server/freehand/bridge.ts";
-import { collectDescendantSessionIds, computeSessionTreeCost } from "../src/server/freehand/cost.ts";
+import {
+	collectDescendantSessionIds,
+	computeLastTurnCache,
+	computeSessionTreeCost,
+} from "../src/server/freehand/cost.ts";
 import { appendFreehandMeter, buildFreehandSystemPrompt, formatFreehandMeter } from "../src/server/freehand/prompt.ts";
 import {
 	FREEHAND_METER_CUSTOM_TYPE,
@@ -1022,6 +1026,18 @@ describe("Freehand bridge & plugin integration", () => {
 	});
 });
 
+function baseMeterStats() {
+	return {
+		contextTokens: 100,
+		contextWindow: 1000,
+		cumulativeCostUsd: 0.1,
+		elapsedMs: 1000,
+		entryCount: 4,
+		goalStatus: "active",
+		runningSubagents: 0,
+	};
+}
+
 describe("Freehand hardening utilities", () => {
 	it("prices the whole session tree, including subagent sessions", () => {
 		const registry = {
@@ -1110,6 +1126,74 @@ describe("Freehand hardening utilities", () => {
 		const editsLog = await readFile(join(agentDir, "freehand", "sessions", sessionId, "edits.log"), "utf8");
 		expect(editsLog).toContain("edit applied:");
 		expect(editsLog).toContain("repairs:");
+	});
+
+	it("reports prompt-cache hit rate and estimates the re-prefill cost of transcript edits", async () => {
+		const cached = computeLastTurnCache([
+			{ role: "user", content: "hi", timestamp: 1 } as unknown as AgentMessage,
+			{
+				role: "assistant",
+				content: [{ type: "text", text: "hello" }],
+				usage: {
+					input: 2000,
+					output: 100,
+					cacheRead: 100000,
+					cacheWrite: 8000,
+					totalTokens: 110100,
+					cost: { input: 0.006, output: 0.001, cacheRead: 0.03, cacheWrite: 0.024, total: 0.061 },
+				},
+			} as unknown as AgentMessage,
+		]);
+		expect(cached).toBeDefined();
+		expect(cached!.hitRate).toBeCloseTo(100000 / 110000, 5);
+		// cache reads at $0.3/M instead of $3/M: 100k tokens cost $0.03 instead of $0.30.
+		expect(cached!.savedUsd).toBeCloseTo(0.27, 5);
+		const meter = formatFreehandMeter({
+			contextTokens: 100,
+			contextWindow: 1000,
+			cumulativeCostUsd: 0.061,
+			elapsedMs: 1,
+			entryCount: 2,
+			goalStatus: "active",
+			runningSubagents: 0,
+			cache: cached,
+		});
+		expect(meter).toContain("cache: 90.9% hit (read 100k, write 8k, fresh 2k, saved $0.2700)");
+
+		// A middle edit invalidates the cached prefix; a tail-only edit does not.
+		const agentDir = await makeTempDir();
+		const manager = new FreehandTranscriptManager(agentDir);
+		const sessionId = "session-cache";
+		const messages: AgentMessage[] = [
+			{ role: "user", content: "one", timestamp: 1 },
+			makeAssistantMessage([{ type: "toolCall", id: "k1", name: "bash", arguments: { command: "ls" } }]),
+			makeToolResult("k1", "Y".repeat(2000)),
+			{ role: "user", content: "two", timestamp: 2 },
+			{ role: "user", content: "three", timestamp: 3 },
+		];
+		await manager.prepareRequest(sessionId, messages);
+		const filePath = manager.getTranscriptPath(sessionId);
+		const midEdit = JSON.parse(await readFile(filePath, "utf8"));
+		midEdit.entries = midEdit.entries.filter((entry: { index: number }) => entry.index !== 2);
+		await writeFile(filePath, JSON.stringify(midEdit, null, 2));
+		const appliedMid = await manager.prepareRequest(sessionId, messages);
+		// Dropping the toolResult also strips its toolCall from entry 1, so the prefix diverges there.
+		expect(appliedMid.feedback?.invalidatedFrom).toBe(1);
+		expect(appliedMid.feedback?.repairs?.join(" ")).toContain("toolCall(s) without a toolResult");
+		expect(appliedMid.feedback?.rePrefillTokens).toBeGreaterThan(0);
+		expect(formatFreehandMeter({ ...baseMeterStats(), feedback: appliedMid.feedback })).toContain(
+			"prefix cache invalidated from entry 1",
+		);
+
+		const tailEdit = JSON.parse(await readFile(filePath, "utf8"));
+		tailEdit.entries = tailEdit.entries.slice(0, 3);
+		await writeFile(filePath, JSON.stringify(tailEdit, null, 2));
+		const appliedTail = await manager.prepareRequest(sessionId, messages);
+		expect(appliedTail.feedback?.applied).toBe(true);
+		expect(appliedTail.feedback?.invalidatedFrom).toBeNull();
+		expect(formatFreehandMeter({ ...baseMeterStats(), feedback: appliedTail.feedback })).toContain(
+			"prefix cache intact",
+		);
 	});
 
 	it("prints per-group usage when a subcommand is missing", async () => {

@@ -44,6 +44,10 @@ export interface TranscriptFeedback {
 	error?: string;
 	/** Human-readable notes describing toolCall/toolResult pairs that had to be repaired. */
 	repairs?: string[];
+	/** First edited entry whose content changed, or null when the edit only touched the tail (prefix cache intact). */
+	invalidatedFrom?: number | null;
+	/** Rough number of tokens the next request has to re-prefill because of `invalidatedFrom`. */
+	rePrefillTokens?: number;
 }
 
 export interface PrepareTranscriptResult {
@@ -246,6 +250,18 @@ function summarizeEntries(entries: readonly EditableTranscriptEntry[], limit = 5
 		}))
 		.sort((a, b) => b.chars - a.chars || a.index - b.index)
 		.slice(0, limit);
+}
+
+/** Index of the first entry whose content differs, or null when only the tail changed (prefix cache intact). */
+function firstPrefixDivergence(
+	before: readonly EditableTranscriptEntry[],
+	after: readonly EditableTranscriptEntry[],
+): number | null {
+	const shared = Math.min(before.length, after.length);
+	for (let i = 0; i < shared; i++) {
+		if (!entryContentEqual(before[i]!, after[i]!)) return i;
+	}
+	return null;
 }
 
 function countEntryChars(entries: readonly EditableTranscriptEntry[]): number {
@@ -843,6 +859,11 @@ export class FreehandTranscriptManager {
 				const afterSerialized = serializeMessages(effectiveMessages);
 				const entriesAfter = afterSerialized.entries.length;
 				const charsAfter = countEntryChars(afterSerialized.entries);
+				const invalidatedFrom = firstPrefixDivergence(state.baselineEditable, afterSerialized.entries);
+				const rePrefillTokens =
+					invalidatedFrom === null
+						? 0
+						: Math.ceil(countEntryChars(afterSerialized.entries.slice(invalidatedFrom)) / 4);
 				state.effectiveBaseline = effectiveMessages;
 				state.edited = true;
 				state.lastError = undefined;
@@ -851,13 +872,17 @@ export class FreehandTranscriptManager {
 					charsDelta: charsAfter - charsBefore,
 					entriesBefore,
 					entriesAfter,
+					invalidatedFrom,
+					rePrefillTokens,
 					...(repair.repairs.length > 0 ? { repairs: repair.repairs } : {}),
 				};
 				void appendEditLog(
 					state.dir,
-					`edit applied: ${entriesBefore} -> ${entriesAfter} entries, ${charsAfter - charsBefore} chars${
-						repair.repairs.length > 0 ? `, repairs: ${repair.repairs.join("; ")}` : ""
-					}`,
+					`edit applied: ${entriesBefore} -> ${entriesAfter} entries, ${charsAfter - charsBefore} chars, ${
+						invalidatedFrom === null
+							? "prefix cache intact"
+							: `prefix cache invalidated from entry ${invalidatedFrom} (~${rePrefillTokens} tokens)`
+					}${repair.repairs.length > 0 ? `, repairs: ${repair.repairs.join("; ")}` : ""}`,
 				);
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);

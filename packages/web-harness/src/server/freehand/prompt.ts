@@ -1,4 +1,5 @@
 import type { AgentMessage } from "@hasilan-code/pi-agent-core";
+import type { FreehandCacheStats } from "./cost.ts";
 import { FREEHAND_METER_CUSTOM_TYPE, type TranscriptFeedback } from "./transcript.ts";
 
 export interface FreehandMeterStats {
@@ -13,6 +14,8 @@ export interface FreehandMeterStats {
 	cwd?: string;
 	goalStatus: string;
 	runningSubagents: number;
+	/** Prompt-cache accounting for the previous turn, when the provider reports it. */
+	cache?: FreehandCacheStats;
 	feedback?: TranscriptFeedback;
 }
 
@@ -36,12 +39,19 @@ export function buildFreehandSystemPrompt(cwd: string): string {
 		"Each turn ends with a `[Freehand Meter]` line: context usage, cumulative cost, entry count and index range, current working directory, goal status and running subagents. Auto-compaction is disabled, so when the meter warns about context usage, compact before the next request.",
 		"If a request still overflows the context window the turn fails and an active goal is paused; nothing compacts for you, so repair the transcript (or run `fh context drop`/`reset`) before continuing.",
 		"Subagent completion notices arrive as plain user entries; once handled, summarize or drop them like any other entry.",
+		"Provider prompt caches key on the exact token prefix, so every edit re-prefills from the first entry it changes: prefer one big compaction over many small ones, drop from the tail when possible (tail edits keep the cache), and read the meter's `cache:` hit rate to see the effect.",
 		"Nothing else is prescribed. How you explore, verify, manage context, set goals, or delegate to subagents is up to you.",
 	].join("\n");
 }
 
 function formatNumber(value: number): string {
 	return Math.round(value).toLocaleString("en-US");
+}
+
+function formatCompact(value: number): string {
+	if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
+	if (value >= 1_000) return `${Math.round(value / 1_000)}k`;
+	return `${Math.round(value)}`;
 }
 
 function formatSignedNumber(value: number): string {
@@ -71,8 +81,12 @@ export function formatFreehandMeter(stats: FreehandMeterStats): string {
 	const entriesLabel =
 		stats.entryCount > 0 ? `${stats.entryCount} (0..${stats.entryCount - 1})` : `${stats.entryCount}`;
 	const cwdLabel = stats.cwd ? ` | cwd: ${stats.cwd}` : "";
+	const cache = stats.cache;
+	const cacheLabel = cache
+		? ` | cache: ${(cache.hitRate * 100).toFixed(1)}% hit (read ${formatCompact(cache.cacheReadTokens)}, write ${formatCompact(cache.cacheWriteTokens)}, fresh ${formatCompact(cache.freshTokens)}, saved $${cache.savedUsd.toFixed(4)})`
+		: "";
 	const lines = [
-		`[Freehand Meter] context: ${contextLabel} | cost: ${costLabel} | elapsed: ${elapsedLabel} | entries: ${entriesLabel}${cwdLabel} | goal: ${stats.goalStatus} | subagents: ${stats.runningSubagents} running`,
+		`[Freehand Meter] context: ${contextLabel} | cost: ${costLabel} | elapsed: ${elapsedLabel} | entries: ${entriesLabel}${cwdLabel}${cacheLabel} | goal: ${stats.goalStatus} | subagents: ${stats.runningSubagents} running`,
 	];
 	const ratio =
 		stats.contextTokens !== null && stats.contextWindow !== null && stats.contextWindow > 0
@@ -93,8 +107,12 @@ export function formatFreehandMeter(stats: FreehandMeterStats): string {
 			`[Freehand Context] invalid transcript.json (using previous valid context): ${fb.error} — fix file or run: fh context reset`,
 		);
 	} else if (fb?.applied) {
+		const cacheNote =
+			fb.invalidatedFrom === undefined || fb.invalidatedFrom === null
+				? "prefix cache intact (tail-only edit)"
+				: `prefix cache invalidated from entry ${fb.invalidatedFrom} (~${formatNumber(fb.rePrefillTokens ?? 0)} tokens to re-prefill)`;
 		lines.push(
-			`[Freehand Context] applied transcript edit: ${fb.entriesBefore ?? "?"} -> ${fb.entriesAfter ?? "?"} entries (${formatSignedNumber(fb.charsDelta ?? 0)} chars)`,
+			`[Freehand Context] applied transcript edit: ${fb.entriesBefore ?? "?"} -> ${fb.entriesAfter ?? "?"} entries (${formatSignedNumber(fb.charsDelta ?? 0)} chars) — ${cacheNote}`,
 		);
 	}
 	if (fb?.repairs && fb.repairs.length > 0) {

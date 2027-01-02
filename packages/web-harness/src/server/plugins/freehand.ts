@@ -7,7 +7,7 @@ import {
 import { FREEHAND_ID, NATIVE_PI_RUNTIME_ID } from "../../shared/plugin-profile.ts";
 import { createHarnessSettings } from "../config.ts";
 import { FreehandBridge, type FreehandSessionCredentials } from "../freehand/bridge.ts";
-import { computeSessionTreeCost } from "../freehand/cost.ts";
+import { computeLastTurnCache, computeSessionTreeCost } from "../freehand/cost.ts";
 import { appendFreehandMeter, buildFreehandSystemPrompt, formatFreehandMeter } from "../freehand/prompt.ts";
 import { FreehandTranscriptManager } from "../freehand/transcript.ts";
 import { CORE_SERVICES } from "./core-services.ts";
@@ -147,6 +147,7 @@ export function freehandPlugin(): ServerPlugin {
 									cwd: sessionCwd.get(sessionId) ?? runtimeCtx.descriptor.cwd,
 									goalStatus: goal ? goal.status : "none",
 									runningSubagents: countRunningSubagents(sessionId),
+									cache: computeLastTurnCache(messages),
 									feedback: prepared.feedback,
 								});
 								return appendFreehandMeter(prepared.messages, meter);
